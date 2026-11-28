@@ -18,7 +18,8 @@ CI_WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/ci.yaml"
 STEP_ID = "diff"
 REPO = "owner/repo"
 WARNING = "::warning::"
-# 引数を記録し、api <URL> --jq <式> の形のときだけ、用意した JSON に本物の jq で式を当てて出す。
+# 引数を記録し、api <URL> --jq <式> の形のときだけ、用意した JSON に本物の jq で式を当てて出す。実際の API と同じく、
+# URL の per_page（既定は 30）件までしか返さない。
 FAKE_GH = """#!/bin/sh
 printf '%s\\n' "$@" > "$FAKE_GH_ARGS"
 [ -z "$FAKE_GH_FAIL" ] || { echo 'HTTP 500' >&2; exit 1; }
@@ -26,7 +27,8 @@ if [ "$#" -ne 4 ] || [ "$1" != api ] || [ "$3" != --jq ]; then
   echo 'unexpected arguments' >&2
   exit 1
 fi
-exec jq -r "$4" "$FAKE_GH_RESPONSE"
+per_page=$(printf '%s\\n' "$2" | sed -n 's/.*[?&]per_page=\\([0-9][0-9]*\\).*/\\1/p')
+exec jq -r --argjson n "${per_page:-30}" "(.workflow_runs |= .[:\\$n]) | ($4)" "$FAKE_GH_RESPONSE"
 """
 INITIAL_FILES = {
     "claude/hooks/guard.sh": "#!/bin/bash\n",
@@ -56,7 +58,8 @@ def indent_of(line):
 
 def extract_run(text, step_id=STEP_ID):
     """id: <step_id> のステップの run: | の内容を、YAML の block scalar（|、clip）と同じ規則で取り出す。"""
-    if re.search(r"^\s*defaults:", text, re.MULTILINE):
+    # 引用符で囲んだキーや、コロンの前に空白のあるキーも、YAML では同じキーなので拒む。
+    if re.search(r"""^\s*["']?defaults["']?\s*:""", text, re.MULTILINE):
         raise ValueError("the workflow sets defaults: (the test assumes bash -e at the repository root)")
     lines = text.splitlines()
     ids = [i for i, line in enumerate(lines) if re.fullmatch(rf" +(?:- )?id: {step_id}\s*", line)]
@@ -73,7 +76,7 @@ def extract_run(text, step_id=STEP_ID):
                 if lines[i].strip() and not lines[i].lstrip().startswith("#") and indent_of(lines[i]) < dash + 2),
                len(lines))
     step = lines[start:end]
-    if any(re.match(rf"{key}(?:shell|working-directory):", line) for line in step):
+    if any(re.match(rf"""{key}(["']?)(?:shell|working-directory)\1\s*:""", line) for line in step):
         raise ValueError(f"the step with id: {step_id} sets shell: or working-directory: "
                          "(the test assumes bash -e at the repository root)")
     runs = [i for i, line in enumerate(step) if re.fullmatch(rf"{key}run: \|\s*", line)]
@@ -174,6 +177,12 @@ class ExtractRunTests(unittest.TestCase):
             "shell": step.replace("        run: |", "        shell: bash\n        run: |"),
             # git diff のパスが、その場所からの相対として読まれる。テストはリポジトリのルートで動かす。
             "working-directory": step.replace("        run: |", "        working-directory: docs\n        run: |"),
+            # 引用符で囲んだキーや、コロンの前に空白のあるキーも、YAML では同じキー。
+            "quoted working-directory": step.replace("        run: |", '        "working-directory": docs\n        run: |'),
+            "working-directory with a space": step.replace("        run: |",
+                                                           "        working-directory : docs\n        run: |"),
+            "quoted shell": step.replace("        run: |", "        'shell': bash\n        run: |"),
+            "quoted defaults": '"defaults":\n  run:\n    shell: bash\n' + step,
             "defaults": "defaults:\n  run:\n    shell: bash\n" + step,
             "expression": step + "          echo ${{ github.sha }}\n",
             "missing id": step.replace("id: diff", "id: other"),
@@ -348,6 +357,8 @@ class DetectHookTestChangesTests(unittest.TestCase):
             run_entry(same_as_head, event="pull_request"),
             run_entry(same_as_head, branch="feature"),
             run_entry(self.root),
+            # 一覧は新しい順。後ろの古い成功を基点にすると飛ばしてしまうので、最初の成功を選ぶことも確かめる。
+            run_entry(same_as_head),
         ]
         self.run_step("push", runs=runs)
         self.assert_decided("true", self.root)
