@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-11-28
 ---
 
@@ -225,3 +225,168 @@ PR #175 が main（KAD-39 の PR #174 まで）と衝突したので、main を�
 | `python3 -B .github/scripts/test-check-repo.py` | 179 件 OK |
 | `python3 -B .github/scripts/check-repo.py` | 全項目 PASS |
 | `actionlint`・`zizmor --offline .`・shellcheck | 終了コード 0 |
+
+<a name="task-8"></a>
+
+## Task 8: マージの後の確認（2026-11-29）
+
+PR #175 のマージ（`7b1c0c7`）の後、close-out のブランチ `docs/KAD-38-close-out`（worktree `kad-38-close-out`）で行った。
+
+スクリプトは、worktree の場所とブランチ名が同じ回を数える。PR #175 の作業（worktree `codex-handoff`、ブランチ `feat/KAD-38-codex-handoff`）では、Codex を 4 回使った。close-out は別の PR なので、このブランチの回数を 0 から数えると、ユーザーが決めた。E1〜E4 で 5 回、ユーザーが承認した E5 の続きの 1 回と full の再確認の 2 回で、合わせて 8 回になった。
+
+<a name="task-8-1"></a>
+
+### 8-1: ユーザーの準備
+
+- ユーザーが main を pull し、通常のターミナルで `~/.claude/skills/codex-handoff` にリンクを張った。`readlink` の結果は `~/dotfiles/claude/skills/codex-handoff`（main のチェックアウト）。
+- E2E の後に、リンク先の SKILL.md とスクリプトが、この worktree のものと同じこと（`cmp`）と、マージ（`7b1c0c7`）の後に変わっていないこと（`git diff --stat 7b1c0c7 HEAD -- claude/skills/codex-handoff/` が空）を確かめた。E2E の Bash の呼び出しは、どれもリンクを通る `~/.claude/skills/codex-handoff/scripts/codex-handoff` の字面で実行した。
+- リンクを張ったとき、その前から動いていたセッションのスキルの一覧に、再起動なしで `codex-handoff` が出た（前のセッションでの観測）。
+- E2E は、ユーザーが `claude -w kad-38-close-out` で始めた新しいセッション（auto モード）で行った。
+- マージで Done になった KAD-38 は、ユーザーが E2E が終わるまで In Progress に戻した。
+
+<a name="task-8-2"></a>
+
+### 8-2: E2E
+
+確かめ方:
+
+- スキルは、Claude が Skill ツールで起動した（ユーザーが `/codex-handoff` を打ったのではない）。`$ARGUMENTS` の置き換えは、Skill ツールが返した本文の `引数:` の行で確かめた。E5 の続きと full の再確認では、スキルを起動し直さず、E5 で読み込んだ手順のまま実行した。
+- 権限: この節の記録にある Bash の呼び出し（スクリプトの 5 つの形と、`--over-limit` 付きの 2 つ）は、どれも確認なしで実行され、auto モードで拒否されなかった。E5 の初回の `prepare` も実行され、スクリプトが上限で止めた。
+  - allow の規則が当たったのか、分類器が通したのかは、この観測では区別できない。allow にない `--over-limit` 付きの形も確認なしで通ったので、分類器が通した回はありうる。この E2E で当たった規則は特定していないので、C2（auto モードで完全一致の allow が効くか）は確かめられていない。
+  - マージ前の試運転では、allow の規則に当たらない形（worktree のスクリプトのパス）で `prepare full` と `wait` が通った（[Codex の節](#codex)）。
+  - C1 の 0-2 は、default モードで、`~/.claude/skills/crit-review/SKILL.md probe` に当てた `~` の形の規則が当たることを確かめたもの（[C1](#c1)）。
+- 送った範囲: どの回も、`prepare` の `status:` は test-report の 1 ファイルで、コミットは `62cbaab`。review は `--uncommitted` で渡した。challenge は、プロンプトで test-report の Task 8 の節を指定し、plan・SKILL.md・スクリプトとの照合も頼んだ（`codex exec` は、ほかのファイルも読める）。
+- 回数: スクリプトが数えるのは、読める記録のうち、`source` が `exec` で、文字列の `id` があり、`cwd` とブランチがこの worktree とブランチに一致する親の回（同じ `id` の写しは 1 回）。E2 の中断の回と E3 の失敗の回も、この条件に当たったので数えた。
+- nonce: 成功した `prepare` ごとに 1 つ出る（`full` の 2 回は同じ nonce）。E5 の初回の `prepare` は止まったので、nonce を出していない。
+- 時刻: UTC（日本時間では 2026-11-29 の 5〜6 時台）。日付はどれも 2026-11-28。`since:` は state の作成時刻（`prepare` は時刻を出さない）で、`result` はそれ以降の回を出す。どの回も、`since:` は前の回の時刻（session_meta）より後で、その回の時刻より前だった。
+
+| # | 実行したこと | 結果 |
+| --- | --- | --- |
+| E1 | Skill ツール、引数なし（nonce `73240bf5ca27c3b4`） | `引数:` は空（C5）。Claude が `review` を選び、理由（変更は試験記録の追記だけで、セキュリティの境界にも設計判断にも当たらない）を示した。ユーザーが何も送らないうちに、`wait` が終わって Claude が起き（`review: exit=0`。nonce と mode は prepare と一致）、`result` を読んで結果を示した（条件 1）。`since:` は 20:21:46.793Z。review（20:25:20.824Z）の本文は `findings` が空。回数は 0 から 1 |
+| E2 | Skill ツール、引数 `review`。Codex の途中で、ユーザーが別のタブから `pkill -TERM -f 'codex review'`（nonce `785eb4372c502a60`） | `引数:` は `review`（C5）。ユーザーが何も送らないうちに、`wait` が終了コード 1 で終わり（`review: exit=143`、SIGTERM。nonce と mode は一致）、Claude が失敗として伝えた（条件 2）。`since:` は 20:26:29.951Z。`result` は review（20:27:01.054Z）を「最終メッセージなし（中断か失敗）」と出した。回数は 2 |
+| E3 | Skill ツール、引数 `full`（nonce `7fc09b6b9c024af6`） | `引数:` は `full`。貼ったのは 1 回。`wait` は、両方の目印を読んでから 1 回だけ終わった（`review: exit=0`・`challenge: exit=1`、終了コード 1。nonce と mode は一致）。Claude は、ユーザーが何も送らないうちに challenge の失敗を伝えた（条件 2・4）。`since:` は 20:27:51.560Z。`result` は 2 回を分けて出し、review（20:28:18.430Z）の本文は `findings` が空。challenge の回（20:29:10.864Z）は最終メッセージがなく、review の子もないので `run` と出た。失敗の原因は、ユーザーが貼ったターミナルの出力で分かった（Codex のワークスペースのクレジット切れ。`ERROR: Your workspace is out of credits.`）。challenge はすぐに失敗したので、review の目印だけのあいだ待ち続けることは、E3 では示せていない（Task 3 の `test_wait_returns_after_all_markers` で確かめたもの）。回数は 4 |
+| E4 | Skill ツール、引数 `challenge`。ユーザーがクレジットを足した後に貼った。プロンプトは E3 と同じ（nonce `9c6f468faad3e1d0`） | `引数:` は `challenge`。ユーザーが何も送らないうちに、`wait` が終わって Claude が起き（`challenge: exit=0`。nonce と mode は一致）、`result` は challenge（20:35:16.112Z）の最終メッセージを `challenge` として出した（条件 1・4）。`since:` は 20:33:07.550Z。回数は 5。指摘は 28 件（[下の節](#e2e-challenge)） |
+| E5 | 回数が 5 になってから、Skill ツール、引数 `review` | `引数:` は `review`。5 回の時点で、承認の前の `prepare review` が終了コード 3 で止まった（`limit: codex runs on this branch: 5; review adds 1; the limit is 5.`・`Nothing was prepared.`）。理由は上限で、どの実行か分からない記録ではない。`command:` は出ず、Claude はコマンドを渡さずに、回数を示して確認を求めた（条件 5）。直後の `wait` は E4 の nonce を出して、すぐ終わった（待ち先は E4 のまま）。state の全体が変わらないことは、Task 2 の `test_prepare_stops_over_limit` で確かめたもの（上限で止まるときは、state を書く前に終わる）。ユーザーは `--over-limit` で続けると決めた（[E5 の続き](#e5-over-limit)） |
+
+<a name="e2e-conditions"></a>
+
+#### 完了の条件の結果
+
+| 完了の条件（Issue） | 結果 |
+| --- | --- |
+| Codex を実行したユーザーが、Claude に完了を伝えなくてよい | E1・E4・E5 の続き・full の再確認で、ユーザーが何も送らないうちに起きて結果を示した。E2・E3 では失敗を示した |
+| 失敗（終了コードが 0 以外）にも Claude が気づく | E2（review の `exit=143`）、E3（`full` の中の challenge の `exit=1`） |
+| 待ち受けが auto モードの判定で拒否されない | この節の Bash の呼び出しは、どれも確認なしで実行され、拒否されなかった。allow の規則が当たったかは区別していない（C2 は確かめられていない） |
+| `review`・`full`・`challenge` のどれでも、上の 3 つが成り立つ | review: E1・E2。full: 成功は [full の再確認](#full-recheck)、失敗は E3（challenge の部分）。challenge: 成功は E4。単独の challenge の失敗は E2E では試しておらず、plan の 8-2 の注のとおり、共通の待ち受けのテスト（Task 3 の `test_wait_reports_failure`、Task 2 の `test_handed_command_runs_in_zsh`）で確かめたもの |
+| 上限を超える実行は、コマンドを渡す前に止まる | E5（5 回の時点で、承認の前の `prepare review` が止まった） |
+
+<a name="e2e-challenge"></a>
+
+#### E4 の challenge の指摘の採否（2026-11-29。ユーザーが整理どおりと決めた）
+
+challenge には、この節を書き直す前の記録（E1〜E4。E3 の原因まで）を読ませ、「記録が確かめた以上のことを言っている箇所」「E2E で確かめられない、または誤って合格に見える条件」「変更前と比べた後退や、E1〜E5 で試していない場面」を挙げてもらった。番号の U は、この challenge の指摘の番号。U1〜U6 が記録の書きすぎ、U7〜U15 が E2E の穴、U16〜U28 が試していない場面。
+
+採用（この節の記録を直した）:
+
+- U1: E2E を行ったセッションと、リンク先（`readlink`）を書いた。
+- U2: `$ARGUMENTS` の置き換えの根拠を、選んだパターンではなく `引数:` の行にした。
+- U3: allow の規則が当たったとは書かず、確認なしで通ったことだけを書いた。
+- U4: `since:` は state の作成時刻であると書き、指摘 0 件の根拠を本文の `findings` にした。
+- U5: 数える回の条件を書いた。
+- U6・U9: E3 の分類が `review` と `run` だったこと、目印のあいだが短く、待ち続けることを示せていないことを書いた。
+- U7・U8・U11: `prepare` ごとの nonce と、E5 で止まった理由、待ち先が E4 のままだったことを書いた。
+- U15: PR #175 で 4 回使ったことと、この PR の回数の数え方を書いた。
+
+この後の作業で扱った: U10（E4 で行った）、U12（[8-3](#task-8-3)・[8-4](#task-8-4) に記録した）。
+
+KAD-47 に追記した（新しい論点）:
+
+- U14: state がないと、`result` はそのブランチの全回を出し、出すものがなくても終了コードは 0（ここまでは plan の仕様）。その出力を、今回分の確認に使ったように見えうる。
+- U16 の一部: zsh の設定による差。`NO_CLOBBER` が有効だと、同じ目印のファイルが既にあるときに上書きできない。`PIPE_FAIL` が有効だと、challenge の部分のパイプの終了コードが変わりうる（full の再確認の X9 で足した）。`ERR_EXIT` は、もとから KAD-47 の S15 にある。
+- U27 の一部: `id` が文字列でない session_meta の記録は、警告なしで回数から落ちる。
+- U28: 残り 1 回のときに、並行して `prepare` する、または同じコマンドを 2 回貼ると、上限を超えて実行できる。
+
+既に KAD-47 にある:
+
+- U18: `--base` のコマンドの組み立てと変更の一覧は、Task 2 のテストで確かめた。実際の経路の試験は、KAD-47 のテストの項目（`--base` の fetch を実際に動かす試験）。
+- U19: fetch の後の base のずれは KAD-47 の C10・S1・S3、fork の宛先は T5・T11。
+- U22: 目印が書かれず `wait` が終わらないことは、KAD-47 の C15・C16。
+- U23: fetch の失敗の実際の経路は、U18 と同じ KAD-47 のテストの項目。
+- U25: 次の `prepare` の後に前の回を読み直す手段は、KAD-47 の C50。
+- U27 の残り: 読めない記録と、先頭が壊れた記録の扱いは、KAD-47 の S11・T7〜T9。`cwd` やブランチが欠けた記録は、どのブランチの回か分からないので数えない（plan の仕様）。
+
+不採用:
+
+| 番号 | 理由 |
+| --- | --- |
+| U13 | `prepare` ごとの nonce で、別の `prepare` の目印は読まない。前の `wait` の通知との取り違えは、SKILL.md のとおり、前の `wait` のタスクを止めて扱う。`result` が実行の単位で結果を結び付けないことは、KAD-47 の C27 にある |
+| U16 の残り | zsh が前提であることは SKILL.md に書いた（challenge の C6 と同じ） |
+| U17 | プロンプトの固定の場所は plan の Global Constraints、8000 文字の上限は challenge の C9、生成したコマンドの 20000 文字の上限は challenge（やり直し）の S17 で決めた仕様。境界の値は、そのとき足したテストで扱い、E2E では試していない |
+| U20 | base が default branch でないときの手動の経路は、SKILL.md に書いた仕様として受け入れる。その経路では review に目印が付かず、ユーザーの知らせが要る。Task 8 で確かめたのは、default branch と比べる通常の経路 |
+| U21 | 待つあいだ同じ作業ツリーを変えない運用で受け入れる（SKILL.md。challenge の C14・C20 と同じ）。途中の変更を検知することと、レビューの対象を固定することは試していない |
+| U24 | 同じセッションで `wait` のタスクだけを失ったときは、`wait` をもう一度実行すれば、state の待ち先を待てる（E5 の後に、E4 の state で実際に終わった）。セッションが変わったときは、SKILL.md の「失敗したとき」の手順（`wait` が 2） |
+| U26 | 目印は Codex のプロセスが終わった後に書かれるが、`wait` は記録の書き終わりを確かめない。子のない review に本文がある記録（`challenge` と分類される）は、今回は見ていない |
+
+<a name="e5-over-limit"></a>
+
+#### E5 の続き（`--over-limit`）
+
+ユーザーの承認を受けて、`prepare review --over-limit` で 6 回目の Codex の実行（review）を渡した（nonce `30434595c6b931a0`）。
+
+- `prepare review --over-limit` は allow にない形だが、確認なしで通った。auto モードの分類器が通したとみられる（推測）。
+- ユーザーが何も送らないうちに `wait` が終わり（`review: exit=0`。nonce と mode は一致）、`result` は review（20:50:41.268Z）を出した。`since:` は 20:47:07.975Z。回数は 6 of 5。
+- 読ませたのは、上の採否のとおりに直した後のこの節。指摘は 3 件（P2 2 件、P3 1 件）。
+  - V1（P2）: U28 の上限を超える条件は、公開の記録に書かず KAD-47 にだけ書く。
+  - V2（P2）: マージの後に `full` で review と challenge の両方の結果が分かれて返ることは確かめていないので、完了の条件の表で区別する。
+  - V3（P3）: 8-3・8-4 が終わる前に、U12 を片付いたと書かない。
+
+採否（2026-11-29。ユーザーが決めた）:
+
+- V1: 不採用。通常の手順では、コマンドを貼るのはユーザー。回数の上限は、承認を求めるための事前の確認で、実行のときに強制する上限ではない。セキュリティの境界ではないので、公開の記録に残す。
+- V2: 採用。`full` をもう一度渡し、成功の経路を確かめた（[full の再確認](#full-recheck)）。
+- V3: 採用。U12 は、8-3・8-4 を記録してから片付いたと書いた。
+
+<a name="full-recheck"></a>
+
+#### full の再確認
+
+ユーザーの承認を受けて、`prepare full --over-limit` で 7・8 回目の Codex の実行を渡した（nonce `7feb93c73fbdb8a0`）。challenge のプロンプトは、直した後の記録と採否の理由を読ませるものに替えた。
+
+- `prepare full --over-limit` は、確認なしで通った（allow にない形）。
+- 貼ったのは 1 回。ユーザーが何も送らないうちに、`wait` は両方の目印を読んでから 1 回だけ終わった（`review: exit=0`・`challenge: exit=0`。nonce と mode は一致）。
+- `result` は、review（20:58:09.611Z）と challenge（20:59:46.254Z）を分けて、それぞれの最終メッセージを出した。`since:` は 20:55:03.191Z。回数は 6 から 8（of 5）。
+- マージの後の `full` の成功の経路（条件 1・4）は、これで確かめた（V2）。
+- 指摘は、review 2 件（W1・W2）と challenge 24 件（X1〜X24）。どれも記録の正確さについてのもので、コードの不具合の指摘はない。
+
+採否（2026-11-29。ユーザーがすべて採用と決めた。これ以上 Codex は回さない）:
+
+- 根拠の範囲（W2・X1〜X7）: challenge は `--uncommitted` に縛られないこと（W2・X5）、リンク先がマージした版と同じこと（X1）、権限の判定とスクリプトの結果を分けること（X2）、C1・C2 が確かめた範囲（X3）、数える回の条件（X4）、完了の条件の表の full と challenge の根拠（X6）、E5 の待ち先と state の全体の根拠（X7）を直した。
+- 採否の理由（X8・X10〜X19）: U13・U17・U20・U21・U24・U26 の理由、U18・U19・U22・U23・U25・U27 の KAD-47 の対応する項目、U14 の新しい論点の中身、V1 の理由を直した。
+- KAD-47（X9）: U16 の行に `PIPE_FAIL` を足した。
+- 表記（W1・X20〜X24）: V2 の時制（W1・X20）、起動の仕方と E3・E4 の `引数:`（X21）、回数と nonce の単位（X22）、各回の `since:` と時刻の精度（X23）、U10 と U12 の分け方（X24）を直した。
+
+<a name="task-8-3"></a>
+
+### 8-3: スナップショット
+
+別の PR に移した（2026-11-29。ユーザーが決めた）。
+
+- `python3 -B claude/scripts/skills-check.py check` は終了コード 1 で、差分は 3 つあった: `skill added: codex-handoff (personal)`（このスキル）、`plugin added: housing-ops@housing-ops 0.1.0`、`not in the providers table of SKILL_INVENTORY.md: housing-ops`。
+- housing-ops の 2 つは KAD-38 と関係がなく、スナップショットを作り直しても、提供元の表の差分は残る。スナップショットは文書がそろってから取る。
+- そのため、codex-handoff と housing-ops を sync-skill-docs の手順でまとめて扱う別の PR で、スナップショットを作り直し、`check` が 0 で終わることを確かめる。
+
+<a name="task-8-4"></a>
+
+### 8-4: 記録と close-out の PR
+
+- E1〜E5 と、ユーザーが承認した追加の回をこの節に記録し、plan とこの test-report の `status` を `done` にした。
+- close-out の PR は、ブランチの差分を `/crit-review` で開いて承認を受けてから出す。KAD-38 を閉じる語を付ける。
+
+検証（記録を書き終えた後。変えたのは `docs/work/` の Markdown だけ）:
+
+| コマンド | 結果 |
+| --- | --- |
+| `python3 -B .github/scripts/check-repo.py` | 全項目 PASS |
+| `python3 -B .github/scripts/test-check-repo.py` | 179 件 OK |
+| `git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' \| xargs -0 shellcheck -S warning` | 終了コード 0 |
+| `actionlint` / `zizmor --offline .` | 終了コード 0 / 0 |
