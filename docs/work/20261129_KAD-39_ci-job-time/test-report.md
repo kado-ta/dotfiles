@@ -124,3 +124,18 @@ Codex の sandbox の中では、runner の回帰テストが一時ディレク�
 | R1 時間の上限を持つテスト | `many records took 0.682s`（上限 2 秒）、`long command took 0.326s`（上限 3 秒） |
 
 C4 の見込みが外れたのは、手元（Mac の sandbox の中、git の起動が 1 回約 11 ms）の内訳を CI に当てはめたため。CI の Linux の内訳は測っていない。
+
+<a name="ci-2"></a>
+
+### PR #174 の 2 回目（run `46181931479`、`dc81588`、2026-11-28T19:35Z）
+
+`Repository checks` を `ubuntu-slim` にし、Codex の 2 回目の指摘 4 件を直した後。
+
+| 条件 | 結果 |
+| --- | --- |
+| C1 macOS のジョブ | 101 秒（料金 2 分） |
+| C2 件数と結果 | 16 ファイルすべて、run `46166525815` と同じ（違い 0） |
+| C4 `Repository checks` | 236 秒（料金 4 分）。`test-check-repo.py` は 169 件で 215 秒、skip なし（すべて `OK`。コンテナは root で動いていない）。`check-repo.py` は 19 件すべて PASS。時間の目標（120 秒）は満たさないが、料金は 4 分 × 0.002 ドル = 0.008 ドルで、標準の Linux の 2 分（0.012 ドル）より安い |
+| C5 `changes` | 8 秒 |
+
+`ubuntu-slim` では、`test-check-repo.py` は標準の Linux（4 CPU）の 128 秒から 215 秒に延びた。`timeout-minutes`（10 分）までは余裕がある。

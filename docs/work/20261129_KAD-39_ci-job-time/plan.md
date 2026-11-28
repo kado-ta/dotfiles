@@ -168,8 +168,24 @@ run `46166181642`・`46166525815`（2026-11-28）のログの時刻から、フ�
 - main への push をやめる場合、push の run が半分（KAD-32 の後の 20 回で 10 回）なので、run は月 136 回とした。
 - 実際の値は、この PR の後の run で直す（手順の 8）。
 
+<a name="cost-measured"></a>
+
+### PR の run の実測で直した見込み（2026-11-29）
+
+PR #174 の 2 回目の run（[試験記録](test-report.md#ci-2)）の料金の分で数え直した。`checks` は `ubuntu-slim` で 4 分（0.002 ドル/分）、`changes` は `ubuntu-slim` で 1 分、`hook-tests` は 2 分（1 回目 95 秒、2 回目 101 秒）。hook-tests が動く割合と run の回数は、上と同じ仮定のまま（マージの後に数え直す）。
+
+| | main への push を残す | main への push をやめる |
+| --- | --- | --- |
+| `checks`（`ubuntu-slim`、4 分） | 2.18 ドル | 1.09 ドル |
+| `changes`（`ubuntu-slim`、1 分） | 0.54 ドル | 0.27 ドル |
+| `hook-tests`（macOS、2 分、25% / 35%） | 8.4 / 11.8 ドル | 4.2 / 5.9 ドル |
+| 合計（25% / 35%） | 11.2 / 14.5 ドル | 5.6 / 7.3 ドル |
+
+- main への push を残すと、枠に収まるのは hook-tests が動く割合が約 27% 以下のときだけ。
+- 費用の大半は macOS のジョブ。1 分（60 秒以内）にできれば、残しても 25% で約 7.0 ドル、35% で約 8.6 ドルになる。今は 95〜101 秒で、最長の `test-protect-main-branch.sh`（CI で 37〜55 秒）が 7 番目に始まる（D10 で見送った「長いテストを先に始める」が候補）。
+
 <a name="rollback"></a>
 
 ## ロールバック
 
-マージコミットを `git revert -m 1` で打ち消す PR を作る。`ci.yaml`・`test-check-repo.py`・`check-repo.py` が元に戻る。ruleset は変えないので、戻すのはリポジトリの中だけで済む。`ubuntu-slim` が使えなくなったときは、`changes` の `runs-on` だけを `ubuntu-latest` に戻す。
+マージコミットを `git revert -m 1` で打ち消す PR を作る。`ci.yaml`・`test-check-repo.py`・`check-repo.py` が元に戻る。ruleset は変えないので、戻すのはリポジトリの中だけで済む。`ubuntu-slim` が使えなくなったときは、`changes` と `checks` の `runs-on` だけを `ubuntu-latest` に戻す（`checks` は `timeout-minutes` を 5 に戻してもよい）。
