@@ -63,8 +63,8 @@ herdr の主なキーと、[config.toml](config.toml) で足した prefix なし
 
 | 操作 | 直接キー | prefix のキー |
 | --- | --- | --- |
-| サイドバーの次のエージェントへ | `cmd+ctrl+j` | なし |
-| サイドバーの前のエージェントへ | `cmd+ctrl+k` | なし |
+| サイドバーの次のエージェントへ | `cmd+option+↓` | なし |
+| サイドバーの前のエージェントへ | `cmd+option+↑` | なし |
 
 <a name="tabs"></a>
 
