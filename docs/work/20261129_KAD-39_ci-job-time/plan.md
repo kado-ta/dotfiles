@@ -122,6 +122,9 @@ run `46166181642`・`46166525815`（2026-11-28）のログの時刻から、フ�
   - `check-repo.py` の `cache_clear()` を外すと失敗するテストを、`test-check-repo.py` に足す（Testing の指摘。169 件になる）。
   - 見送り（ユーザーが選ばなかった）: 長いテストのファイルを先に始める（Performance。PR の run で測ってから考える）、`main()` の最後に `ls-files` を取り直してキャッシュと比べる（adversarial）。
   - 対応しない（調べる・測る）: 時間の上限を持つテストが、3 本並べたことで揺れうる（R1）。`ubuntu-slim` の提供状況（R7）。
+- D11: （PR の 1 回目の run と Codex のレビューの 2 回目の後に足した。2026-11-29）
+  - `Repository checks` は 141 秒で、120 秒に届かなかった（C4。[試験記録](test-report.md#ci-1)）。手元の内訳を CI に当てはめた見込みが外れた。ユーザーが選んだとおり、`Repository checks` も `ubuntu-slim` にし（D7 の見送りを覆す）、`timeout-minutes` を 5 から 10 にする（1 CPU で遅くなっても止めない。ジョブの上限は 15 分）。料金は 1 分 0.002 ドルなので、3〜4 分かかっても、標準の Linux の 2 分（0.012 ドル）より安い。コンテナが root で動くと、`test-check-repo.py` の権限のテスト 3 件が skip になるので、PR の run で skip が出たら戻す。
+  - Codex の 2 回目の指摘のうち 4 件を採る（[試験記録](test-report.md#codex-2)）。`PERL5OPT` があれば runner を動かさない（perl がテストを動かさずに 0 で終えられるため）。報告の前に「報告した」印を付ける。runner の回帰テストが失敗しても、テストのステップは動かす（`if: ${{ !cancelled() }}`）。タイムアウトのテストで標準エラーも見る。
 
 <a name="risks"></a>
 
