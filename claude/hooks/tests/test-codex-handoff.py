@@ -260,6 +260,14 @@ class ResultTest(Base):
         self.assertEqual(re.findall(r"^codex runs on this branch: .*$", out.stdout, re.M),
                          ["codex runs on this branch: 1 of 5"])
 
+    def test_result_prints_since(self):
+        # state の基点を見せ、Claude が prepare の時刻と見比べられるようにする（state は sandbox から書ける）。
+        self.write_session("2026-11-28T10:00:00.000Z", "C-MSG")
+        self.write_state("2026-11-28T09:30:00.000Z")
+        out = self.run_script("result")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("since: 2026-11-28T09:30:00.000Z\n", out.stdout)
+
     def test_result_accepts_timestamps_without_offset(self):
         self.write_session("2026-11-28T10:00:00", "NAIVE-MSG")
         self.write_state("2026-11-28T09:30:00.000Z")
@@ -459,6 +467,11 @@ class PrepareTest(Base):
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("command:", out.stdout)
 
+    def test_prepare_prints_nonce(self):
+        out = self.run_script("prepare", "review")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn(f"nonce: {self.nonce()}\n", out.stdout)
+
     def test_prepare_uses_new_marker_dir_each_time(self):
         # Review Focus 2: 前の prepare の目印（古いコマンドや履歴からの再実行が書くもの）を、次の wait が読まない。
         self.assertEqual(self.run_script("prepare", "review").returncode, 0)
@@ -542,6 +555,8 @@ class WaitTest(Base):
         self.write_marker("challenge", "exit=interrupted\n")
         out = self.run_script("wait")
         self.assertEqual(out.returncode, 1, out.stderr)
+        # どの prepare の目印を待ったかを出し、Claude が prepare の nonce と見比べられるようにする。
+        self.assertTrue(out.stdout.startswith(f"nonce: {NONCE}\n"), out.stdout)
         self.assertIn("review: exit=1", out.stdout)
         self.assertIn("challenge: exit=interrupted", out.stdout)
 

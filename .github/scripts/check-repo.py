@@ -54,6 +54,13 @@ WRAPPER_RULE_PREFIX = "Bash(/usr/local/libexec/claude-"
 CODEX_HANDOFF = "~/.claude/skills/codex-handoff/scripts/codex-handoff"
 CODEX_HANDOFF_ARGS = ("prepare review", "prepare full", "prepare challenge", "wait", "result")
 CODEX_HANDOFF_SCRIPT = "claude/skills/codex-handoff/scripts/codex-handoff"
+# ワイルドカードの規則がスクリプトに当たるかを確かめるためのコマンド（決まった形の外の引数と、~ 以外の書き方）。
+CODEX_HANDOFF_PROBES = tuple(
+    f"{form} {args}"
+    for form in (CODEX_HANDOFF, "$HOME/.claude/skills/codex-handoff/scripts/codex-handoff",
+                 "/Users/example/.claude/skills/codex-handoff/scripts/codex-handoff")
+    for args in ("prepare review --over-limit", "x")
+)
 # cc-crit の crit は、レビュー中のファイルの全文を ~/.cc-crit に書き出す。Claude の sandbox から読ませない。
 # sandbox の外で動く crit は ~/.crit の hooks・prompts・レビューを信頼する。sandbox を通らない Edit・Write ツールでも書かせない。
 CRIT_DENY = (
@@ -517,6 +524,19 @@ def check_push_permissions(root):
     return errors
 
 
+def bash_rule_matches(rule, command):
+    """Claude Code の Bash の規則（* は任意の文字列、末尾の :* は前方一致、括弧なしは全部）がコマンドに当たるか。"""
+    if rule == "Bash":
+        return True
+    m = re.fullmatch(r"Bash\((.*)\)", rule, re.S)
+    if not m:
+        return False
+    pattern = m.group(1)
+    if pattern.endswith(":*"):
+        pattern = pattern[:-2] + "*"
+    return re.fullmatch(".*".join(re.escape(part) for part in pattern.split("*")), command, re.S) is not None
+
+
 def check_codex_handoff(root):
     settings = load_settings(root)
     errors = []
@@ -526,6 +546,11 @@ def check_codex_handoff(root):
                    if "codex-handoff" in rule or ".claude/skills/" in rule)
     if allow != expected:
         errors.append(f"{SETTINGS}: permissions.allow has codex-handoff rules {allow}, expected {expected}")
+    # 名前も置き場所も含まないワイルドカードの規則（Bash(~/*) など）も、スクリプトの任意の引数に当たる。
+    broad = sorted(rule for rule in settings.get("permissions", {}).get("allow", [])
+                   if rule not in expected and any(bash_rule_matches(rule, c) for c in CODEX_HANDOFF_PROBES))
+    if broad:
+        errors.append(f"{SETTINGS}: permissions.allow rules {broad} also match the codex-handoff script")
     mode = tracked_modes(root).get(CODEX_HANDOFF_SCRIPT)
     if mode != "100755":
         errors.append(f"{CODEX_HANDOFF_SCRIPT}: mode {mode or 'untracked'}, but the allow rules run it directly (needs 100755)")

@@ -777,6 +777,15 @@ class CheckRepoTests(unittest.TestCase):
         self.write_settings(data)
         self.assert_fails("FAIL codex-handoff")
 
+    def test_codex_handoff_rules_matching_the_script_fail(self):
+        # 名前もスキルの置き場所も含まないが、ワイルドカードでスクリプトのコマンドに当たる規則。
+        for rule in ("Bash(~/.claude/*)", "Bash(~/*)", "Bash(/Users/*)", "Bash($HOME/*)", "Bash(~/.claude:*)", "Bash"):
+            with self.subTest(rule=rule):
+                data = settings()
+                data["permissions"]["allow"].append(rule)
+                self.write_settings(data)
+                self.assert_fails("FAIL codex-handoff")
+
     def test_codex_handoff_not_executable_fails(self):
         # allow の形はスクリプトを直接実行するので、実行権限が要る。
         self.write(CODEX_HANDOFF_SCRIPT, "#!/usr/bin/python3 -I\n", 0o644)

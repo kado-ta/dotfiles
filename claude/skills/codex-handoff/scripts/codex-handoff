@@ -276,7 +276,8 @@ def cmd_prepare(ctx, mode, over_limit):
     marker_dir = ctx["marker_root"] / nonce
     quoted = {name: shlex.quote(str(marker_dir / name)) for name in markers}
     cd = f"cd {shlex.quote(top)} && "
-    lines = [f"mode: {mode} (codex runs on this branch: {count} -> {count + adds} of {LIMIT})"]
+    # state.json は sandbox から書けるので、wait が同じ nonce を待ったかを Claude が見比べられるよう出す。
+    lines = [f"mode: {mode} (codex runs on this branch: {count} -> {count + adds} of {LIMIT})", f"nonce: {nonce}"]
     pieces = []
     if "review" in markers:
         review, scope = review_command()
@@ -317,6 +318,7 @@ def cmd_wait(ctx):
             or not set(markers) <= set(MARKER_NAMES) or not isinstance(nonce, str) or not NONCE.fullmatch(nonce)):
         raise Refused("no prepared Codex run in this session (run prepare first)")
     marker_dir = ctx["marker_root"] / nonce
+    print(f"nonce: {nonce}", flush=True)
     # 空でない目印がそろったら判定する（echo は 1 回の書き込みなので、途中の中身は見えない見込み）。
     while True:
         values = {name: read_marker(marker_dir / name) for name in markers}
@@ -345,6 +347,7 @@ def cmd_result(ctx):
         since = parse_time(state.get("created"))
     if since is not None:
         shown = [run for run in runs if (parse_time(run["timestamp"]) or since) >= since]
+        print(f"since: {state.get('created')}")
     for run in shown:
         print(f"== {run['kind']} {run['timestamp']} {run['commit']}")
         if isinstance(run["message"], str):
