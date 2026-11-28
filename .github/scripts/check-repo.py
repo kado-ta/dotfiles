@@ -54,12 +54,14 @@ WRAPPER_RULE_PREFIX = "Bash(/usr/local/libexec/claude-"
 CODEX_HANDOFF = "~/.claude/skills/codex-handoff/scripts/codex-handoff"
 CODEX_HANDOFF_ARGS = ("prepare review", "prepare full", "prepare challenge", "wait", "result")
 CODEX_HANDOFF_SCRIPT = "claude/skills/codex-handoff/scripts/codex-handoff"
-# ワイルドカードの規則がスクリプトに当たるかを確かめるためのコマンド（決まった形の外の引数と、~ 以外の書き方）。
+# ワイルドカードの規則がスクリプトに当たるかを確かめるためのコマンド（決まった形そのもの、その外の引数、~ 以外の
+# 書き方）。決まった 5 つの規則のほかは、スクリプトにどの形で当たっても止める。
 CODEX_HANDOFF_PROBES = tuple(
-    f"{form} {args}"
+    f"{form} {args}{extra}"
     for form in (CODEX_HANDOFF, "$HOME/.claude/skills/codex-handoff/scripts/codex-handoff",
                  "/Users/example/.claude/skills/codex-handoff/scripts/codex-handoff")
-    for args in ("prepare review --over-limit", "prepare full x", "prepare challenge x", "wait x", "result x", "x")
+    for args in CODEX_HANDOFF_ARGS + ("prepare", "x")
+    for extra in ("", " --over-limit", " x")
 )
 # 完了の目印の場所。sandbox の外で動く貼ったコマンドが書き、wait が信頼するので、sandbox（denyWrite）からも
 # Edit・Write ツール（deny）からも書かせない。~ で起動したセッションでは allowWrite の "." に入るので、両方を置く。
@@ -529,15 +531,16 @@ def check_push_permissions(root):
 
 
 def bash_rule_matches(rule, command):
-    """Claude Code の Bash の規則がコマンドに当たるか。* は任意の文字列、末尾の :* は空白の区切りまでの前方一致
-    （その後ろに引数があってもなくてもよい）、括弧のない Bash はすべてに当たる。"""
+    """Claude Code の Bash の規則がコマンドに当たるか。* は任意の文字列。ワイルドカードが末尾の 1 つだけの
+    `:*` と ` *` は、空白の区切りまでの前方一致（その後ろに引数があってもなくてもよい）とみなす。括弧のない
+    Bash はすべてに当たる。判定に迷う形は、当たる側に倒す（allow の抜けと deny・ask の衝突を見逃さないため）。"""
     if rule == "Bash":
         return True
     m = re.fullmatch(r"Bash\((.*)\)", rule, re.S)
     if not m:
         return False
     pattern, tail = m.group(1), ""
-    if pattern.endswith(":*"):
+    if pattern.count("*") == 1 and pattern.endswith((":*", " *")):
         pattern, tail = pattern[:-2], "(?: .*)?"
     regex = ".*".join(re.escape(part) for part in pattern.split("*")) + tail
     return re.fullmatch(regex, command, re.S) is not None
@@ -551,7 +554,8 @@ def check_codex_handoff(root):
     exact = [f"{CODEX_HANDOFF} {args}" for args in CODEX_HANDOFF_ARGS]
     expected = sorted(f"Bash({command})" for command in exact)
     allow = permissions.get("allow", [])
-    named = sorted(rule for rule in allow if "codex-handoff" in rule)
+    # スクリプトのパスを含む Bash の規則だけを比べる（名前が似ているだけの規則や、ほかのツールの規則は対象外）。
+    named = sorted(rule for rule in allow if rule.startswith("Bash(") and "codex-handoff/scripts/codex-handoff" in rule)
     if named != expected:
         errors.append(f"{SETTINGS}: permissions.allow has codex-handoff rules {named}, expected {expected}")
     # 名前を含まないワイルドカードの規則（Bash(~/*) など）も、スクリプトの任意の引数に当たる。
@@ -571,8 +575,10 @@ def check_codex_handoff(root):
         errors.append(f"{SETTINGS}: sandbox.filesystem.denyWrite lacks {CODEX_HANDOFF_MARKERS}")
     if CODEX_HANDOFF_EDIT_DENY not in permissions.get("deny", []):
         errors.append(f"{SETTINGS}: permissions.deny lacks {CODEX_HANDOFF_EDIT_DENY}")
+    # ~/Library/./Caches のような別の書き方も同じ場所として比べる。glob は見ない。
     covering = [path for path in filesystem.get("allowWrite", [])
-                if CODEX_HANDOFF_MARKERS == path.rstrip("/") or CODEX_HANDOFF_MARKERS.startswith(path.rstrip("/") + "/")]
+                if CODEX_HANDOFF_MARKERS == posixpath.normpath(path)
+                or CODEX_HANDOFF_MARKERS.startswith(posixpath.normpath(path) + "/")]
     if covering:
         errors.append(f"{SETTINGS}: sandbox.filesystem.allowWrite {covering} covers {CODEX_HANDOFF_MARKERS}")
     mode = tracked_modes(root).get(CODEX_HANDOFF_SCRIPT)

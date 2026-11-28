@@ -785,7 +785,7 @@ class CheckRepoTests(unittest.TestCase):
     def test_codex_handoff_rules_matching_the_script_fail(self):
         # 名前もスキルの置き場所も含まないが、ワイルドカードでスクリプトのコマンドに当たる規則。
         for rule in ("Bash(~/.claude/*)", "Bash(~/*)", "Bash(/Users/*)", "Bash($HOME/*)", "Bash", "Bash(~/* prepare full *)",
-                     "Bash(~/* challenge *)", "Bash(~/* wait *)"):
+                     "Bash(~/* challenge *)", "Bash(~/* wait *)", "Bash(* prepare full --over-limit)", "Bash(~/*/codex-* wait)"):
             with self.subTest(rule=rule):
                 data = settings()
                 data["permissions"]["allow"].append(rule)
@@ -793,9 +793,10 @@ class CheckRepoTests(unittest.TestCase):
                 self.assert_fails("FAIL codex-handoff")
 
     def test_codex_handoff_unrelated_skill_rule_passes(self):
-        # ほかのスキルの決まった形の規則は、このスクリプトに当たらないので止めない。
+        # ほかのスキルの決まった形の規則や、名前が似ているだけの規則は、このスクリプトに当たらないので止めない。
         data = settings()
-        data["permissions"]["allow"].append("Bash(~/.claude/skills/other/scripts/tool status)")
+        data["permissions"]["allow"] += ["Bash(~/.claude/skills/other/scripts/tool status)", "Read(docs/codex-handoff.md)",
+                                         "Bash(~/.claude/skills/codex-handoff-notes/scripts/x status)"]
         self.write_settings(data)
         self.assert_passes()
 
@@ -808,7 +809,9 @@ class CheckRepoTests(unittest.TestCase):
 
     def test_codex_handoff_deny_or_ask_conflict_fails(self):
         # deny・ask は allow より先に評価されるので、当たると待ち受けが確認や拒否で止まる。
-        for key, rule in (("deny", f"Bash({CODEX_HANDOFF} wait)"), ("ask", "Bash(~/*)")):
+        # 末尾が 1 つの " *" だけの規則は、引数のない形にも当たる（Claude Code の仕様。厳しい側に倒す）。
+        for key, rule in (("deny", f"Bash({CODEX_HANDOFF} wait)"), ("ask", "Bash(~/*)"),
+                          ("deny", f"Bash({CODEX_HANDOFF} wait *)")):
             with self.subTest(key=key, rule=rule):
                 data = settings()
                 data["permissions"][key].append(rule)
@@ -827,6 +830,9 @@ class CheckRepoTests(unittest.TestCase):
         data = settings()
         data["sandbox"]["filesystem"]["allowWrite"].append("~/Library")
         cases.append(("allowWrite covers it", data))
+        data = settings()
+        data["sandbox"]["filesystem"]["allowWrite"].append("~/Library/./Caches/")
+        cases.append(("allowWrite covers it with another spelling", data))
         data = settings()
         data["sandbox"]["enabled"] = False
         cases.append(("sandbox disabled", data))

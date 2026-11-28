@@ -47,6 +47,11 @@ def command_line(stdout):
     return lines[lines.index("command:") + 1]
 
 
+def aq(word):
+    """常に単一引用符で包む（zsh のグローバル alias や = の展開に当たらないように）。"""
+    return "'" + word.replace("'", "'\"'\"'") + "'"
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="codex-handoff-test.")).resolve()
@@ -246,7 +251,9 @@ class ResultTest(Base):
         out = self.run_script("result")
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("R-MSG", out.stdout)
-        self.assertIn("warning: unreadable records: 2", out.stderr)
+        # 壊れた行は読める記録の中の 1 行、解凍できない .zst はどの実行かも分からない 1 件として分けて出す。
+        self.assertIn("warning: unreadable lines in Codex records: 1", out.stderr)
+        self.assertIn("warning: Codex records that could not be identified: 1", out.stderr)
 
     def test_result_keeps_line_separators_inside_json(self):
         # Codex は U+2028・U+2029 などを JSON の文字列にそのまま書く。行を分けるのは \n だけ。
@@ -286,7 +293,26 @@ class ResultTest(Base):
         out = self.run_script("result")
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("OK-MSG", out.stdout)
-        self.assertIn("warning: unreadable records: 1", out.stderr)
+        self.assertIn("warning: unreadable lines in Codex records: 1", out.stderr)
+
+    def test_result_prefers_the_complete_copy(self):
+        # 同じ id の写しのうち、最終メッセージのあるほうを使う（未完了の写しが先に並んでも）。
+        self.write_session("2026-11-28T10:00:00.000Z", None, sid="01a22251-dup1", complete=False)
+        self.write_session("2026-11-28T10:00:00.000Z", "DONE-MSG", sid="01a22251-dup1", zst=True)
+        out = self.run_script("result")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("| DONE-MSG", out.stdout)
+        self.assertIn("codex runs on this branch: 1 of 5", out.stdout)
+
+    def test_result_reads_short_fractions_and_skips_unknown_times(self):
+        self.write_session("2026-11-28T10:00:00.5Z", "SHORT-FRACTION-MSG")
+        self.write_session("not a time", "UNKNOWN-TIME-MSG")
+        self.write_state("2026-11-28T09:30:00.000Z")
+        out = self.run_script("result")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("SHORT-FRACTION-MSG", out.stdout)
+        self.assertNotIn("UNKNOWN-TIME-MSG", out.stdout)  # 時刻が読めない回は、prepare の後の回とみなさない
+        self.assertIn("codex runs on this branch: 2 of 5", out.stdout)
 
     def test_result_orders_by_time_not_by_text(self):
         self.write_session("2026-11-28T02:00:00.000Z", "LATER-MSG")
@@ -333,12 +359,12 @@ class ResultTest(Base):
 
 class PrepareTest(Base):
     def quoted_marker(self, name, nonce):
-        return shlex.quote(str(self.marker_path(name, nonce)))
+        return aq(str(self.marker_path(name, nonce)))
 
     def expected(self, pieces, names, nonce):
         """目印のディレクトリを作ってから順に実行し、中断で書かれなかった目印を zsh の always で埋める形。
         先頭の空白は、HIST_IGNORE_SPACE でシェルの履歴に残さないため。alias に左右されないよう command・builtin を付ける。"""
-        directory = shlex.quote(str(self.marker_root / nonce))
+        directory = aq(str(self.marker_root / nonce))
         fills = "; ".join(f'[[ -s {m} ]] || builtin echo "exit=interrupted" > {m}'
                           for m in (self.quoted_marker(n, nonce) for n in names))
         return (f" {{ command mkdir -p -m 700 {directory} && {{ " + "; ".join(pieces)
@@ -346,7 +372,7 @@ class PrepareTest(Base):
 
     def review_piece(self, nonce, scope="--uncommitted"):
         review = f"codex review {scope} {RO}"
-        return (f'cd {shlex.quote(self.top)} && {review}; '
+        return (f'cd {aq(self.top)} && {review}; '
                 f'builtin echo "exit=$?" > {self.quoted_marker("review", nonce)}')
 
     def nonce(self):
@@ -391,8 +417,8 @@ class PrepareTest(Base):
         out = self.run_script("prepare", "review")
         self.assertEqual(out.returncode, 0, out.stderr)
         cmd = command_line(out.stdout)
-        self.assertIn("git fetch --no-recurse-submodules origin +main:refs/remotes/origin/main"
-                      f" && codex review --base origin/main {RO};", cmd)
+        self.assertIn("git fetch --no-recurse-submodules origin '+main:refs/remotes/origin/main'"
+                      f" && codex review --base 'origin/main' {RO};", cmd)
         self.assertIn("scope: --base origin/main (1 commits ahead)", out.stdout)
         # --base で Codex が読む、コミット済みの差分も出す（status は未コミットの分だけ）。
         self.assertIn("changes against the merge base:\nA\twork.txt\n", out.stdout)
@@ -404,8 +430,8 @@ class PrepareTest(Base):
         self.add_origin("master")
         out = self.run_script("prepare", "review")
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertIn("git fetch --no-recurse-submodules origin +master:refs/remotes/origin/master"
-                      f" && codex review --base origin/master {RO};", command_line(out.stdout))
+        self.assertIn("git fetch --no-recurse-submodules origin '+master:refs/remotes/origin/master'"
+                      f" && codex review --base 'origin/master' {RO};", command_line(out.stdout))
 
     def test_prepare_review_local_base_without_origin(self):
         self.commit("work.txt")
@@ -413,7 +439,7 @@ class PrepareTest(Base):
         self.assertEqual(out.returncode, 0, out.stderr)
         nonce = self.nonce()
         self.assertEqual(command_line(out.stdout),
-                         self.expected([self.review_piece(nonce, "--base main")], ["review"], nonce))
+                         self.expected([self.review_piece(nonce, "--base 'main'")], ["review"], nonce))
 
     def test_prepare_quotes_words_starting_with_equals(self):
         # zsh は = で始まる語をコマンドのパスに展開する。shlex.quote はこの形を引用しない。
@@ -449,9 +475,62 @@ class PrepareTest(Base):
         (self.sessions / "rollout-2026-11-28T11-00-00-bad.jsonl.zst").write_bytes(b"not zstd")
         out = self.run_script("prepare", "review")
         self.assertEqual(out.returncode, 3)
-        self.assertIn("unreadable", out.stdout)
+        self.assertIn("could not be identified", out.stdout)
         self.assertNotIn("command:", out.stdout)
         self.assertEqual(self.run_script("prepare", "review", "--over-limit").returncode, 0)
+
+    def test_prepare_ignores_corrupt_lines_of_identified_records(self):
+        # 別のプロジェクトの記録の本文の壊れた行では止めない（どの実行かは分かっている）。
+        self.write_session("2026-11-28T10:00:00.000Z", "X", cwd="/elsewhere/repo", extra=("not json\n",))
+        out = self.run_script("prepare", "review")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+
+    def test_prepare_checks_commits_before_the_prompt(self):
+        self.make_repo(self.tmp / "fresh", with_main=False)
+        out = self.run_script("prepare", "challenge")
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("no commits", out.stderr)
+
+    def test_prepare_accepts_zwj_in_path(self):
+        # 絵文字の ZWJ は行を変えないので、パスに含まれていても通す。
+        self.make_repo(self.tmp / "a\U0001f469‍\U0001f4bbb")
+        self.assertEqual(self.run_script("prepare", "review").returncode, 0)
+        self.assertEqual(self.run_script("result").returncode, 0)
+
+    def test_prepare_refuses_too_long_command(self):
+        # 見えない文字は 1 文字が \\xHH の 3 バイト分になる。生成したコマンドの長さで判定する。
+        self.write_prompt("x" + "‍" * 3000)
+        out = self.run_script("prepare", "challenge")
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("too long", out.stderr)
+
+    def test_prepare_lists_changes_from_the_repository_root(self):
+        # diff.relative があっても、サブディレクトリから実行しても、Codex が読む全体を出す。
+        self.git("config", "diff.relative", "true")
+        (Path(self.top) / "sub").mkdir()
+        (Path(self.top) / "sub" / "inner.txt").write_text("x", encoding="utf-8")
+        self.git("add", "sub/inner.txt")
+        self.git("commit", "-q", "-m", "inner")
+        self.commit("outer.txt")
+        out = self.run_script("prepare", "review", cwd=Path(self.top) / "sub")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("A\touter.txt", out.stdout)
+        self.assertIn("A\tsub/inner.txt", out.stdout)
+
+    def test_prepare_refuses_when_changes_cannot_be_listed(self):
+        # 共通の祖先がない（浅いクローンなど）と、--base の Codex が読む範囲を確かめられない。
+        self.git("checkout", "-q", "--orphan", "feat/x2")
+        self.commit("orphan.txt")
+        out = self.run_script("prepare", "review")
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("merge base", out.stderr)
+
+    def test_prepare_refuses_when_state_cannot_be_written(self):
+        self.state_dir.parent.mkdir(parents=True)
+        self.state_dir.write_text("not a directory", encoding="utf-8")
+        out = self.run_script("prepare", "review")
+        self.assertEqual(out.returncode, 2)
+        self.assertNotIn("Traceback", out.stderr)
 
     def test_prepare_refuses_long_prompt(self):
         self.write_prompt("x" * 8001)
@@ -652,8 +731,8 @@ class WaitTest(Base):
         self.write_marker("challenge", "exit=interrupted\n")
         out = self.run_script("wait")
         self.assertEqual(out.returncode, 1, out.stderr)
-        # どの prepare の目印を待ったかを出し、Claude が prepare の nonce と見比べられるようにする。
-        self.assertTrue(out.stdout.startswith(f"nonce: {NONCE}\n"), out.stdout)
+        # どの prepare の目印を待ったかを出し、Claude が prepare の nonce と mode と見比べられるようにする。
+        self.assertTrue(out.stdout.startswith(f"nonce: {NONCE} (mode: full)\n"), out.stdout)
         self.assertIn("review: exit=1", out.stdout)
         self.assertIn("challenge: exit=interrupted", out.stdout)
 
@@ -666,12 +745,19 @@ class WaitTest(Base):
         # mode と目印の組が合わない state（full なのに review だけ、など）も受け付けない。
         for kw in ({"markers": [["review"]]}, {"markers": ["../x"]}, {"markers": []}, {"nonce": "../x"}, {"nonce": None},
                    {"mode": "full", "markers": ["review"]}, {"mode": "review", "markers": ["review", "review"]},
-                   {"mode": "other", "markers": ["review"]}):
+                   {"mode": "other", "markers": ["review"]}, {"branch": "other"}, {"top": "/elsewhere/repo"}):
             with self.subTest(**{k: repr(v) for k, v in kw.items()}):
                 self.write_state("2026-11-28T09:30:00.000Z", **kw)
                 out = self.run_script("wait")
                 self.assertEqual(out.returncode, 2, out.stderr)
                 self.assertIn("no prepared Codex run", out.stderr)
+
+    def test_wait_refuses_malformed_state_file(self):
+        self.state_dir.mkdir(parents=True)
+        (self.state_dir / "state.json").write_text("[" * 100000, encoding="utf-8")
+        out = self.run_script("wait")
+        self.assertEqual(out.returncode, 2)
+        self.assertNotIn("Traceback", out.stderr)
 
     def test_wait_treats_unreadable_marker_as_failure(self):
         self.write_state("2026-11-28T09:30:00.000Z", mode="review")
