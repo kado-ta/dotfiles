@@ -25,8 +25,8 @@ created: 2026-11-28
 
 | # | 条件 | 確かめ方 |
 | --- | --- | --- |
-| C1 | 回帰テストが、Issue の挙げた場合を確かめる（[テストする場合](#cases)の T1〜T14） | 今の `ci.yaml` で全件が通る。判定のスクリプトをわざと壊した写しでは、対応するテストが失敗する（[手順](#steps)の 2） |
-| C2 | `hook-tests` の `if:` や `needs` を変えると、`check-repo.py` が失敗する | `test-check-repo.py` の新しいテストが通る。今の `ci.yaml` では `check-repo.py` が通る |
+| C1 | 回帰テストが、Issue の挙げた場合を確かめる（[テストする場合](#cases)の T1〜T15） | 今の `ci.yaml` で全件が通る。判定のスクリプトをわざと壊した写しでは、対応するテストが失敗する（[手順](#steps)の 2） |
+| C2 | `hook-tests` の `if:` や `needs` を変えると、`check-repo.py` が失敗する（`/review` の後に、ジョブ名と `changes` の `outputs` の配線も足した。D10） | `test-check-repo.py` の新しいテストが通る。今の `ci.yaml` では `check-repo.py` が通る |
 | C3 | 回帰テストを CI（`Repository checks`）で実行し、`CLAUDE.md` の規約のテストの一覧に載せる | この PR の `Repository checks` のログに、新しいステップの成功が出る |
 
 Issue の完了の条件のうち、「基点が空・ない SHA で失敗する」「`gh` が失敗すると失敗する」は、Issue を作った後（KAD-32 の D12。Issue の作成は 2026-11-28T10:57Z、D12 は Codex レビューの 1 回目の 11:03Z の後）に、動きが変わった。今は、判定できないときは警告を出して `hook_tests=true` にし、ジョブを成功で終える。そのため、テストはこの 3 つ（終了コード 0・`hook_tests=true`・`::warning::`）を確かめる。終了コードが 0 でないことを確かめるのは、想定外のイベントだけにする（[決めること](#decisions)の D6）。
@@ -50,6 +50,10 @@ Issue の完了の条件のうち、「基点が空・ない SHA で失敗する
   - `test-check-repo.py` の定数は、ほかの検査と同じく、`check-repo.py` から読み込まずにテストの中に写して書く。
 - D8: 回帰テストは `.github/scripts/test-detect-hook-test-changes.py`（標準ライブラリの unittest）にし、CI の `Repository checks` に別のステップとして足す。`hook-tests`（macOS）では動かさない。判定のスクリプトは ubuntu の `changes` ジョブで動くので、同じ ubuntu で確かめる。このテストは `hook-tests` の入力ではないので、`changes` の判定のパスには足さない。
 - D9: （実装中に足した）判定のスクリプトの警告の `$rc）` を `${rc}）` にする。手元の `/bin/bash` 3.2 は、UTF-8 のロケール（`ja_JP.UTF-8`・`en_US.UTF-8`・`C.UTF-8`）で、`$rc` の直後の全角の括弧（`）`、UTF-8 で `EF BC 89`）の先頭のバイトまで変数名として読み、`128` とそのバイトが消えた（T12 が UTF-8 として読めない出力で失敗した）。`LC_ALL=C` では起きず、`${rc}` ならどのロケールでも正しく出る（2026-11-28 に確かめた）。CI の ubuntu の bash 5 で起きるかは確かめていない。テストの側でロケールを `C` に固定する案もあるが、CI の実際のロケールと違う条件で試すことになるので、スクリプトを直す。この 1 か所のほかに、変数の直後に全角の文字が続く箇所はない。
+- D10: （`/review` の後に足した。2026-11-29、ユーザーが推奨の案を選んだ）
+  - 回帰テストの T1 を、判定のパスの一覧の 8 つのパスそれぞれの下のファイルを変える subTest にする。初めは `claude/hooks`・`claude/settings.json`・`.gitattributes` しか試しておらず、`claude/bin` などを一覧から消しても全件が通った（敵対的レビューの指摘）。消すと、`cc-safe-push` などだけを変える PR で macOS のテストが飛び、必須のチェックは成功扱いになる。T4 は、大小だけが違うパスの 1 件にする。
+  - `hook-tests-gate` で、`changes` の `outputs` の `hook_tests: ${{ steps.diff.outputs.hook_tests }}`（字下げ 6）と、`hook-tests` の `name: Hook regression tests`（字下げ 4）も完全一致で守る。また、`.github/workflows/` のワークフローの中で `name: Hook regression tests` の行が 1 つだけであることを確かめる。`outputs` に既定値（`|| 'false'`）を足すと、出力がないときに飛ばされる（敵対的レビューが写しで確かめた）。main の ruleset の必須のチェックはジョブ名（`Hook regression tests`）で照合される（Red Team が API で確かめた）ので、その名前を `hook-tests` に needs する集約のジョブへ移すと、`hook-tests` の失敗で集約のジョブが skipped（成功扱い）になる（Red Team の指摘）。
+  - ステップの `env` の配線（`EVENT_NAME`・`HEAD_SHA`・`GH_TOKEN`・`REPO`）を確かめるテストは足さない（R2）。
 
 <a name="cases"></a>
 
@@ -59,10 +63,10 @@ PR の場合、HEAD はテスト用のマージコミット（1 つ目の親が�
 
 | # | 場合 | 期待 | 対応する決定・Issue の条件 |
 | --- | --- | --- | --- |
-| T1 | PR が `claude/hooks/` のファイルを変える | `true`、`base:` は 1 つ目の親 | 関係するパスの変更で `true` |
+| T1 | PR が、判定のパスの一覧の 8 つのパス（`claude/hooks`・`claude/bin`・`claude/scripts`・`claude/mcp`・`claude/settings.json`・`.github/workflows/ci.yaml`・`.gitattributes`・`claude/.gitattributes`）のどれかの下のファイルを変える（subTest） | `true`、`base:` は 1 つ目の親 | 関係するパスの変更で `true`、KAD-32 の D14、D10 |
 | T2 | PR が `docs/` だけを変える | `false` | docs だけで `false` |
 | T3 | main が分岐の後に `claude/hooks/` を変え、PR は `docs/` だけを変える | `false`（基点はマージ先の先端） | KAD-32 の D13 |
-| T4 | PR が `.gitattributes`・`claude/.gitattributes`・`claude/Hooks/tests/test-x.sh` のどれかを足す（subTest） | `true` | KAD-32 の D14・D15 |
+| T4 | PR が `claude/Hooks/tests/test-x.sh`（大小だけが違うパス）を足す | `true` | KAD-32 の D15 |
 | T5 | HEAD が PR の先端（マージ用のコミットでない） | 判定できない（D6） | KAD-32 の D13 |
 | T6 | `HEAD_SHA` が空 | 判定できない | KAD-32 の D13 |
 | T7 | push。最後に成功した main の push の run から、`claude/settings.json` を変えた | `true`、`base:` は最後の成功のコミット。`gh` の URL に `status=` がない | 関係するパスの変更で `true`、KAD-41 |
@@ -75,7 +79,7 @@ PR の場合、HEAD はテスト用のマージコミット（1 つ目の親が�
 | T14 | 再実行（`GITHUB_RUN_ATTEMPT` が 2）。push と PR（subTest）で、変更は `docs/` だけ | `true`、`gh` を呼ばない、`base:` を出さない | 再実行で `true`（KAD-32 の D10） |
 | T15 | 想定外のイベント（`workflow_dispatch`） | 終了コードが 0 でない。`GITHUB_OUTPUT` は空 | 想定外のイベントで失敗する |
 
-抜き出しの規則（D2）のテストを 1 件足す。字下げした空行を含む `run: |` と、その後ろに次のステップがある YAML の文字列から抜き出し、空行が残り、次のステップの行が入らないことを確かめる。
+抜き出しの規則（D2）のテストを 2 件足す。1 件目は、字下げした空行を含む `run: |` と、その後ろに次のステップがある YAML の文字列から抜き出し、空行が残り、次のステップの行が入らないことを確かめる。2 件目は、D2 で失敗させると決めた場合（`shell:`・`defaults:`・`${{` がある、`id: diff` がない・2 つある、`run: >`、`run: |` が次のステップにある）で、抜き出しが失敗することを確かめる。
 
 `check-repo.py` の `hook-tests-gate` のテスト（`test-check-repo.py`）:
 
@@ -86,9 +90,13 @@ PR の場合、HEAD はテスト用のマージコミット（1 つ目の親が�
 | `if:` から `!cancelled() && ` を外す | FAIL |
 | ジョブの `if:` を消し、同じ式をステップの `if:` に書く | FAIL |
 | `needs:` を消す、`needs: [changes, checks]` にする（subTest） | FAIL |
-| `hook-tests` のジョブがない（名前を変える） | FAIL |
+| `changes` の `outputs` の `hook_tests` に `\|\| 'false'` を足す（D10） | FAIL |
+| `hook-tests` の `name:` を変える、`name:` を `hook-tests` に needs する別のジョブへ移す（D10） | FAIL |
+| `ci.yaml` のほかのジョブ、ほかのワークフローに `name: Hook regression tests` がある（subTest、D10） | FAIL |
+| `hook-tests`・`changes` のジョブがない（名前を変える。subTest） | FAIL |
+| 後ろのジョブに `needs: changes`・別の `if:`・`hook_tests: 'false'` がある（ブロックの終わりで止まることの確かめ） | PASS |
 
-fixture の `ci.yaml` は、今は `tool-versions` の版の行だけなので、`hook-tests` のジョブを足す。`tool-versions` のテストが `CI_VERSIONS.replace(...)` で書き換える文字列にも、そのジョブが入るようにする（そうしないと、`assert_passes` を使う 2 件が `hook-tests-gate` で失敗する）。
+fixture の `ci.yaml` は、今は `tool-versions` の版の行だけなので、`changes` と `hook-tests` のジョブを足す。`tool-versions` のテストが `CI_VERSIONS.replace(...)` で書き換える文字列にも、そのジョブが入るようにする（そうしないと、`assert_passes` を使う 2 件が `hook-tests-gate` で失敗する）。
 
 <a name="changes"></a>
 
@@ -97,10 +105,10 @@ fixture の `ci.yaml` は、今は `tool-versions` の版の行だけなので�
 | ファイル | 変更 |
 | --- | --- |
 | `.github/scripts/test-detect-hook-test-changes.py` | 新規。判定のスクリプトの回帰テスト |
-| `.github/scripts/check-repo.py` | 検査 `hook-tests-gate` を足す。先頭の docstring に、検査の対象として CI の `hook-tests` の実行条件を足す |
-| `.github/scripts/test-check-repo.py` | fixture の `ci.yaml` に `hook-tests` のジョブを足し、`hook-tests-gate` のテストを足す |
-| `.github/workflows/ci.yaml` | `checks` に回帰テストのステップを足す。Compare with the base のコメントに、回帰テストが `run:` を抜き出して試すこと、`hook-tests` の `if:` のコメントに、`check-repo.py` の検査が式を守ることを足す。判定のスクリプトの `$rc）` を `${rc}）` にする（D9） |
-| `CLAUDE.md` | 規約のテストの一覧に、「`.github/workflows/ci.yaml` を変更したら `python3 -B .github/scripts/test-detect-hook-test-changes.py` を実行する」を足す |
+| `.github/scripts/check-repo.py` | 検査 `hook-tests-gate` を足す（D7・D10）。先頭の docstring に、検査の対象として CI の `hook-tests` の実行条件を足す |
+| `.github/scripts/test-check-repo.py` | fixture の `ci.yaml` に `changes` と `hook-tests` のジョブを足し、`hook-tests-gate` のテストを足す |
+| `.github/workflows/ci.yaml` | `checks` に回帰テストのステップを足す。Compare with the base のコメントに、回帰テストが `run:` を抜き出して試すこと、`hook-tests` の `if:` と `changes` の `outputs` のコメントに、`check-repo.py` の検査が守ることを足す。判定のスクリプトの `$rc）` を `${rc}）` にする（D9） |
+| `CLAUDE.md` | 規約のテストの一覧に、「`.github/workflows/ci.yaml` か `.github/scripts/test-detect-hook-test-changes.py` を変更したら `python3 -B .github/scripts/test-detect-hook-test-changes.py` を実行する」を足す |
 | `docs/work/20261128_KAD-40_changes-job-tests/plan.md` | この文書 |
 | `docs/work/20261128_KAD-40_changes-job-tests/test-report.md` | 確認の記録 |
 
@@ -120,6 +128,7 @@ fixture の `ci.yaml` は、今は `tool-versions` の版の行だけなので�
    - pull_request の 2 つ目の親の確かめを外す（`base=$(git rev-parse 'HEAD^1')` だけにする） → T5・T6
    - 再実行の `if` を外す → T14
    - `*)` の `exit 1` を `run_hook_tests` にする → T15
+   - （`/review` の後に足した）判定のパスの一覧から、パスを 1 つずつ外す → T1 のそのパスの subTest。`${rc}` を `$rc` に戻す → T12（D9）
 3. `test-check-repo.py` に `hook-tests-gate` のテストを先に書き、失敗することを確かめる → `check-repo.py` に検査を足し、通ることを確かめる。今のリポジトリで `check-repo.py` が通る。
 4. `ci.yaml` と `CLAUDE.md` を変える。
 5. 規約の検査を実行する → `check-repo.py`・`test-check-repo.py`・新しい回帰テスト・shellcheck・actionlint・`zizmor --offline .` が通る。フックとラッパーは変えないので、フック回帰テストは CI に任せる。
@@ -134,10 +143,11 @@ fixture の `ci.yaml` は、今は `tool-versions` の版の行だけなので�
 ## 受け入れるリスク
 
 - R1: パスの一覧の足し忘れ（`hook-tests` のテストが新しいファイルを読むようにしたとき）は、この作業でも止められない。KAD-32 の plan の R1・R5 として受け入れている。
-- R2: 回帰テストは GitHub の評価（`if:` の式、`needs`、ジョブの outputs）を再現しない。`if:` の意味は、KAD-32 の CI の試験（C3: 判定のジョブを失敗させて `hook-tests` が動いた）で確かめたものに頼り、この作業では式が変わらないことだけを守る。
+- R2: 回帰テストは GitHub の評価（`if:` の式、`needs`、ジョブの outputs）を再現しない。`if:` の意味は、KAD-32 の CI の試験（C3: 判定のジョブを失敗させて `hook-tests` が動いた）で確かめたものに頼り、この作業では式が変わらないことだけを守る。回帰テストは `run:` だけを抜き出し、ステップの `env` はテストが自分で渡すので、`ci.yaml` の `env` の行を消してもテストは通る。消したときは、どれも判定できない側か想定外のイベントの側に倒れ、macOS のテストが毎回動く（黙って飛ぶことはない）。名前を変えると、スクリプトの側も変わるので、今のテストが失敗する（D10。2026-11-29、ユーザーが選んだ）。
 - R3: 抜き出しは YAML の parser ではない。block scalar の書き方を変える（`run: >`、`|-`、字下げの指示子など）と、テストは抜き出しで失敗する。黙って違う内容を試す向きには壊れない見込みだが、YAML の書き方をすべて試してはいない。
-- R4: `hook-tests-gate` は、`hook-tests` の `needs` と `if:` の文字列だけを見る。`continue-on-error`、ステップの `if:`、`changes` の `outputs` の配線（`steps.diff.outputs.hook_tests`）は見ない。配線が壊れて出力が空になると、`'' == 'false'` が偽になり、動く側に倒れる。
+- R4: `hook-tests-gate` は、`hook-tests` の `name`・`needs`・`if:` と、`changes` の `outputs` の `hook_tests` の文字列、ワークフローの中のジョブ名の重なりだけを見る。`continue-on-error`、ステップの `if:` は見ない。ジョブ名の重なりは `name:` の行の文字列で数えるので、わざと崩した書き方（YAML のエスケープなど）は通る。`continue-on-error: true` を足したときに必須のチェックの結果がどうなるかは、確かめていない。検査は手違いを止める仕掛けで、境界ではない。同じ PR で `ci.yaml` と検査の定数を一緒に変えられるので、その変更は PR のレビューで見る。
 - R5: 手元の bash は `/bin/bash` 3.2、CI は bash 5 で、回帰テストの結果が版で違いうる。Plan の承認の時点では「今のスクリプトは両方で動く書き方だけを使う」と書いていたが、誤りだった（D9。変数の直後の全角の文字）。D9 で直した後は、手元で全件が通る。ほかの違いは CI の結果を正とする。
+- R6: `Repository checks`（必須、`timeout-minutes: 5`）の余裕が減る。main の最新の run（46154314959）では、ジョブ全体が 3 分 01 秒、そのうち `test-check-repo.py` のステップが 2 分 48 秒だった。この作業で、回帰テスト（手元で約 4 秒）と `test-check-repo.py` のテスト（手元で数秒）が増える。PR の CI の所要時間を試験記録に書く。速くするのは KAD-39 で扱う。時間切れで落ちるのは安全側（必須のチェックが失敗してマージを止める）。
 
 <a name="rollback"></a>
 

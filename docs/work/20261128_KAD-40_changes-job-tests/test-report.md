@@ -14,25 +14,28 @@ created: 2026-11-28
 
 <a name="local-checks"></a>
 
-## 手元の検査（2026-11-28）
+## 手元の検査
+
+`/review` の 1 回目の指摘を直した後（2026-11-29）の結果。
 
 | 検査 | コマンド | 結果 |
 | --- | --- | --- |
-| 判定の回帰テスト | `python3 -B .github/scripts/test-detect-hook-test-changes.py` | 17 件 OK（4.3 秒。Python 3.15.2、`/bin/bash` 3.2.57、Git 2.56.1） |
+| 判定の回帰テスト | `python3 -B .github/scripts/test-detect-hook-test-changes.py` | 17 件 OK（約 6 秒。Python 3.15.2、`/bin/bash` 3.2.57、Git 2.56.1） |
 | リポジトリの検査 | `python3 -B .github/scripts/check-repo.py` | 19 項目すべて PASS（`hook-tests-gate` を含む。終了コード 0） |
-| 検査のテスト | `python3 -B .github/scripts/test-check-repo.py` | 166 件 OK（106.5 秒） |
+| 検査のテスト | `python3 -B .github/scripts/test-check-repo.py` | 168 件 OK（114.9 秒） |
 | shellcheck | `git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' \| xargs -0 shellcheck -S warning` | 指摘なし（終了コード 0） |
 | actionlint | `actionlint` | 指摘なし（終了コード 0） |
 | zizmor | `zizmor --offline .` と `zizmor --offline --persona=auditor .` | どちらも "No findings to report."（1.33.1、終了コード 0） |
 
 - フックとラッパーは変えていないので、フック回帰テストは手元では実行していない。`ci.yaml` を変えるので、PR の `Hook regression tests` で動く。
+- 2026-11-28 の初回（`/review` の前）は、回帰テストが 17 件、検査のテストが 166 件（106.5 秒）で、どちらも OK だった。
 - 回帰テストの初回は、T12（最後の成功のコミットがリポジトリにない）が `UnicodeDecodeError` で止まった。手元の `/bin/bash` 3.2 が、`ja_JP.UTF-8`（zsh から引き継いだ `LANG`）で、警告の `$rc）` の `）` の先頭のバイトを変数名として読み、`128` とそのバイトが消えたため。`LC_ALL=C` では起きず、`${rc}` にするとどのロケールでも正しく出た。判定のスクリプトを `${rc}）` に直した（plan の D9）。テストの側でも、出力を `errors="replace"` で読むようにした。
 
 <a name="mutations"></a>
 
-## 判定のスクリプトを壊した写しでの試験（2026-11-28）
+## 判定のスクリプトを壊した写しでの試験
 
-plan の手順 2。リポジトリの `ci.yaml` は書き換えず、`$TMPDIR` に `.github/scripts/test-detect-hook-test-changes.py` と、1 か所だけ書き換えた `.github/workflows/ci.yaml` を同じ配置で写して実行した。
+plan の手順 2。リポジトリの `ci.yaml` は書き換えず、`$TMPDIR` に `.github/scripts/test-detect-hook-test-changes.py` と、1 か所だけ書き換えた `.github/workflows/ci.yaml` を同じ配置で写して実行した。表は `/review` の 1 回目の指摘を直した後（2026-11-29）の結果。
 
 | 書き換え | 失敗したテスト |
 | --- | --- |
@@ -41,9 +44,15 @@ plan の手順 2。リポジトリの `ci.yaml` は書き換えず、`$TMPDIR` �
 | jq の `select` から `.event == "push"` を外す | T9 |
 | jq の `select` から `.head_branch == "main"` を外す | T9 |
 | `gh` の行の `\|\| run_hook_tests …` を外す | T13 |
-| `--icase-pathspecs` を外す | T4（`claude/Hooks/tests/test-x.sh`） |
-| `.gitattributes claude/.gitattributes` をパスから外す | T4（`.gitattributes`・`claude/.gitattributes`） |
-| `claude/settings.json` をパスから外す | T7 |
+| `--icase-pathspecs` を外す | T4 |
+| パスの一覧から `claude/hooks` を外す | T1（`claude/hooks/guard.sh`）・T4・T9・T10 |
+| パスの一覧から `claude/bin` を外す | T1（`claude/bin/cc-tool`） |
+| パスの一覧から `claude/scripts` を外す | T1（`claude/scripts/tool.py`） |
+| パスの一覧から `claude/mcp` を外す | T1（`claude/mcp/server.json`） |
+| パスの一覧から `claude/settings.json` を外す | T1（`claude/settings.json`）・T7 |
+| パスの一覧から `.github/workflows/ci.yaml` を外す | T1（`.github/workflows/ci.yaml`） |
+| パスの一覧から `.gitattributes claude/.gitattributes` を外す | T1（`.gitattributes`・`claude/.gitattributes`） |
+| `${rc}` を `$rc` に戻す（D9 の前） | T12 |
 | pull_request の 2 つ目の親の確かめを外す | T5・T6（空・違う SHA） |
 | PR の基点を分岐した点（`git merge-base 'HEAD^1' 'HEAD^2'`）にする | T3 |
 | 再実行の確かめを外す | T14（push・pull_request） |
@@ -51,14 +60,16 @@ plan の手順 2。リポジトリの `ci.yaml` は書き換えず、`$TMPDIR` �
 | 基点が空のときの確かめ（`[ -n "$base" ] \|\| run_hook_tests …`）を外す | なし |
 
 - 最後の 1 つは、結果が変わらない書き換え。空の基点でも `git diff` が終了コード 128 で失敗し、同じく判定できない扱い（終了コード 0・`hook_tests=true`・警告）になる。違うのは警告の文面だけで、テストは文面を固定しない。
-- 初回は、jq の `event` の確かめを外しても全件が通った。T9 の PR の run が `head_branch` も `feature` だったので、`head_branch` の確かめで除かれていた。fork の main ブランチからの PR の run（`head_branch` が `main`）に変え、取り直した（上の表）。
+- 初回（2026-11-28）は、jq の `event` の確かめを外しても全件が通った。T9 の PR の run が `head_branch` も `feature` だったので、`head_branch` の確かめで除かれていた。fork の main ブランチからの PR の run（`head_branch` が `main`）に変え、取り直した。
+- 初回は、パスの一覧から外す書き換えを `claude/settings.json` と `.gitattributes` でしか試していなかった。`/review` の敵対的レビューが、`claude/bin` などを外しても全件が通ることを見つけた。T1 を全パスの subTest にし（plan の D10）、パスを 1 つずつ外す書き換えを足した。
 
 <a name="gate"></a>
 
-## hook-tests-gate の試験（2026-11-28）
+## hook-tests-gate の試験
 
-- `test-check-repo.py` の新しいテスト（`test_changed_hook_tests_gate_fails` の 5 つの subTest と `test_missing_hook_tests_job_fails`）は、検査を足す前に 6 件とも失敗し、足した後に通った。
-- 実物の `ci.yaml` の写しを書き換え、`check-repo.py` の `check_hook_tests_gate` を当てた。
+- 初回（2026-11-28）: `test-check-repo.py` の新しいテスト（`test_changed_hook_tests_gate_fails` の 5 つの subTest と `test_missing_hook_tests_job_fails`）は、検査を足す前に 6 件とも失敗し、足した後に通った。
+- `/review` の 1 回目の後（2026-11-29、plan の D10）: 検査を広げる前の `check-repo.py`（`cfcc0e3`）の写しで、新しいテストを実行した。足した 6 つの subTest（`outputs` の既定値、ジョブ名の変更、集約のジョブへの移動、名前の重なり 2 件、`changes` のジョブがない）が失敗した。前からある subTest と、ブロックの終わりで止まることの確かめ（通る側のテスト）は通った。広げた後の検査では、すべて通った。
+- 実物の `ci.yaml` の写しを書き換え、`check-repo.py` の `check_hook_tests_gate` を当てた（2026-11-29）。
 
 | 書き換え | 結果 |
 | --- | --- |
@@ -67,3 +78,31 @@ plan の手順 2。リポジトリの `ci.yaml` は書き換えず、`$TMPDIR` �
 | `if:` から `!cancelled() && ` を外す | FAIL（同上） |
 | `needs: changes` を外す | FAIL（`hook-tests must keep needs: changes`） |
 | `needs: [changes, checks]` にする | FAIL（同上） |
+| `changes` の `outputs` に `\|\| 'false'` を足す | FAIL（`changes must keep hook_tests: …`） |
+| `hook-tests` の `name:` を変える | FAIL（`hook-tests must keep name: Hook regression tests`） |
+| `name:` を `hook-tests` に needs する集約のジョブへ移す | FAIL（同上） |
+| 同じ名前のジョブを足す | FAIL（`Hook regression tests must name only the hook-tests job …`） |
+
+<a name="review"></a>
+
+## `/review`（gstack）
+
+### 1 回目（2026-11-28〜29、`1738495`）
+
+専門のレビュワー 5 つ（Testing・Maintainability・Security・Performance・Simplification）、Red Team、Claude の敵対的レビューを出した。gstack の Codex のパスは `codex_reviews` が無効なので動かなかった。Security・Performance・Simplification は NO FINDINGS。QA の確認（回帰テスト、写しでの検査、壊した写しの試験、検査のテスト、`check-repo.py`、actionlint）は、gstack の QA の記録ツールで取った。
+
+| 指摘 | 出どころ | 扱い |
+| --- | --- | --- |
+| パスの一覧から `claude/bin` などを消しても、回帰テストが全件通る | 敵対的レビュー | 直した（plan の D10。ユーザーが選んだ） |
+| `changes` の `outputs` の配線を検査が守っていない（既定値を足すと飛ぶ） | 敵対的レビュー | 直した（plan の D10。ユーザーが選んだ） |
+| 必須のチェックはジョブ名で照合されるが、検査はジョブ名を見ていない | Red Team | 直した（plan の D10。ユーザーが選んだ） |
+| 検査のジョブのブロックの終わりで止まる分岐を通るテストがない | Testing | 直した（`changes` のジョブを fixture に足し、後ろのジョブを読まないことのテストを足した） |
+| ステップの `env` の配線を回帰テストが確かめていない | Testing | 直さない（plan の R2。壊れても macOS のテストが毎回動く側に倒れる。ユーザーが選んだ） |
+| `CLAUDE.md` の実行条件に、テスト自身の変更が入っていない | 敵対的レビュー | 直した |
+| `run_entry` の docstring が、判定の読まない `status` を「判定が読む項目」に含めている | Maintainability | 直した |
+| subTest の名前で、期待するメッセージを選んでいる | Maintainability | 直した（ケースごとに期待するメッセージを書いた） |
+| 検査は境界ではない（同じ PR で定数も変えられる）、`continue-on-error` を見ない | 敵対的レビュー | plan の R4 に書いた |
+| `Repository checks` の時間切れ（5 分）までの余裕が減る | 敵対的レビュー・Red Team | plan の R6 に書いた。PR の CI の所要時間を記録する |
+| plan の C1 の「T1〜T14」（表は T15 まで）、抜き出しのテストの件数（2 件） | 本体のレビュー | 直した |
+| CI ではまだ実行していない（C3） | 敵対的レビュー | 対応しない（plan の手順 9 で確かめる） |
+| 回帰テストが `GIT_*`・`GITHUB_*` 以外の環境変数（`BASH_ENV` など）を引き継ぐ | 敵対的レビュー | 対応しない（この環境と CI では `BASH_ENV` は空。手元の偽の結果の原因になるだけ） |
