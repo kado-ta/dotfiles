@@ -44,6 +44,13 @@
       ],
       "version": "1.8.18"
     },
+    "housing-ops@housing-ops": {
+      "enabled": false,
+      "scopes": [
+        "local"
+      ],
+      "version": "0.1.0"
+    },
     "pstack@cursor-plugins": {
       "enabled": true,
       "scopes": [
@@ -182,6 +189,14 @@
       "hooks": null,
       "override": "on",
       "provider": "gstack",
+      "user_invocable": true
+    },
+    "codex-handoff": {
+      "description": "sha256:3985698d0e47957e",
+      "dmi": false,
+      "hooks": null,
+      "override": "on",
+      "provider": "personal",
       "user_invocable": true
     },
     "commit-staged-pr": {
