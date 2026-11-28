@@ -76,7 +76,7 @@ run `46166181642`・`46166525815`（2026-11-28）のログの時刻から、フ�
 | C1 | macOS のジョブが、通常 120 秒以内で終わる | この PR の run と、マージの後の main の run（動けば）で、ジョブの時間を測る |
 | C2 | テストのファイル・件数・結果が今と同じ | 変更の前（run `46166525815`）と後のログで、ファイルの一覧、Python のテストの `Ran N tests` と skip、シェルのテストの PASS・FAIL・SKIP の件数を比べる |
 | C3 | 並行に動かしても、どのテストが失敗したかがログから分かる | runner の回帰テスト（D2）が、失敗・ファイルがない・知らない拡張子で、終了コード 1 と、失敗したファイルの名前を確かめる |
-| C4 | `Repository checks` が 120 秒以内で終わる。`test-check-repo.py` の件数（168）と結果は今と同じ | この PR の run で測る。手元でも前後の件数と時間を比べる |
+| C4 | `Repository checks` が 120 秒以内で終わる。`test-check-repo.py` の 168 件の結果は今と同じ（D10 で 1 件足して 169 件） | この PR の run で測る。手元でも前後の件数と時間を比べる |
 | C5 | `changes` が `ubuntu-slim` で動き、判定の結果が今と同じ | この PR の run の `changes` のログの `base:` と `hook_tests` の値 |
 | C6 | 費用の見込みを数え直し、KAD-34 に書いた。枠に収まらないなら、Issue の 4 の判断が済んでいる | KAD-34 のコメント |
 
@@ -90,20 +90,21 @@ run `46166181642`・`46166525815`（2026-11-28）のログの時刻から、フ�
   - ファイルの一覧は、今のステップと同じ glob と 4 つの名前で `ci.yaml` に書く。新しいテストのファイルは、今と同じく glob で入る。glob が何も一致しないときは、bash がパターンをそのまま渡し、ファイルがないので失敗する。
   - 各テストの標準出力と標準エラーは、テストごとのファイルに書く。終わったものから順に、`::group::PASS <ファイル> (<秒>s)`（失敗は `FAIL`、終了コードも出す）で囲んで出す。始めたときにも `== start <ファイル>` を 1 行出す。テストが止まってジョブの上限（10 分）で打ち切られたとき、どれが終わっていないかをログから分かるようにするため（今は逐次なので、最後の `== <ファイル>` で分かる）。最後に、失敗したファイルを `::error::` で並べ、1 つでも失敗があれば終了コード 1 で終える。
   - パイプではなくファイルに書くのは、テストが残した背景のプロセスが出力を持ったままでも、runner が待たずに済むため。
-  - 個々のテストに時間の上限は付けない（今もない）。ジョブの上限で止まる。
+  - 個々のテストに時間の上限は付けない（今もない）。ジョブの上限で止まる。runner が INT・TERM で止められたときは、終わっていないテストの途中の出力を `::group::UNFINISHED <ファイル>` で出してから、終了コード 1 で終える（D10）。
   - 標準入力は `/dev/null` にする。`CHECK_VAULT_NOTE_SEATBELT_REQUIRED=1` は、まとめたステップの `env` に置く（読むのは `test-check-vault-note.sh` だけ）。
   - bash で書く理由: 質問のときは Python のスクリプトを挙げたが、その後に `/usr/bin/python3` が xcrun の中継で、`SDKROOT`・`CPATH`・`LIBRARY_PATH`・`MANPATH` を環境変数に足すことを確かめた（`env -i` で起動して確かめた。`test-cc-crit.py` の 270 行目にも同じ注記がある）。Python から起動すると、シェルのテストにこれらが渡り、ロケールが C のときは Python が `LC_CTYPE` を UTF-8 に変えて渡す（bash 3.2 は UTF-8 のロケールで振る舞いが変わる。KAD-40 の D9）。bash から起動すれば、テストの環境は今と同じ。
   - bash 3.2 には `wait -n` がないので、終わったかは、テストごとに書く終了コードのファイルで調べる（0.2 秒ごと）。そのファイルがないまま、テストを動かす子のシェルが消えたときは、失敗にする。
   - 採らない案: 3 つの群をそれぞれ背景で動かす（Issue の書き方）。最長の群（シェル、55〜81 秒）がそのまま残り、CPU の取り合いで延びると 120 秒に近づく。ジョブを分ける案は、ジョブごとに切り上げるので高くなる（Issue）。
-  - 見込み: 合計 115〜156 秒を 3 本で分け、最長の `test-protect-main-branch.sh`（37〜55 秒）が glob の順で 11 番目に始まる。テストの部分で約 55〜70 秒、ジョブで約 62〜77 秒。
-- D2: runner の回帰テスト `.github/scripts/test-run-tests.py`（unittest）を足し、`Repository checks`（Linux）で動かす。hook-tests の中では動かさない。runner が壊れて失敗を成功と報告するとき、同じ runner の中の自分のテストも成功と報告されうるため。手元では macOS の `/bin/bash` 3.2 でも動かす。確かめること:
+  - 見込み: 合計 115〜156 秒を 3 本で分け、最長の `test-protect-main-branch.sh`（37〜55 秒）が 7 番目（引数は `.sh` の glob が先）に始まる。CI の逐次の実測値で並べ方をなぞると、テストの部分で約 52〜62 秒、ジョブで約 60〜70 秒（CPU の取り合いの分は入っていない）。初めは「11 番目」と書いていた（`/review` の Performance と adversarial の指摘で直した）。
+- D2: runner の回帰テスト `.github/scripts/test-run-tests.py`（unittest）を足し、hook-tests（macOS）の中で、runner を通さない別のステップとして `/usr/bin/python3 -B` で動かす。runner の中で動かさないのは、runner が壊れて失敗を成功と報告するとき、同じ runner の中の自分のテストも成功と報告されうるため。初めは `Repository checks`（Linux）で動かすとしていたが、そこの `/bin/bash` は 5 なので、本番の 3.2 でだけ起きる退行（bash 4 の `mapfile` を使うと、3.2 ではファイルの一覧が空になり、0 件のまま成功を返しうる、など）を CI で見つけられない（`/review` の Testing・Maintainability・Security・adversarial の指摘。2026-11-29、ユーザーが macOS に移すことを選んだ）。runner かこのテストを変える PR では、D3 で hook-tests が必ず動く。確かめること:
   - 全部が成功すると 0。各ファイルの出力が、そのファイルの group の中にだけある。
   - 1 つが失敗すると 1。ほかのファイルも最後まで動き、失敗したファイルと終了コードが `::error::` に出る。
   - ファイルがない、知らない拡張子、ファイルが 0 個、同時に動かす数が数でない、のどれも 0 以外。
   - 同時に動くのが、指定した数を超えない。指定した数まで実際に並ぶ。
   - `.sh` は `/bin/bash`、`.py` は `/usr/bin/python3 -B` で動き、runner の環境変数がそのまま渡る。
   - テストが背景に残したプロセスを、runner が待たない。
-- D3: runner は hook-tests の入力になるので、`changes` の判定のパスに `.github/scripts/run-tests.sh` を足し、`test-detect-hook-test-changes.py` の `HOOK_TEST_INPUTS` も直す（`ci.yaml` のコメントの規則。`test_hook_test_inputs_match_the_pathspec` が突き合わせる）。runner の回帰テストは hook-tests の入力ではないので足さない。
+  - （D10 で足した）テストが SIGINT を受け取れ、SIGQUIT が既定のままである。runner が TERM で止められたとき、終わっていないテストの途中の出力を出して 1 で終える。結果を書かずに消えた子のシェルは失敗にする。
+- D3: runner と D2 のテストは hook-tests の入力になるので、`changes` の判定のパスに `.github/scripts/run-tests.sh` と `.github/scripts/test-run-tests.py` を足し、`test-detect-hook-test-changes.py` の `HOOK_TEST_INPUTS` も直す（`ci.yaml` のコメントの規則。`test_hook_test_inputs_match_the_pathspec` が突き合わせる）。同じ規則（チェックアウトの内容を変えうる、上の階層の `.gitattributes` も含める）に従い、`.github/.gitattributes` と `.github/scripts/.gitattributes` も足す（`/review` の Security・adversarial の指摘で足した）。
 - D4: `test-check-repo.py` の `setUp` の 13 回の `git add` を、最後の 1 回にまとめる。`setUp` の間だけ、`write()` は add するパスを覚えておき、最後に `git add -- <パス>` を 1 回実行する。index に入るものは同じ。テストの中の `write()` は今のまま 1 回ずつ add する。手元で約 23 秒減る見込み。
   - 採らない案: `setUpClass` で作ったリポジトリを、テストごとに写す（`git init` も省ける）。`.git` を写す形が分かりにくく、減る時間の差は小さい。
 - D5: `test_hanging_tool_fails_without_path_and_checks_the_rest` を、`test_hanging_gitleaks_fails_without_path` と同じ形（モジュールを読み込み、`TOOL_VERSION_TIMEOUT` を 1 秒にして `main()` を呼ぶ）にする。確かめる内容（zizmor の版を読めない、続けて gitleaks の版の食い違いを出す、ツールのパスを出さない、終了コード 1）は変えない。約 9 秒減る。
@@ -112,6 +113,14 @@ run `46166181642`・`46166525815`（2026-11-28）のログの時刻から、フ�
 - D7: `changes` ジョブの `runs-on` を `ubuntu-slim` にする（2026-11-29、ユーザーが選んだ）。判定は git と `gh api` だけで、イメージにどちらもある。月約 1.6 ドルが約 0.5 ドルになる。`Repository checks` は移さない（1 CPU で遅くなること、コンテナを動かすユーザーが root だと権限のテストが skip になりうることを確かめていない）。この PR の測定の後に、別に考える。
 - D8: `CLAUDE.md` の規約のテストの一覧に、`.github/scripts/run-tests.sh` を変えたら `python3 -B .github/scripts/test-run-tests.py` を実行する、と足す。
 - D9: Issue の 4（main への push の CI をやめるか）は、この PR では変えない。この PR の run とマージの後の run で数え直し、[費用の見込み](#cost)を直してから、ユーザーに決めてもらう。変えるなら別の PR にする（マージした結果を確かめなくなるという、別の種類のリスクのため）。
+- D10: （`/review` の後に足した。2026-11-29、ユーザーが選んだ）
+  - runner が背景で動かすテストは、ジョブ制御のない bash では SIGINT・SIGQUIT が無視の設定になり、exec の先にも残る（Red Team の指摘。手元で、背景で起動した `/usr/bin/python3` の SIGINT が `SIG_IGN` になることを確かめた）。前景で動かしていた前と同じにするため、`/usr/bin/perl` で既定に戻してから exec する。perl は環境変数を変えない。`test-check-vault-note.sh` も `/usr/bin/perl -e '... exec @ARGV'` を使っている。
+  - 前の逐次の実行では、止まったテストがどこまで進んだかがログに出ていたが、runner は終わったテストしか出さず、時間切れで出力が消えていた（adversarial の指摘）。INT・TERM を受けたら、終わっていないテストの途中の出力を出してから終える。GitHub がジョブの時間切れや取り消しでどのシグナルを送るかは、CI で確かめていない。子のシェルは runner の標準出力を持たない（持つと、runner が止められた後も、テストが終わるまで出力が閉じない）。
+  - 同時に動かす数を 1〜99 に絞る。桁が多いと `[ -lt ]` で比べられず、1 本も始めないまま回り続けていた（adversarial の指摘）。
+  - `.rc` の確認を 1 つの関数にまとめる（Simplification の advisory）。
+  - `check-repo.py` の `cache_clear()` を外すと失敗するテストを、`test-check-repo.py` に足す（Testing の指摘。169 件になる）。
+  - 見送り（ユーザーが選ばなかった）: 長いテストのファイルを先に始める（Performance。PR の run で測ってから考える）、`main()` の最後に `ls-files` を取り直してキャッシュと比べる（adversarial）。
+  - 対応しない（調べる・測る）: 時間の上限を持つテストが、3 本並べたことで揺れうる（R1）。`ubuntu-slim` の提供状況（R7）。
 
 <a name="risks"></a>
 
@@ -119,7 +128,7 @@ run `46166181642`・`46166525815`（2026-11-28）のログの時刻から、フ�
 
 - R1: 並行に動かすと、時間の上限を持つテストが、CPU の取り合いで落ちうる。落ちる向き（失敗）なので、黙って通ることはない。この PR の run で落ちたら、同時に動かす数を下げるか、判断を仰ぐ。
 - R2: テストどうしが同じ資源を使うとぶつかる。調べた範囲では、ぶつかる箇所はない。一時ディレクトリは各テストが `mktemp`・`tempfile` で作る。待ち受けるのは `test-cc-crit.py` だけで、空いたポートを `bind(0)` で選ぶ。`test-check-vault-note.sh` は `$HOME` と `/Users/Shared` に一意の名前のファイルを作る。`HOME` を変えるテストは、自分の一時ディレクトリを指す。ぶつかれば、失敗する向き。
-- R3: runner が壊れて失敗を成功と報告すると、テストなしで必須のチェックが通る。D2 のテストを Linux で動かし、runner を変える PR では D3 で hook-tests も動く。
+- R3: runner が壊れて失敗を成功と報告すると、テストなしで必須のチェックが通る。D2 のテストを、hook-tests（macOS の `/bin/bash` 3.2）の中で、runner を通さずに動かす。runner かそのテストを変える PR では、D3 で hook-tests が動く。
 - R4: ログが終わった順に出るので、今の固定の順と違う。group の見出しにファイル名と結果を出す。
 - R5: CI の中の内訳を測っていないので、D4〜D6 で `Repository checks` が 120 秒を切るかは、この PR の run で分かる。切らなければ、テストを 2 つのプロセスに分ける案（質問で挙げた 3 つ目の案）を足すかを、判断を仰ぐ。
 - R6: 非公開にすると、Linux は 2 CPU になる（今の測定は公開の 4 CPU）。`test-check-repo.py` は逐次に動くので、大きくは変わらない見込みだが、確かめていない。macOS は同じ 3 CPU。
@@ -130,7 +139,7 @@ run `46166181642`・`46166525815`（2026-11-28）のログの時刻から、フ�
 ## 手順
 
 1. runner の回帰テスト（D2）を先に書き、失敗することを確かめる。runner（D1）を書き、手元で `python3`（3.15）と、runner を `/bin/bash` 3.2 で動かして通す。→ 確かめ: `python3 -B .github/scripts/test-run-tests.py` が通る。
-2. `ci.yaml` の hook-tests を runner に替え（D1）、`changes` のパスと `HOOK_TEST_INPUTS` に runner を足し（D3）、`changes` を `ubuntu-slim` にし（D7）、`Repository checks` に D2 のテストのステップを足す。→ 確かめ: 手元で runner を CI と同じ引数で動かし、全ファイルが PASS する。`test-detect-hook-test-changes.py`・`actionlint`・`zizmor` が通る。
+2. `ci.yaml` の hook-tests を runner に替え（D1）、`changes` のパスと `HOOK_TEST_INPUTS` に runner を足し（D3）、`changes` を `ubuntu-slim` にし（D7）、D2 のテストのステップを足す（初めは `Repository checks` に足し、`/review` の後に hook-tests に移した）。→ 確かめ: 手元で runner を CI と同じ引数で動かし、全ファイルが PASS する。`test-detect-hook-test-changes.py`・`actionlint`・`zizmor` が通る。
 3. `test-check-repo.py` の D4・D5、`check-repo.py` の D6。→ 確かめ: `test-check-repo.py` が 168 件で通り、手元の時間が前（115〜126 秒）より短い。`check-repo.py` の出力が前と同じ。
 4. `CLAUDE.md` の一覧（D8）。→ 確かめ: `check-repo.py` の `markdown-links` が通る。
 5. 規約の検査一式（`check-repo.py`・`test-check-repo.py`・shellcheck・`actionlint`・`zizmor`・`test-detect-hook-test-changes.py`・`test-run-tests.py`）を実行し、試験記録に書く。

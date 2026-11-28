@@ -40,6 +40,25 @@ created: 2026-11-29
 
 `check-repo.py` の 1 回（約 0.22 秒）の中では、gitleaks が約 33 ms、版を読むツール 4 つが約 41 ms、git が 3 回で約 40 ms。ここから先は、各テストが動かす検査を減らさないと減らない。
 
+<a name="review"></a>
+
+## `/review` の後の手元の試験（2026-11-29）
+
+`/review` で直した後（plan の D10。`3437c70`・`b705e4d`・`e6d09e7`）にやり直した。
+
+| 対象 | コマンド | 結果 |
+| --- | --- | --- |
+| runner の回帰テスト | `/usr/bin/python3 -B .github/scripts/test-run-tests.py`（CI の macOS のステップと同じ形）と `python3 -B ...`（3.15） | どちらも 12 件 OK（約 7 秒）。足したケースは、SIGINT・SIGQUIT が既定のままであること、TERM で止められたときに途中の出力を出して 1 で終えること、同時に動かす数の `100` と 20 桁を拒むこと |
+| runner をわざと壊した写し | 18 通り（前の 13 通りに、perl で戻さない（.sh・.py）、止められたときの trap を外す・0 で終える、子のシェルが runner の標準出力を持つ、終わっていないものを成功にする、を足した） | 17 通りでテストが失敗した。残った 1 つは前と同じ `</dev/null` |
+| `check-repo.py` の `cache_clear()` を外した写し | `test_main_lists_the_files_again_on_each_run` | 失敗した（2 回目も `PASS` のまま、終了コード 0） |
+| changes の判定 | `python3 -B .github/scripts/test-detect-hook-test-changes.py` | 18 件 OK。T1 の subTest に、足した 3 つのパスが入った |
+| `test-check-repo.py` | `python3 -B .github/scripts/test-check-repo.py` | 169 件 OK（69.4 秒） |
+| `check-repo.py` | `python3 -B .github/scripts/check-repo.py` | 終了コード 0 |
+| runner で実際のテスト | CI と同じ引数で `/bin/bash .github/scripts/run-tests.sh 3 ...` | 16 ファイルすべて PASS、全体 66.3 秒。`many records took 0.647s`（上限 2 秒） |
+| 規約の検査 | shellcheck（追跡しているファイル）、`actionlint`、`zizmor --offline .` | すべて通過 |
+
+`/review` の記録: 専門のレビュアー 6 人（Testing・Maintainability・Security・Performance・Simplification・Red Team）と adversarial。Codex は設定で無効。QA の probe の判定は inconclusive（直す前の capture 003 と同じコマンドを、直した後に記録しなかったため。CI と同じ形の 009 は通った）。
+
 <a name="ci"></a>
 
 ## CI（PR の run）
