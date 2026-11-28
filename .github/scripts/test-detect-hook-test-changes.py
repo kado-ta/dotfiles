@@ -44,6 +44,7 @@ HOOK_TEST_INPUTS = (
     "claude/mcp/server.json",
     "claude/settings.json",
     ".github/workflows/ci.yaml",
+    ".github/scripts/run-tests.sh",
     ".gitattributes",
     "claude/.gitattributes",
 )
