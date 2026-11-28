@@ -17,22 +17,28 @@ enabled = true
 [ui.sound.agents]
 claude = "off"
 
-# Claude の行に、Claude Code がターミナルのタイトルに出す作業内容を表示する（ドキュメントの例のまま）。
+# Agents セクションの表示形式
+[ui.sidebar.agents]
+rows = [["workspace", "tab"], ["state_icon", "state_text"]]
+row_gap = 1
+
+# Agents セクションの表示形式をエージェントごとに変える。
 [ui.sidebar.agents.rows_by_agent]
 claude = [
   [
+    "workspace",
+    "tab",
+  ],
+  [
     "state_icon",
-    "agent",
     "state_text",
   ],
   [
     "terminal_title_stripped",
   ],
-  [
-    "workspace",
-    "tab",
-  ],
 ]
+
+codex = [["workspace", "tab"], ["state_icon", "state_text"]]
 
 [theme]
 name = "catppuccin"
