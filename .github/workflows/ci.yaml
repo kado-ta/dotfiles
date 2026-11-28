@@ -106,7 +106,8 @@ jobs:
       # 対象のパスが基点と同じときだけ、hook-tests を飛ばす。
       # hook-tests のテストが新しいファイルを読むようにしたら、ここのパスにも足す。チェックアウトの内容を
       # 変えうる .gitattributes（対象のパスの上の階層のもの）も含める。
-      # .github/scripts/test-detect-hook-test-changes.py が、id: diff の run: | を抜き出して試す。
+      # .github/scripts/test-detect-hook-test-changes.py が、id: diff の run: | を抜き出して試す。パスを変えたら、その
+      # HOOK_TEST_INPUTS も直す（テストが突き合わせる）。
       - name: Compare with the base
         id: diff
         env:

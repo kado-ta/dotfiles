@@ -33,7 +33,8 @@ INITIAL_FILES = {
     "claude/settings.json": "{}\n",
     "docs/notes.md": "# Notes\n",
 }
-# 判定のパスの一覧（ci.yaml の git diff の pathspec）の、それぞれの下のファイル。一覧を変えたら、ここも直す。
+# 判定のパスの一覧（ci.yaml の git diff の pathspec）の、それぞれの下のファイル。一覧を変えたら、ここも直す
+# （test_hook_test_inputs_match_the_pathspec が突き合わせる）。
 HOOK_TEST_INPUTS = (
     "claude/hooks/guard.sh",
     "claude/bin/cc-tool",
@@ -258,6 +259,16 @@ class DetectHookTestChangesTests(unittest.TestCase):
         self.assertEqual(self.code, 0, self.log)
         self.assertEqual(self.output, "hook_tests=true\n", self.log)
         self.assertIn(WARNING, self.stdout, self.log)
+
+    # HOOK_TEST_INPUTS は ci.yaml の一覧を写したもの。一覧にパスを足して写し忘れると、後でそのパスを消しても T1 が通る。
+    def test_hook_test_inputs_match_the_pathspec(self):
+        found = re.search(r'diff --quiet "\$base" HEAD --(.*?)\|\| rc=', self.script.read_text(encoding="utf-8"), re.S)
+        self.assertIsNotNone(found, "cannot find the git diff pathspec in the step")
+        specs = found.group(1).replace("\\\n", " ").split()
+        def under(rel, spec):
+            return rel == spec or rel.startswith(spec + "/")
+        self.assertEqual([s for s in specs if not any(under(rel, s) for rel in HOOK_TEST_INPUTS)], [])
+        self.assertEqual([rel for rel in HOOK_TEST_INPUTS if not any(under(rel, s) for s in specs)], [])
 
     # T1: 一覧からパスを消すと、そのパスだけを変える PR で hook-tests が飛ぶので、すべてのパスを試す。
     def test_pr_changing_any_hook_test_input_runs(self):
