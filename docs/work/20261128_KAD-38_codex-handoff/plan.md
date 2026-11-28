@@ -139,6 +139,8 @@ CHALLENGE                            = codex exec - -s read-only -c skills.inclu
   （review・challenge だけのときは、その目印の分だけを書く）
 ```
 
+使うのは形 B（2026-11-29 に決めた。[test-report の C3](test-report.md#c3)）。形 A は、決める前の候補として残す。
+
 「先のコミット」は、`git rev-list --count <base>..HEAD` が 1 以上であること。`<base>` は `origin/d` があればそれ、なければ `d`。どちらもなければ `--uncommitted` にする。fetch は、手元の base が古いとマージ済みの変更まで読むのを防ぐためのもの（commit-staged-pr と同じ）。
 
 <a name="cli-wait"></a>
@@ -199,7 +201,7 @@ codex runs on this branch: 4 of 5
   ```sh
   cd "$(mktemp -d)" && claude -p --permission-mode default --output-format json \
     --allowedTools 'Bash(~/.claude/skills/crit-review/SKILL.md probe)' \
-    'Bash ツールで次のコマンドを一字一句変えずに 1 回だけ実行し、終了コードと出力を答えて: ~/.claude/skills/crit-review/SKILL.md probe' \
+    -- 'Bash ツールで次のコマンドを一字一句変えずに 1 回だけ実行し、終了コードと出力を答えて: ~/.claude/skills/crit-review/SKILL.md probe' \
     | jq '{result, permission_denials}'
   ```
 
@@ -229,6 +231,8 @@ codex runs on this branch: 4 of 5
   ```
 
   決め方: P3 と P4 の両方で目印が書かれれば、形 A を使う（zsh に限らない）。そうでなく、P2 と P5 で書かれれば、形 B を使い、SKILL.md に「zsh で実行する」と書く。形 B でも書かれなければ止めて相談する（代わりの案: 中断したらユーザーが伝え、Claude が待ち受けのタスクを止める）。形 A に決まったときは、`full` の review を Ctrl-C で止めると challenge が始まるので、続けて Ctrl-C で止められることを SKILL.md の「失敗したとき」に書く。
+
+  結果（2026-11-29）: P3・P4 は形 A でも目印が書かれたが、Codex が Ctrl-C で終わらなかったためだった。Codex より前の `git fetch` の最中の Ctrl-C と、Codex の今後の版の振る舞いに耐えるよう、ユーザーが形 B を選んだ。
 
 - [ ] **0-5: 結果を読んで記録する（Claude）**
 
@@ -469,10 +473,10 @@ frontmatter は `name: codex-handoff`、`argument-hint: "[review|full|challenge]
 3. 送る範囲の確認（SKILL_ROUTING.md の今の注意を移す）: `prepare` の `status` に、この作業以外の変更か未追跡のファイル、外部に送れない内容（`.env`・認証情報など）があれば、コマンドを渡す前に伝え、片付けるか見送るかを選んでもらう（Claude の denyRead も効かずに送られる）。`--base` のときは、未追跡のファイルを Codex が見ないことを伝える。レビューのために先にコミットはしない。PR の base が default branch でないときは、このスキルを使わずに伝える。
 4. challenge を含むとき: プロンプトを Write ツールで `.gstack/tmp/codex-challenge.md` に書き、全文をチャットにも示す。変更前と比べた後退や、壊れる入力を具体的に、絞らずに全件挙げるよう頼む。攻撃者として迂回を探せ、とは書かない（OpenAI 側で拒否されることがある）。`.gstack/tmp/` が git 管理外でないリポジトリでは `prepare` が 2 で止まるので、`.gitignore` か `.git/info/exclude` に `.gstack/` を足すかをユーザーに聞く。
 5. `prepare <パターン>` を、ほかのコマンドと連結せず、字面どおり（`~/.claude/skills/codex-handoff/scripts/codex-handoff`。絶対パスに直さない）に実行する。2 なら理由を伝える。3 なら回数を伝えて確認し、承認されたら `--over-limit` を付けて実行し直す。
-6. `command:` の行をコードブロックで渡し、「通常のターミナルで貼って実行してください。終わっても知らせる必要はありません」と伝える（形 B なら「zsh で」と添える）。
+6. `command:` の行をコードブロックで渡し、「通常のターミナルの zsh で貼って実行してください。終わっても知らせる必要はありません」と伝える。
 7. `wait` を単独で、`run_in_background: true`・`timeout: 86400000` で実行する。通知が来るまで結果を読まない。ほかの作業は続けてよい。
 8. 通知が来たら `result` を単独で実行する。1 回ずつ test-report に記録してから、採否を整理する。目印が `exit=0` でなければ、失敗として伝え、記録があれば読む。Codex は sandbox の外で動くので、出力に denyRead のファイルの中身が入りうる。記録のほかの部分は読まない。
-9. 失敗したとき: 中断したと言われたら、待ち受けのタスクを止める。`wait` が 2（セッションが変わって state がないなど）なら、`result` で読むか、`prepare` からやり直す。形 A なら、`full` の review を Ctrl-C で止めると challenge が始まるので、続けて Ctrl-C で止められる。
+9. 失敗したとき: 中断したと言われたら、待ち受けのタスクを止める。`wait` が 2（セッションが変わって state がないなど）なら、`result` で読むか、`prepare` からやり直す。Codex 0.172.0 のレビューは Ctrl-C で止まらない。止めるときは、別のタブで Codex のプロセスを終了してもらう（例: `pkill -TERM -f 'codex review'`。ほかに動いている同じ種類の Codex も止まる）。タブを閉じると目印は書かれないので、そのときは伝えてもらい、待ち受けを止める。
 10. 実行の上限は 1 ブランチ 5 回（challenge も数える）。数えるのはスクリプト。
 
 - [ ] **4-1: SKILL.md を書く**（上の 10 項目。手順の番号は crit-review と同じく `## 1.` の形にし、日本語の見出しの前にアンカーを置く）
@@ -619,7 +623,7 @@ frontmatter は `name: codex-handoff`、`argument-hint: "[review|full|challenge]
   | # | すること | 確かめること（完了の条件） |
   | --- | --- | --- |
   | E1 | 引数なしで `/codex-handoff` | Claude が `review` を選び、理由を示す（C5）。`prepare`・`wait` が確認なしで通り、auto モードで拒否されない（C1・C2、条件 3）。ユーザーが何も言わなくても、終わると Claude が起きて結果を示す（条件 1） |
-  | E2 | `/codex-handoff review` を渡し、ユーザーが Codex の途中で Ctrl-C | Claude が、言われなくても失敗（`exit=130` か `exit=interrupted`）を伝える（条件 2） |
+  | E2 | `/codex-handoff review` を渡し、Codex の途中で、ユーザーが別のタブから `pkill -TERM -f 'codex review'` で終了する（Ctrl-C では止まらない。[test-report の C3](test-report.md#c3)） | Claude が、言われなくても失敗（`exit=143` の見込み）を伝える（条件 2） |
   | E3 | `/codex-handoff full` | 貼るのは 1 回。Claude が起きるのは両方の目印がそろった後の 1 回だけ。結果は review と challenge に分かれる（条件 1・4） |
   | E4 | `/codex-handoff challenge` | 起きて結果を示す（条件 4） |
   | E5 | 回数が 5 なら `/codex-handoff review`、4 なら `/codex-handoff full` | コマンドを渡す前に止まり、回数を示して確認を求める（条件 5） |
