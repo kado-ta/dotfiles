@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-11-29
 ---
 
@@ -9,7 +9,7 @@ created: 2026-11-29
 
 ## 関連
 
-- Linear: KAD-39（この作業）、KAD-34（リポジトリを非公開にする。この作業が先）、KAD-32（macOS のジョブを、関係するファイルが変わったときだけ動かした）、KAD-40（`hook-tests-gate`）、KAD-41、KAD-51（`test-check-repo.py` を 2 つのプロセスに分ける。この作業の後続）
+- Linear: KAD-39（この作業）、KAD-34（リポジトリを非公開にする。この作業が先）、KAD-32（macOS のジョブを、関係するファイルが変わったときだけ動かした）、KAD-40（`hook-tests-gate`）、KAD-41、KAD-51（`test-check-repo.py` を 2 つのプロセスに分ける。この作業の後続）、KAD-52（main への push の CI で macOS のジョブを動かさない。D9 で決めた後続）
 - 前の作業: [KAD-32 の plan の「費用の見込み」](../20261128_KAD-32_ci-hook-tests-on-change/plan.md#cost)と[「ほかに費用を減らす案」](../20261128_KAD-32_ci-hook-tests-on-change/plan.md#cost-followups)、[KAD-40 の plan](../20261128_KAD-40_changes-job-tests/plan.md)
 
 <a name="goal"></a>
@@ -113,6 +113,7 @@ run `46166181642`・`46166525815`（2026-11-28）のログの時刻から、フ�
 - D7: `changes` ジョブの `runs-on` を `ubuntu-slim` にする（2026-11-29、ユーザーが選んだ）。判定は git と `gh api` だけで、イメージにどちらもある。月約 1.6 ドルが約 0.5 ドルになる。`Repository checks` は移さない（1 CPU で遅くなること、コンテナを動かすユーザーが root だと権限のテストが skip になりうることを確かめていない）。この PR の測定の後に、別に考える。
 - D8: `CLAUDE.md` の規約のテストの一覧に、`.github/scripts/run-tests.sh` を変えたら `python3 -B .github/scripts/test-run-tests.py` を実行する、と足す。
 - D9: Issue の 4（main への push の CI をやめるか）は、この PR では変えない。この PR の run とマージの後の run で数え直し、[費用の見込み](#cost)を直してから、ユーザーに決めてもらう。変えるなら別の PR にする（マージした結果を確かめなくなるという、別の種類のリスクのため）。
+  - 結果（2026-11-29、マージの後）: どの割合でも、残すと枠を超える見込みだった（[試験記録](test-report.md#after-merge)）。ユーザーは、main への push では macOS のジョブだけを動かさず、Repository checks と `changes` は動かすことを選んだ（月 9.7〜13.2 ドルの見込み）。実装は KAD-52（KAD-34 の前）。
 - D10: （`/review` の後に足した。2026-11-29、ユーザーが選んだ）
   - runner が背景で動かすテストは、ジョブ制御のない bash では SIGINT・SIGQUIT が無視の設定になり、exec の先にも残る（Red Team の指摘。手元で、背景で起動した `/usr/bin/python3` の SIGINT が `SIG_IGN` になることを確かめた）。前景で動かしていた前と同じにするため、`/usr/bin/perl` で既定に戻してから exec する。perl は環境変数を変えない。`test-check-vault-note.sh` も `/usr/bin/perl -e '... exec @ARGV'` を使っている。
   - 前の逐次の実行では、止まったテストがどこまで進んだかがログに出ていたが、runner は終わったテストしか出さず、時間切れで出力が消えていた（adversarial の指摘）。INT・TERM を受けたら、終わっていないテストの途中の出力を出してから終える。子のシェルは runner の標準出力を持たない（持つと、runner が止められた後も、テストが終わるまで出力が閉じない）。
