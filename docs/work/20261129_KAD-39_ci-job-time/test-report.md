@@ -59,6 +59,24 @@ created: 2026-11-29
 
 `/review` の記録: 専門のレビュアー 6 人（Testing・Maintainability・Security・Performance・Simplification・Red Team）と adversarial。Codex は設定で無効。QA の probe の判定は inconclusive（直す前の capture 003 と同じコマンドを、直した後に記録しなかったため。CI と同じ形の 009 は通った）。
 
+<a name="codex"></a>
+
+## Codex のレビュー
+
+<a name="codex-1"></a>
+
+### 1 回目（2026-11-28T19:05Z、`e11e7b4`、`codex review --base main`）
+
+全体の判定は "patch is incorrect"。指摘は 3 件。
+
+| # | 指摘 | 採否 | 理由 |
+| --- | --- | --- | --- |
+| P1 | `claude/settings.json` に実ユーザー名を含む絶対パスがあり、`local-paths` が失敗する | 対象外 | この作業のものではない、作業ツリーの未コミットの変更（別の作業の `housing-ops` の登録）。`--base` は作業ツリーと比べるので送られた。この PR には入れない |
+| P2 | Actions は取り消しのシグナルをステップの入口のプロセス（bash）に送るので、子の `run-tests.sh` の `interrupted` が呼ばれない。`exec` で起動する | 採用 | 公式の文書（workflow-cancellation）で、SIGINT を "the step's entry process"（`run` では bash）に送り、7.5 秒後に SIGTERM、さらに 2.5 秒後にプロセスツリーを kill すると確かめた。`timeout-minutes` の時間切れの扱いは書かれていない |
+| P3 | 止められたとき、実行中のテストも止める | 不採用 | CI では、Actions がプロセスツリーを kill し、ジョブの終わりに残ったプロセスを片付ける（ログの "Cleaning up orphan processes"）。手元の Ctrl-C は、前景のプロセスグループ（runner と同じグループのテスト）に届き、テストの SIGINT は D10 で既定に戻している。残るのは runner の PID だけに TERM を送った場合で、塞ぐにはテストを別のプロセスグループにする必要があり、テストの環境を今と同じにする方針（D1）から外れる |
+
+Codex の sandbox の中では、runner の回帰テストが一時ディレクトリを作れず、動きは確かめられなかった（Codex の報告）。
+
 <a name="ci"></a>
 
 ## CI（PR の run）
