@@ -210,3 +210,18 @@ P5（`always` の形の `codex review`）は、P3 と P4 で目印が書かれ�
 | `python3 -B .github/scripts/test-check-repo.py` | 174 件 OK |
 | `python3 -B .github/scripts/check-repo.py` | 全項目 PASS（settings.json に目印の場所の denyWrite と `Edit` の deny を足した後） |
 | `actionlint` | 終了コード 0 |
+
+<a name="merge-main"></a>
+
+### main を取り込んだ後の検証（2026-11-29）
+
+PR #175 が main（KAD-39 の PR #174 まで）と衝突したので、main をマージした。衝突した `ci.yaml` の changes ジョブのパスの一覧と、`CLAUDE.md` のテストの一覧は、両方の変更を残した。main で入った `test-detect-hook-test-changes.py` は、パスの一覧と `HOOK_TEST_INPUTS` を突き合わせるので、`claude/skills/codex-handoff` の下のファイルを足した（足す前は `test_hook_test_inputs_match_the_pathspec` が失敗した）。
+
+| コマンド | 結果 |
+| --- | --- |
+| `python3 -B .github/scripts/test-detect-hook-test-changes.py` | 18 件 OK |
+| `/usr/bin/python3 -B claude/hooks/tests/test-codex-handoff.py` | 64 件 OK |
+| `/bin/bash .github/scripts/run-tests.sh 3 claude/hooks/tests/test-codex-handoff.py claude/hooks/tests/test-cc-safe-push.py claude/hooks/tests/test-cc-safe-pr.py` | 3 ファイル、失敗 0（CI の runner で並行に動かした） |
+| `python3 -B .github/scripts/test-check-repo.py` | 179 件 OK |
+| `python3 -B .github/scripts/check-repo.py` | 全項目 PASS |
+| `actionlint`・`zizmor --offline .`・shellcheck | 終了コード 0 |
