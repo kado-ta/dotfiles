@@ -2,34 +2,42 @@
 """ユーザーが通常のターミナルで実行する Codex のレビューと challenge を、Claude が待って読むためのスクリプト。
 
 使い方（Claude Code の Bash ツールから、ほかのコマンドと連結せずに実行する）:
+  codex-handoff prepare {review|full|challenge} [--over-limit]
+                          ユーザーに渡すコマンドを出す。コマンドは終わると完了の目印に終了コードを書く
   codex-handoff result    このブランチの Codex の結果と実行回数を出す
 
 sandbox の中で動き、Codex は実行しない。Codex の記録からは、session_meta の時刻とコミット、
 task_complete の last_agent_message だけを出す（Codex は sandbox の外で動くので、記録には
-denyRead のファイルの中身も入りうる）。
-終了コード: 0 成功、2 拒否（引数・環境・前提が足りない）。
+denyRead のファイルの中身も入りうる）。目印は $TMPDIR/codex-handoff/$CLAUDE_CODE_SESSION_ID/ に置く。
+終了コード: 0 成功、2 拒否（引数・環境・前提が足りない）、3 要確認（実行回数の上限を超える）。
 """
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 LIMIT = 5
+MODES = ("review", "full", "challenge")
 SESSION_ID = re.compile(r"[A-Za-z0-9-]+")
+PROMPT = Path(".gstack") / "tmp" / "codex-challenge.md"
+RO = "-c 'sandbox_mode=\"read-only\"' -c skills.include_instructions=false"
 NO_FINAL = "(no final message: interrupted or failed)"
-USAGE = "usage: codex-handoff result"
+USAGE = "usage: codex-handoff prepare {review|full|challenge} [--over-limit] | result"
 
 
 class Refused(Exception):
     """前提が足りないときに、終了コード 2 で止める。"""
 
 
-def git(*args):
+def git(*args, strip=True):
     cp = subprocess.run(["git", *args], capture_output=True, text=True)
-    return cp.stdout.strip() if cp.returncode == 0 else None
+    if cp.returncode != 0:
+        return None
+    return cp.stdout.strip() if strip else cp.stdout.rstrip("\n")
 
 
 def context():
@@ -58,6 +66,11 @@ def parse_time(text):
         return datetime.fromisoformat(text.replace("Z", "+00:00"))
     except (AttributeError, ValueError):
         return None
+
+
+def warn_unreadable(count):
+    if count:
+        print(f"warning: unreadable records: {count}", file=sys.stderr)
 
 
 def read_record(path):
@@ -141,6 +154,81 @@ def load_state(ctx):
     return state if isinstance(state, dict) else None
 
 
+def check_prompt(prompt):
+    try:
+        text = prompt.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        raise Refused(f"write the challenge prompt to {prompt} first") from None
+    if not text.strip():
+        raise Refused(f"{prompt} is empty")
+    if git("check-ignore", "-q", str(prompt)) is None:
+        raise Refused(f"{prompt} must be ignored by git (add .gstack/ to .gitignore or .git/info/exclude)")
+
+
+def review_command():
+    """渡す codex review と、読ませる範囲の説明を返す。default branch より先のコミットがあれば --base にする。"""
+    head = git("symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
+    default = head[len("origin/"):] if head and head.startswith("origin/") else "main"
+    uncommitted = (f"codex review --uncommitted {RO}", "--uncommitted")
+    # 手元の base が古いとマージ済みの変更まで読むので、origin があれば渡すコマンドの中で取り直す。
+    if git("rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{default}"):
+        base, fetch = f"origin/{default}", True
+    elif git("rev-parse", "--verify", "--quiet", f"refs/heads/{default}"):
+        base, fetch = default, False
+    else:
+        return uncommitted
+    ahead = git("rev-list", "--count", f"{base}..HEAD")
+    if not ahead or int(ahead) == 0:
+        return uncommitted
+    review = f"codex review --base {shlex.quote(base)} {RO}"
+    if fetch:
+        refspec = shlex.quote(f"+{default}:refs/remotes/origin/{default}")
+        review = f"git fetch --no-recurse-submodules origin {refspec} && {review}"
+    return review, f"--base {base} ({ahead} commits ahead)"
+
+
+def cmd_prepare(ctx, mode, over_limit):
+    markers = ["review", "challenge"] if mode == "full" else [mode]
+    top = ctx["top"]
+    prompt = Path(top) / PROMPT
+    if "challenge" in markers:
+        check_prompt(prompt)
+    runs, unreadable = load_runs(codex_home(), top, ctx["branch"])
+    count, adds = len(runs), len(markers)
+    if count + adds > LIMIT and not over_limit:
+        print(f"limit: codex runs on this branch: {count}; {mode} adds {adds}; the limit is {LIMIT}.")
+        print("Ask the user before running more. Nothing was prepared.")
+        warn_unreadable(unreadable)
+        return 3
+    directory = ctx["dir"]
+    directory.mkdir(parents=True, exist_ok=True)
+    for name in ("review", "challenge", "state.json"):
+        (directory / name).unlink(missing_ok=True)
+    quoted = {name: shlex.quote(str(directory / name)) for name in markers}
+    cd = f"cd {shlex.quote(top)} && "
+    lines = [f"mode: {mode} (codex runs on this branch: {count} -> {count + adds} of {LIMIT})"]
+    pieces = []
+    if "review" in markers:
+        review, scope = review_command()
+        pieces.append(f'{cd}{review}; echo "exit=$?" > {quoted["review"]}')
+        lines.append(f"scope: {scope}")
+    if "challenge" in markers:
+        exec_ = f"codex exec - -s read-only -c skills.include_instructions=false < {shlex.quote(str(prompt))}"
+        pieces.append(f'{cd}{exec_}; echo "exit=$?" > {quoted["challenge"]}')
+        lines.append(f"prompt: {prompt}")
+    # zsh の always は、Ctrl-C で前のコマンドが止まっても動く（; の後ろは打ち切られる）。書かれなかった目印を埋める。
+    fills = "; ".join(f'[[ -s {q} ]] || echo "exit=interrupted" > {q}' for q in quoted.values())
+    command = "{ " + "; ".join(pieces) + " } always { " + fills + " }"
+    created = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+    state = {"mode": mode, "created": created, "toplevel": top, "branch": ctx["branch"], "markers": markers}
+    (directory / "state.json").write_text(json.dumps(state) + "\n", encoding="utf-8")
+    status = git("-C", top, "status", "--short", strip=False)
+    lines += ["status:", status or "(clean)", "command:", command]
+    print("\n".join(lines))
+    warn_unreadable(unreadable)
+    return 0
+
+
 def cmd_result(ctx):
     runs, unreadable = load_runs(codex_home(), ctx["top"], ctx["branch"])
     state = load_state(ctx)
@@ -158,16 +246,25 @@ def cmd_result(ctx):
     if not shown:
         print("(no Codex records on this branch since prepare)" if since else "(no Codex records on this branch)")
     print(f"codex runs on this branch: {len(runs)} of {LIMIT}")
-    if unreadable:
-        print(f"warning: unreadable records: {unreadable}", file=sys.stderr)
+    warn_unreadable(unreadable)
     return 0
+
+
+def parse(argv):
+    if argv == ["result"]:
+        return "result", None, False
+    if argv[:1] == ["prepare"] and len(argv) in (2, 3) and argv[1] in MODES and argv[2:] in ([], ["--over-limit"]):
+        return "prepare", argv[1], len(argv) == 3
+    raise Refused(USAGE)
 
 
 def main(argv):
     try:
-        if argv != ["result"]:
-            raise Refused(USAGE)
-        return cmd_result(context())
+        command, mode, over_limit = parse(argv)
+        ctx = context()
+        if command == "prepare":
+            return cmd_prepare(ctx, mode, over_limit)
+        return cmd_result(ctx)
     except Refused as e:
         print(f"codex-handoff: {e}", file=sys.stderr)
         return 2
