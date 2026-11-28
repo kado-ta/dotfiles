@@ -100,8 +100,10 @@ def collect(repo):
     agents = set()
     for name, entries in sorted(installed.items()):
         user = [e for e in entries if e.get("scope") == "user"]
-        main = (user or entries)[0]
-        is_enabled = bool(user) and bool(enabled.get(name))
+        if not user:
+            continue  # user スコープの登録がないもの（ほかのプロジェクトで local・project スコープだけで入れたもの）は、名前を公開リポジトリに載せないので数えない
+        main = user[0]
+        is_enabled = bool(enabled.get(name))
         state["plugins"][name] = {"version": main.get("version"),
                                   "scopes": sorted({e.get("scope") for e in entries}),
                                   "enabled": is_enabled}
