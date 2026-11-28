@@ -62,6 +62,10 @@ jobs:
       - name: Tests for repository checks
         run: python3 -B .github/scripts/test-check-repo.py
 
+      # changes ジョブの判定（Compare with the base の run:）を ci.yaml から抜き出し、偽の gh で試す。
+      - name: Tests for hook test change detection
+        run: python3 -B .github/scripts/test-detect-hook-test-changes.py
+
       # 実物の ~/.claude は CI にないので、偽の ~/.claude を使う単体テストだけを実行する。
       - name: Tests for Claude scripts
         run: |
@@ -89,6 +93,7 @@ jobs:
     permissions:
       contents: read
       actions: read # 最後に成功した main の push の run を読む
+    # hook-tests の if が読む。既定値を足すと、出力がないときに飛ばされる（check-repo.py の hook-tests-gate が守る）。
     outputs:
       hook_tests: ${{ steps.diff.outputs.hook_tests }}
     steps:
@@ -101,6 +106,8 @@ jobs:
       # 対象のパスが基点と同じときだけ、hook-tests を飛ばす。
       # hook-tests のテストが新しいファイルを読むようにしたら、ここのパスにも足す。チェックアウトの内容を
       # 変えうる .gitattributes（対象のパスの上の階層のもの）も含める。
+      # .github/scripts/test-detect-hook-test-changes.py が、id: diff の run: | を抜き出して試す。パスを変えたら、その
+      # HOOK_TEST_INPUTS も直す（テストが突き合わせる）。
       - name: Compare with the base
         id: diff
         env:
@@ -149,7 +156,9 @@ jobs:
           case "$rc" in
             0) echo "hook_tests=false" >> "$GITHUB_OUTPUT" ;;
             1) echo "hook_tests=true" >> "$GITHUB_OUTPUT" ;;
-            *) run_hook_tests "基点 $base と比べられない（git diff の終了コード $rc）。" ;;
+            # 手元で回帰テストを動かす macOS の /bin/bash 3.2 は、UTF-8 のロケールで $rc の直後の全角の括弧の先頭のバイトまで
+            # 変数名として読むので、{} で囲む。
+            *) run_hook_tests "基点 $base と比べられない（git diff の終了コード ${rc}）。" ;;
           esac
 
   hook-tests:
@@ -157,6 +166,8 @@ jobs:
     needs: changes
     # if で飛ばしたジョブは Success を報告し、必須のチェックを満たす。changes が成功して false を出したときだけ飛ばす。
     # !cancelled() がないと、changes が失敗したときに飛ばされ、テストなしで必須のチェックが通る。
+    # name・needs・if と changes の outputs の hook_tests は、check-repo.py の hook-tests-gate が守る。必須のチェックは
+    # name で照合される。わざと変えるときは、その定数も変える。
     if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.hook_tests == 'false') }}
     runs-on: macos-latest
     timeout-minutes: 10
