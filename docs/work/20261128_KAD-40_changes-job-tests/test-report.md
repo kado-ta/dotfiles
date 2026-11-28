@@ -16,19 +16,19 @@ created: 2026-11-28
 
 ## 手元の検査
 
-`/review` の 3 回目の指摘を直した後（2026-11-29）の結果。
+Codex レビューの 1 回目の指摘を直した後（2026-11-29）の結果。
 
 | 検査 | コマンド | 結果 |
 | --- | --- | --- |
-| 判定の回帰テスト | `python3 -B .github/scripts/test-detect-hook-test-changes.py` | 18 件 OK（5.5 秒。Python 3.15.2、`/bin/bash` 3.2.57、Git 2.56.1） |
+| 判定の回帰テスト | `python3 -B .github/scripts/test-detect-hook-test-changes.py` | 18 件 OK（5.3 秒。Python 3.15.2、`/bin/bash` 3.2.57、Git 2.56.1） |
 | リポジトリの検査 | `python3 -B .github/scripts/check-repo.py` | 19 項目すべて PASS（`hook-tests-gate` を含む。終了コード 0） |
-| 検査のテスト | `python3 -B .github/scripts/test-check-repo.py` | 168 件 OK（114.7 秒） |
+| 検査のテスト | `python3 -B .github/scripts/test-check-repo.py` | 168 件 OK（119.3 秒） |
 | shellcheck | `git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' \| xargs -0 shellcheck -S warning` | 指摘なし（終了コード 0） |
 | actionlint | `actionlint` | 指摘なし（終了コード 0） |
 | zizmor | `zizmor --offline .` と `zizmor --offline --persona=auditor .` | どちらも "No findings to report."（1.33.1、終了コード 0） |
 
 - フックとラッパーは変えていないので、フック回帰テストは手元では実行していない。`ci.yaml` を変えるので、PR の `Hook regression tests` で動く。
-- 2026-11-28 の初回（`/review` の前）は、回帰テストが 17 件、検査のテストが 166 件（106.5 秒）で、どちらも OK だった。`/review` の 1 回目の指摘を直した後は 17 件と 168 件（114.9 秒）、2 回目の後は 18 件と 168 件（117.2 秒）で OK だった。
+- 2026-11-28 の初回（`/review` の前）は、回帰テストが 17 件、検査のテストが 166 件（106.5 秒）で、どちらも OK だった。`/review` の 1 回目の指摘を直した後は 17 件と 168 件（114.9 秒）、2 回目の後は 18 件と 168 件（117.2 秒）、3 回目の後は 18 件と 168 件（114.7 秒）で OK だった。
 - 回帰テストの初回は、T12（最後の成功のコミットがリポジトリにない）が `UnicodeDecodeError` で止まった。手元の `/bin/bash` 3.2 が、`ja_JP.UTF-8`（zsh から引き継いだ `LANG`）で、警告の `$rc）` の `）` の先頭のバイトを変数名として読み、`128` とそのバイトが消えたため。`LC_ALL=C` では起きず、`${rc}` にするとどのロケールでも正しく出た。判定のスクリプトを `${rc}）` に直した（plan の D9）。テストの側でも、出力を `errors="replace"` で読むようにした。
 
 <a name="mutations"></a>
@@ -43,6 +43,8 @@ plan の手順 2。リポジトリの `ci.yaml` は書き換えず、`$TMPDIR` �
 | jq の `select` から `.conclusion == "success"` を外す | T9・T10・T11（失敗の run だけの一覧） |
 | jq の `select` から `.event == "push"` を外す | T9 |
 | jq の `select` から `.head_branch == "main"` を外す | T9 |
+| jq で最初ではなく最後の成功を選ぶ（`[0]` → `[-1]`。Codex レビューの後に足した） | T9 |
+| URL の `per_page=30` を `1` に戻す（KAD-41 の前。Codex レビューの後に足した） | T9・T10 |
 | `gh` の行の `\|\| run_hook_tests …` を外す | T13 |
 | `--icase-pathspecs` を外す | T4 |
 | パスの一覧から `claude/hooks` を外す | T1（`claude/hooks/guard.sh`）・T4・T9・T10 |
@@ -137,3 +139,24 @@ plan の手順 2。リポジトリの `ci.yaml` は書き換えず、`$TMPDIR` �
 
 - 足したテストは、直す前の実装ではそれぞれ狙ったケースだけが失敗した（`working-directory` と、大小だけが違う名前）。
 - QA の確認（回帰テスト、写しでの検査、壊した写しの試験、検査のテスト、足したテストの失敗の確かめ、`check-repo.py`、actionlint）は、最終の入力（`9f12bf4`）で 7 つとも期待どおりだった。gstack の QA の記録ツールの判定は inconclusive になった。1 回目のパスで取った検査のテスト（capture 004）のテスト名を後で変えたので、同じコマンドを取り直せないため（後継のコマンドは通った）。
+
+<a name="codex"></a>
+
+## Codex レビュー
+
+### 1 回目（2026-11-28T16:15:27Z、`223d8b0`）
+
+人間が通常のターミナルで `codex review --base main -c 'sandbox_mode="read-only"' -c skills.include_instructions=false` を実行した。最終メッセージは `~/.codex/sessions` の記録から読んだ。
+
+- 結論: "patch is incorrect"（確からしさ 0.98）。今のワークフローの判定式に退行はないが、新しい回帰テストは、有効な YAML で実行ディレクトリが変わっても、CI と違う条件のまま通る、とある。actionlint・shellcheck・`zizmor --offline` は通ったが、Python のテストの全件は、読み取り専用の環境で一時ディレクトリを作れず確かめていない、とある。
+- [P2]（確からしさ 0.99）引用符付きの `working-directory` も検出する。`extract_run()` は `working-directory:` の完全一致しか見ないので、有効な YAML の `"working-directory": docs` は actionlint を通り、回帰テストもルートで判定を続ける。CI は `docs` から実行し、フック関係の変更があっても `hook_tests=false` になりうる。キーを YAML として解釈するか、引用符付きやコロンの前に空白のある書き方も拒むべき（`test-detect-hook-test-changes.py` 75〜78 行）。
+- [P3]（確からしさ 0.99）複数の成功の run から最新のものを選ぶことを確かめる。`test_push_picks_the_last_successful_main_push_run` の一覧には、成功した main の push が 1 件しかない。jq が最初ではなく最後の成功を選ぶように変わっても検出できない。違う SHA の成功の run を新しい順に 2 件並べ、先頭の成功が基点になることを確かめるべき（同 345〜351 行）。
+- [P3]（確からしさ 0.99）push の API の呼び出しで、ページの大きさの退行を検出する。URL の検査は `per_page` を見ず、偽の `gh` もページの大きさを無視して全件を返す。`per_page=1` に戻しても検出できない。実際の API では、先頭が実行中の run なら直前の成功が 2 件目にあっても取れず、docs だけの push でも macOS のジョブが動く。KAD-41 で広げたページの大きさを URL の検査に入れるか、偽の API に反映すべき（同 328〜331 行）。
+
+| 指摘 | 採否 | 理由 |
+| --- | --- | --- |
+| [P2] 引用符付きの `working-directory` も検出する | 採用（plan の D13） | 指摘どおり、`"working-directory": docs` は有効な YAML で、今の抜き出しでは拒めなかった。YAML の parser は使えない（標準ライブラリだけ）ので、拒むキー（`shell`・`working-directory`・`defaults`）を、引用符付きとコロンの前に空白のある形も含めて探すようにした。足した 4 つの場合は、直す前に失敗し、直した後に通った |
+| [P3] 複数の成功の run から最新のものを選ぶことを確かめる | 採用（plan の D13） | 指摘どおり、jq の `[0]` を `[-1]` にした写しで全件が通った。T9 の一覧の後ろに、HEAD と同じ内容の古い成功を足した。同じ写しで T9 が失敗するようになった |
+| [P3] ページの大きさの退行を検出する | 採用（plan の D13） | 指摘どおり、`per_page=1` にした写しで全件が通った。URL の値を固定する案より、実際の API の振る舞い（`per_page` 件まで返す）を偽の `gh` で再現するほうが、値を変えたときの意味（足りるか）を試せるので、そちらにした。同じ写しで T9・T10 が失敗するようになった |
+
+- 直した後の壊した写しでの試験は、21 通りのうち、結果が変わらない 1 通りを除く 20 通りをテストが検知した（[壊した写しでの試験](#mutations)の表に 2 行を足した）。
