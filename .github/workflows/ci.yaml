@@ -17,8 +17,9 @@ concurrency:
 jobs:
   checks:
     name: Repository checks
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # 料金は標準の Linux の 3 分の 1 なので、1 CPU で 2〜3 倍かかっても安い。上限はジョブの上限（15 分）より短くする。
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
     env:
       SHELLCHECK_VERSION: v0.11.0
       SHELLCHECK_SHA256: 8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
