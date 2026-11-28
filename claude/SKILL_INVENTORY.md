@@ -84,7 +84,7 @@
 | スキル | 機能（入力 → 出力） | 起動 | 状態 | 書き込み・依存・制約 |
 | --- | --- | --- | --- | --- |
 | `review` | ベースブランチとの差分（未 commit・未追跡も含む）をレビューし、直す | 自動 | 有効 | 専門のサブエージェント（テスト、保守性、セキュリティ、API の契約、マイグレーションなど）を並列に起動し、自動で直せるものは直す。commit・push はしない。レビュー bot のコメントがあると PR に返信を投稿する（sandbox では 403）。Codex の段は `codex_reviews=disabled` で飛ばし、Claude の敵対的レビューだけを行う |
-| `codex` | Codex CLI による別モデルの意見（review・challenge・consult） | 自動 | 制限 | ファイルは変えない。Bash から `codex exec` を呼ぶので、auto モードの判定で拒否された記録がある（2026-11-11）。独立レビューは、ユーザーが通常のターミナルで `codex review` を実行する（`!` では 2026-11-18 から、app-server の初期化が `Operation not permitted` で失敗している）。2026-11-21 から、セキュリティの境界・設計判断を含む変更では challenge（`codex exec`）も通常のターミナルで実行してもらい、結果は Claude が Codex の記録から全回分を読む。crit-sandbox の設計で `codex review` は指摘なし、challenge は P1 を 6 件挙げたことと、PR #46 で P1 が後の実行の結果に埋もれたため |
+| `codex` | Codex CLI による別モデルの意見（review・challenge・consult） | 自動 | 制限 | ファイルは変えない。Bash から `codex exec` を呼ぶので、auto モードの判定で拒否された記録がある（2026-11-11）。独立レビューは、`/codex-handoff` が渡すコマンドを、ユーザーが通常のターミナルで実行する（`!` では 2026-11-18 から、app-server の初期化が `Operation not permitted` で失敗している）。2026-11-21 から、セキュリティの境界・設計判断を含む変更では challenge（`codex exec`）も実行してもらう（`/codex-handoff full`）。crit-sandbox の設計で `codex review` は指摘なし、challenge は P1 を 6 件挙げたことと、PR #46 で P1 が後の実行の結果に埋もれたため |
 | `cso` | セキュリティ監査。範囲（`--infra`・`--code`・`--supply-chain`・`--owasp` など）と `--diff` を選べる | 自動 | 制限 | 規則でユーザーが指定したときだけにしている。sandbox では静的な監査だけで、`.env.example` などを追跡しているリポジトリでは失敗する（[`/cso` を sandbox で使う](#cso-sandbox)）。ソースはすべてランチャー経由で読む |
 | `qa` | サイト・API・CLI を試し、見つけたバグを直して確かめる | 自動 | 有効 | 修正ごとに commit する（作業ツリーが汚れていれば commit か stash を尋ねる）。ブラウザは Aside か gstack のヘッドレスブラウザ。後者は localhost で待ち受けるので sandbox では動かない |
 | `qa-only` | `qa` の報告だけ | 自動 | 有効 | 直さない、commit しない。ブラウザの制約は `qa` と同じ |
@@ -208,7 +208,7 @@ sandbox の外で `/cso` を実行すると、保存先に秘密ファイルの�
 
 <a name="crit"></a>
 
-## crit（3）・個人スキル（8）・project スキル（1）
+## crit（3）・個人スキル（9）・project スキル（1）
 
 | スキル | 機能 | 起動 | 状態 | 依存・制約 |
 | --- | --- | --- | --- | --- |
@@ -217,6 +217,7 @@ sandbox の外で `/cso` を実行すると、保存先に秘密ファイルの�
 | `crit:crit-cli` | Crit のコメントを読み書きする | 自動（`/` には出ない） | 制限 | 同上。`crit comment` は直接実行しない |
 | `/crit:crit-story` | Crit のストーリーを作る | 明示（説明文で限定） | 制限 | 同上 |
 | `/commit-staged-pr`（個人） | ステージ済みの変更だけを commit し、push と PR まで進める | 自動 | 有効 | cc-safe-push・cc-safe-pr を使う |
+| `/codex-handoff`（個人） | Codex のレビューと challenge のコマンドをユーザーに渡し、完了の目印をバックグラウンドで待って、結果を読む | 自動 | 有効 | 引数は `review`・`full`・`challenge`（なければ Claude が選ぶ）。スクリプト（`scripts/codex-handoff`）は sandbox の中で動き、Codex は実行しない。`permissions.allow` に入れるのは決まった 5 つの形の完全一致だけ（`check-repo.py` の `codex-handoff` が確かめる）。渡すコマンドは zsh の `always` を使う。1 ブランチ 5 回の上限を超えるときは、スクリプトが止める。計画は [作業文書](../docs/work/20261128_KAD-38_codex-handoff/plan.md) |
 | `code-style`（個人） | 命名・品質・スタイルの規則 | 自動 | 有効 | 全リポジトリに当たる個人の既定。リポジトリの規約・formatter・linter を優先する |
 | `salesforce-help`（個人） | help.salesforce.com の記事を読む | 自動 | 有効 | — |
 | `/socratic-tutor`（個人） | 1 つのテーマを、診断・習熟度の表（0〜5）・1 問ずつの問答・最終試験で教える | 明示 | 有効 | janestreet/agent_skills の `7c6715c`（2026-11-03）の写し。MIT なので `LICENSE.md` を同梱した。frontmatter に `disable-model-invocation: true` だけを足した（日本語の「〜について教えて」での誤起動を避けるため）。規則に載せていないので、Claude は起動も提案もしない。pstack `teach`（説明型。方針で使わない）とは役割が別 |
@@ -314,7 +315,7 @@ sandbox の外で `/cso` を実行すると、保存先に秘密ファイルの�
 | 変更の影響 | Claude 自身の読解 | `/pstack:blast-radius`（高リスク） | `understand-diff`（グラフが前提） |
 | 差分のレビュー（今のブランチ） | `/review` | `/pstack:interrogate`（高リスクで実行による証明が要るとき） | 同じ差分に `/code-review`、`requesting-code-review` |
 | 今のブランチ以外の PR のレビュー | `/code-review medium <PR の URL>`（チェックアウトしない。作者を問わない） | 全体が要るときは人間が読む | gstack の `/review`（チェックアウトして書き換える）、`/security-review`・`codex review`・`interrogate`（今のブランチを見る）、`--comment`・`--fix`、手元への取り込み、`ultra`（Claude のアカウントに GitHub をつなぐ） |
-| 独立したモデルのレビュー | ユーザーが通常のターミナルで実行する `codex review` | challenge（`codex exec`。セキュリティの境界・設計判断を含む変更） | `/codex`（Bash から拒否される）、`interrogate`・`arena`（Claude 同士） |
+| 独立したモデルのレビュー | `/codex-handoff`（ユーザーが通常のターミナルで `codex review` を実行する） | challenge（`/codex-handoff full`・`challenge`。セキュリティの境界・設計判断を含む変更） | `/codex`（Bash から拒否される）、`interrogate`・`arena`（Claude 同士） |
 | 計画の人間レビュー | `/crit-review` | — | `/crit:crit`（sandbox で動かない） |
 | セキュリティ | `/security-review` | `/cso`（ユーザーが指定したとき） | 同じ差分に `/security-review` と `/cso` を重ねない |
 | コードの理解 | 通常の読解・Explore | `understand-chat`（グラフがあるとき）、`/pstack:how` | `/understand-anything:understand` を自分で起動しない |

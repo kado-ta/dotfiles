@@ -31,6 +31,11 @@
       "Bash(/usr/local/libexec/claude-push/cc-safe-pr edit)",
       "Bash(/usr/local/libexec/claude-crit/cc-crit review)",
       "Bash(/usr/local/libexec/claude-crit/cc-crit reply)",
+      "Bash(~/.claude/skills/codex-handoff/scripts/codex-handoff prepare review)",
+      "Bash(~/.claude/skills/codex-handoff/scripts/codex-handoff prepare full)",
+      "Bash(~/.claude/skills/codex-handoff/scripts/codex-handoff prepare challenge)",
+      "Bash(~/.claude/skills/codex-handoff/scripts/codex-handoff wait)",
+      "Bash(~/.claude/skills/codex-handoff/scripts/codex-handoff result)",
       "Bash(gh *)",
       "Bash(pnpm *)",
       "Bash(sfdx *)",
@@ -195,7 +200,8 @@
       "Read(~/Dev/workbook_intake/**)",
       "Edit(~/Dev/workbook_intake/**)",
       "Edit(~/.cache/uv/**)",
-      "Edit(~/.local/share/uv/**)"
+      "Edit(~/.local/share/uv/**)",
+      "Edit(~/Library/Caches/codex-handoff/**)"
     ],
     "ask": [
       "Bash(gh pr create*)",
@@ -499,7 +505,8 @@
         "~/Obsidian/*/.gitignore",
         "~/Dev/workbook_intake",
         "~/.cache/uv",
-        "~/.local/share/uv"
+        "~/.local/share/uv",
+        "~/Library/Caches/codex-handoff"
       ],
       "denyRead": [
         "~/.aws/credentials",
