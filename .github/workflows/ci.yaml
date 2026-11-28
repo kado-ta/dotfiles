@@ -62,6 +62,10 @@ jobs:
       - name: Tests for repository checks
         run: python3 -B .github/scripts/test-check-repo.py
 
+      # changes ジョブの判定（Compare with the base の run:）を ci.yaml から抜き出し、偽の gh で試す。
+      - name: Tests for hook test change detection
+        run: python3 -B .github/scripts/test-detect-hook-test-changes.py
+
       # 実物の ~/.claude は CI にないので、偽の ~/.claude を使う単体テストだけを実行する。
       - name: Tests for Claude scripts
         run: |
@@ -101,6 +105,7 @@ jobs:
       # 対象のパスが基点と同じときだけ、hook-tests を飛ばす。
       # hook-tests のテストが新しいファイルを読むようにしたら、ここのパスにも足す。チェックアウトの内容を
       # 変えうる .gitattributes（対象のパスの上の階層のもの）も含める。
+      # .github/scripts/test-detect-hook-test-changes.py が、id: diff の run: | を抜き出して試す。
       - name: Compare with the base
         id: diff
         env:
