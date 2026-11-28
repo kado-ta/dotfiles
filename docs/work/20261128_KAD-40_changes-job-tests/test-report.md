@@ -16,19 +16,19 @@ created: 2026-11-28
 
 ## 手元の検査
 
-`/review` の 2 回目の指摘を直した後（2026-11-29）の結果。
+`/review` の 3 回目の指摘を直した後（2026-11-29）の結果。
 
 | 検査 | コマンド | 結果 |
 | --- | --- | --- |
 | 判定の回帰テスト | `python3 -B .github/scripts/test-detect-hook-test-changes.py` | 18 件 OK（5.5 秒。Python 3.15.2、`/bin/bash` 3.2.57、Git 2.56.1） |
 | リポジトリの検査 | `python3 -B .github/scripts/check-repo.py` | 19 項目すべて PASS（`hook-tests-gate` を含む。終了コード 0） |
-| 検査のテスト | `python3 -B .github/scripts/test-check-repo.py` | 168 件 OK（117.2 秒） |
+| 検査のテスト | `python3 -B .github/scripts/test-check-repo.py` | 168 件 OK（114.7 秒） |
 | shellcheck | `git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' \| xargs -0 shellcheck -S warning` | 指摘なし（終了コード 0） |
 | actionlint | `actionlint` | 指摘なし（終了コード 0） |
 | zizmor | `zizmor --offline .` と `zizmor --offline --persona=auditor .` | どちらも "No findings to report."（1.33.1、終了コード 0） |
 
 - フックとラッパーは変えていないので、フック回帰テストは手元では実行していない。`ci.yaml` を変えるので、PR の `Hook regression tests` で動く。
-- 2026-11-28 の初回（`/review` の前）は、回帰テストが 17 件、検査のテストが 166 件（106.5 秒）で、どちらも OK だった。`/review` の 1 回目の指摘を直した後は、17 件と 168 件（114.9 秒）で OK だった。
+- 2026-11-28 の初回（`/review` の前）は、回帰テストが 17 件、検査のテストが 166 件（106.5 秒）で、どちらも OK だった。`/review` の 1 回目の指摘を直した後は 17 件と 168 件（114.9 秒）、2 回目の後は 18 件と 168 件（117.2 秒）で OK だった。
 - 回帰テストの初回は、T12（最後の成功のコミットがリポジトリにない）が `UnicodeDecodeError` で止まった。手元の `/bin/bash` 3.2 が、`ja_JP.UTF-8`（zsh から引き継いだ `LANG`）で、警告の `$rc）` の `）` の先頭のバイトを変数名として読み、`128` とそのバイトが消えたため。`LC_ALL=C` では起きず、`${rc}` にするとどのロケールでも正しく出た。判定のスクリプトを `${rc}）` に直した（plan の D9）。テストの側でも、出力を `errors="replace"` で読むようにした。
 
 <a name="mutations"></a>
@@ -83,7 +83,7 @@ plan の手順 2。リポジトリの `ci.yaml` は書き換えず、`$TMPDIR` �
 | `changes` の `outputs` に `\|\| 'false'` を足す | FAIL（`changes must keep hook_tests: …`） |
 | `hook-tests` の `name:` を変える | FAIL（`hook-tests must keep name: Hook regression tests`） |
 | `name:` を `hook-tests` に needs する集約のジョブへ移す | FAIL（同上） |
-| 同じ名前のジョブを足す | FAIL（`Hook regression tests must name only the hook-tests job …`） |
+| 同じ名前のジョブを足す | FAIL（`name: Hook regression tests must appear only once in the workflows, on the hook-tests job (.github/workflows/ci.yaml:<行>, …)`。`/review` の 3 回目の後の文言） |
 
 <a name="review"></a>
 
@@ -122,3 +122,18 @@ plan の手順 2。リポジトリの `ci.yaml` は書き換えず、`$TMPDIR` �
 | `${rc}` のコメントが本番の不具合のように読める。CI の T12 は `$rc` に戻しても失敗しない見込み | 敵対的レビュー | 直した（コメントを手元のテストの話にし、plan の D9 に書いた） |
 | 名前の重なりのメッセージに、同じファイル名が並び行番号がない | 敵対的レビュー | 直した（`<ファイル>:<行>` で出す） |
 | 判定のパスの比べ方と、macOS のランナーのパスの扱いが一致しない場合がある | Red Team（確信度 4、付録） | この作業では扱わない（KAD-32 からある挙動で、この差分が持ち込んだものではない）。後続の候補としてユーザーに伝えた。詳細はこのリポジトリには書かない |
+
+### 3 回目（2026-11-29、`140e897`）
+
+ユーザーが、直した範囲を Testing と Claude の敵対的レビュー（全体の差分も読む）で見るパスを選んだ。gstack の直すパスの上限（3 回）に達したので、この回の直しの後に 4 回目は回さない。gstack の記録では、収束を確かめていない扱いになる。QA の確認は、直した後の入力で取り直した。
+
+| 指摘 | 出どころ | 扱い |
+| --- | --- | --- |
+| 判定のステップに `working-directory:` を足すと毎回 `false` になるのに、回帰テストも検査も通る | 敵対的レビュー | 直した（抜き出しで拒む。plan の D12。ユーザーが選んだ） |
+| ジョブ名の重なりを大文字・小文字を区別して数える | 敵対的レビュー | 直した（区別せずに数える。plan の D12。ユーザーが選んだ） |
+| 名前の重なりのメッセージが、ステップ名とワークフロー名の行もジョブと呼ぶ | 敵対的レビュー | 直した（文言を変えた） |
+| 重なりのメッセージの行番号をテストが確かめていない | Testing（確信度 8） | 直した（`<ファイル>:<行>` を確かめる。行番号を 0 から数える写しでは、4 つの subTest が失敗した。ユーザーが選んだ） |
+| パスの一覧に既存のパスの親（`claude` など）を足すと、突き合わせのテストが新しい入力なしで通る | Testing（確信度 3、付録） | 対応しない（今の一覧に入れ子はなく、起きる見込みは低い） |
+
+- 足したテストは、直す前の実装ではそれぞれ狙ったケースだけが失敗した（`working-directory` と、大小だけが違う名前）。
+- QA の確認（回帰テスト、写しでの検査、壊した写しの試験、検査のテスト、足したテストの失敗の確かめ、`check-repo.py`、actionlint）は、最終の入力（`9f12bf4`）で 7 つとも期待どおりだった。gstack の QA の記録ツールの判定は inconclusive になった。1 回目のパスで取った検査のテスト（capture 004）のテスト名を後で変えたので、同じコマンドを取り直せないため（後継のコマンドは通った）。

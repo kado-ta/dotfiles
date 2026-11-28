@@ -39,7 +39,7 @@ Issue の完了の条件のうち、「基点が空・ない SHA で失敗する
   - 代わりの案は、スクリプトを `.github/scripts/` のファイルに移し、`run:` からそのファイルを呼ぶ形。抜き出しが要らず、テストは本物のファイルを実行できる。採らない理由: CI の動きを変える変更になり、`changes` ジョブを読むのに 2 つのファイルを見ることになる。`run:` の中の shell は、CI では actionlint が PATH の shellcheck にかける（`actionlint -h` の `-shellcheck` の既定値が `shellcheck`）ので、ファイルに移しても静的な検査は増えない。抜き出せないときはテストが失敗する（D2）ので、黙って古い内容を試すことはない。
 - D2: 抜き出しは、YAML の block scalar の規則に合わせる。`id: diff` の行と同じ字下げの `run: |` を探し、その次の行から、空でない行の字下げが内容の字下げ（最初の空でない行の字下げ）より浅くなる手前までを取る。途中の空行は含め、末尾の空行は落とす（`|` の既定の clip と同じ）。
   - Issue の Agent notes の「最初の空行まで」は、スクリプトに空行を足すと途中で切れるので採らない。
-  - 次のときは、テストが抜き出しの段階で失敗する: `id: diff` が 1 つでない、同じステップに `run: |` がない、抜き出した内容に `${{` がある（テストでは式が展開されない）、そのステップに `shell:` がある・ワークフローに `defaults:` がある（D3 の `bash -e` の前提が崩れる）。
+  - 次のときは、テストが抜き出しの段階で失敗する: `id: diff` が 1 つでない、同じステップに `run: |` がない、抜き出した内容に `${{` がある（テストでは式が展開されない）、そのステップに `shell:` がある・ワークフローに `defaults:` がある（D3 の `bash -e` の前提が崩れる）。そのステップに `working-directory:` がある（`git diff` のパスがその場所からの相対になり、テストのリポジトリのルートでの実行と食い違う。D12 で足した）。
 - D3: 抜き出した内容を一時ファイルに書き、`bash -e <ファイル>` で実行する。`shell` を指定しない `run:` は `bash -e {0}` で動く（KAD-32 の plan の [GitHub の仕様](../20261128_KAD-32_ci-hook-tests-on-change/plan.md#spec)）。bash は PATH のもの（CI の ubuntu は bash 5、手元は `/bin/bash` 3.2）。
 - D4: テスト用のリポジトリは、Git の配管コマンド（`hash-object`・`update-index`・`write-tree`・`commit-tree`）で、作業ツリーを使わずに作る。大文字・小文字だけが違うパス（`claude/Hooks/tests/test-x.sh`）を、大小を区別しない macOS のファイルシステムでも作れるため（KAD-32 の試験も Git の中だけで作った）。HEAD は `git update-ref --no-deref HEAD <コミット>` で切り離した状態にする。判定は 2 つのコミットの木を比べるだけなので、作業ツリーは要らない。git には `GIT_CONFIG_GLOBAL=/dev/null` と `GIT_CONFIG_NOSYSTEM=1` を渡し、手元の設定に結果を左右させない。`HOME` は変えない（mise の shim の jq が `HOME` を変えると動かない）。
 - D5: 偽の `gh` は、PATH の先頭に置くシェルスクリプトにする。受け取った引数をファイルに記録し、`api <URL> --jq <式>` の形のときだけ、用意した JSON に本物の `jq -r` で式を当てて出す。ほかの形の呼び出しと、失敗させる場合は、終了コード 1 で終える。push のテストでは、記録した URL に `branch=main` と `event=push` があり、`status=` がないこと（KAD-41）も確かめる。本物の `gh --jq` は gojq で式を評価するが、今の式（`select`・`[0]`・`// empty`）は jq と同じ結果になる。
@@ -58,6 +58,10 @@ Issue の完了の条件のうち、「基点が空・ない SHA で失敗する
   - 回帰テストに、抜き出した `run:` の `git diff` のパスの一覧と `HOOK_TEST_INPUTS` を両方向に突き合わせるテストを足す。`HOOK_TEST_INPUTS` は一覧の写しなので、一覧にパスを足して写し忘れると、後でそのパスを消しても T1 が通る（敵対的レビューと Maintainability の指摘）。
   - `test-check-repo.py` に、ステップのキーの行（字下げ 8）の `if:` と、`.yml` のワークフローの同じ名前の場合を足す（Testing の指摘。検査の作りを変えたときの退行を止める）。
   - わざと崩した書き方（R4）は止めない。
+- D12: （`/review` の 3 回目の後に足した。2026-11-29、ユーザーが推奨の案を選んだ）
+  - 抜き出しで、判定のステップの `working-directory:` も拒む（D2）。`working-directory: docs` を足すと、`git diff` のパスが `docs/claude/hooks` などとして読まれて毎回 `false` になり、macOS のテストが黙って飛ぶ。それでも、リポジトリのルートで動かす回帰テストと検査は通っていた（敵対的レビューが写しで確かめた）。
+  - ジョブ名の重なりを、大文字・小文字を区別せずに数える。必須のチェックの名前の照合が大小を区別するかは確かめていない。区別しないなら、大小だけが違う名前の集約のジョブで、D10 の穴が残る（敵対的レビューの指摘）。誤検知が増える向きにしか変わらない。
+  - 名前の重なりのメッセージを、ステップ名とワークフロー名の行も数えることがわかる文言にし、`<ファイル>:<行>` をテストで確かめる（敵対的レビューと Testing の指摘）。
 
 <a name="cases"></a>
 
@@ -83,7 +87,7 @@ PR の場合、HEAD はテスト用のマージコミット（1 つ目の親が�
 | T14 | 再実行（`GITHUB_RUN_ATTEMPT` が 2）。push と PR（subTest）で、変更は `docs/` だけ | `true`、`gh` を呼ばない、`base:` を出さない | 再実行で `true`（KAD-32 の D10） |
 | T15 | 想定外のイベント（`workflow_dispatch`） | 終了コードが 0 でない。`GITHUB_OUTPUT` は空 | 想定外のイベントで失敗する |
 
-抜き出しの規則（D2）のテストを 2 件足す。1 件目は、字下げした空行を含む `run: |` と、その後ろに次のステップがある YAML の文字列から抜き出し、空行が残り、次のステップの行が入らないことを確かめる。2 件目は、D2 で失敗させると決めた場合（`shell:`・`defaults:`・`${{` がある、`id: diff` がない・2 つある、`run: >`、`run: |` が次のステップにある）で、抜き出しが失敗することを確かめる。
+抜き出しの規則（D2）のテストを 2 件足す。1 件目は、字下げした空行を含む `run: |` と、その後ろに次のステップがある YAML の文字列から抜き出し、空行が残り、次のステップの行が入らないことを確かめる。2 件目は、D2 で失敗させると決めた場合（`shell:`・`working-directory:`・`defaults:`・`${{` がある、`id: diff` がない・2 つある、`run: >`、`run: |` が次のステップにある）で、抜き出しが失敗することを確かめる。
 
 `check-repo.py` の `hook-tests-gate` のテスト（`test-check-repo.py`）:
 
@@ -96,7 +100,7 @@ PR の場合、HEAD はテスト用のマージコミット（1 つ目の親が�
 | `needs:` を消す、`needs: [changes, checks]` にする（subTest） | FAIL |
 | `changes` の `outputs` の `hook_tests` に `\|\| 'false'` を足す（D10） | FAIL |
 | `hook-tests` の `name:` を変える、`name:` を `hook-tests` に needs する別のジョブへ移す（D10） | FAIL |
-| `ci.yaml` のほかのジョブ、ほかのワークフローに `name: Hook regression tests` がある（subTest、D10） | FAIL |
+| `ci.yaml` のほかのジョブ、ほかのワークフロー（`.yaml`・`.yml`）に `name: Hook regression tests` がある、大小だけが違う名前がある（subTest、D10〜D12）。メッセージに `<ファイル>:<行>` が出る | FAIL |
 | `hook-tests`・`changes` のジョブがない（名前を変える。subTest） | FAIL |
 | 後ろのジョブに `needs: changes`・別の `if:`・`hook_tests: 'false'` がある（ブロックの終わりで止まることの確かめ） | PASS |
 
