@@ -689,11 +689,18 @@ class CheckRepoTests(unittest.TestCase):
             "another job in ci.yaml": (CI_WORKFLOW, CI_YAML + "  gate:\n    name: Hook regression tests\n"),
             "a job in another .yaml workflow": (".github/workflows/other.yaml", other),
             "a job in another .yml workflow": (".github/workflows/other.yml", other),
+            # 必須のチェックの名前の照合が大文字・小文字を区別するかは確かめていないので、区別せずに数える。
+            "a job with a different case": (".github/workflows/other.yaml",
+                                            other.replace("Hook regression tests", "Hook Regression Tests")),
         }
         for name, (rel, text) in cases.items():
             with self.subTest(name):
                 self.write(rel, text)
-                self.assert_fails("FAIL hook-tests-gate", "Hook regression tests must name only the hook-tests job")
+                files = {CI_WORKFLOW: CI_YAML, rel: text}
+                where = ", ".join(f"{f}:{n}" for f in sorted(files) for n, line in enumerate(files[f].splitlines(), 1)
+                                  if "hook regression tests" in line.lower())
+                self.assert_fails("FAIL hook-tests-gate", "name: Hook regression tests must appear only once in the workflows",
+                                  f"({where})")
             # 次の場合に残さない。
             self.write(CI_WORKFLOW, CI_YAML)
             if rel != CI_WORKFLOW:

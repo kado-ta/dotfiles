@@ -49,7 +49,8 @@ HOOK_TESTS_GATE = (
     ("hook-tests", "    needs:", "changes"),
     ("hook-tests", "    if:", HOOK_TESTS_IF),
 )
-WORKFLOW_NAME = re.compile(rf"""\s*(?:- )?name:\s*(["']?){re.escape(HOOK_TESTS_NAME)}\1\s*(?:#.*)?""")
+# 必須のチェックの名前の照合が大文字・小文字を区別するかは確かめていないので、区別せずに数える。
+WORKFLOW_NAME = re.compile(rf"""\s*(?:- )?name:\s*(["']?){re.escape(HOOK_TESTS_NAME)}\1\s*(?:#.*)?""", re.IGNORECASE)
 TOOL_VERSION_TIMEOUT = 10
 TOOL_VERSION = re.compile(r"\d+\.\d+\.\d+")
 INTERPRETERS = {"bash", "/bin/bash", "sh", "/bin/sh"}
@@ -505,13 +506,15 @@ def check_hook_tests_gate(root):
             errors.append(f"{CI_WORKFLOW}: {job} must keep {prefix.strip()} {expected} "
                           f"(update HOOK_TESTS_GATE in check-repo.py too when changing it on purpose)")
     # 必須のチェックはジョブ名で照合されるので、同じ名前のジョブ（hook-tests に needs する集約のジョブなど）がほかにあると、
-    # その結果（hook-tests の失敗で skipped になると成功扱い）で満たされうる。
+    # その結果（hook-tests の失敗で skipped になると成功扱い）で満たされうる。字下げを問わずに数えるので、ステップ名と
+    # ワークフロー名の行も数える（安全側の誤検知）。
     named = [f"{rel}:{lineno}" for rel in repo_files(root)
              if rel.startswith(".github/workflows/") and rel.endswith((".yml", ".yaml"))
              for lineno, line in enumerate((root / rel).read_text(encoding="utf-8").splitlines(), 1)
              if WORKFLOW_NAME.fullmatch(line)]
     if len(named) > 1:
-        errors.append(f"{HOOK_TESTS_NAME} must name only the hook-tests job ({', '.join(named)})")
+        errors.append(f"name: {HOOK_TESTS_NAME} must appear only once in the workflows, "
+                      f"on the hook-tests job ({', '.join(named)})")
     return errors
 
 
