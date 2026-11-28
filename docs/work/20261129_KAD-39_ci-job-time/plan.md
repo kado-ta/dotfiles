@@ -9,7 +9,7 @@ created: 2026-11-29
 
 ## 関連
 
-- Linear: KAD-39（この作業）、KAD-34（リポジトリを非公開にする。この作業が先）、KAD-32（macOS のジョブを、関係するファイルが変わったときだけ動かした）、KAD-40（`hook-tests-gate`）、KAD-41
+- Linear: KAD-39（この作業）、KAD-34（リポジトリを非公開にする。この作業が先）、KAD-32（macOS のジョブを、関係するファイルが変わったときだけ動かした）、KAD-40（`hook-tests-gate`）、KAD-41、KAD-51（`test-check-repo.py` を 2 つのプロセスに分ける。この作業の後続）
 - 前の作業: [KAD-32 の plan の「費用の見込み」](../20261128_KAD-32_ci-hook-tests-on-change/plan.md#cost)と[「ほかに費用を減らす案」](../20261128_KAD-32_ci-hook-tests-on-change/plan.md#cost-followups)、[KAD-40 の plan](../20261128_KAD-40_changes-job-tests/plan.md)
 
 <a name="goal"></a>
@@ -124,7 +124,7 @@ run `46166181642`・`46166525815`（2026-11-28）のログの時刻から、フ�
   - 対応しない（調べる・測る）: 時間の上限を持つテストが、3 本並べたことで揺れうる（R1）。`ubuntu-slim` の提供状況（R7）。
 - D11: （PR の 1 回目の run と Codex のレビューの 2 回目の後に足した。2026-11-29）
   - `Repository checks` は 141 秒で、120 秒に届かなかった（C4。[試験記録](test-report.md#ci-1)）。手元の内訳を CI に当てはめた見込みが外れた。ユーザーが選んだとおり、`Repository checks` も `ubuntu-slim` にし（D7 の見送りを覆す）、`timeout-minutes` を 5 から 10 にする（1 CPU で遅くなっても止めない。ジョブの上限は 15 分）。料金は 1 分 0.002 ドルなので、3〜4 分かかっても、標準の Linux の 2 分（0.012 ドル）より安い。コンテナが root で動くと、`test-check-repo.py` の権限のテスト 3 件が skip になるので、PR の run で skip が出たら戻す。
-    - 結果: skip はなかったが、236 秒と 465 秒で速さが 2 倍揺れ、上限の 10 分に近づいた（[試験記録](test-report.md#ci-3)）。時間切れで必須のチェックが落ちうるので、`Repository checks` は標準の Linux（`timeout-minutes` 5）に戻した（2026-11-29、ユーザーが選んだ）。`changes` は 3 回とも 8〜10 秒で安定しているので、`ubuntu-slim` のまま。C4 は満たさなかった。テストを 2 つのプロセスに分ける案は、後続の Issue にする。
+    - 結果: skip はなかったが、236 秒と 465 秒で速さが 2 倍揺れ、上限の 10 分に近づいた（[試験記録](test-report.md#ci-3)）。時間切れで必須のチェックが落ちうるので、`Repository checks` は標準の Linux（`timeout-minutes` 5）に戻した（2026-11-29、ユーザーが選んだ）。`changes` は 3 回とも 8〜10 秒で安定しているので、`ubuntu-slim` のまま。C4 は満たさなかった。テストを 2 つのプロセスに分ける案は、後続の KAD-51 にした。
   - Codex の 2 回目の指摘のうち 4 件を採る（[試験記録](test-report.md#codex-2)）。`PERL5OPT` があれば runner を動かさない（perl がテストを動かさずに 0 で終えられるため）。報告の前に「報告した」印を付ける。runner の回帰テストが失敗しても、テストのステップは動かす（`if: ${{ !cancelled() }}`）。タイムアウトのテストで標準エラーも見る。
 
 <a name="risks"></a>
