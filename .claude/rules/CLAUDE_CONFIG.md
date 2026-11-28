@@ -94,7 +94,7 @@ Edit・Write ツールは sandbox の外で動くので、`permissions` の規�
 個人スキル `/codex-handoff` のスクリプトは sandbox の中で動き、ユーザーが通常のターミナルに貼るコマンドを組み立てる。そのコマンドは sandbox の外でユーザーの権限で動くので、sandbox から書ける場所を読み書きさせない。`check-repo.py` の `codex-handoff` が次を確かめる。
 
 - `permissions.allow` は、スクリプトの決まった 5 つの形（`prepare review`・`prepare full`・`prepare challenge`・`wait`・`result`）の完全一致だけ。allow の規則は auto モードの分類器を通さないので、ワイルドカードの規則（`Bash(~/*)` など）がスクリプトの任意の引数に当たらないことも、照合で確かめる。5 つに当たる deny・ask は、allow より先に評価されて待ち受けを止めるので拒否する。スクリプトは `excludedCommands` に入れない（`push-permissions` がラッパーとの完全一致を確かめている）。書き換えられたスクリプトが動いても、sandbox の中にとどまる。
-- 完了の目印は `~/Library/Caches/codex-handoff/<セッション>/<prepare ごとの nonce>/` に、貼ったコマンドが作る。sandbox からは読めるが書けない場所（2026-11-28 に実測）なので、sandbox の中のプロセスが目印を symlink に差し替えて、貼ったコマンドにほかのファイルを上書きさせることはできない。`~` で起動したセッションでは allowWrite の `.` に入るので、`sandbox.filesystem.denyWrite` と `permissions.deny` の `Edit(…/**)` にも置き、`allowWrite` で覆わない。`sandbox.enabled` が false だと、どちらも効かない。
+- 完了の目印は `~/Library/Caches/codex-handoff/<セッション>/<prepare ごとの nonce>/` に、貼ったコマンドが作る。sandbox からは読めるが書けない場所（2026-11-28 に実測）なので、sandbox の中のプロセスが目印を symlink に差し替えて、貼ったコマンドにほかのファイルを上書きさせることはできない。`~` で起動したセッションでは allowWrite の `.` に入るので、`sandbox.filesystem.denyWrite` と `permissions.deny` の `Edit(…/**)` にも置き、`allowWrite` で覆わない。`sandbox.enabled` が false だと、Bash が sandbox の外で動き、denyWrite が効かない（`Edit(…)` の deny は Edit・Write ツールにだけ効き、Bash は止めない）。
 - challenge のプロンプトは、`prepare` が sandbox の中で読み（symlink・ハードリンク・symlink を通る場所は拒否）、貼るコマンドに埋め込んでパイプで渡す。貼った時点で sandbox から書ける場所のファイルを読まない。
 - state（`$TMPDIR/codex-handoff/<セッション>/state.json`）は sandbox から書けるので、書き換えられると `wait`・`result` の表示を誤らせられる。コマンドの組み立てには使わない。`prepare`・`wait` が nonce を、`result` が絞り込みの基点を出し、Claude が見比べる（SKILL.md）。
 

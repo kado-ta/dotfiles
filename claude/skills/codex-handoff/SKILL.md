@@ -25,9 +25,9 @@ Claude は Bash から Codex を実行しない（auto モードの判定で拒�
 - 引数が `review`・`full`・`challenge` のどれかなら、それを使う。
 - それ以外（空を含む）なら、Claude が選ぶ。セキュリティの境界か設計判断を含む変更なら `full`（review の後に challenge）、それ以外は `review`。challenge の指摘を直した後のやり直しは `challenge`。
 - どれにしたかと理由を、コマンドを渡す前に示す。Claude が自分からこのスキルを使うときも同じ。
-- Claude が自分から使うとき（ユーザーが `/codex-handoff` や Codex のレビューを頼んでいないとき）は、グローバルの CLAUDE.md の「Codex レビューを提案する」に従い、準備の前に、Codex を実行してよいかをユーザーに確かめる。
+- Claude が自分から使うとき（ユーザーが `/codex-handoff` や Codex のレビューを頼んでいないとき）は、グローバルの CLAUDE.md の Cross-model review (Codex) の節（Codex レビューを提案する）に従い、準備の前に、Codex を実行してよいかをユーザーに確かめる。
 
-PR の base が default branch でないときは、スクリプトは default branch と比べるので `prepare` を使わない。[base が default branch でないとき](#other-base) の手順で渡す。
+PR の base が default branch でないときは、スクリプトは default branch と比べるので、review を `prepare` で渡さない（challenge は base によらないので `prepare challenge` で渡せる）。[base が default branch でないとき](#other-base) の手順で渡す。
 
 <a name="prompt"></a>
 
@@ -49,9 +49,9 @@ Write ツールで、リポジトリのルートの `.gstack/tmp/codex-challenge
 `prepare <パターン>` を実行する。
 
 - 終了コード 2: 理由（環境・リポジトリ・プロンプト・`git status` の失敗・最初のコミットの前）を読んで伝える。最初のコミットの前は、Codex の記録にブランチが入らず、結果も回数も追えないので使えない。
-- 終了コード 3: このブランチの Codex の実行回数が上限（5 回。challenge も数える）を超えるか、読めない記録があって回数が確かでない。回数（と読めない記録の数）を伝えて、続けるかを確認する。承認されたら、`--over-limit` を付けて実行し直す（allow にないので、確認が出ることがある）。
+- 終了コード 3: このブランチの Codex の実行回数が上限（5 回。challenge も数える）を超えるか、どの実行か分からない記録（解凍できない、先頭が壊れている）があって回数が確かでない。回数（と分からない記録の数）を伝えて、続けるかを確認する。承認されたら、`--over-limit` を付けて実行し直す（allow にないので、確認が出ることがある）。
 
-回数は、リポジトリの場所（worktree ならそのディレクトリ）とブランチ名が同じ `codex exec`・`codex review` の回を数える。ブランチの名前を変える前の回と、別のチェックアウトで実行した回は数えない。そのときは、それまでの回数をユーザーと確かめる。
+グローバルの規則の上限は 1 タスク（PR）あたり 5 回。スクリプトは、リポジトリの場所（worktree ならそのディレクトリ）とブランチ名が同じ `codex exec`・`codex review` の回を数える。ブランチの名前を変える前の回、別のチェックアウトで実行した回、同じ名前の前のブランチの回は、この数とずれるので、そのときはそれまでの回数をユーザーと確かめる。
 
 出力の `status:` を見て、Codex に送る範囲を確かめる。未追跡のファイルは、ディレクトリの中も 1 件ずつ出る。
 
@@ -64,7 +64,7 @@ Write ツールで、リポジトリのルートの `.gstack/tmp/codex-challenge
 
 ## 4. コマンドを渡す
 
-出力の `command:` の次の行を、先頭の空白も含めてそのままコードブロックで示し、「通常のターミナルの zsh で貼って実行してください。終わっても知らせる必要はありません」と伝える。コマンドは zsh の `always` を使うので、bash では動かない。`full` は 1 行で review と challenge を順に実行する。先頭の空白は、`HIST_IGNORE_SPACE` の zsh の履歴に、埋め込んだプロンプトを残さないためのもの（ほかの履歴の道具が除くかは確かめていない）。
+出力の `command:` の次の行を、先頭の空白も含めてそのままコードブロックで示し、「通常のターミナルの zsh で貼って実行してください。終わっても知らせる必要はありません」と伝える。コマンドは zsh の `always` を使うので、bash では動かない。`full` は 1 行で review と challenge を順に実行する。先頭の空白は、`HIST_IGNORE_SPACE` の zsh の永続の履歴（履歴のファイル）に、埋め込んだプロンプトを残さないためのもの。次のコマンドを実行するまでは、上矢印で呼び出せる。ほかの履歴の道具が除くかは確かめていない。生成したコマンドが長すぎると（20000 文字）、`prepare` は 2 で止まるので、プロンプトを短くする。
 
 <a name="wait"></a>
 
@@ -72,9 +72,9 @@ Write ツールで、リポジトリのルートの `.gstack/tmp/codex-challenge
 
 `wait` を、`run_in_background: true` と `timeout: 86400000` を付けて実行する。完了の通知が来るまで、結果を読まない。`full` では、両方の目印がそろってから 1 回だけ通知が来る。
 
-`prepare` が出した `nonce:` を控えておく。state は sandbox から書ける場所にあるので、`wait` の最初の行の `nonce:` が違えば、state が書き換えられたとみなす。結果を信じずにユーザーに伝え、1 からやり直す。
+`prepare` が出した `nonce:` と `mode:` を控えておく。state は sandbox から書ける場所にあるので、`wait` の最初の行の `nonce:` か `mode:` が違えば、state が書き換えられたとみなす。結果を信じずにユーザーに伝え、1 からやり直す。
 
-待っているあいだ、同じ作業ツリーでは編集・コミット・ブランチの切り替えをしない。Codex は貼られた時点の作業ツリーを読むので、3 で確かめた範囲と変わり、回数も別のブランチに数えられうる。ほかの作業は、別の worktree で行う。`prepare` をやり直すと、前に渡したコマンドの目印は読まなくなる。そのときは、前の `wait` のタスクを止めてから、新しい `wait` を始める。
+待っているあいだ、同じ作業ツリーでは編集・コミット・ブランチの切り替えをしない。Codex は貼られた時点の作業ツリーを読むので、3 で確かめた範囲と変わり、回数も別のブランチに数えられうる。ほかの作業は、別の worktree で行う。`prepare` をやり直すと、前に渡したコマンドの目印は読まなくなる。やり直すときは、先に前の `wait` のタスクを止めてから `prepare` を実行し、新しい `wait` を始める（前の `wait` の通知と、新しい state を取り違えないため）。
 
 <a name="result"></a>
 
@@ -95,7 +95,9 @@ Write ツールで、リポジトリのルートの `.gstack/tmp/codex-challenge
 
 積み重ねた PR など、PR の base が default branch でないときは、review を `prepare` を使わずに渡す（`<repo>` はリポジトリのルート、`<base>` は PR の base）。完了の目印は付かないので、終わったら知らせてもらう。challenge は base によらないので、`full` と `challenge` の challenge の部分は `prepare challenge` で渡し、1〜6 の手順で待つ（`full` なら、review の結果を読んでから challenge を渡す）。
 
-渡す前に、送る範囲を次の 2 つで確かめる（3 と同じ観点）。
+渡す前に、`result` の最後の行の回数と警告を見て、`full` なら 2 回分、`review` なら 1 回分が上限に収まるか、どの実行か分からない記録がないかを確かめる（3 の終了コード 3 と同じ扱い）。
+
+手元に `refs/remotes/origin/<base>` がなければ、先にユーザーに通常のターミナルで `git -C '<repo>' fetch --no-recurse-submodules origin '+<base>:refs/remotes/origin/<base>'` を実行してもらう。そのうえで、送る範囲を次の 2 つで確かめる（3 と同じ観点）。
 
 ```sh
 git status --short --untracked-files=all
