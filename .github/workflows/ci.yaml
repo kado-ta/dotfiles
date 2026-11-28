@@ -149,7 +149,8 @@ jobs:
           case "$rc" in
             0) echo "hook_tests=false" >> "$GITHUB_OUTPUT" ;;
             1) echo "hook_tests=true" >> "$GITHUB_OUTPUT" ;;
-            *) run_hook_tests "基点 $base と比べられない（git diff の終了コード $rc）。" ;;
+            # macOS の bash 3.2 は UTF-8 のロケールで、$rc の直後の全角の括弧の先頭のバイトまで変数名として読むので、{} で囲む。
+            *) run_hook_tests "基点 $base と比べられない（git diff の終了コード ${rc}）。" ;;
           esac
 
   hook-tests:
