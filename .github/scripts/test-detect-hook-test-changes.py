@@ -57,7 +57,7 @@ def indent_of(line):
 def extract_run(text, step_id=STEP_ID):
     """id: <step_id> のステップの run: | の内容を、YAML の block scalar（|、clip）と同じ規則で取り出す。"""
     if re.search(r"^\s*defaults:", text, re.MULTILINE):
-        raise ValueError("the workflow sets defaults: (the test assumes bash -e)")
+        raise ValueError("the workflow sets defaults: (the test assumes bash -e at the repository root)")
     lines = text.splitlines()
     ids = [i for i, line in enumerate(lines) if re.fullmatch(rf" +(?:- )?id: {step_id}\s*", line)]
     if len(ids) != 1:
@@ -73,8 +73,9 @@ def extract_run(text, step_id=STEP_ID):
                 if lines[i].strip() and not lines[i].lstrip().startswith("#") and indent_of(lines[i]) < dash + 2),
                len(lines))
     step = lines[start:end]
-    if any(re.match(rf"{key}shell:", line) for line in step):
-        raise ValueError(f"the step with id: {step_id} sets shell: (the test assumes bash -e)")
+    if any(re.match(rf"{key}(?:shell|working-directory):", line) for line in step):
+        raise ValueError(f"the step with id: {step_id} sets shell: or working-directory: "
+                         "(the test assumes bash -e at the repository root)")
     runs = [i for i, line in enumerate(step) if re.fullmatch(rf"{key}run: \|\s*", line)]
     if len(runs) != 1:
         raise ValueError(f"the step with id: {step_id} must have exactly one run: |")
@@ -171,6 +172,8 @@ class ExtractRunTests(unittest.TestCase):
         step = "      - name: Compare\n        id: diff\n        run: |\n          echo one\n"
         cases = {
             "shell": step.replace("        run: |", "        shell: bash\n        run: |"),
+            # git diff のパスが、その場所からの相対として読まれる。テストはリポジトリのルートで動かす。
+            "working-directory": step.replace("        run: |", "        working-directory: docs\n        run: |"),
             "defaults": "defaults:\n  run:\n    shell: bash\n" + step,
             "expression": step + "          echo ${{ github.sha }}\n",
             "missing id": step.replace("id: diff", "id: other"),
