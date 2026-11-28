@@ -64,7 +64,7 @@ Write ツールで、リポジトリのルートの `.gstack/tmp/codex-challenge
 
 ## 4. コマンドを渡す
 
-出力の `command:` の次の行を、先頭の空白も含めてそのままコードブロックで示し、「通常のターミナルの zsh で貼って実行してください。終わっても知らせる必要はありません」と伝える。コマンドは zsh の `always` を使うので、bash では動かない。`full` は 1 行で review と challenge を順に実行する。先頭の空白は、`HIST_IGNORE_SPACE` の zsh の永続の履歴（履歴のファイル）に、埋め込んだプロンプトを残さないためのもの。次のコマンドを実行するまでは、上矢印で呼び出せる。ほかの履歴の道具が除くかは確かめていない。生成したコマンドが長すぎると（20000 文字）、`prepare` は 2 で止まるので、プロンプトを短くする。
+`prepare` の出力が長く、Bash ツールが出力をファイルに保存して一部だけを見せたときは、そのファイルを読んで、`status:`・変更の一覧・`command:` の行の全体を確かめてから渡す。出力の `command:` の次の行を、先頭の空白も含めてそのままコードブロックで示し、「通常のターミナルの zsh で貼って実行してください。終わっても知らせる必要はありません」と伝える。コマンドは zsh の `always` を使うので、bash では動かない。`full` は 1 行で review と challenge を順に実行する。先頭の空白は、`HIST_IGNORE_SPACE` の zsh の永続の履歴（履歴のファイル）に、埋め込んだプロンプトを残さないためのもの。次のコマンドを実行するまでは、上矢印で呼び出せる。ほかの履歴の道具が除くかは確かめていない。生成したコマンドが長すぎると（20000 文字）、`prepare` は 2 で止まるので、プロンプトを短くする。
 
 <a name="wait"></a>
 
@@ -100,9 +100,12 @@ Write ツールで、リポジトリのルートの `.gstack/tmp/codex-challenge
 手元に `refs/remotes/origin/<base>` がなければ、先にユーザーに通常のターミナルで `git -C '<repo>' fetch --no-recurse-submodules origin '+<base>:refs/remotes/origin/<base>'` を実行してもらう。そのうえで、送る範囲を次の 2 つで確かめる（3 と同じ観点）。
 
 ```sh
-git status --short --untracked-files=all
-git diff --name-status "$(git merge-base 'refs/remotes/origin/<base>' HEAD)"
+git -C '<repo>' status --short --untracked-files=all
+git -C '<repo>' merge-base 'refs/remotes/origin/<base>' HEAD
+git -C '<repo>' diff --no-relative --name-status '<上の merge-base>' --
 ```
+
+merge-base が出なければ（共通の祖先がない、浅いクローンなど）、範囲を確かめられないので渡さずに伝える。
 
 review のコマンド:
 

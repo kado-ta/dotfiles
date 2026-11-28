@@ -117,6 +117,7 @@ P5（`always` の形の `codex review`）は、P3 と P4 で目印が書かれ�
 | 回 | 時刻（UTC） | コミット | 結果 |
 | --- | --- | --- | --- |
 | review | 2026-11-28T17:26:41Z | `c7de56e` | 6 件（P1 1、P2 5）。送る範囲の確認がコミット済みの差分を含まない、PR の base と scope の食い違い、base が default branch でないときの challenge、初回コミット前の記録、wait の目印の組の照合、読めない記録があるときの回数 |
+| challenge（3 回目） | 2026-11-28T19:07:27Z | `2416b95` | 23 件（採用した指摘の残り 19、直しで出た回帰 4）。ふつうに使う場面（dotfiles・origin/main・作業ブランチ・日本語のプロンプト）では `prepare full` の生成と zsh の構文検査が通り、今の settings.json で check-repo の 18 検査が PASS したと Codex が確かめた。最優先は、fork から出す PR の宛先リポジトリと base の照合 |
 | challenge（やり直し） | 2026-11-28T18:20:06Z | `fb5e72c` | 30 件（採用した指摘の残り 24、直しで出た回帰 6）。最優先は、prepare で確かめた merge-base と、Codex が使う merge-base を同じ SHA にそろえること |
 | challenge | 2026-11-28T17:31:22Z | `c7de56e` | 58 件。コマンドの組み立て（14）、目印と待機（12）、記録と回数（13）、check-repo（6）、文書（7）、テスト（6）。最優先として、目印の保存先を設定でも守ることを挙げた |
 
@@ -181,3 +182,31 @@ P5（`always` の形の `codex review`）は、P3 と P4 で目印が書かれ�
 後回し（KAD-47 に追記）: S1・S3、S11、S15、S21 のうち設定の固定、S22 のうち glob。
 
 不採用: S30（本文の `\` まで重ねて出すと、コードの引用が読みにくくなる）。
+
+<a name="codex-triage-3"></a>
+
+### challenge（3 回目）の指摘の採否（2026-11-29。ユーザーが、回帰 4 件と安い 6 件を直して Crit に進むと決めた）
+
+番号の T は challenge（3 回目）の番号。Codex の回数は 4 of 5 で、これ以上は回さない。
+
+採用（コード。どれも失敗するテストを先に書いた）:
+
+- 直しで出た回帰: T1（UTF-8 で読めない state は理由付きで止める）、T2（同じ id の写しは、メタデータと最終メッセージを写しごとに分けて選ぶ）、T3（check-repo は末尾の `:*` を ` *` にそろえてから照らす）、T4（表示の順序を変える書式文字を含むパスは拒否する。ZWJ は通す。`scope:`・`prompt:` の行もエスケープする）。
+- T6（先のコミットを数えられなければ止める）、T17（空白だけの最終メッセージは本文なしとして扱う）、T20（読む記録は `.jsonl` と `.jsonl.zst` だけ）、T21（state は通常のファイルのときだけ読み、FIFO で止まらない）。
+
+採用（文書）: T10（出力がファイルに保存されたときは全文を読んでから渡す）、T12（手動の手順の一覧を `-C` と `--no-relative` で取り、merge-base が出なければ渡さない）、T23（CHEATSHEET の回数の単位）。
+
+後回し（KAD-47 に追記）: T5・T11（fork から出す PR の宛先の照合）、T7〜T9、T13〜T16、T18・T19。
+
+不採用: T22（タブを含むパスを通すこと。拒否は安全側に倒れるだけ）。
+
+<a name="final-checks"></a>
+
+### Codex の指摘を直した後の検証
+
+| コマンド | 結果 |
+| --- | --- |
+| `/usr/bin/python3 -B claude/hooks/tests/test-codex-handoff.py` | 64 件 OK |
+| `python3 -B .github/scripts/test-check-repo.py` | 174 件 OK |
+| `python3 -B .github/scripts/check-repo.py` | 全項目 PASS（settings.json に目印の場所の denyWrite と `Edit` の deny を足した後） |
+| `actionlint` | 終了コード 0 |
