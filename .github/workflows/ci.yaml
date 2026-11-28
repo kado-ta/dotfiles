@@ -200,6 +200,8 @@ jobs:
       # run を取り消すと、Actions はステップの入口のプロセス（この bash）に SIGINT を送る。exec で run-tests.sh を入口に
       # して、終わっていないテストの途中の出力を出させる（exec しないと、入口の bash が runner の終わりを待つだけになる）。
       - name: Hook, wrapper and update task tests
+        # runner の回帰テストが失敗しても動かし、その run のテストの結果を残す（ジョブは前のステップの失敗で失敗する）。
+        if: ${{ !cancelled() }}
         # test-check-vault-note.sh は sandbox-exec を使えないとき Seatbelt の確認をスキップする。CI ではスキップを失敗にする。
         env:
           CHECK_VAULT_NOTE_SEATBELT_REQUIRED: "1"
