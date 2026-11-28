@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 # main への push は、コミットごとの group にして取り消し合わない。どの push の run も最後まで動かし、
-# hook-tests を壊した push を特定できるようにする。
+# Repository checks を壊した push を特定できるようにする。
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: true
@@ -85,16 +85,13 @@ jobs:
       - name: zizmor
         run: zizmor --offline --format=github .
 
-  # macOS のジョブ（hook-tests）は、テストが読むファイルが変わったときだけ動かす。
+  # macOS のジョブ（hook-tests）は、PR でテストが読むファイルが変わったときだけ動かす。main への push では動かさない
+  # （KAD-52。非公開にした後の Actions の費用を Free の枠に収めるため）。
   changes:
     name: Detect hook test changes
-    # git と gh api だけなので、1 CPU のコンテナ（料金は標準の Linux の 3 分の 1）で足りる。
+    # git だけなので、1 CPU のコンテナ（料金は標準の Linux の 3 分の 1）で足りる。
     runs-on: ubuntu-slim
     timeout-minutes: 5
-    # ジョブの permissions は、書かなかった権限を none にするので、contents も書く。
-    permissions:
-      contents: read
-      actions: read # 最後に成功した main の push の run を読む
     # hook-tests の if が読む。既定値を足すと、出力がないときに飛ばされる（check-repo.py の hook-tests-gate が守る）。
     outputs:
       hook_tests: ${{ steps.diff.outputs.hook_tests }}
@@ -105,28 +102,28 @@ jobs:
           # 基点のコミットが、浅い取得の範囲の外にありうる。履歴は小さい（パックで約 500 KiB）。
           fetch-depth: 0
 
-      # 対象のパスが基点と同じときだけ、hook-tests を飛ばす。
+      # main への push では判定せずに飛ばす。PR では、対象のパスが基点と同じときだけ飛ばす。
       # hook-tests のテストが新しいファイルを読むようにしたら、ここのパスにも足す。チェックアウトの内容を
       # 変えうる .gitattributes（対象のパスの上の階層のもの）も含める。
       # .github/scripts/test-detect-hook-test-changes.py が、id: diff の run: | を抜き出して試す。パスを変えたら、その
       # HOOK_TEST_INPUTS も直す（テストが突き合わせる）。
       - name: Compare with the base
         id: diff
+        # EVENT_NAME は check-repo.py の hook-tests-gate が守る。PR の run に push が渡ると、テストなしで必須のチェックが通る。
         env:
           EVENT_NAME: ${{ github.event_name }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
         run: |
-          # 判定できないときは、hook-tests を動かして、このジョブを成功で終える。失敗させると run が成功せず、
-          # push の基点（最後の成功）が進まないので、原因が続くと main が赤のまま抜け出せない。
+          # 判定できないときは、hook-tests を動かして、このジョブを成功で終える（KAD-32 の D12）。失敗させても、hook-tests は
+          # if で動くので、守りは同じ。
           run_hook_tests() {
             echo "::warning::$1 hook-tests を動かす。"
             echo "hook_tests=true" >> "$GITHUB_OUTPUT"
             exit 0
           }
           # 再実行は人が頼む確認なので、判定せずに動かす。判定し直すと、前の試行で動いて失敗した hook-tests を
-          # 飛ばし、run を緑にしうる。
+          # 飛ばし、run を緑にしうる。main への push の run でも動かすので、マージした結果を macOS で確かめたいときは、
+          # その run を Re-run all jobs する。
           if [ "${GITHUB_RUN_ATTEMPT:-1}" -gt 1 ]; then
             echo "hook_tests=true" >> "$GITHUB_OUTPUT"
             exit 0
@@ -139,16 +136,12 @@ jobs:
               { [ -n "$HEAD_SHA" ] && [ "$(git rev-parse -q --verify 'HEAD^2' || true)" = "$HEAD_SHA" ]; } \
                 || run_hook_tests "HEAD が PR のテスト用のマージコミットではない。"
               base=$(git rev-parse 'HEAD^1') ;;
-            # before にすると、前の push の hook-tests が失敗・取り消し・未実行でも飛ばしてしまうので、
-            # 最後に成功した main の push の run のコミットと比べる。一覧は新しい順（2026-11-28 に API で確かめた）。
-            # status=success では絞らない。絞り込みの索引が、終わった run を in_progress のまま持つことがあり、
-            # その run を飛ばして古い基点と比べてしまう（KAD-41）。絞らない一覧から、jq で run の実際の結論を見て選ぶ。
-            push) base=$(gh api "repos/$REPO/actions/workflows/ci.yaml/runs?branch=main&event=push&per_page=30" \
-                    --jq '[.workflow_runs[] | select(.conclusion == "success" and .event == "push" and .head_branch == "main")][0].head_sha // empty') \
-                    || run_hook_tests "最後に成功した main の push の run を読めない。" ;;
+            # マージした結果そのものの macOS のテストはしない。PR の run は、その時点のマージ先の先端と比べている。
+            push)
+              echo "hook_tests=false" >> "$GITHUB_OUTPUT"
+              exit 0 ;;
             *) echo "unexpected event: $EVENT_NAME" >&2; exit 1 ;;
           esac
-          [ -n "$base" ] || run_hook_tests "比べる基点がない（成功した run がないなど）。"
           echo "base: $base"
           rc=0
           # macOS のランナーは大文字・小文字を区別しないので、claude/Hooks/tests/test-x.sh などもテストの glob に入る。
