@@ -5,7 +5,8 @@
 # .sh は /bin/bash、.py は /usr/bin/python3 -B で動かす（本番と同じインタプリタ）。テストは、このスクリプトの環境を
 # そのまま受け継ぐ。Python で書かないのは、/usr/bin/python3 が xcrun の中継で SDKROOT などを環境変数に足し、
 # ロケールが C のときは Python が LC_CTYPE を変えて、それがテストに渡るため。
-# 1 つでも 0 以外で終わると（ファイルがない・知らない拡張子のときも）、終了コード 1 で終える。
+# 1 つでも 0 以外で終わると（ファイルがない・知らない拡張子のときも）、終了コード 1 で終える。INT・TERM で止められた
+# ときは、終わっていないテストの途中の出力を出してから、終了コード 1 で終える。
 # macOS の /bin/bash 3.2 で動かす。wait -n がないので、終わったかは、テストごとに書く終了コードのファイルで調べる。
 # .github/scripts/test-run-tests.py が回帰テスト。
 set -u
@@ -15,14 +16,21 @@ usage() {
   exit 2
 }
 [ "$#" -ge 2 ] || usage
+# 2 桁まで。桁が多いと、[ -lt ] が比べられずに、1 本も始めないまま回り続ける。
 case "$1" in
-  '' | *[!0-9]* | 0*) usage ;;
+  [1-9] | [1-9][0-9]) ;;
+  *) usage ;;
 esac
 max=$1
 shift
 
 dir=$(mktemp -d "${TMPDIR:-/tmp}/run-tests.XXXXXX") || exit 1
 trap 'rm -rf "$dir"' EXIT
+
+# 背景で動かしたコマンドは、ジョブ制御のない bash では SIGINT・SIGQUIT が無視の設定になり、exec の先にも残る。
+# 前景で動かしていた前と同じにするため、/usr/bin/perl で既定に戻してから、テストを exec する（環境変数は変えない）。
+# shellcheck disable=SC2016 # perl のコード
+default_signals='$SIG{INT} = $SIG{QUIT} = "DEFAULT"; exec { $ARGV[0] } @ARGV or die "run-tests.sh: cannot run $ARGV[0]: $!\n"'
 
 files=("$@")
 total=$#
@@ -44,8 +52,8 @@ start() {
   (
     begin=$SECONDS
     case "$f" in
-      *.sh) /bin/bash "$f" ;;
-      *.py) /usr/bin/python3 -B "$f" ;;
+      *.sh) /usr/bin/perl -e "$default_signals" /bin/bash "$f" ;;
+      *.py) /usr/bin/perl -e "$default_signals" /usr/bin/python3 -B "$f" ;;
       *)
         echo "run-tests.sh: unknown file type (want .sh or .py): $f"
         false
@@ -53,35 +61,80 @@ start() {
     esac </dev/null >"$dir/$i.log" 2>&1
     rc=$?
     echo "$rc $((SECONDS - begin))" >"$dir/$i.tmp" && mv "$dir/$i.tmp" "$dir/$i.rc"
-  ) &
+    # 子のシェルは runner の標準出力を持たない。持つと、runner が止められて終わった後も、テストが終わるまで
+    # runner の出力が閉じない。
+  ) >/dev/null 2>&1 &
   pids[i]=$!
   starts[i]=$SECONDS
 }
 
-# report <番号> <終了コード、または結果を書かずに消えたときは none> <秒>
+# result_of <番号>: 終わっていれば "<終了コード> <秒>" を出す。子のシェルが結果を書かずに消えたときは "none <秒>"。
+# 子のシェルは .rc を書いてから終わるので、消えた後に .rc がなければ、結果を書く前に消えた。
+result_of() {
+  if [ -f "$dir/$1.rc" ] || ! kill -0 "${pids[$1]}" 2>/dev/null; then
+    cat "$dir/$1.rc" 2>/dev/null || echo "none $((SECONDS - starts[$1]))"
+  fi
+}
+
+print_log() {
+  if [ -s "$dir/$1.log" ]; then
+    cat "$dir/$1.log"
+    # 改行で終わらない出力の後ろに ::endgroup:: が付くと、group が閉じない。
+    [ -z "$(tail -c 1 "$dir/$1.log")" ] || echo
+  fi
+}
+
+# report <番号> <終了コード、none、または unfinished> <秒>
 report() {
   local i=$1 rc=$2 secs=$3 why
   local f=${files[$1]}
-  if [ "$rc" = 0 ]; then
-    echo "::group::PASS $f (${secs}s)"
-  else
-    if [ "$rc" = none ]; then
-      why="ended without a result"
-    else
-      why="exit $rc"
-    fi
-    echo "::group::FAIL $f ($why, ${secs}s)"
+  case "$rc" in
+    0) echo "::group::PASS $f (${secs}s)" ;;
+    unfinished) echo "::group::UNFINISHED $f (${secs}s)" ;;
+    *)
+      if [ "$rc" = none ]; then
+        why="ended without a result"
+      else
+        why="exit $rc"
+      fi
+      echo "::group::FAIL $f ($why, ${secs}s)"
+      ;;
+  esac
+  if [ "$rc" != 0 ]; then
     nfail=$((nfail + 1))
-    failed="$failed$f ($why)
+    failed="$failed$f (${why:-unfinished})
 "
   fi
-  if [ -s "$dir/$i.log" ]; then
-    cat "$dir/$i.log"
-    # 改行で終わらない出力の後ろに ::endgroup:: が付くと、group が閉じない。
-    [ -z "$(tail -c 1 "$dir/$i.log")" ] || echo
-  fi
+  print_log "$i"
   echo "::endgroup::"
 }
+
+summary() {
+  echo "== $total files, $nfail failed"
+  [ "$nfail" -eq 0 ] && return
+  printf '%s' "$failed" | while IFS= read -r line; do
+    echo "::error::FAIL $line"
+  done
+}
+
+# ジョブの時間切れや取り消しで止められたとき、終わっていないテストの途中の出力を出してから終える。
+# 今までのように逐次に動かしていれば、止まったテストがどこまで進んだかがログに出ていた。
+interrupted() {
+  trap - INT TERM
+  echo "== interrupted; $((total - next)) files not started"
+  i=0
+  while [ "$i" -lt "$next" ]; do
+    if [ -z "${reported[i]:-}" ]; then
+      result=$(cat "$dir/$i.rc" 2>/dev/null) || result="unfinished $((SECONDS - starts[i]))"
+      # shellcheck disable=SC2086 # "<終了コード> <秒>" を 2 つの引数に分ける
+      report "$i" $result
+    fi
+    i=$((i + 1))
+  done
+  summary
+  exit 1
+}
+trap interrupted INT TERM
 
 while [ "$finished" -lt "$total" ]; do
   while [ "$running" -lt "$max" ] && [ "$next" -lt "$total" ]; do
@@ -93,17 +146,7 @@ while [ "$finished" -lt "$total" ]; do
   i=0
   while [ "$i" -lt "$next" ]; do
     if [ -z "${reported[i]:-}" ]; then
-      result=""
-      if [ -f "$dir/$i.rc" ]; then
-        result=$(cat "$dir/$i.rc")
-      elif ! kill -0 "${pids[i]}" 2>/dev/null; then
-        # 子のシェルは .rc を書いてから終わる。消えた後に .rc がなければ、結果を書く前に消えた。
-        if [ -f "$dir/$i.rc" ]; then
-          result=$(cat "$dir/$i.rc")
-        else
-          result="none $((SECONDS - starts[i]))"
-        fi
-      fi
+      result=$(result_of "$i")
       if [ -n "$result" ]; then
         # shellcheck disable=SC2086 # "<終了コード> <秒>" を 2 つの引数に分ける
         report "$i" $result
@@ -118,10 +161,5 @@ while [ "$finished" -lt "$total" ]; do
   [ "$progressed" = 1 ] || sleep 0.2
 done
 
-echo "== $total files, $nfail failed"
-if [ "$nfail" -gt 0 ]; then
-  printf '%s' "$failed" | while IFS= read -r line; do
-    echo "::error::FAIL $line"
-  done
-  exit 1
-fi
+summary
+[ "$nfail" -eq 0 ] || exit 1

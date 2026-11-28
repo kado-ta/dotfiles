@@ -89,7 +89,8 @@ class RunTestsTests(unittest.TestCase):
 
     def test_bad_arguments_fail(self):
         ok = self.write("test-ok.sh", "echo ok\n")
-        for args in ((), ("2",), ("0", ok), ("x", ok), ("", ok), ("-1", ok)):
+        for args in ((), ("2",), ("0", ok), ("x", ok), ("", ok), ("-1", ok), ("100", ok),
+                     ("99999999999999999999", ok)):
             with self.subTest(args=args):
                 code, out, err = self.run_runner(*args)
                 self.assertNotEqual(code, 0, out + err)
@@ -101,7 +102,7 @@ class RunTestsTests(unittest.TestCase):
         running.mkdir()
         body = (f'mkdir "{running}/$$"\n'
                 f'ls "{running}" | wc -l | tr -d " " > "{self.dir}/seen.$$"\n'
-                'sleep 1\n'
+                'sleep 0.5\n'
                 f'rmdir "{running}/$$"\n')
         paths = [self.write(f"test-{i}.sh", body) for i in range(5)]
         code, out, err = self.run_runner("2", *paths)
@@ -129,6 +130,40 @@ class RunTestsTests(unittest.TestCase):
         self.assertNotIn("FAKE", out)
         self.assertEqual(self.group(out, sh)[1], "bash=/bin/bash\nprobe=kept\nstdin=eof\n")
         self.assertEqual(self.group(out, py)[1], "bytecode 1\nprobe kept\nstdin ''\n")
+
+    def test_tests_get_the_default_sigint_and_sigquit(self):
+        # 背景で動かしたコマンドは、ジョブ制御のない bash では SIGINT・SIGQUIT が無視の設定になる。前景で動かしたときと
+        # 同じく、テストが INT を受け取れることを確かめる。
+        sh = self.write("test-a.sh", "trap 'echo trapped' INT\nkill -INT $$\necho after\n")
+        py = self.write("test-b.py", "import signal\nprint(signal.getsignal(signal.SIGINT) is signal.default_int_handler,\n"
+                        "      signal.getsignal(signal.SIGQUIT) is signal.SIG_DFL)\n")
+        code, out, err = self.run_runner("2", sh, py)
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.group(out, sh)[1], "trapped\nafter\n")
+        self.assertEqual(self.group(out, py)[1], "True True\n")
+
+    def test_interrupted_runner_shows_unfinished_output(self):
+        # ジョブの時間切れや取り消しで止められたとき、終わっていないテストの途中の出力を出し、失敗で終える。
+        pid_file = self.dir / "slow.pid"
+        slow = self.write("test-slow.sh", f'echo partial-line\necho "$$" > "{pid_file}"\nexec sleep 30\n')
+        fast = self.write("test-fast.sh", "echo fast\n")
+        self.addCleanup(self.kill_pid_in, pid_file)
+        proc = subprocess.Popen(["/bin/bash", str(RUNNER), "2", slow, fast], stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: proc.poll() is None and proc.kill())
+        deadline = time.monotonic() + 10
+        while not pid_file.exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        # 速いほうのテストが報告されるのを待ってから止める。
+        time.sleep(1)
+        proc.terminate()
+        out, err = proc.communicate(timeout=10)
+        self.assertEqual(proc.returncode, 1, out + err)
+        head, body = self.group(out, slow)
+        self.assertRegex(head, rf"^::group::UNFINISHED {re.escape(slow)} \(\d+s\)$")
+        self.assertEqual(body, "partial-line\n")
+        self.assertRegex(self.group(out, fast)[0], r"^::group::PASS ")
+        self.assertIn(f"::error::FAIL {slow} (unfinished)\n", out)
 
     def test_does_not_wait_for_background_processes(self):
         # テストが残した背景のプロセスは、テストの出力のファイルを持ったまま動く。runner はそれを待たない。
