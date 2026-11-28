@@ -43,6 +43,7 @@ HOOK_TEST_INPUTS = (
     "claude/scripts/tool.py",
     "claude/mcp/server.json",
     "claude/settings.json",
+    "claude/skills/codex-handoff/scripts/codex-handoff",
     ".github/workflows/ci.yaml",
     ".github/scripts/run-tests.sh",
     ".github/scripts/test-run-tests.py",
