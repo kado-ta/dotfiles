@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-11-28
 ---
 
@@ -637,6 +637,8 @@ frontmatter は `name: codex-handoff`、`argument-hint: "[review|full|challenge]
 - [ ] **8-3: スナップショットを作り直してもらう（ユーザー）**
 
   通常のターミナルで、close-out の worktree に移って `/usr/bin/python3 -B claude/scripts/skills-check.py snapshot` を実行してもらう。Claude は `python3 -B claude/scripts/skills-check.py check` が 0 で終わることを確かめる。
+
+  結果（2026-11-29）: KAD-38 と関係のない housing-ops の差分があったので、別の PR に移した（[test-report の 8-3](test-report.md#task-8-3)）。
 
 - [ ] **8-4: 記録して close-out の PR を出す**
 
