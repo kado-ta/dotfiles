@@ -132,8 +132,9 @@ jobs:
               base=$(git rev-parse 'HEAD^1') ;;
             # before にすると、前の push の hook-tests が失敗・取り消し・未実行でも飛ばしてしまうので、
             # 最後に成功した main の push の run のコミットと比べる。一覧は新しい順（2026-11-28 に API で確かめた）。
-            # 絞り込みが効かなかったとき（実行中のこの run が返るなど）に備えて、jq でも条件を確かめる。
-            push) base=$(gh api "repos/$REPO/actions/workflows/ci.yaml/runs?branch=main&event=push&status=success&per_page=1" \
+            # status=success では絞らない。絞り込みの索引が、終わった run を in_progress のまま持つことがあり、
+            # その run を飛ばして古い基点と比べてしまう（KAD-41）。絞らない一覧から、jq で run の実際の結論を見て選ぶ。
+            push) base=$(gh api "repos/$REPO/actions/workflows/ci.yaml/runs?branch=main&event=push&per_page=30" \
                     --jq '[.workflow_runs[] | select(.conclusion == "success" and .event == "push" and .head_branch == "main")][0].head_sha // empty') \
                     || run_hook_tests "最後に成功した main の push の run を読めない。" ;;
             *) echo "unexpected event: $EVENT_NAME" >&2; exit 1 ;;
