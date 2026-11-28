@@ -1,4 +1,5 @@
-"""公開リポジトリとして守る不変条件、設定ファイルの構文、Markdown の規約、手元と CI の検査ツールの版を検査する。
+"""公開リポジトリとして守る不変条件、設定ファイルの構文、Markdown の規約、手元と CI の検査ツールの版、CI の hook-tests の
+実行条件を検査する。
 
 使い方: python3 -B .github/scripts/check-repo.py [ROOT]
 検査ごとに PASS / FAIL を出し、1 件でも失敗すれば終了コード 1 を返す。
@@ -7,6 +8,7 @@
 CI は push の後に動くので、公開前に防ぐには push する前に手元で実行する。そのとき git add 前のファイルも見る。
 """
 
+import functools
 import getpass
 import json
 import os
@@ -35,6 +37,21 @@ CI_TOOLS = (
     ("zizmor", "ZIZMOR", "--version"),
     ("gitleaks", "GITLEAKS", "version"),
 )
+# hook-tests（macOS）は、changes が成功して hook_tests=false を出したときだけ飛ばす。if で飛ばしたジョブは成功を報告して
+# 必須のチェックを満たすので、式を簡単にすると、changes が失敗・取り消しになっただけでテストなしで通る（KAD-40）。
+# if が読む changes の outputs の配線（既定値を足すと、出力がないときに飛ぶ）と、必須のチェックが照合するジョブ名も守る。
+HOOK_TESTS_NAME = "Hook regression tests"
+HOOK_TESTS_IF = ("${{ !cancelled() && !(needs.changes.result == 'success' "
+                 "&& needs.changes.outputs.hook_tests == 'false') }}")
+# (ジョブ, ジョブの中の行頭（字下げとキー）, 値)。
+HOOK_TESTS_GATE = (
+    ("changes", "      hook_tests:", "${{ steps.diff.outputs.hook_tests }}"),
+    ("hook-tests", "    name:", HOOK_TESTS_NAME),
+    ("hook-tests", "    needs:", "changes"),
+    ("hook-tests", "    if:", HOOK_TESTS_IF),
+)
+# 必須のチェックの名前の照合が大文字・小文字を区別するかは確かめていないので、区別せずに数える。
+WORKFLOW_NAME = re.compile(rf"""\s*(?:- )?name:\s*(["']?){re.escape(HOOK_TESTS_NAME)}\1\s*(?:#.*)?""", re.IGNORECASE)
 TOOL_VERSION_TIMEOUT = 10
 TOOL_VERSION = re.compile(r"\d+\.\d+\.\d+")
 INTERPRETERS = {"bash", "/bin/bash", "sh", "/bin/sh"}
@@ -308,8 +325,16 @@ def in_worktree(path):
     return True
 
 
+@functools.cache
+def listed_files(root):
+    """git が追跡しているファイルと、無視されていない未追跡のファイル。検査ごとに git を起動しないよう、1 回の main() の
+    中で使い回す（main() の始めで空にする）。どの検査もリポジトリを書き換えないことが前提。書き換える検査を足すときは外す。
+    """
+    return tuple(f for f in git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0") if f)
+
+
 def repo_files(root, include_deleted=False):
-    files = [f for f in git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0") if f]
+    files = list(listed_files(root))
     # 作業ツリーで消したが index に反映していないファイルは、読めないので既定では除く。
     return files if include_deleted else [f for f in files if in_worktree(root / f)]
 
@@ -472,6 +497,51 @@ def check_tool_versions(root):
             hint = (f"update {prefix}_VERSION and {prefix}_SHA256 together in a separate PR" if local_newer
                     else f"run brew upgrade {name}")
             errors.append(f"{name} {found.group()} on PATH, but {CI_WORKFLOW} pins {expected} ({hint})")
+    return errors
+
+
+def job_block(lines, job):
+    """jobs の直下（字下げ 2）のジョブのブロックの行。ジョブがないか 2 つ以上あれば None。"""
+    starts = [i for i, line in enumerate(lines) if line.rstrip() == f"  {job}:"]
+    if len(starts) != 1:
+        return None
+    block = []
+    for line in lines[starts[0] + 1:]:
+        if line.strip() and not line.startswith("   ") and not line.lstrip().startswith("#"):
+            break
+        block.append(line)
+    return block
+
+
+def check_hook_tests_gate(root):
+    path = root / CI_WORKFLOW
+    if not path.is_file():
+        return [f"{CI_WORKFLOW}: missing"]
+    # 標準ライブラリに YAML の parser がないので、ジョブのブロックを字下げで切り出し、決まった字下げの行だけを読む。
+    # ステップの if:（字下げ 8 など）は数えない。
+    lines = path.read_text(encoding="utf-8").splitlines()
+    blocks, errors = {}, []
+    for job, prefix, expected in HOOK_TESTS_GATE:
+        if job not in blocks:
+            blocks[job] = job_block(lines, job)
+            if blocks[job] is None:
+                errors.append(f"{CI_WORKFLOW}: the {job} job must appear exactly once")
+        if blocks[job] is None:
+            continue
+        values = [line[len(prefix):].strip() for line in blocks[job] if line.startswith(prefix)]
+        if values != [expected]:
+            errors.append(f"{CI_WORKFLOW}: {job} must keep {prefix.strip()} {expected} "
+                          f"(update HOOK_TESTS_GATE in check-repo.py too when changing it on purpose)")
+    # 必須のチェックはジョブ名で照合されるので、同じ名前のジョブ（hook-tests に needs する集約のジョブなど）がほかにあると、
+    # その結果（hook-tests の失敗で skipped になると成功扱い）で満たされうる。字下げを問わずに数えるので、ステップ名と
+    # ワークフロー名の行も数える（安全側の誤検知）。
+    named = [f"{rel}:{lineno}" for rel in repo_files(root)
+             if rel.startswith(".github/workflows/") and rel.endswith((".yml", ".yaml"))
+             for lineno, line in enumerate((root / rel).read_text(encoding="utf-8").splitlines(), 1)
+             if WORKFLOW_NAME.fullmatch(line)]
+    if len(named) > 1:
+        errors.append(f"name: {HOOK_TESTS_NAME} must appear only once in the workflows, "
+                      f"on the hook-tests job ({', '.join(named)})")
     return errors
 
 
@@ -1019,6 +1089,7 @@ CHECKS = (
     ("secret-files", check_secret_files),
     ("secret-content", check_secret_content),
     ("tool-versions", check_tool_versions),
+    ("hook-tests-gate", check_hook_tests_gate),
     ("hook-scripts", check_hook_scripts),
     ("push-permissions", check_push_permissions),
     ("codex-handoff", check_codex_handoff),
@@ -1052,6 +1123,8 @@ def exception_detail(e, root):
 
 def main(argv):
     root = Path(argv[1]) if len(argv) > 1 else Path(__file__).resolve().parents[2]
+    # テストはモジュールを読み込んで main() を何度も呼ぶので、前の実行の一覧を使わない。
+    listed_files.cache_clear()
     failed = False
     for name, check in CHECKS:
         try:

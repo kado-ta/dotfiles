@@ -136,12 +136,28 @@ SCRIPT_DIR_LINE = 'SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)\n'
 GUARD = 'if [ -f "$SCRIPT_DIR/../.git" ]; then\n  echo "$SCRIPT_DIR is in a git worktree." >&2\n  exit 1\nfi\n'
 LINK_BODY = 'mkdir -p "$HOME/.aws"\nln -snfv "$SCRIPT_DIR/config" "$HOME/.aws/config"\n'
 CI_WORKFLOW = ".github/workflows/ci.yaml"
-CI_VERSIONS = (
+HOOK_TESTS_IF = "${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.hook_tests == 'false') }}"
+CI_YAML = (
+    "jobs:\n"
+    "  checks:\n"
     "    env:\n"
     "      SHELLCHECK_VERSION: v0.11.0\n"
     "      ACTIONLINT_VERSION: 1.7.12\n"
     "      ZIZMOR_VERSION: 1.33.1\n"
     "      GITLEAKS_VERSION: 8.30.1\n"
+    "  changes:\n"
+    "    outputs:\n"
+    "      hook_tests: ${{ steps.diff.outputs.hook_tests }}\n"
+    "    steps:\n"
+    "      - id: diff\n"
+    "        run: echo diff\n"
+    "  hook-tests:\n"
+    "    name: Hook regression tests\n"
+    "    needs: changes\n"
+    "    if: " + HOOK_TESTS_IF + "\n"
+    "    runs-on: macos-latest\n"
+    "    steps:\n"
+    "      - run: echo test\n"
 )
 # 手元（Homebrew）の版のコマンドの出力（2026-11-25 に確かめた）。偽のツールが出す。
 FAKE_VERSION_OUTPUT = {
@@ -277,6 +293,8 @@ class CheckRepoTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         self.git("init", "-q")
+        # 最小構成のファイルは、最後に 1 回の git add で入れる（1 回ずつだと、git の起動だけで 1 件あたり約 0.15 秒かかる）。
+        self.pending_add = []
         self.write_settings(settings())
         self.write_project_settings(project_settings())
         self.write("claude/hooks/direct.sh", "#!/bin/bash\n", 0o755)
@@ -290,7 +308,9 @@ class CheckRepoTests(unittest.TestCase):
         self.write("mise/mise_config.toml", PARANOID_CONFIG)
         self.write("bin/.gitconfig", GITCONFIG)
         self.write("aws/link.sh", link_script(), 0o755)
-        self.write(CI_WORKFLOW, CI_VERSIONS)
+        self.write(CI_WORKFLOW, CI_YAML)
+        self.git("add", "--", *self.pending_add)
+        self.pending_add = None
         self.path_dirs = [self.fake_bin]
 
     def override_tool(self, name, body):
@@ -308,7 +328,9 @@ class CheckRepoTests(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
         path.chmod(mode)
-        if add:
+        if add and self.pending_add is not None:
+            self.pending_add.append(rel)
+        elif add:
             self.git("add", "--", rel)
 
     def write_settings(self, data):
@@ -628,7 +650,7 @@ class CheckRepoTests(unittest.TestCase):
 
     def test_newer_local_tool_asks_to_bump_ci(self):
         # 1.7.12 は 1.7.9 より新しい（文字列ではなく数で比べる）。
-        self.write(CI_WORKFLOW, CI_VERSIONS.replace("ACTIONLINT_VERSION: 1.7.12", "ACTIONLINT_VERSION: 1.7.9"))
+        self.write(CI_WORKFLOW, CI_YAML.replace("ACTIONLINT_VERSION: 1.7.12", "ACTIONLINT_VERSION: 1.7.9"))
         self.assert_fails(
             "FAIL tool-versions",
             "actionlint 1.7.12 on PATH, but .github/workflows/ci.yaml pins 1.7.9 "
@@ -637,7 +659,7 @@ class CheckRepoTests(unittest.TestCase):
 
     def test_older_local_tool_asks_to_brew_upgrade(self):
         # ほかの Mac で先に CI を上げたときなど。CI の版を下げる案内をしない。
-        self.write(CI_WORKFLOW, CI_VERSIONS.replace("ZIZMOR_VERSION: 1.33.1", "ZIZMOR_VERSION: 1.34.0"))
+        self.write(CI_WORKFLOW, CI_YAML.replace("ZIZMOR_VERSION: 1.33.1", "ZIZMOR_VERSION: 1.34.0"))
         self.assert_fails(
             "FAIL tool-versions",
             "zizmor 1.33.1 on PATH, but .github/workflows/ci.yaml pins 1.34.0 (run brew upgrade zizmor)",
@@ -647,26 +669,92 @@ class CheckRepoTests(unittest.TestCase):
         self.git("rm", "-q", "-f", CI_WORKFLOW)
         self.assert_fails("FAIL tool-versions", ".github/workflows/ci.yaml: missing")
 
+    def test_changed_hook_tests_gate_fails(self):
+        # 式を簡単にすると、changes が失敗しただけで hook-tests が飛ばされ、テストなしで必須のチェックが通る。
+        job_if = "    if: " + HOOK_TESTS_IF + "\n"
+        step_if = "      - if: " + HOOK_TESTS_IF + "\n        run:"
+        keep_if, keep_needs = "hook-tests must keep if: " + HOOK_TESTS_IF, "hook-tests must keep needs: changes"
+        keep_name = "hook-tests must keep name: Hook regression tests"
+        output = "${{ steps.diff.outputs.hook_tests }}"
+        # 必須のチェックはジョブ名で照合される。hook-tests が失敗すると、needs する集約のジョブは skipped（成功扱い）になる。
+        aggregate = "  hook-gate:\n    name: Hook regression tests\n    needs: hook-tests\n    runs-on: ubuntu-latest\n"
+        cases = {
+            "simplified if": (CI_YAML.replace(HOOK_TESTS_IF, "${{ needs.changes.outputs.hook_tests == 'true' }}"), keep_if),
+            "if without !cancelled()": (CI_YAML.replace("!cancelled() && ", ""), keep_if),
+            "if moved to a step": (CI_YAML.replace(job_if, "").replace("      - run:", step_if), keep_if),
+            # ステップのキーの行（字下げ 8）の if: も数えない。
+            "if moved to a step key line": (CI_YAML.replace(job_if, "").replace(
+                "      - run: echo test\n", "      - run: echo test\n        if: " + HOOK_TESTS_IF + "\n"), keep_if),
+            "without needs": (CI_YAML.replace("    needs: changes\n", ""), keep_needs),
+            "more needs": (CI_YAML.replace("needs: changes", "needs: [changes, checks]"), keep_needs),
+            # 出力がないときに 'false' になり、飛ばされる。
+            "output with a default": (CI_YAML.replace(output, "${{ steps.diff.outputs.hook_tests || 'false' }}"),
+                                      "changes must keep hook_tests: " + output),
+            "renamed job": (CI_YAML.replace("name: Hook regression tests", "name: Hook tests"), keep_name),
+            "name moved to an aggregate job": (CI_YAML.replace("    name: Hook regression tests\n", "") + aggregate,
+                                               keep_name),
+        }
+        for name, (text, message) in cases.items():
+            with self.subTest(name):
+                self.write(CI_WORKFLOW, text)
+                self.assert_fails("FAIL hook-tests-gate", ".github/workflows/ci.yaml: " + message)
+
+    def test_duplicate_hook_tests_name_fails(self):
+        other = "jobs:\n  gate:\n    name: 'Hook regression tests'\n    runs-on: ubuntu-latest\n"
+        cases = {
+            "another job in ci.yaml": (CI_WORKFLOW, CI_YAML + "  gate:\n    name: Hook regression tests\n"),
+            "a job in another .yaml workflow": (".github/workflows/other.yaml", other),
+            "a job in another .yml workflow": (".github/workflows/other.yml", other),
+            # 必須のチェックの名前の照合が大文字・小文字を区別するかは確かめていないので、区別せずに数える。
+            "a job with a different case": (".github/workflows/other.yaml",
+                                            other.replace("Hook regression tests", "Hook Regression Tests")),
+        }
+        for name, (rel, text) in cases.items():
+            with self.subTest(name):
+                self.write(rel, text)
+                files = {CI_WORKFLOW: CI_YAML, rel: text}
+                where = ", ".join(f"{f}:{n}" for f in sorted(files) for n, line in enumerate(files[f].splitlines(), 1)
+                                  if "hook regression tests" in line.lower())
+                self.assert_fails("FAIL hook-tests-gate", "name: Hook regression tests must appear only once in the workflows",
+                                  f"({where})")
+            # 次の場合に残さない。
+            self.write(CI_WORKFLOW, CI_YAML)
+            if rel != CI_WORKFLOW:
+                self.git("rm", "-q", "-f", rel)
+
+    def test_missing_gate_jobs_fail(self):
+        for job in ("hook-tests", "changes"):
+            with self.subTest(job):
+                self.write(CI_WORKFLOW, CI_YAML.replace(f"  {job}:", f"  {job}-renamed:"))
+                self.assert_fails("FAIL hook-tests-gate", f".github/workflows/ci.yaml: the {job} job must appear exactly once")
+
+    def test_hook_tests_gate_reads_only_its_jobs(self):
+        # ジョブのブロックは、次のジョブの行で終わる。後ろのジョブの needs・if は数えない。
+        later = ("  later:\n    needs: changes\n    if: ${{ always() }}\n    outputs:\n"
+                 "      hook_tests: 'false'\n    runs-on: ubuntu-latest\n")
+        self.write(CI_WORKFLOW, CI_YAML + later)
+        self.assert_passes()
+
     def test_missing_version_key_fails(self):
-        self.write(CI_WORKFLOW, CI_VERSIONS.replace("      GITLEAKS_VERSION: 8.30.1\n", ""))
+        self.write(CI_WORKFLOW, CI_YAML.replace("      GITLEAKS_VERSION: 8.30.1\n", ""))
         self.assert_fails("FAIL tool-versions", ".github/workflows/ci.yaml: GITLEAKS_VERSION must be set exactly once")
 
     def test_duplicate_version_key_fails(self):
-        self.write(CI_WORKFLOW, CI_VERSIONS + "      GITLEAKS_VERSION: 8.31.0\n")
+        self.write(CI_WORKFLOW, CI_YAML + "      GITLEAKS_VERSION: 8.31.0\n")
         self.assert_fails("FAIL tool-versions", ".github/workflows/ci.yaml: GITLEAKS_VERSION must be set exactly once")
 
     def test_quoted_version_values_pass(self):
         # 引用符で囲んでも、GitHub Actions に渡る値は変わらない。
-        text = CI_VERSIONS.replace("SHELLCHECK_VERSION: v0.11.0", 'SHELLCHECK_VERSION: "v0.11.0"')
+        text = CI_YAML.replace("SHELLCHECK_VERSION: v0.11.0", 'SHELLCHECK_VERSION: "v0.11.0"')
         self.write(CI_WORKFLOW, text.replace("GITLEAKS_VERSION: 8.30.1", "GITLEAKS_VERSION: '8.30.1'"))
         self.assert_passes()
 
     def test_version_value_with_comment_passes(self):
-        self.write(CI_WORKFLOW, CI_VERSIONS.replace("ZIZMOR_VERSION: 1.33.1", "ZIZMOR_VERSION: 1.33.1  # pinned"))
+        self.write(CI_WORKFLOW, CI_YAML.replace("ZIZMOR_VERSION: 1.33.1", "ZIZMOR_VERSION: 1.33.1  # pinned"))
         self.assert_passes()
 
     def test_unreadable_pinned_version_fails_and_checks_the_rest(self):
-        text = CI_VERSIONS.replace("SHELLCHECK_VERSION: v0.11.0", "SHELLCHECK_VERSION: latest")
+        text = CI_YAML.replace("SHELLCHECK_VERSION: v0.11.0", "SHELLCHECK_VERSION: latest")
         self.write(CI_WORKFLOW, text.replace("GITLEAKS_VERSION: 8.30.1", "GITLEAKS_VERSION: 8.31.0"))
         self.assert_fails(
             "FAIL tool-versions",
@@ -692,14 +780,37 @@ class CheckRepoTests(unittest.TestCase):
         self.assert_fails("FAIL tool-versions", "cannot read the version of zizmor")
 
     def test_hanging_tool_fails_without_path_and_checks_the_rest(self):
-        # 版のコマンドがタイムアウト（10 秒）したとき。例外のメッセージにはツールのパスが入る。
+        # 版のコマンドがタイムアウトしたとき。例外のメッセージにはツールのパスが入る。
+        # 上限の 10 秒は待たず、モジュールを読み込んで 1 秒にする（test_hanging_gitleaks_fails_without_path と同じ）。
         self.override_tool("zizmor", "exec sleep 30\n")
-        self.write(CI_WORKFLOW, CI_VERSIONS.replace("GITLEAKS_VERSION: 8.30.1", "GITLEAKS_VERSION: 8.31.0"))
-        code, out = self.check()
-        self.assertEqual(code, 1, out)
-        self.assertIn("cannot read the version of zizmor", out)
-        self.assertIn("gitleaks 8.30.1 on PATH", out)
-        self.assertNotIn(str(self.path_dirs[0]), out)
+        self.write(CI_WORKFLOW, CI_YAML.replace("GITLEAKS_VERSION: 8.30.1", "GITLEAKS_VERSION: 8.31.0"))
+        check_repo = load_check_repo()
+        path = os.pathsep.join([*map(str, self.path_dirs), os.environ["PATH"]])
+        out = io.StringIO()
+        # 前のサブプロセスの版と同じく、標準出力と標準エラーの両方にパスが出ないことを確かめる。
+        with (mock.patch.object(check_repo, "TOOL_VERSION_TIMEOUT", 1), mock.patch.dict(os.environ, {"PATH": path}),
+              contextlib.redirect_stdout(out), contextlib.redirect_stderr(out)):
+            code = check_repo.main(["check-repo.py", str(self.root)])
+        self.assertEqual(code, 1, out.getvalue())
+        self.assertIn("cannot read the version of zizmor", out.getvalue())
+        self.assertIn("gitleaks 8.30.1 on PATH", out.getvalue())
+        self.assertNotIn(str(self.path_dirs[0]), out.getvalue())
+
+    def test_main_lists_the_files_again_on_each_run(self):
+        # check-repo.py は 1 回の main() の中で git ls-files の結果を使い回す。同じモジュールで main() を続けて呼んだとき、
+        # 前の実行の一覧を使うと、後から足したファイルを見ない。
+        check_repo = load_check_repo()
+        path = os.pathsep.join([*map(str, self.path_dirs), os.environ["PATH"]])
+        first, second = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, {"PATH": path}):
+            with contextlib.redirect_stdout(first):
+                first_code = check_repo.main(["check-repo.py", str(self.root)])
+            self.write("broken.json", "{\n", add=False)
+            with contextlib.redirect_stdout(second):
+                second_code = check_repo.main(["check-repo.py", str(self.root)])
+        self.assertEqual(first_code, 0, first.getvalue())
+        self.assertEqual(second_code, 1, second.getvalue())
+        self.assertIn("FAIL syntax\n  broken.json:", second.getvalue())
 
     def test_tool_that_cannot_start_fails_without_path(self):
         self.override_tool("shellcheck", "")
