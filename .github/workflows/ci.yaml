@@ -163,6 +163,7 @@ jobs:
     needs: changes
     # if で飛ばしたジョブは Success を報告し、必須のチェックを満たす。changes が成功して false を出したときだけ飛ばす。
     # !cancelled() がないと、changes が失敗したときに飛ばされ、テストなしで必須のチェックが通る。
+    # needs と if は check-repo.py の hook-tests-gate が守る。わざと変えるときは、その定数も変える。
     if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.hook_tests == 'false') }}
     runs-on: macos-latest
     timeout-minutes: 10

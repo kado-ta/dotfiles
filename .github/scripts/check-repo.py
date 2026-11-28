@@ -1,4 +1,5 @@
-"""公開リポジトリとして守る不変条件、設定ファイルの構文、Markdown の規約、手元と CI の検査ツールの版を検査する。
+"""公開リポジトリとして守る不変条件、設定ファイルの構文、Markdown の規約、手元と CI の検査ツールの版、CI の hook-tests の
+実行条件を検査する。
 
 使い方: python3 -B .github/scripts/check-repo.py [ROOT]
 検査ごとに PASS / FAIL を出し、1 件でも失敗すれば終了コード 1 を返す。
@@ -34,6 +35,13 @@ CI_TOOLS = (
     ("actionlint", "ACTIONLINT", "--version"),
     ("zizmor", "ZIZMOR", "--version"),
     ("gitleaks", "GITLEAKS", "version"),
+)
+# hook-tests（macOS）は、changes が成功して hook_tests=false を出したときだけ飛ばす。if で飛ばしたジョブは成功を報告して
+# 必須のチェックを満たすので、式を簡単にすると、changes が失敗・取り消しになっただけでテストなしで通る（KAD-40）。
+HOOK_TESTS_JOB = "hook-tests"
+HOOK_TESTS_KEYS = (
+    ("needs", "changes"),
+    ("if", "${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.hook_tests == 'false') }}"),
 )
 TOOL_VERSION_TIMEOUT = 10
 TOOL_VERSION = re.compile(r"\d+\.\d+\.\d+")
@@ -454,6 +462,30 @@ def check_tool_versions(root):
             hint = (f"update {prefix}_VERSION and {prefix}_SHA256 together in a separate PR" if local_newer
                     else f"run brew upgrade {name}")
             errors.append(f"{name} {found.group()} on PATH, but {CI_WORKFLOW} pins {expected} ({hint})")
+    return errors
+
+
+def check_hook_tests_gate(root):
+    path = root / CI_WORKFLOW
+    if not path.is_file():
+        return [f"{CI_WORKFLOW}: missing"]
+    # 標準ライブラリに YAML の parser がないので、jobs の直下（字下げ 2）のジョブのブロックを字下げで切り出し、
+    # ジョブのキー（字下げ 4）を読む。ステップの if:（字下げ 8 など）は数えない。
+    lines = path.read_text(encoding="utf-8").splitlines()
+    starts = [i for i, line in enumerate(lines) if line.rstrip() == f"  {HOOK_TESTS_JOB}:"]
+    if len(starts) != 1:
+        return [f"{CI_WORKFLOW}: the {HOOK_TESTS_JOB} job must appear exactly once"]
+    block = []
+    for line in lines[starts[0] + 1:]:
+        if line.strip() and not line.startswith("   ") and not line.lstrip().startswith("#"):
+            break
+        block.append(line)
+    errors = []
+    for key, expected in HOOK_TESTS_KEYS:
+        values = [line[len(f"    {key}:"):].strip() for line in block if line.startswith(f"    {key}:")]
+        if values != [expected]:
+            errors.append(f"{CI_WORKFLOW}: {HOOK_TESTS_JOB} must keep {key}: {expected} "
+                          f"(update HOOK_TESTS_KEYS in check-repo.py too when changing it on purpose)")
     return errors
 
 
@@ -941,6 +973,7 @@ CHECKS = (
     ("secret-files", check_secret_files),
     ("secret-content", check_secret_content),
     ("tool-versions", check_tool_versions),
+    ("hook-tests-gate", check_hook_tests_gate),
     ("hook-scripts", check_hook_scripts),
     ("push-permissions", check_push_permissions),
     ("edit-permissions", check_edit_permissions),

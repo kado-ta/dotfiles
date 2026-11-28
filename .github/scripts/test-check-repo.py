@@ -130,12 +130,21 @@ SCRIPT_DIR_LINE = 'SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)\n'
 GUARD = 'if [ -f "$SCRIPT_DIR/../.git" ]; then\n  echo "$SCRIPT_DIR is in a git worktree." >&2\n  exit 1\nfi\n'
 LINK_BODY = 'mkdir -p "$HOME/.aws"\nln -snfv "$SCRIPT_DIR/config" "$HOME/.aws/config"\n'
 CI_WORKFLOW = ".github/workflows/ci.yaml"
-CI_VERSIONS = (
+HOOK_TESTS_IF = "${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.hook_tests == 'false') }}"
+CI_YAML = (
+    "jobs:\n"
+    "  checks:\n"
     "    env:\n"
     "      SHELLCHECK_VERSION: v0.11.0\n"
     "      ACTIONLINT_VERSION: 1.7.12\n"
     "      ZIZMOR_VERSION: 1.33.1\n"
     "      GITLEAKS_VERSION: 8.30.1\n"
+    "  hook-tests:\n"
+    "    needs: changes\n"
+    "    if: " + HOOK_TESTS_IF + "\n"
+    "    runs-on: macos-latest\n"
+    "    steps:\n"
+    "      - run: echo test\n"
 )
 # 手元（Homebrew）の版のコマンドの出力（2026-11-25 に確かめた）。偽のツールが出す。
 FAKE_VERSION_OUTPUT = {
@@ -280,7 +289,7 @@ class CheckRepoTests(unittest.TestCase):
         self.write("mise/mise_config.toml", PARANOID_CONFIG)
         self.write("bin/.gitconfig", GITCONFIG)
         self.write("aws/link.sh", link_script(), 0o755)
-        self.write(CI_WORKFLOW, CI_VERSIONS)
+        self.write(CI_WORKFLOW, CI_YAML)
         self.path_dirs = [self.fake_bin]
 
     def override_tool(self, name, body):
@@ -618,7 +627,7 @@ class CheckRepoTests(unittest.TestCase):
 
     def test_newer_local_tool_asks_to_bump_ci(self):
         # 1.7.12 は 1.7.9 より新しい（文字列ではなく数で比べる）。
-        self.write(CI_WORKFLOW, CI_VERSIONS.replace("ACTIONLINT_VERSION: 1.7.12", "ACTIONLINT_VERSION: 1.7.9"))
+        self.write(CI_WORKFLOW, CI_YAML.replace("ACTIONLINT_VERSION: 1.7.12", "ACTIONLINT_VERSION: 1.7.9"))
         self.assert_fails(
             "FAIL tool-versions",
             "actionlint 1.7.12 on PATH, but .github/workflows/ci.yaml pins 1.7.9 "
@@ -627,7 +636,7 @@ class CheckRepoTests(unittest.TestCase):
 
     def test_older_local_tool_asks_to_brew_upgrade(self):
         # ほかの Mac で先に CI を上げたときなど。CI の版を下げる案内をしない。
-        self.write(CI_WORKFLOW, CI_VERSIONS.replace("ZIZMOR_VERSION: 1.33.1", "ZIZMOR_VERSION: 1.34.0"))
+        self.write(CI_WORKFLOW, CI_YAML.replace("ZIZMOR_VERSION: 1.33.1", "ZIZMOR_VERSION: 1.34.0"))
         self.assert_fails(
             "FAIL tool-versions",
             "zizmor 1.33.1 on PATH, but .github/workflows/ci.yaml pins 1.34.0 (run brew upgrade zizmor)",
@@ -637,26 +646,47 @@ class CheckRepoTests(unittest.TestCase):
         self.git("rm", "-q", "-f", CI_WORKFLOW)
         self.assert_fails("FAIL tool-versions", ".github/workflows/ci.yaml: missing")
 
+    def test_changed_hook_tests_gate_fails(self):
+        # 式を簡単にすると、changes が失敗しただけで hook-tests が飛ばされ、テストなしで必須のチェックが通る。
+        job_if = "    if: " + HOOK_TESTS_IF + "\n"
+        step_if = "      - if: " + HOOK_TESTS_IF + "\n        run:"
+        cases = {
+            "simplified if": CI_YAML.replace(HOOK_TESTS_IF, "${{ needs.changes.outputs.hook_tests == 'true' }}"),
+            "if without !cancelled()": CI_YAML.replace("!cancelled() && ", ""),
+            "if moved to a step": CI_YAML.replace(job_if, "").replace("      - run:", step_if),
+            "without needs": CI_YAML.replace("    needs: changes\n", ""),
+            "more needs": CI_YAML.replace("needs: changes", "needs: [changes, checks]"),
+        }
+        for name, text in cases.items():
+            with self.subTest(name):
+                self.write(CI_WORKFLOW, text)
+                self.assert_fails("FAIL hook-tests-gate", ".github/workflows/ci.yaml: hook-tests must keep "
+                                  + ("needs: changes" if "needs" in name else "if: " + HOOK_TESTS_IF))
+
+    def test_missing_hook_tests_job_fails(self):
+        self.write(CI_WORKFLOW, CI_YAML.replace("  hook-tests:", "  hook-test:"))
+        self.assert_fails("FAIL hook-tests-gate", ".github/workflows/ci.yaml: the hook-tests job must appear exactly once")
+
     def test_missing_version_key_fails(self):
-        self.write(CI_WORKFLOW, CI_VERSIONS.replace("      GITLEAKS_VERSION: 8.30.1\n", ""))
+        self.write(CI_WORKFLOW, CI_YAML.replace("      GITLEAKS_VERSION: 8.30.1\n", ""))
         self.assert_fails("FAIL tool-versions", ".github/workflows/ci.yaml: GITLEAKS_VERSION must be set exactly once")
 
     def test_duplicate_version_key_fails(self):
-        self.write(CI_WORKFLOW, CI_VERSIONS + "      GITLEAKS_VERSION: 8.31.0\n")
+        self.write(CI_WORKFLOW, CI_YAML + "      GITLEAKS_VERSION: 8.31.0\n")
         self.assert_fails("FAIL tool-versions", ".github/workflows/ci.yaml: GITLEAKS_VERSION must be set exactly once")
 
     def test_quoted_version_values_pass(self):
         # 引用符で囲んでも、GitHub Actions に渡る値は変わらない。
-        text = CI_VERSIONS.replace("SHELLCHECK_VERSION: v0.11.0", 'SHELLCHECK_VERSION: "v0.11.0"')
+        text = CI_YAML.replace("SHELLCHECK_VERSION: v0.11.0", 'SHELLCHECK_VERSION: "v0.11.0"')
         self.write(CI_WORKFLOW, text.replace("GITLEAKS_VERSION: 8.30.1", "GITLEAKS_VERSION: '8.30.1'"))
         self.assert_passes()
 
     def test_version_value_with_comment_passes(self):
-        self.write(CI_WORKFLOW, CI_VERSIONS.replace("ZIZMOR_VERSION: 1.33.1", "ZIZMOR_VERSION: 1.33.1  # pinned"))
+        self.write(CI_WORKFLOW, CI_YAML.replace("ZIZMOR_VERSION: 1.33.1", "ZIZMOR_VERSION: 1.33.1  # pinned"))
         self.assert_passes()
 
     def test_unreadable_pinned_version_fails_and_checks_the_rest(self):
-        text = CI_VERSIONS.replace("SHELLCHECK_VERSION: v0.11.0", "SHELLCHECK_VERSION: latest")
+        text = CI_YAML.replace("SHELLCHECK_VERSION: v0.11.0", "SHELLCHECK_VERSION: latest")
         self.write(CI_WORKFLOW, text.replace("GITLEAKS_VERSION: 8.30.1", "GITLEAKS_VERSION: 8.31.0"))
         self.assert_fails(
             "FAIL tool-versions",
@@ -684,7 +714,7 @@ class CheckRepoTests(unittest.TestCase):
     def test_hanging_tool_fails_without_path_and_checks_the_rest(self):
         # 版のコマンドがタイムアウト（10 秒）したとき。例外のメッセージにはツールのパスが入る。
         self.override_tool("zizmor", "exec sleep 30\n")
-        self.write(CI_WORKFLOW, CI_VERSIONS.replace("GITLEAKS_VERSION: 8.30.1", "GITLEAKS_VERSION: 8.31.0"))
+        self.write(CI_WORKFLOW, CI_YAML.replace("GITLEAKS_VERSION: 8.30.1", "GITLEAKS_VERSION: 8.31.0"))
         code, out = self.check()
         self.assertEqual(code, 1, out)
         self.assertIn("cannot read the version of zizmor", out)
