@@ -139,3 +139,15 @@ C4 の見込みが外れたのは、手元（Mac の sandbox の中、git の起
 | C5 `changes` | 8 秒 |
 
 `ubuntu-slim` では、`test-check-repo.py` は標準の Linux（4 CPU）の 128 秒から 215 秒に延びた。`timeout-minutes`（10 分）までは余裕がある。
+
+<a name="ci-3"></a>
+
+### PR #174 の 3 回目（run `46182426477`、`b651291`、2026-11-28T19:41Z、文書だけのコミット）
+
+| ジョブ | 結果 |
+| --- | --- |
+| `Repository checks`（`ubuntu-slim`） | 465 秒（料金 8 分 × 0.002 = 0.016 ドル）。`test-check-repo.py` は 169 件 OK で 408 秒。ほかのステップも 2〜3 倍遅かった（checkout 7 秒、shellcheck 11 秒）。イメージは 2 回目と同じ 20261122.61.1 |
+| Hook regression tests | 101 秒 |
+| `changes`（`ubuntu-slim`） | 10 秒 |
+
+1 CPU のコンテナの速さが run によって大きく揺れると見ている（原因は確かめていない）。上限の 10 分まで残りは約 2 分で、時間切れで必須のチェックが落ちうるので、`Repository checks` は標準の Linux に戻した（plan の D11。2026-11-29、ユーザーが選んだ）。

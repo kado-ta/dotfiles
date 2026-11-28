@@ -124,6 +124,7 @@ run `46166181642`・`46166525815`（2026-11-28）のログの時刻から、フ�
   - 対応しない（調べる・測る）: 時間の上限を持つテストが、3 本並べたことで揺れうる（R1）。`ubuntu-slim` の提供状況（R7）。
 - D11: （PR の 1 回目の run と Codex のレビューの 2 回目の後に足した。2026-11-29）
   - `Repository checks` は 141 秒で、120 秒に届かなかった（C4。[試験記録](test-report.md#ci-1)）。手元の内訳を CI に当てはめた見込みが外れた。ユーザーが選んだとおり、`Repository checks` も `ubuntu-slim` にし（D7 の見送りを覆す）、`timeout-minutes` を 5 から 10 にする（1 CPU で遅くなっても止めない。ジョブの上限は 15 分）。料金は 1 分 0.002 ドルなので、3〜4 分かかっても、標準の Linux の 2 分（0.012 ドル）より安い。コンテナが root で動くと、`test-check-repo.py` の権限のテスト 3 件が skip になるので、PR の run で skip が出たら戻す。
+    - 結果: skip はなかったが、236 秒と 465 秒で速さが 2 倍揺れ、上限の 10 分に近づいた（[試験記録](test-report.md#ci-3)）。時間切れで必須のチェックが落ちうるので、`Repository checks` は標準の Linux（`timeout-minutes` 5）に戻した（2026-11-29、ユーザーが選んだ）。`changes` は 3 回とも 8〜10 秒で安定しているので、`ubuntu-slim` のまま。C4 は満たさなかった。テストを 2 つのプロセスに分ける案は、後続の Issue にする。
   - Codex の 2 回目の指摘のうち 4 件を採る（[試験記録](test-report.md#codex-2)）。`PERL5OPT` があれば runner を動かさない（perl がテストを動かさずに 0 で終えられるため）。報告の前に「報告した」印を付ける。runner の回帰テストが失敗しても、テストのステップは動かす（`if: ${{ !cancelled() }}`）。タイムアウトのテストで標準エラーも見る。
 
 <a name="risks"></a>
@@ -172,20 +173,21 @@ run `46166181642`・`46166525815`（2026-11-28）のログの時刻から、フ�
 
 ### PR の run の実測で直した見込み（2026-11-29）
 
-PR #174 の 2 回目の run（[試験記録](test-report.md#ci-2)）の料金の分で数え直した。`checks` は `ubuntu-slim` で 4 分（0.002 ドル/分）、`changes` は `ubuntu-slim` で 1 分、`hook-tests` は 2 分（1 回目 95 秒、2 回目 101 秒）。hook-tests が動く割合と run の回数は、上と同じ仮定のまま（マージの後に数え直す）。
+PR #174 の run（[試験記録](test-report.md#ci-1)）の料金の分で数え直した。`checks` は標準の Linux で 3 分（1 回目 141 秒。D11 で `ubuntu-slim` から戻した）、`changes` は `ubuntu-slim` で 1 分（8〜10 秒）、`hook-tests` は 2 分（95〜101 秒）。hook-tests が動く割合と run の回数は、上と同じ仮定のまま（マージの後に数え直す）。
 
 | | main への push を残す | main への push をやめる |
 | --- | --- | --- |
-| `checks`（`ubuntu-slim`、4 分） | 2.18 ドル | 1.09 ドル |
+| `checks`（標準の Linux、3 分） | 4.90 ドル | 2.45 ドル |
 | `changes`（`ubuntu-slim`、1 分） | 0.54 ドル | 0.27 ドル |
 | `hook-tests`（macOS、2 分、25% / 35%） | 8.4 / 11.8 ドル | 4.2 / 5.9 ドル |
-| 合計（25% / 35%） | 11.2 / 14.5 ドル | 5.6 / 7.3 ドル |
+| 合計（25% / 35%） | 13.9 / 17.2 ドル | 6.9 / 8.6 ドル |
 
-- main への push を残すと、枠に収まるのは hook-tests が動く割合が約 27% 以下のときだけ。
-- 費用の大半は macOS のジョブ。1 分（60 秒以内）にできれば、残しても 25% で約 7.0 ドル、35% で約 8.6 ドルになる。今は 95〜101 秒で、最長の `test-protect-main-branch.sh`（CI で 37〜55 秒）が 7 番目に始まる（D10 で見送った「長いテストを先に始める」が候補）。
+- main への push を残すと、hook-tests が動く割合が約 19% 以下でないと枠に収まらない。
+- `checks` を 2 つのプロセスに分けて 2 分にできれば、合計は 1.6 ドル（やめるなら 0.8 ドル）減る。
+- 費用の大半は macOS のジョブ。1 分（60 秒以内）にできれば、残しても 25% で約 9.7 ドル、35% で約 11.3 ドルになる。今は 95〜101 秒で、最長の `test-protect-main-branch.sh`（CI で 37〜55 秒）が 7 番目に始まる（D10 で見送った「長いテストを先に始める」が候補）。
 
 <a name="rollback"></a>
 
 ## ロールバック
 
-マージコミットを `git revert -m 1` で打ち消す PR を作る。`ci.yaml`・`test-check-repo.py`・`check-repo.py` が元に戻る。ruleset は変えないので、戻すのはリポジトリの中だけで済む。`ubuntu-slim` が使えなくなったときは、`changes` と `checks` の `runs-on` だけを `ubuntu-latest` に戻す（`checks` は `timeout-minutes` を 5 に戻してもよい）。
+マージコミットを `git revert -m 1` で打ち消す PR を作る。`ci.yaml`・`test-check-repo.py`・`check-repo.py` が元に戻る。ruleset は変えないので、戻すのはリポジトリの中だけで済む。`ubuntu-slim` が使えなくなったときは、`changes` の `runs-on` だけを `ubuntu-latest` に戻す。
