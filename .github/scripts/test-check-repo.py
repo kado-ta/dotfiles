@@ -666,6 +666,9 @@ class CheckRepoTests(unittest.TestCase):
             "simplified if": (CI_YAML.replace(HOOK_TESTS_IF, "${{ needs.changes.outputs.hook_tests == 'true' }}"), keep_if),
             "if without !cancelled()": (CI_YAML.replace("!cancelled() && ", ""), keep_if),
             "if moved to a step": (CI_YAML.replace(job_if, "").replace("      - run:", step_if), keep_if),
+            # ステップのキーの行（字下げ 8）の if: も数えない。
+            "if moved to a step key line": (CI_YAML.replace(job_if, "").replace(
+                "      - run: echo test\n", "      - run: echo test\n        if: " + HOOK_TESTS_IF + "\n"), keep_if),
             "without needs": (CI_YAML.replace("    needs: changes\n", ""), keep_needs),
             "more needs": (CI_YAML.replace("needs: changes", "needs: [changes, checks]"), keep_needs),
             # 出力がないときに 'false' になり、飛ばされる。
@@ -683,15 +686,18 @@ class CheckRepoTests(unittest.TestCase):
     def test_duplicate_hook_tests_name_fails(self):
         other = "jobs:\n  gate:\n    name: 'Hook regression tests'\n    runs-on: ubuntu-latest\n"
         cases = {
-            "another job in ci.yaml": (CI_YAML + "  gate:\n    name: Hook regression tests\n", None),
-            "a job in another workflow": (CI_YAML, other),
+            "another job in ci.yaml": (CI_WORKFLOW, CI_YAML + "  gate:\n    name: Hook regression tests\n"),
+            "a job in another .yaml workflow": (".github/workflows/other.yaml", other),
+            "a job in another .yml workflow": (".github/workflows/other.yml", other),
         }
-        for name, (text, other_text) in cases.items():
+        for name, (rel, text) in cases.items():
             with self.subTest(name):
-                self.write(CI_WORKFLOW, text)
-                if other_text:
-                    self.write(".github/workflows/other.yaml", other_text)
+                self.write(rel, text)
                 self.assert_fails("FAIL hook-tests-gate", "Hook regression tests must name only the hook-tests job")
+            # 次の場合に残さない。
+            self.write(CI_WORKFLOW, CI_YAML)
+            if rel != CI_WORKFLOW:
+                self.git("rm", "-q", "-f", rel)
 
     def test_missing_gate_jobs_fail(self):
         for job in ("hook-tests", "changes"):
