@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-11-28
 ---
 
@@ -52,4 +52,10 @@ run そのものと check suite（124829873900）は、どちらも `completed` 
 
 ## CI
 
-PR の作成後とマージの後に追記する。
+2026-11-28 に確かめた。ジョブの時間は、各ジョブの開始から終了までの秒。
+
+| 確認 | run | コミット | 結果 |
+| --- | --- | --- | --- |
+| PR #166（`ci.yaml` を変える） | 46147416956（pull_request） | `9309b3d` | 3 つとも success（`Detect hook test changes` 7 秒、`Hook regression tests` 186 秒、`Repository checks` 122 秒）。PR は `mergeStateStatus: CLEAN` |
+| PR #166 のマージの push | 46148082820（push） | `9d325b9` | 判定のログは `EVENT_NAME: push`、`base: 53a2d32…`（直前に成功した main の push の run のコミット）で、警告はなかった。`ci.yaml` が変わったので `Hook regression tests` が動いて success（115 秒）。`Detect hook test changes` success（6 秒）、`Repository checks` success（141 秒） |
+| 完了の条件: docs だけの PR のマージの push で、`Hook regression tests` が skipped になる | この後片付けの PR のマージの push | — | 作業が終わった後なので、この文書には書かない。Linear の KAD-41 に書く |
