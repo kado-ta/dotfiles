@@ -1,0 +1,177 @@
+#!/usr/bin/python3 -I
+"""ユーザーが通常のターミナルで実行する Codex のレビューと challenge を、Claude が待って読むためのスクリプト。
+
+使い方（Claude Code の Bash ツールから、ほかのコマンドと連結せずに実行する）:
+  codex-handoff result    このブランチの Codex の結果と実行回数を出す
+
+sandbox の中で動き、Codex は実行しない。Codex の記録からは、session_meta の時刻とコミット、
+task_complete の last_agent_message だけを出す（Codex は sandbox の外で動くので、記録には
+denyRead のファイルの中身も入りうる）。
+終了コード: 0 成功、2 拒否（引数・環境・前提が足りない）。
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+
+LIMIT = 5
+SESSION_ID = re.compile(r"[A-Za-z0-9-]+")
+NO_FINAL = "(no final message: interrupted or failed)"
+USAGE = "usage: codex-handoff result"
+
+
+class Refused(Exception):
+    """前提が足りないときに、終了コード 2 で止める。"""
+
+
+def git(*args):
+    cp = subprocess.run(["git", *args], capture_output=True, text=True)
+    return cp.stdout.strip() if cp.returncode == 0 else None
+
+
+def context():
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    if not SESSION_ID.fullmatch(sid):
+        raise Refused("CLAUDE_CODE_SESSION_ID is missing or malformed")
+    tmp = os.environ.get("TMPDIR", "")
+    if not os.path.isabs(tmp):
+        raise Refused("TMPDIR must be an absolute path")
+    top = git("rev-parse", "--show-toplevel")
+    if not top:
+        raise Refused("not inside a git work tree")
+    branch = git("branch", "--show-current")
+    if not branch:
+        raise Refused("no current branch (detached HEAD)")
+    return {"top": top, "branch": branch, "dir": Path(tmp) / "codex-handoff" / sid}
+
+
+def codex_home():
+    return Path(os.environ["CODEX_HOME"]) if os.environ.get("CODEX_HOME") else Path.home() / ".codex"
+
+
+def parse_time(text):
+    # Python 3.9 の fromisoformat は末尾の Z を読めない。
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except (AttributeError, ValueError):
+        return None
+
+
+def read_record(path):
+    """1 つの記録から session_meta と最後の task_complete を読む。読めない行・ファイルの数も返す。"""
+    if path.name.endswith(".zst"):
+        try:
+            cp = subprocess.run(["zstd", "-dcq", str(path)], capture_output=True)
+        except OSError:
+            return None, 1
+        if cp.returncode != 0:
+            return None, 1
+        data = cp.stdout
+    else:
+        try:
+            data = path.read_bytes()
+        except OSError:
+            return None, 1
+    meta, final, bad = None, None, 0
+    for line in data.decode("utf-8", errors="replace").splitlines():
+        if not line.strip():
+            continue
+        try:
+            item = json.loads(line)
+        except ValueError:
+            bad += 1
+            continue
+        payload = item.get("payload") if isinstance(item, dict) else None
+        if not isinstance(payload, dict):
+            continue
+        if item.get("type") == "session_meta" and meta is None:
+            meta = payload
+        elif item.get("type") == "event_msg" and payload.get("type") == "task_complete":
+            final = payload.get("last_agent_message")
+    if meta is None:
+        return None, bad
+    return {"meta": meta, "final": final}, bad
+
+
+def load_runs(home, toplevel, branch):
+    """このブランチの Codex の実行（親の記録）を時刻の順に返す。読めなかった行・ファイルの数も返す。
+
+    codex review は親（source: exec）と子（source: {subagent: review}。parent_thread_id が親の id）の
+    2 件を作り、結果は子にある。challenge（codex exec）は 1 件で、結果は自分にある。
+    """
+    records, unreadable = [], 0
+    for path in sorted(home.glob("sessions/*/*/*/rollout-*.jsonl*")):
+        record, bad = read_record(path)
+        unreadable += bad
+        if record is not None:
+            records.append(record)
+    children = {}
+    for r in records:
+        source = r["meta"].get("source")
+        if isinstance(source, dict) and "subagent" in source and r["meta"].get("parent_thread_id"):
+            children[r["meta"]["parent_thread_id"]] = r
+    runs = []
+    for r in records:
+        meta = r["meta"]
+        source = meta.get("source")
+        if isinstance(source, dict) and "subagent" in source:
+            continue
+        info = meta.get("git") if isinstance(meta.get("git"), dict) else {}
+        if meta.get("cwd") != toplevel or info.get("branch") != branch:
+            continue
+        child = children.get(meta.get("id"))
+        runs.append({
+            "kind": "review" if child else "challenge",
+            "timestamp": str(meta.get("timestamp", "")),
+            "commit": str(info.get("commit_hash") or "")[:7],
+            "message": (child or r)["final"],
+        })
+    runs.sort(key=lambda run: run["timestamp"])
+    return runs, unreadable
+
+
+def load_state(ctx):
+    try:
+        state = json.loads((ctx["dir"] / "state.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return state if isinstance(state, dict) else None
+
+
+def cmd_result(ctx):
+    runs, unreadable = load_runs(codex_home(), ctx["top"], ctx["branch"])
+    state = load_state(ctx)
+    shown = runs
+    since = None
+    # state が今のリポジトリとブランチのものなら、prepare より後の回だけを出す（回数は全回を数える）。
+    if state and state.get("toplevel") == ctx["top"] and state.get("branch") == ctx["branch"]:
+        since = parse_time(state.get("created"))
+    if since is not None:
+        shown = [run for run in runs if (parse_time(run["timestamp"]) or since) >= since]
+    for run in shown:
+        print(f"== {run['kind']} {run['timestamp']} {run['commit']}")
+        message = run["message"] if isinstance(run["message"], str) else NO_FINAL
+        print(message.rstrip("\n"))
+    if not shown:
+        print("(no Codex records on this branch since prepare)" if since else "(no Codex records on this branch)")
+    print(f"codex runs on this branch: {len(runs)} of {LIMIT}")
+    if unreadable:
+        print(f"warning: unreadable records: {unreadable}", file=sys.stderr)
+    return 0
+
+
+def main(argv):
+    try:
+        if argv != ["result"]:
+            raise Refused(USAGE)
+        return cmd_result(context())
+    except Refused as e:
+        print(f"codex-handoff: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
