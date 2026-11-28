@@ -96,6 +96,16 @@ class RunTestsTests(unittest.TestCase):
                 self.assertNotEqual(code, 0, out + err)
                 self.assertNotIn("== start", out)
 
+    def test_refuses_to_run_with_perl5opt(self):
+        # perl は、テストを exec する前に PERL5OPT を読み、テストを動かさずに 0 で終えられる。
+        ok = self.write("test-ok.sh", "echo ok\n")
+        for value in ("-w", ""):
+            with self.subTest(value=value):
+                code, out, err = self.run_runner("1", ok, env={**os.environ, "PERL5OPT": value})
+                self.assertEqual(code, 2, out + err)
+                self.assertIn("PERL5OPT", err)
+                self.assertNotIn("== start", out)
+
     def test_runs_up_to_the_limit_at_once(self):
         # 各テストは、動いている間だけ running/ に自分の印を置き、始めたときに見えた印の数を書く。
         running = self.dir / "running"

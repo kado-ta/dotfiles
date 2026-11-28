@@ -23,6 +23,12 @@ case "$1" in
 esac
 max=$1
 shift
+# perl は、テストを exec する前に PERL5OPT を読む（-d と PERL5DB で、テストを動かさずに 0 で終えられる）。結果を
+# 偽らせないよう、設定されていれば動かさない。消すとテストの環境が変わるので、消さずに止める。
+if [ -n "${PERL5OPT+x}" ]; then
+  echo "run-tests.sh: unset PERL5OPT first (perl reads it before it runs each test)" >&2
+  exit 2
+fi
 
 dir=$(mktemp -d "${TMPDIR:-/tmp}/run-tests.XXXXXX") || exit 1
 trap 'rm -rf "$dir"' EXIT
@@ -148,9 +154,10 @@ while [ "$finished" -lt "$total" ]; do
     if [ -z "${reported[i]:-}" ]; then
       result=$(result_of "$i")
       if [ -n "$result" ]; then
+        # 報告の途中で止められたとき、interrupted が同じテストをもう一度報告しないよう、先に印を付ける。
+        reported[i]=1
         # shellcheck disable=SC2086 # "<終了コード> <秒>" を 2 つの引数に分ける
         report "$i" $result
-        reported[i]=1
         running=$((running - 1))
         finished=$((finished + 1))
         progressed=1
