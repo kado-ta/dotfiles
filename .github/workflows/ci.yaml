@@ -66,11 +66,6 @@ jobs:
       - name: Tests for hook test change detection
         run: python3 -B .github/scripts/test-detect-hook-test-changes.py
 
-      # hook-tests の runner は、hook-tests の外で確かめる。壊れて失敗を成功と報告するとき、同じ runner の中で動かした
-      # 自分のテストも成功と報告されうるため。
-      - name: Tests for the hook test runner
-        run: python3 -B .github/scripts/test-run-tests.py
-
       # 実物の ~/.claude は CI にないので、偽の ~/.claude を使う単体テストだけを実行する。
       - name: Tests for Claude scripts
         run: |
@@ -158,7 +153,8 @@ jobs:
           # macOS のランナーは大文字・小文字を区別しないので、claude/Hooks/tests/test-x.sh などもテストの glob に入る。
           git --icase-pathspecs diff --quiet "$base" HEAD -- \
             claude/hooks claude/bin claude/scripts claude/mcp claude/settings.json .github/workflows/ci.yaml \
-            .github/scripts/run-tests.sh .gitattributes claude/.gitattributes || rc=$?
+            .github/scripts/run-tests.sh .github/scripts/test-run-tests.py .gitattributes claude/.gitattributes \
+            .github/.gitattributes .github/scripts/.gitattributes || rc=$?
           case "$rc" in
             0) echo "hook_tests=false" >> "$GITHUB_OUTPUT" ;;
             1) echo "hook_tests=true" >> "$GITHUB_OUTPUT" ;;
@@ -190,6 +186,11 @@ jobs:
           # 1 行にまとめると、どちらかがなくても成功する。
           command -v jq
           command -v git
+
+      # runner（run-tests.sh）の回帰テストは、本番と同じ /bin/bash 3.2 で、runner を通さずに動かす。runner が壊れて
+      # 失敗を成功と報告するとき、runner の中で動かした自分のテストも成功と報告されうるため。
+      - name: Tests for the hook test runner
+        run: /usr/bin/python3 -B .github/scripts/test-run-tests.py
 
       # フックのテスト（.sh）、ラッパーのテストと、更新タスクのテスト（.py）を、ファイルごとに並行に動かす。
       # テストは "$BASH" でフックを起動するので、本番と同じ /bin/bash で実行する。run-tests.sh は、.sh を /bin/bash、

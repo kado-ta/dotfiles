@@ -45,8 +45,11 @@ HOOK_TEST_INPUTS = (
     "claude/settings.json",
     ".github/workflows/ci.yaml",
     ".github/scripts/run-tests.sh",
+    ".github/scripts/test-run-tests.py",
     ".gitattributes",
     "claude/.gitattributes",
+    ".github/.gitattributes",
+    ".github/scripts/.gitattributes",
 )
 HOOK_CHANGE = {"claude/hooks/guard.sh": "#!/bin/bash\necho changed\n"}
 DOCS_CHANGE = {"docs/notes.md": "# Notes\n\nchanged\n"}
