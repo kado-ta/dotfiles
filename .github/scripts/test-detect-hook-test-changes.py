@@ -33,6 +33,17 @@ INITIAL_FILES = {
     "claude/settings.json": "{}\n",
     "docs/notes.md": "# Notes\n",
 }
+# 判定のパスの一覧（ci.yaml の git diff の pathspec）の、それぞれの下のファイル。一覧を変えたら、ここも直す。
+HOOK_TEST_INPUTS = (
+    "claude/hooks/guard.sh",
+    "claude/bin/cc-tool",
+    "claude/scripts/tool.py",
+    "claude/mcp/server.json",
+    "claude/settings.json",
+    ".github/workflows/ci.yaml",
+    ".gitattributes",
+    "claude/.gitattributes",
+)
 HOOK_CHANGE = {"claude/hooks/guard.sh": "#!/bin/bash\necho changed\n"}
 DOCS_CHANGE = {"docs/notes.md": "# Notes\n\nchanged\n"}
 MISSING_SHA = "0123456789abcdef0123456789abcdef01234567"
@@ -93,7 +104,8 @@ def base_env():
 
 
 def run_entry(sha, conclusion="success", event="push", branch="main", status="completed"):
-    """API の workflow_runs の 1 件（判定が読む項目だけ）。"""
+    """API の workflow_runs の 1 件。判定が読むのは head_sha・conclusion・event・head_branch で、status は読まないが、
+    実際の一覧に合わせて入れる（T9 の実行中の run）。"""
     return {"head_sha": sha, "status": status, "conclusion": conclusion, "event": event, "head_branch": branch}
 
 
@@ -247,12 +259,14 @@ class DetectHookTestChangesTests(unittest.TestCase):
         self.assertEqual(self.output, "hook_tests=true\n", self.log)
         self.assertIn(WARNING, self.stdout, self.log)
 
-    # T1
-    def test_pr_changing_hooks_runs(self):
-        target, tip = self.pr(HOOK_CHANGE)
-        self.run_step("pull_request", head_sha=tip)
-        self.assert_decided("true", target)
-        self.assertIsNone(self.gh_args, self.log)
+    # T1: 一覧からパスを消すと、そのパスだけを変える PR で hook-tests が飛ぶので、すべてのパスを試す。
+    def test_pr_changing_any_hook_test_input_runs(self):
+        for rel in HOOK_TEST_INPUTS:
+            with self.subTest(rel):
+                target, tip = self.pr({rel: "changed\n"})
+                self.run_step("pull_request", head_sha=tip)
+                self.assert_decided("true", target)
+                self.assertIsNone(self.gh_args, self.log)
 
     # T2
     def test_pr_changing_only_docs_skips(self):
@@ -266,14 +280,13 @@ class DetectHookTestChangesTests(unittest.TestCase):
         self.run_step("pull_request", head_sha=tip)
         self.assert_decided("false", target)
 
-    # T4
-    def test_pr_changing_checkout_attributes_or_case_variant_paths_runs(self):
-        for rel in (".gitattributes", "claude/.gitattributes", "claude/Hooks/tests/test-x.sh"):
-            with self.subTest(rel):
-                target, tip = self.pr({rel: "x\n"})
-                self.assertIn(rel, self.repo.git("ls-tree", "-r", "--name-only", "HEAD").splitlines())
-                self.run_step("pull_request", head_sha=tip)
-                self.assert_decided("true", target)
+    # T4: macOS のランナーでは、大文字・小文字だけが違うパスもテストの glob に入る（KAD-32 の D15）。
+    def test_pr_adding_a_case_variant_path_runs(self):
+        rel = "claude/Hooks/tests/test-x.sh"
+        target, tip = self.pr({rel: "x\n"})
+        self.assertIn(rel, self.repo.git("ls-tree", "-r", "--name-only", "HEAD").splitlines())
+        self.run_step("pull_request", head_sha=tip)
+        self.assert_decided("true", target)
 
     # T5
     def test_pr_head_that_is_not_a_test_merge_commit_runs(self):
