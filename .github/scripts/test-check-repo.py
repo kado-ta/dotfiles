@@ -785,7 +785,8 @@ class CheckRepoTests(unittest.TestCase):
     def test_codex_handoff_rules_matching_the_script_fail(self):
         # 名前もスキルの置き場所も含まないが、ワイルドカードでスクリプトのコマンドに当たる規則。
         for rule in ("Bash(~/.claude/*)", "Bash(~/*)", "Bash(/Users/*)", "Bash($HOME/*)", "Bash", "Bash(~/* prepare full *)",
-                     "Bash(~/* challenge *)", "Bash(~/* wait *)", "Bash(* prepare full --over-limit)", "Bash(~/*/codex-* wait)"):
+                     "Bash(~/* challenge *)", "Bash(~/* wait *)", "Bash(* prepare full --over-limit)", "Bash(~/*/codex-* wait)",
+                     "Bash(~/* wait:*)"):
             with self.subTest(rule=rule):
                 data = settings()
                 data["permissions"]["allow"].append(rule)

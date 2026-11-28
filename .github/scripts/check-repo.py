@@ -540,7 +540,10 @@ def bash_rule_matches(rule, command):
     if not m:
         return False
     pattern, tail = m.group(1), ""
-    if pattern.count("*") == 1 and pattern.endswith((":*", " *")):
+    # 末尾の :* は ` *` と同じ形にそろえる（ワイルドカードがほかにもあれば、その形のまま glob として照らす）。
+    if pattern.endswith(":*"):
+        pattern = pattern[:-2] + " *"
+    if pattern.count("*") == 1 and pattern.endswith(" *"):
         pattern, tail = pattern[:-2], "(?: .*)?"
     regex = ".*".join(re.escape(part) for part in pattern.split("*")) + tail
     return re.fullmatch(regex, command, re.S) is not None

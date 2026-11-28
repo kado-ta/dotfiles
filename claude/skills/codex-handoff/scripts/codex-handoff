@@ -43,6 +43,8 @@ FRACTION = re.compile(r"^(.*T\d\d:\d\d:\d\d)\.(\d+)(.*)$")
 INVISIBLE = ("Cc", "Cf", "Zl", "Zp", "Cs")
 # 渡すコマンドの行を変える文字。パスやブランチ名に入っていれば、コマンドを作らない。
 LINE_BREAKING = ("Cc", "Zl", "Zp")
+# 表示の順序を変える書式文字（貼るコマンドの見た目と中身を食い違わせうる）。絵文字の ZWJ などは含めない。
+BIDI = frozenset(map(chr, (0x061C, 0x200E, 0x200F, *range(0x202A, 0x202F), *range(0x2066, 0x206A))))
 PROMPT = Path(".gstack") / "tmp" / "codex-challenge.md"
 RO = "-c 'sandbox_mode=\"read-only\"' -c skills.include_instructions=false"
 NO_FINAL = "(no final message: interrupted or failed)"
@@ -67,7 +69,12 @@ def git(*args):
 
 
 def breaks_lines(text):
-    return any(unicodedata.category(ch) in LINE_BREAKING for ch in text)
+    """行を変える文字か、表示の順序を変える文字を含むか。"""
+    return any(unicodedata.category(ch) in LINE_BREAKING or ch in BIDI for ch in text)
+
+
+def has_text(value):
+    return isinstance(value, str) and value.strip() != ""
 
 
 def expected_markers(mode):
@@ -164,6 +171,12 @@ def is_review_child(meta):
             and isinstance(meta.get("parent_thread_id"), str))
 
 
+def identifiable(meta):
+    """どのリポジトリとブランチの実行かを示す項目がそろっているか。"""
+    info = meta.get("git")
+    return isinstance(meta.get("cwd"), str) and isinstance(info, dict) and isinstance(info.get("branch"), str)
+
+
 def load_runs(home, toplevel, branch):
     """このブランチの Codex の実行（codex exec・codex review の親の記録）を時刻の順に返す。
     読めなかった行の数と、どの実行か分からなかった記録の数も返す。
@@ -171,10 +184,12 @@ def load_runs(home, toplevel, branch):
     codex review は親（source: exec）と子（source: {subagent: review}。parent_thread_id が親の id）の
     2 件を作り、結果は子にある。challenge（codex exec）は 1 件で、結果は自分にある。対話の Codex
     （source が exec でないもの）とほかの subagent は数えない。同じ id の記録の写し（.jsonl と .jsonl.zst）は
-    1 件と数え、最終メッセージのある写しを使う。
+    1 件と数え、メタデータはリポジトリとブランチのそろった写しから、最終メッセージは本文のある写しから取る。
     """
     by_id, bad_lines, unidentified = {}, 0, 0
-    for path in sorted(home.glob("sessions/*/*/*/rollout-*.jsonl*")):
+    # 保存の途中やバックアップのファイル（.jsonl.tmp など）は読まない。
+    paths = sorted([*home.glob("sessions/*/*/*/rollout-*.jsonl"), *home.glob("sessions/*/*/*/rollout-*.jsonl.zst")])
+    for path in paths:
         record, bad, unknown = read_record(path)
         bad_lines += bad
         unidentified += unknown
@@ -183,9 +198,11 @@ def load_runs(home, toplevel, branch):
         rid = record["meta"].get("id")
         if not isinstance(rid, str):
             continue
-        kept = by_id.get(rid)
-        if kept is None or (not isinstance(kept["final"], str) and isinstance(record["final"], str)):
-            by_id[rid] = record
+        kept = by_id.setdefault(rid, {"meta": record["meta"], "final": record["final"]})
+        if not identifiable(kept["meta"]) and identifiable(record["meta"]):
+            kept["meta"] = record["meta"]
+        if not has_text(kept["final"]) and has_text(record["final"]):
+            kept["final"] = record["final"]
     records = list(by_id.values())
     children = {r["meta"]["parent_thread_id"]: r for r in records if is_review_child(r["meta"])}
     runs = []
@@ -197,7 +214,7 @@ def load_runs(home, toplevel, branch):
         child = children.get(meta["id"])
         message = (child or r)["final"]
         # 子の記録ができる前に止まった review と、失敗した challenge は見分けられない。
-        kind = "review" if child else ("challenge" if isinstance(message, str) else "run")
+        kind = "review" if child else ("challenge" if has_text(message) else "run")
         runs.append({
             "kind": kind,
             "timestamp": str(meta.get("timestamp", "")),
@@ -210,16 +227,28 @@ def load_runs(home, toplevel, branch):
 
 
 def load_state(ctx):
-    """state.json を読む。ないときは None。読めない・壊れているときは止める（未作成と取り違えない）。"""
+    """state.json を読む。ないときは None。読めない・壊れている・通常のファイルでないときは止める
+    （未作成と取り違えない。FIFO などで止まらないよう O_NONBLOCK で開く）。"""
     path = ctx["state_dir"] / "state.json"
     try:
-        text = path.read_text(encoding="utf-8")
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
         return None
     except OSError:
         raise Refused(f"cannot read {path}; run prepare again") from None
     try:
-        state = json.loads(text)
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise Refused(f"{path} is not a regular file; run prepare again")
+        chunks = []
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+    finally:
+        os.close(fd)
+    try:
+        state = json.loads(b"".join(chunks).decode("utf-8"))
     except (ValueError, RecursionError):
         raise Refused(f"{path} is malformed; run prepare again") from None
     if not isinstance(state, dict):
@@ -338,7 +367,9 @@ def review_command(top):
     else:
         return uncommitted, NO_BASE, None
     ahead = git("rev-list", "--count", f"{full_ref}..HEAD")
-    if not ahead or int(ahead) == 0:
+    if ahead is None or not ahead.isdigit():
+        raise Refused(f"cannot count the commits ahead of {base}")
+    if int(ahead) == 0:
         return uncommitted, "--uncommitted", None
     review = f"codex review --base {sh_quote(base)} {RO}"
     if fetch:
@@ -389,7 +420,7 @@ def cmd_prepare(ctx, mode, over_limit):
     if "review" in markers:
         review, scope, changes = review_command(top)
         pieces.append(f'{cd}{review}; builtin echo "exit=$?" > {quoted["review"]}')
-        lines.append(f"scope: {scope}")
+        lines.append(f"scope: {visible(scope)}")
         if changes is not None:
             # --base の Codex は merge-base からの差分（コミット済みも）を読む。status には未コミットの分しか出ない。
             lines.append("changes against the merge base:")
@@ -399,7 +430,7 @@ def cmd_prepare(ctx, mode, over_limit):
         exec_ = (f"builtin print -rn -- {zsh_quote(text)} | "
                  "codex exec - -s read-only -c skills.include_instructions=false")
         pieces.append(f'{cd}{exec_}; builtin echo "exit=$?" > {quoted["challenge"]}')
-        lines.append(f"prompt: {prompt} ({len(text)} characters, embedded in the command)")
+        lines.append(f"prompt: {visible(str(prompt))} ({len(text)} characters, embedded in the command)")
     # zsh の always は、Ctrl-C で前のコマンドが止まっても動く（; の後ろは打ち切られる）。書かれなかった目印を埋める。
     # 先頭の空白で、HIST_IGNORE_SPACE の zsh の永続の履歴にプロンプトを残さない。alias に左右されないよう
     # command・builtin を付ける。
@@ -473,7 +504,7 @@ def cmd_result(ctx):
         print(f"since: {visible(str(state.get('created')))}")
     for run in shown:
         print(f"== {run['kind']} {visible(run['timestamp'])} {visible(run['commit'])}")
-        if isinstance(run["message"], str):
+        if has_text(run["message"]):
             # Codex の本文がスクリプトの区切りや回数の行に見えないよう、各行に接頭辞を付ける。
             for line in run["message"].rstrip("\n").split("\n"):
                 print(f"| {visible(line)}")

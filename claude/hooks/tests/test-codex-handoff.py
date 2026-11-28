@@ -304,6 +304,41 @@ class ResultTest(Base):
         self.assertIn("| DONE-MSG", out.stdout)
         self.assertIn("codex runs on this branch: 1 of 5", out.stdout)
 
+    def test_result_merges_metadata_and_message_of_copies(self):
+        # 正常なメタデータの写しと、最終メッセージだけがある写し（ブランチが欠けている）を組み合わせる。
+        self.write_session("2026-11-28T10:00:00.000Z", None, sid="01a22251-dup2", complete=False)
+        self.write_session("2026-11-28T10:00:00.000Z", "MERGED-MSG", sid="01a22251-dup2", zst=True,
+                           meta_extra={"git": {}})
+        out = self.run_script("result")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("| MERGED-MSG", out.stdout)
+        self.assertIn("codex runs on this branch: 1 of 5", out.stdout)
+
+    def test_result_treats_empty_message_as_missing(self):
+        self.write_session("2026-11-28T10:00:00.000Z", "", sid="01a22251-dup3")
+        self.write_session("2026-11-28T10:00:00.000Z", "BODY-MSG", sid="01a22251-dup3", zst=True)
+        self.write_session("2026-11-28T11:00:00.000Z", "  ")
+        out = self.run_script("result")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("| BODY-MSG", out.stdout)
+        self.assertIn(f"== run 2026-11-28T11:00:00.000Z abc1234\n{NO_FINAL}\n", out.stdout)
+
+    def test_result_reads_only_record_extensions(self):
+        # 保存の途中やバックアップのファイル（.jsonl.tmp など）は記録として読まない。
+        (self.sessions / "rollout-2026-11-28T11-00-00-x.jsonl.tmp").write_bytes(b"garbage")
+        (self.sessions / "rollout-2026-11-28T11-00-00-y.jsonl.bak").write_bytes(b"garbage")
+        out = self.run_script("result")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertNotIn("warning", out.stderr)
+
+    def test_result_survives_unreadable_state(self):
+        self.state_dir.mkdir(parents=True)
+        (self.state_dir / "state.json").write_bytes(b"\xff\xfe not utf-8")
+        out = self.run_script("result")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("warning:", out.stderr)
+        self.assertNotIn("Traceback", out.stderr)
+
     def test_result_reads_short_fractions_and_skips_unknown_times(self):
         self.write_session("2026-11-28T10:00:00.5Z", "SHORT-FRACTION-MSG")
         self.write_session("not a time", "UNKNOWN-TIME-MSG")
@@ -490,6 +525,21 @@ class PrepareTest(Base):
         out = self.run_script("prepare", "challenge")
         self.assertEqual(out.returncode, 2)
         self.assertIn("no commits", out.stderr)
+
+    def test_prepare_refuses_bidi_controls_in_path(self):
+        # 表示の順序を変える書式文字は、貼るコマンドの見た目と中身を食い違わせうる。
+        self.make_repo(self.tmp / "a‮b")
+        out = self.run_script("prepare", "review")
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("control character", out.stderr)
+
+    def test_prepare_refuses_when_commits_cannot_be_counted(self):
+        # base の ref が、ない物を指している（壊れた手元の refs）。先のコミットが 0 件とは区別する。
+        (Path(self.top) / ".git" / "refs" / "heads" / "main").write_text("1" * 40 + "\n", encoding="utf-8")
+        self.commit("work.txt")
+        out = self.run_script("prepare", "review")
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("cannot count", out.stderr)
 
     def test_prepare_accepts_zwj_in_path(self):
         # 絵文字の ZWJ は行を変えないので、パスに含まれていても通す。
@@ -754,7 +804,17 @@ class WaitTest(Base):
 
     def test_wait_refuses_malformed_state_file(self):
         self.state_dir.mkdir(parents=True)
-        (self.state_dir / "state.json").write_text("[" * 100000, encoding="utf-8")
+        for content in ("[" * 100000).encode(), b"\xff\xfe not utf-8":
+            with self.subTest(content=content[:8]):
+                (self.state_dir / "state.json").write_bytes(content)
+                out = self.run_script("wait")
+                self.assertEqual(out.returncode, 2)
+                self.assertNotIn("Traceback", out.stderr)
+
+    def test_wait_refuses_state_that_is_not_a_regular_file(self):
+        # 書き手のいない FIFO を開いて止まらないようにする。
+        self.state_dir.mkdir(parents=True)
+        os.mkfifo(self.state_dir / "state.json")
         out = self.run_script("wait")
         self.assertEqual(out.returncode, 2)
         self.assertNotIn("Traceback", out.stderr)
