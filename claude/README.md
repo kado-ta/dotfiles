@@ -275,9 +275,9 @@ headless のブラウザを止めるサイトもある（login.salesforce.com �
 上の設定が止めるのは、Claude の sandbox の中の Bash と、Read・Edit・Write ツールだけ。次は止めない。
 
 - MCP サーバー。sandbox の外で、ユーザーの権限で動くので、上の拒否は効かない。プラグインを有効にしていないプロジェクトの xlide は、ユーザー設定のダミーを root にするので受取用フォルダを指さない。ただし、ほかの方法でファイルを読むサーバーは止められない。プラグインを使うプロジェクトでは、そのプロジェクトの `.mcp.json` の xlide にも本物のフォルダが渡るので、[手順 4](#workbook-intake-install) で無効にする。プラグインを使わないプロジェクトの `env` に、本物のフォルダを書かない（そのプロジェクトの xlide が、フックの守り（入力の確認と検査）を通らずに読める）。
-- `~` や `~/Dev` で起動したセッション。sandbox から書ける範囲が広がり、受取用フォルダの親を動かして、規則のパスから外せる見込み（試していない）。uv のキャッシュ（xlide のコード）と uv が入れる Python は、上の設定で書かせない。uvx と、xlide の仮想環境が使う mise の Python（どちらも `~/.local/share/mise` の下）は守らない（Playwright MCP の node と同じ）。リポジトリのルートで起動し直す規則を主な守りとする。
-- `~/Dev` か受取用フォルダ自身が symlink の Mac。規則は `~/Dev/workbook_intake` というパスに当たるので、実体のパスでは外れうる。そうした Mac では使わない。
-- 上位の設定やプロジェクトの設定で、sandbox を無効にしたり読み取りを許し直したりすると、Bash の拒否が外れる。使うプロジェクトでは、[手順 5](#workbook-intake-install) の `ls` で確かめる。
+- `~` や `~/Dev` で起動したセッション。sandbox から書ける範囲が広がる。Claude Code 2.1.332 では、`denyRead` のフォルダの名前の変更（`denyWrite` がなくても）、その親の名前の変更、中のファイルを外へ移すこと、中のファイルのハードリンクの作成は、どれも拒否された（[workbook-intake の試験](https://github.com/kado-ta/workbook-intake/blob/667cf6bcad5442fe681e63e506e32220afe9cbfe/docs/work/20261128_dotfiles-pr161-followup/research-path-escape.md)の 1 回目と 2 回目）。試したのは、`--settings` で `allowUnsandboxedCommands: false` を渡した（sandbox が admin-required になる）セッションで、作者のユーザー設定と合わせて試した。出力は `claude -p` のモデルが書き写したもので、どちらの回も、片付けの前にフォルダが元のままであることを確かめた。ユーザー設定だけの構成で同じかは確かめていない（拒否は Seatbelt で決まるので、同じ見込み）。この振る舞いはドキュメントに書かれていないので、版で変わりうる。uv のキャッシュ（xlide のコード）と uv が入れる Python は、上の設定で書かせない。uvx と、xlide の仮想環境が使う mise の Python（どちらも `~/.local/share/mise` の下）は守らない（Playwright MCP の node と同じ）。リポジトリのルートで起動し直す規則を主な守りとする。
+- `~/Dev` か受取用フォルダ自身が symlink の Mac。そうした Mac では使わない。`~/Dev` が symlink のとき、symlink 越しに書いた Claude Code の規則は、Bash（sandbox）にも Read ツールにも、実体の場所で効いた（同じ試験の 1 回目の問い 1。[permissions](https://code.claude.com/docs/en/permissions) の Symlinks と [sandboxing](https://code.claude.com/docs/en/sandboxing) の記述のとおり）。しかし cc-crit の profile（`claude/bin/cc-crit.sb`）は、ホームの実体のパスに `/Dev/workbook_intake` を文字どおりにつなげて書いているので、`~/Dev` が symlink だと実体の場所に当たらない見込み（試していない）。受取用フォルダ自身が symlink のときは試していない。プラグインのフックは、フォルダ自身が symlink だと `intake_dir_invalid` で拒否する。
+- 上位の設定やプロジェクトの設定で、sandbox を無効にしたり読み取りを許し直したりすると、Bash の拒否が外れる。ユーザー設定の `allowUnsandboxedCommands: false` では sandbox は admin-required にならないので、プロジェクトの sandbox の設定も効く（[sandboxing](https://code.claude.com/docs/en/sandboxing)）。使うプロジェクトでは、[手順 5](#workbook-intake-install) のスキルの最初の確かめ（`doctor.sh` の `ok intake_dir_protected`）で確かめる。`sandbox.excludedCommands` で sandbox の外に出したコマンドは、この確かめでは見つからない（プラグインの README の[制限](https://github.com/kado-ta/workbook-intake/blob/main/README.ja.md#limitations)）。
 
 <a name="workbook-intake-all-macs"></a>
 
@@ -303,7 +303,7 @@ headless のブラウザを止めるサイトもある（login.salesforce.com �
    mkdir -p ~/Dev/workbook_intake
    ```
 
-2. マーケットプレイスが、固定した SHA で登録されていることを確かめる。出ないときは、一度 Claude Code を起動して clone させる。`claude plugin marketplace add` は実行しない（`settings.json` に宣言してあるので要らない。実行すると、ユーザー設定、つまりこのリポジトリの `settings.json` に書き込む）。
+2. マーケットプレイスが、固定した SHA で登録されていることを確かめる。出ないときは、一度 Claude Code を起動して clone させる。`claude plugin marketplace add` は実行しない（`settings.json` に宣言してあるので要らない。宣言と違う取得元の add は、拒否されて何も登録されない。宣言にある `ref` を渡さない add も、違う取得元に数える。[plugins/troubleshooting](https://code.claude.com/docs/en/plugins/troubleshooting) の "Cannot add marketplace"。同じ取得元を渡したときの動きは確かめていない）。
 
    ```sh
    claude plugin marketplace list   # workbook-intake が kado-ta/workbook-intake@<SHA> で出る
@@ -325,10 +325,10 @@ headless のブラウザを止めるサイトもある（login.salesforce.com �
    ```
 
 4. プロジェクトの `.mcp.json` に `xlide` があれば、そのプロジェクトの `.claude/settings.local.json` に `"disabledMcpjsonServers": ["xlide", "playwright"]` を足す。プラグインの xlide が重複として外され、使えなくなることがあるため。`playwright` も並べるのは、この配列がユーザー設定の `["playwright"]` とつながるか置き換わるかを確かめていないため（置き換わると、プロジェクトの `.mcp.json` の playwright が、守った user スコープの定義より優先される。[Playwright MCP](#playwright-mcp)）。ユーザー設定には入れない（プラグインを使わない Mac やプロジェクトの xlide まで止まる）。
-5. そのプロジェクトで開いているセッションをすべて閉じてから、Claude Code を起動し直し、次を確かめる。
-   - Claude に `ls ~/Dev/workbook_intake` を実行させると、`Operation not permitted` で失敗する。このプロジェクトの設定で、Bash の拒否が外れていないこと（sandbox の無効化など）の確かめ。
-   - `/mcp` の xlide が、プラグインのものだけである。ほかのスコープ（user・local）にも xlide があれば、このプロジェクトから外す。本物のフォルダが渡ると、フックの守りを通らずに読める。
-6. ブックを Finder かターミナルで受取用フォルダに移す（sandbox からは書けない）。コピーではなく移す（フォルダの外の写しは守られない）。ファイルの名前を示して、`/workbook-intake:analyze` で解析を頼む。スキルの最初の確かめ（`doctor.sh`、Read の拒否、`xlide_doctor` の `wrong_caller` での拒否）が通れば使える。止まったときは、プラグインの README のトラブルシューティングを見る。
+5. そのプロジェクトで開いているセッションをすべて閉じてから、Claude Code を新しいセッションで起動し（`--continue` や `--resume` で前の会話を続けない）、次を確かめる。起動したときに settings のエラーか警告が出たら、続けずに直す（エラーのファイルは読み込まれず、その中の拒否はどれも効かない。警告のときは、その値だけが捨てられる）。
+   - `/workbook-intake:analyze` を始め、スキルがファイルの名前を尋ねるところまで進む。ツールの出力を開いて、`doctor.sh` が `ok intake_dir_protected` を出していること、Read が "denied by your permission settings" で拒否されていること、`xlide_doctor` が `workbook-intake: wrong_caller` で拒否されていることを目で確かめる。名前は答えずにやめる。途中で `xlide_doctor` の許可の確認が出たら「いいえ」を選ぶ（フックが動いていない）。sandbox の外でコマンドを動かす許可も出さない。止まったときは、プラグインの README の[トラブルシューティング](https://github.com/kado-ta/workbook-intake/blob/main/README.ja.md#troubleshooting)を見る。前は Claude に `ls ~/Dev/workbook_intake` を実行させて確かめていたが、`Read(...)` の deny が先に当たると sandbox まで届かず、sandbox が効いていることを確かめられない。どちらになるかはドキュメントに書かれておらず、workbook-intake の[最初の調査](https://github.com/kado-ta/workbook-intake/blob/667cf6bcad5442fe681e63e506e32220afe9cbfe/docs/work/20261124_workbook-intake/research-plugin-behavior.md)の項目 12 では権限の判定で拒否され、[このリポジトリの 2026-11-28 の確かめ](../docs/work/20261127_workbook-intake/test-report.md#post-merge)では `Operation not permitted` だった。スキルは `doctor.sh` を、受取用フォルダのパスをコマンドに書かずに動かし、`doctor.sh` は sandbox の `Operation not permitted` だけを通すので、sandbox の拒否を確かめられる。
+   - `/mcp` の xlide が、プラグインのものだけである。実際に起動するフォルダ（サブフォルダで起動するなら、そのフォルダ）ごとに確かめる。Claude Code 2.1.332 は、プロジェクトの `.mcp.json` を、起動したフォルダからすべての親のフォルダまで読む（本体のコードで確かめた。ドキュメントには書かれていない）。一方、`.claude/settings.json` は起動したフォルダのものだけを読み、`.claude/settings.local.json` は git のリポジトリのサブフォルダで起動してもルートのものを読む（[settings](https://code.claude.com/docs/en/settings) の "Where Claude Code keeps the local file in a git repository"）。ほかのスコープ（user・local）にも xlide があれば、このプロジェクトから外す。本物のフォルダが渡ると、フックの守りを通らずに読める。
+6. ブックを Finder かターミナルで受取用フォルダに移す（sandbox からは書けない）。コピーではなく移す（フォルダの外の写しは守られない）。ファイルの名前を示して、`/workbook-intake:analyze` で解析を頼む。スキルは毎回、手順 5 と同じ最初の確かめを行い、通らなければ止まる。
 7. 初めて入れた Mac では、Claude Code を動かしたまま、通常のターミナルで次を実行し、出た行に `--root ~/Dev/workbook_intake` があることを確かめる。プロジェクトの `env` がプラグインの MCP の定義に届くことは、2026-11-27 に Claude Code 2.1.332 で確かめたが、ドキュメントには書かれておらず、版で変わりうるため。届かないと xlide の root がダミーになり、フックとずれて読み取りが失敗する（読めない側に倒れる）。
 
    ```sh
@@ -339,16 +339,33 @@ headless のブラウザを止めるサイトもある（login.salesforce.com �
 
 ### プラグインの版を上げる
 
-1. 版（`.claude-plugin/plugin.json` の `version`）を上げたリリースのコミットを選び、今の SHA からそのコミットまでの差分を読む。キャッシュは版ごとの場所（`~/.claude/plugins/cache/workbook-intake/workbook-intake/<版>/`）に置かれるので、版が変わらないコミットでは入れ替わらないおそれがある（確かめていない）。
+`ref` を変えると、settings の宣言と登録の記録（`~/.claude/plugins/known_marketplaces.json`）が食い違う。Claude Code が取り直すまでのあいだ、マーケットプレイスは `claude plugin marketplace list` から消え、`claude plugin marketplace update workbook-intake` も `claude plugin update` も `not found` で失敗する（Claude Code 2.1.332。[workbook-intake の試験](https://github.com/kado-ta/workbook-intake/blob/667cf6bcad5442fe681e63e506e32220afe9cbfe/docs/work/20261128_dotfiles-pr161-followup/research-plugin-update.md)）。dotfiles では、各 Mac で `git pull` した時点で食い違いが始まる。プラグインを入れていない Mac でも、マーケットプレイスは宣言してあるので同じになり、ふだんのセッションの裏の処理で取り直される見込み（確かめていない）。`marketplace list` が新しい SHA を示すまでは、どの Mac でも `update-skills.sh`（`mise run claude:update`）を実行しない。スクリプトは名前を付けずに `claude plugin marketplace update` を実行するが、食い違いのあいだにそれがどう動くか（失敗するか、飛ばすか）は確かめていない。
+
+1. 版（`.claude-plugin/plugin.json` の `version`）を上げたリリースを選び、そのタグ（`v<版>`）が指すコミットの SHA を、次のコマンドで引く。GitHub の Release の本文の `Commit:` と同じであることも確かめる（本文は公開した後も書き換えられるが、タグは変えられない）。今の SHA からそのコミットまでの差分を読む。更新は `version` で判断されるので、版が同じコミットに `ref` を動かしても入れ替わらない（[plugins/host-marketplace](https://code.claude.com/docs/en/plugins/host-marketplace)）。
+
+   ```sh
+   git ls-remote https://github.com/kado-ta/workbook-intake 'refs/tags/v<版>^{}'
+   ```
+
 2. 作業ブランチで、`settings.json` の `ref` を新しい SHA に変え、PR でマージする。全 Mac に効く。
-3. 入れている Mac で `git pull` し、Claude Code を起動し直して、`claude plugin marketplace list` が新しい SHA を示すことを確かめる。入れたプロジェクトごとに、そのプロジェクトで開いているセッションをすべて閉じてから更新し、終わったら起動し直す。`update-skills.sh` はマーケットプレイスを取得し直すが（固定した SHA のまま）、プラグインは user スコープのものしか更新しないので、このプラグインは手で更新する。更新の後、最後の行で、そのプロジェクト（`projectPath`）の記録の `gitCommitSha` が新しい SHA で、`version` が上がったことを確かめる（`marketplace list` の SHA は、フックが動くキャッシュのものではない）。SHA を変えた後に、この手順で入れ替わることは、まだ試していない（2026-11-27 時点）。
+3. 入れている Mac で、動いている Claude Code のセッションをすべて閉じてから `git pull` する。続けて、空のフォルダで Claude Code を対話で起動し、メッセージを 1 つ送ってから開いたままにする。そのフォルダにも親のフォルダにも `.mcp.json` がないこと（Claude Code 2.1.332 は、親のフォルダの `.mcp.json` も読む）。セッションが始まった後に、Claude Code が裏で、宣言した `ref` に取り直す。通常のターミナルで `claude plugin marketplace list` を実行し、workbook-intake が新しい SHA で出るまで待つ（試したときは、メッセージを送ってから 1 分以上開いておくと出た。3 秒で閉じたセッションでは出なかった）。手順 5 が終わるまで、解析をせず、ほかのセッションも起動しない。このあいだ、このマーケットプレイスから入れたプラグインとフックが、どのプロジェクトでも読み込まれないことがある（[plugins/troubleshooting](https://code.claude.com/docs/en/plugins/troubleshooting) の "added but ignored"。確かめていない）。
+   - 新しい SHA で出ないときは、解析をせずに、`ref` を前の SHA に戻す revert の PR をマージする。全 Mac で `git pull` し、同じようにして前の SHA で出ることを確かめる。前の SHA でも出ないときは、プラグインは読み込まれないまま（読めない側に倒れる）なので、解析をせずにそのままにする。
+   - `claude plugin marketplace remove` は使わない。そこから入れたプラグインを外し、確認の記録も消せる範囲で消す（[プラグインを外す](#workbook-intake-remove)）。
+4. 入れたプロジェクトごとに、そのプロジェクトで開いているセッションをすべて閉じてから更新する。新しい版は、起動し直したセッションから効く。`update-skills.sh` はプラグインを user スコープのものしか更新しないので、このプラグインは手で更新する。
 
    ```sh
    cd <入れたプロジェクト> && claude plugin update workbook-intake@workbook-intake --scope local
+   ```
+
+5. 入れたプロジェクト（`projectPath`）ごとの記録で、`gitCommitSha` が新しい SHA で、`version` が新しい版であることを確かめる（`marketplace list` の SHA は、フックが動くキャッシュのものではない）。失敗した場所があれば、その場所で手順 4 をやり直す。
+
+   ```sh
    jq '.plugins["workbook-intake@workbook-intake"]' ~/.claude/plugins/installed_plugins.json
    ```
 
-4. 更新した Mac で `/sync-skill-docs` を実行し、`SKILL_INVENTORY.md` とスナップショットの版をそろえる。
+6. 更新した Mac で `/sync-skill-docs` を実行し、`SKILL_INVENTORY.md` とスナップショットの版をそろえる。
+
+この手順は、2026-11-28 に Claude Code 2.1.332 で、local スコープで入れた 1 つのプロジェクトを v0.1.0 から v0.1.1 に更新して確かめた。取り直した後の `plugin update --scope local` で、そのプロジェクトの記録の `version`・`gitCommitSha`・`installPath` が新しい版になった。次は確かめていない: user スコープ、同じ版を複数のプロジェクトに入れた場合、裏の取り直しが起動から何秒で動くか、食い違いのあいだにほかのプロジェクトでプラグインが読み込まれないか。
 
 <a name="workbook-intake-folder"></a>
 
@@ -357,20 +374,20 @@ headless のブラウザを止めるサイトもある（login.salesforce.com �
 新旧どちらのフォルダも、ブックがあるあいだは守られているように、次の順で行う。`settings.json` の `env` はダミーのまま変えない。
 
 1. 作業ブランチで、新しいフォルダの項目を足し、PR でマージする。古いフォルダの項目は残す。足すのは、`settings.json` の denyRead・denyWrite と `permissions.deny` の `Read(...)`・`Edit(...)`、cc-crit の `COVERED_DENY_READ` と `cc-crit.sb`（規則と `; denyRead:` の印）、`hooks/tests/test-cc-crit.py`・`hooks/tests/test-cc-crit-profile.py`。`check-repo.py` と `.github/scripts/test-check-repo.py` の `WORKBOOK_DIR`、`CLAUDE.md`・`.claude/rules/CLAUDE_CONFIG.md`・この README のパスの記述は、新しいフォルダに変える。
-2. 使っているすべての Mac で、`git pull` の後に cc-crit を入れ直す（[全 Mac で行うこと](#workbook-intake-all-macs)と同じ）。そのプロジェクトで開いているセッションをすべて閉じ、新しいフォルダを作り、`.claude/settings.local.json` の `env.WORKBOOK_INTAKE_DIR` を変える。新しいフォルダで[入れる手順](#workbook-intake-install)の 1 と 5 の確かめが通ってから、ブックを移す。先にブックを移すと、設定が届くまで、どのセッションの Claude からも新しいフォルダを読め、`~` や `~/Dev` で起動したセッションからは書ける。
+2. 使っているすべての Mac で、`git pull` の後に cc-crit を入れ直す（[全 Mac で行うこと](#workbook-intake-all-macs)と同じ）。そのプロジェクトで開いているセッションをすべて閉じ、新しいフォルダを作り、`.claude/settings.local.json` の `env.WORKBOOK_INTAKE_DIR` を変える。新しいフォルダで[入れる手順](#workbook-intake-install)の 1 の確かめと、5 の確かめ（スキルの最初の確かめで、`doctor.sh` が新しいフォルダについて `ok intake_dir_protected` を出すことを含む）が通ってから、ブックを移す。先にブックを移すと、設定が届くまで、どのセッションの Claude からも新しいフォルダを読め、`~` や `~/Dev` で起動したセッションからは書ける。
 3. すべての Mac で古いフォルダが空になったら、作業ブランチで古いフォルダの項目を外し、PR でマージして、全 Mac で cc-crit を入れ直す。項目を外すと、古いフォルダは全 Mac で同時に Claude から読め、書けるようになる。
 
 <a name="workbook-intake-remove"></a>
 
 ### プラグインを外す
 
-1. 入れたプロジェクトごとに、そのプロジェクトで開いているセッションをすべて閉じてから外す。`--scope` を省くと user スコープが対象になるので、`--scope local` を必ず付ける。最後に入れていた場所から外すと、確認の記録（`~/.claude/plugins/data/<id>/`）も消える（`--keep-data` を付けると残る）。そのプロジェクトの `.claude/settings.local.json` から、`env` の `WORKBOOK_INTAKE_DIR` と、手順 4 で `disabledMcpjsonServers` に足した項目も消す（前からあった項目は残す）。
+1. 入れたプロジェクトごとに、そのプロジェクトで開いているセッションをすべて閉じてから外す。`--scope` を省くと user スコープが対象になるので、`--scope local` を必ず付ける。最後に入れていた場所から外すと、確認の記録（`~/.claude/plugins/data/<id>/`）も消える（`--keep-data` を付けると残る）。そのプロジェクトの `.claude/settings.local.json` から、`env` の `WORKBOOK_INTAKE_DIR` を消す。手順 4 で `disabledMcpjsonServers` に足した項目は、その Mac の受取用フォルダを空にするまで消さない。消すと、そのプロジェクトの `.mcp.json` の xlide が、フックなしで受取用フォルダを読めるようになりうるため（root をパスで直接書いている定義など。ユーザー設定の拒否は MCP サーバーに効かない）。空にした後に消す（前からあった項目は残す）。
 
    ```sh
    cd <入れたプロジェクト> && claude plugin uninstall workbook-intake@workbook-intake --scope local
    ```
 
-2. どの Mac でも使わなくなったら、先に各 Mac の受取用フォルダを空にしてから（項目を消すと、残ったブックが全 Mac で Claude から読め、書けるようになる）、`settings.json` の上の項目を消す。cc-crit からも受取用フォルダの項目を外して、全 Mac で入れ直す。`/sync-skill-docs` で、`SKILL_INVENTORY.md` とスナップショットからもプラグインを外す。`claude plugin marketplace list` に workbook-intake が残っていれば、`claude plugin marketplace remove workbook-intake` を実行する（残るかは確かめていない）。
+2. どの Mac でも使わなくなったら、先に各 Mac で、Claude Code のセッションをすべて閉じてから受取用フォルダを空にする（項目を消すと、残ったブックが全 Mac で Claude から読め、書けるようになる）。残すブックは、Claude Code を起動するフォルダとその下ではない場所に移す（フォルダの外のファイルは守られず、そこで起動したセッションは確認なしに読める）。手順 1 で残した `disabledMcpjsonServers` の項目は、空にした後に消す。その後、`settings.json` の上の項目を消す。cc-crit からも受取用フォルダの項目を外して、全 Mac で入れ直す。`/sync-skill-docs` で、`SKILL_INVENTORY.md` とスナップショットからもプラグインを外す。`claude plugin marketplace list` に workbook-intake が残っていれば、`claude plugin marketplace remove workbook-intake` を実行する（残るかは確かめていない）。`marketplace remove` は、最後のスコープから外すと、そこから入れたプラグインを外し、データ（確認の記録）も消せる範囲で消す（[plugins/cli-reference](https://code.claude.com/docs/en/plugins/cli-reference)）。手順 1 で `--keep-data` を付けて残した記録まで消えるかは、確かめていない。
 
 [目次に戻る](#toc)
 
