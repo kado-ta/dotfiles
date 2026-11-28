@@ -777,8 +777,9 @@ class CheckRepoTests(unittest.TestCase):
         check_repo = load_check_repo()
         path = os.pathsep.join([*map(str, self.path_dirs), os.environ["PATH"]])
         out = io.StringIO()
+        # 前のサブプロセスの版と同じく、標準出力と標準エラーの両方にパスが出ないことを確かめる。
         with (mock.patch.object(check_repo, "TOOL_VERSION_TIMEOUT", 1), mock.patch.dict(os.environ, {"PATH": path}),
-              contextlib.redirect_stdout(out)):
+              contextlib.redirect_stdout(out), contextlib.redirect_stderr(out)):
             code = check_repo.main(["check-repo.py", str(self.root)])
         self.assertEqual(code, 1, out.getvalue())
         self.assertIn("cannot read the version of zizmor", out.getvalue())
