@@ -521,7 +521,9 @@ def check_codex_handoff(root):
     settings = load_settings(root)
     errors = []
     expected = sorted(f"Bash({CODEX_HANDOFF} {args})" for args in CODEX_HANDOFF_ARGS)
-    allow = sorted(rule for rule in settings.get("permissions", {}).get("allow", []) if "codex-handoff" in rule)
+    # スキルの置き場所を指すワイルドカードの規則（Bash(~/.claude/skills/*) など）も、名前を含まずにスクリプトに当たる。
+    allow = sorted(rule for rule in settings.get("permissions", {}).get("allow", [])
+                   if "codex-handoff" in rule or ".claude/skills/" in rule)
     if allow != expected:
         errors.append(f"{SETTINGS}: permissions.allow has codex-handoff rules {allow}, expected {expected}")
     mode = tracked_modes(root).get(CODEX_HANDOFF_SCRIPT)
