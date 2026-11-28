@@ -506,10 +506,12 @@ def check_hook_tests_gate(root):
                           f"(update HOOK_TESTS_GATE in check-repo.py too when changing it on purpose)")
     # 必須のチェックはジョブ名で照合されるので、同じ名前のジョブ（hook-tests に needs する集約のジョブなど）がほかにあると、
     # その結果（hook-tests の失敗で skipped になると成功扱い）で満たされうる。
-    named = [rel for rel in repo_files(root) if rel.startswith(".github/workflows/") and rel.endswith((".yml", ".yaml"))
-             for line in (root / rel).read_text(encoding="utf-8").splitlines() if WORKFLOW_NAME.fullmatch(line)]
+    named = [f"{rel}:{lineno}" for rel in repo_files(root)
+             if rel.startswith(".github/workflows/") and rel.endswith((".yml", ".yaml"))
+             for lineno, line in enumerate((root / rel).read_text(encoding="utf-8").splitlines(), 1)
+             if WORKFLOW_NAME.fullmatch(line)]
     if len(named) > 1:
-        errors.append(f"{HOOK_TESTS_NAME} must name only the hook-tests job ({', '.join(sorted(named))})")
+        errors.append(f"{HOOK_TESTS_NAME} must name only the hook-tests job ({', '.join(named)})")
     return errors
 
 
