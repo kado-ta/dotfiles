@@ -785,6 +785,22 @@ class CheckRepoTests(unittest.TestCase):
         self.assertIn("gitleaks 8.30.1 on PATH", out.getvalue())
         self.assertNotIn(str(self.path_dirs[0]), out.getvalue())
 
+    def test_main_lists_the_files_again_on_each_run(self):
+        # check-repo.py は 1 回の main() の中で git ls-files の結果を使い回す。同じモジュールで main() を続けて呼んだとき、
+        # 前の実行の一覧を使うと、後から足したファイルを見ない。
+        check_repo = load_check_repo()
+        path = os.pathsep.join([*map(str, self.path_dirs), os.environ["PATH"]])
+        first, second = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, {"PATH": path}):
+            with contextlib.redirect_stdout(first):
+                first_code = check_repo.main(["check-repo.py", str(self.root)])
+            self.write("broken.json", "{\n", add=False)
+            with contextlib.redirect_stdout(second):
+                second_code = check_repo.main(["check-repo.py", str(self.root)])
+        self.assertEqual(first_code, 0, first.getvalue())
+        self.assertEqual(second_code, 1, second.getvalue())
+        self.assertIn("FAIL syntax\n  broken.json:", second.getvalue())
+
     def test_tool_that_cannot_start_fails_without_path(self):
         self.override_tool("shellcheck", "")
         # シバンがないので、起動の時点で OSError（Exec format error）になる。
