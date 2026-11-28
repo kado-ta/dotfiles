@@ -49,6 +49,11 @@ WRAPPER_COMMANDS = (
 )
 # ラッパーを置くディレクトリ。permissions.allow のうち、ここを指す規則はすべて WRAPPER_COMMANDS と一致させる。
 WRAPPER_RULE_PREFIX = "Bash(/usr/local/libexec/claude-"
+# codex-handoff のスクリプト（sandbox の中で動く）。allow の規則は auto モードの分類器を通さないので、決まった引数の形の
+# 完全一致だけにする（パスや引数を自由に渡せる形にしない）。allow の形は直接実行するので、実行権限も要る。
+CODEX_HANDOFF = "~/.claude/skills/codex-handoff/scripts/codex-handoff"
+CODEX_HANDOFF_ARGS = ("prepare review", "prepare full", "prepare challenge", "wait", "result")
+CODEX_HANDOFF_SCRIPT = "claude/skills/codex-handoff/scripts/codex-handoff"
 # cc-crit の crit は、レビュー中のファイルの全文を ~/.cc-crit に書き出す。Claude の sandbox から読ませない。
 # sandbox の外で動く crit は ~/.crit の hooks・prompts・レビューを信頼する。sandbox を通らない Edit・Write ツールでも書かせない。
 CRIT_DENY = (
@@ -512,6 +517,19 @@ def check_push_permissions(root):
     return errors
 
 
+def check_codex_handoff(root):
+    settings = load_settings(root)
+    errors = []
+    expected = sorted(f"Bash({CODEX_HANDOFF} {args})" for args in CODEX_HANDOFF_ARGS)
+    allow = sorted(rule for rule in settings.get("permissions", {}).get("allow", []) if "codex-handoff" in rule)
+    if allow != expected:
+        errors.append(f"{SETTINGS}: permissions.allow has codex-handoff rules {allow}, expected {expected}")
+    mode = tracked_modes(root).get(CODEX_HANDOFF_SCRIPT)
+    if mode != "100755":
+        errors.append(f"{CODEX_HANDOFF_SCRIPT}: mode {mode or 'untracked'}, but the allow rules run it directly (needs 100755)")
+    return errors
+
+
 def blocking_hook(group, script):
     return any(hook.get("command", "").endswith(script) and hook.get("onFailure") == "block"
                for hook in group.get("hooks", []))
@@ -943,6 +961,7 @@ CHECKS = (
     ("tool-versions", check_tool_versions),
     ("hook-scripts", check_hook_scripts),
     ("push-permissions", check_push_permissions),
+    ("codex-handoff", check_codex_handoff),
     ("edit-permissions", check_edit_permissions),
     ("playwright-mcp", check_playwright_mcp),
     ("obsidian-vault", check_obsidian_vault),

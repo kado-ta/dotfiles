@@ -144,7 +144,8 @@ jobs:
           rc=0
           # macOS のランナーは大文字・小文字を区別しないので、claude/Hooks/tests/test-x.sh などもテストの glob に入る。
           git --icase-pathspecs diff --quiet "$base" HEAD -- \
-            claude/hooks claude/bin claude/scripts claude/mcp claude/settings.json .github/workflows/ci.yaml \
+            claude/hooks claude/bin claude/scripts claude/mcp claude/settings.json claude/skills/codex-handoff \
+            .github/workflows/ci.yaml \
             .gitattributes claude/.gitattributes || rc=$?
           case "$rc" in
             0) echo "hook_tests=false" >> "$GITHUB_OUTPUT" ;;
@@ -173,6 +174,8 @@ jobs:
           # 1 行にまとめると、どちらかがなくても成功する。
           command -v jq
           command -v git
+          command -v zstd
+          command -v zsh
 
       # テストは "$BASH" でフックを起動するので、本番と同じ /bin/bash で実行する。
       - name: Shell hook tests

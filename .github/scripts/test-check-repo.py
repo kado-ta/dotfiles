@@ -28,6 +28,10 @@ WRAPPER_COMMANDS = [
     "/usr/local/libexec/claude-crit/cc-crit review",
     "/usr/local/libexec/claude-crit/cc-crit reply",
 ]
+CODEX_HANDOFF = "~/.claude/skills/codex-handoff/scripts/codex-handoff"
+CODEX_HANDOFF_RULES = [f"Bash({CODEX_HANDOFF} {args})"
+                       for args in ("prepare review", "prepare full", "prepare challenge", "wait", "result")]
+CODEX_HANDOFF_SCRIPT = "claude/skills/codex-handoff/scripts/codex-handoff"
 DENY_PUSH = ["Bash(git push)", "Bash(git push *)", "Bash(git -C * push *)", "Bash(git -c * push *)"]
 CRIT_DENY = ["Read(~/.cc-crit/**)", "Edit(~/.crit/**)", "Edit(~/.crit.config.json)", "Edit(~/.cc-crit/**)"]
 CRIT_DENY_READ = ["~/.cc-crit"]
@@ -151,7 +155,7 @@ REAL_GITLEAKS = shutil.which("gitleaks")
 def settings():
     return {
         "permissions": {
-            "allow": [f"Bash({c})" for c in WRAPPER_COMMANDS],
+            "allow": [f"Bash({c})" for c in WRAPPER_COMMANDS] + CODEX_HANDOFF_RULES,
             "deny": list(DENY_PUSH) + CRIT_DENY + LIMA_DENY + EDIT_DENY + MISE_EDIT_DENY + PLAYWRIGHT_DENY + OBSIDIAN_DENY,
             "ask": list(MISE_ASK) + EDIT_ASK + MISE_EDIT_ASK + OBSIDIAN_ASK,
             "blockWritesOutsideWorkingDirectories": True,
@@ -276,6 +280,7 @@ class CheckRepoTests(unittest.TestCase):
         self.write("claude/hooks/guard-playwright-mcp.sh", "#!/bin/bash\n")
         self.write_playwright_args(["cli.js", "--output-dir", PLAYWRIGHT_OUTPUT_DIR])
         self.write("claude/scripts/status.sh", "#!/bin/bash\n", 0o755)
+        self.write(CODEX_HANDOFF_SCRIPT, "#!/usr/bin/python3 -I\n", 0o755)
         self.write("README.md", README)
         self.write("mise/mise_config.toml", PARANOID_CONFIG)
         self.write("bin/.gitconfig", GITCONFIG)
@@ -746,6 +751,29 @@ class CheckRepoTests(unittest.TestCase):
         data["permissions"]["allow"].append("Bash(/usr/local/libexec/claude-crit/cc-crit *)")
         self.write_settings(data)
         self.assert_fails("FAIL push-permissions")
+
+    def test_codex_handoff_rules_pass(self):
+        code, out = self.check()
+        self.assertEqual(code, 0, out)
+        self.assertIn("PASS codex-handoff", out)
+
+    def test_codex_handoff_missing_rule_fails(self):
+        data = settings()
+        data["permissions"]["allow"].remove(f"Bash({CODEX_HANDOFF} wait)")
+        self.write_settings(data)
+        self.assert_fails("FAIL codex-handoff")
+
+    def test_codex_handoff_wildcard_rule_fails(self):
+        # パスや引数を自由に渡せる形にさせない。
+        data = settings()
+        data["permissions"]["allow"].append(f"Bash({CODEX_HANDOFF} *)")
+        self.write_settings(data)
+        self.assert_fails("FAIL codex-handoff")
+
+    def test_codex_handoff_not_executable_fails(self):
+        # allow の形はスクリプトを直接実行するので、実行権限が要る。
+        self.write(CODEX_HANDOFF_SCRIPT, "#!/usr/bin/python3 -I\n", 0o644)
+        self.assert_fails("FAIL codex-handoff", f"{CODEX_HANDOFF_SCRIPT}: mode 100644")
 
     def test_unknown_wrapper_allow_fails(self):
         data = settings()
