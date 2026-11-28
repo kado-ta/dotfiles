@@ -59,8 +59,12 @@ CODEX_HANDOFF_PROBES = tuple(
     f"{form} {args}"
     for form in (CODEX_HANDOFF, "$HOME/.claude/skills/codex-handoff/scripts/codex-handoff",
                  "/Users/example/.claude/skills/codex-handoff/scripts/codex-handoff")
-    for args in ("prepare review --over-limit", "x")
+    for args in ("prepare review --over-limit", "prepare full x", "prepare challenge x", "wait x", "result x", "x")
 )
+# 完了の目印の場所。sandbox の外で動く貼ったコマンドが書き、wait が信頼するので、sandbox（denyWrite）からも
+# Edit・Write ツール（deny）からも書かせない。~ で起動したセッションでは allowWrite の "." に入るので、両方を置く。
+CODEX_HANDOFF_MARKERS = "~/Library/Caches/codex-handoff"
+CODEX_HANDOFF_EDIT_DENY = f"Edit({CODEX_HANDOFF_MARKERS}/**)"
 # cc-crit の crit は、レビュー中のファイルの全文を ~/.cc-crit に書き出す。Claude の sandbox から読ませない。
 # sandbox の外で動く crit は ~/.crit の hooks・prompts・レビューを信頼する。sandbox を通らない Edit・Write ツールでも書かせない。
 CRIT_DENY = (
@@ -525,32 +529,52 @@ def check_push_permissions(root):
 
 
 def bash_rule_matches(rule, command):
-    """Claude Code の Bash の規則（* は任意の文字列、末尾の :* は前方一致、括弧なしは全部）がコマンドに当たるか。"""
+    """Claude Code の Bash の規則がコマンドに当たるか。* は任意の文字列、末尾の :* は空白の区切りまでの前方一致
+    （その後ろに引数があってもなくてもよい）、括弧のない Bash はすべてに当たる。"""
     if rule == "Bash":
         return True
     m = re.fullmatch(r"Bash\((.*)\)", rule, re.S)
     if not m:
         return False
-    pattern = m.group(1)
+    pattern, tail = m.group(1), ""
     if pattern.endswith(":*"):
-        pattern = pattern[:-2] + "*"
-    return re.fullmatch(".*".join(re.escape(part) for part in pattern.split("*")), command, re.S) is not None
+        pattern, tail = pattern[:-2], "(?: .*)?"
+    regex = ".*".join(re.escape(part) for part in pattern.split("*")) + tail
+    return re.fullmatch(regex, command, re.S) is not None
 
 
 def check_codex_handoff(root):
     settings = load_settings(root)
+    permissions = settings.get("permissions", {})
+    sandbox = settings.get("sandbox", {})
     errors = []
-    expected = sorted(f"Bash({CODEX_HANDOFF} {args})" for args in CODEX_HANDOFF_ARGS)
-    # スキルの置き場所を指すワイルドカードの規則（Bash(~/.claude/skills/*) など）も、名前を含まずにスクリプトに当たる。
-    allow = sorted(rule for rule in settings.get("permissions", {}).get("allow", [])
-                   if "codex-handoff" in rule or ".claude/skills/" in rule)
-    if allow != expected:
-        errors.append(f"{SETTINGS}: permissions.allow has codex-handoff rules {allow}, expected {expected}")
-    # 名前も置き場所も含まないワイルドカードの規則（Bash(~/*) など）も、スクリプトの任意の引数に当たる。
-    broad = sorted(rule for rule in settings.get("permissions", {}).get("allow", [])
+    exact = [f"{CODEX_HANDOFF} {args}" for args in CODEX_HANDOFF_ARGS]
+    expected = sorted(f"Bash({command})" for command in exact)
+    allow = permissions.get("allow", [])
+    named = sorted(rule for rule in allow if "codex-handoff" in rule)
+    if named != expected:
+        errors.append(f"{SETTINGS}: permissions.allow has codex-handoff rules {named}, expected {expected}")
+    # 名前を含まないワイルドカードの規則（Bash(~/*) など）も、スクリプトの任意の引数に当たる。
+    broad = sorted(rule for rule in allow
                    if rule not in expected and any(bash_rule_matches(rule, c) for c in CODEX_HANDOFF_PROBES))
     if broad:
         errors.append(f"{SETTINGS}: permissions.allow rules {broad} also match the codex-handoff script")
+    # deny・ask は allow より先に評価されるので、当たると待ち受けが確認や拒否で止まる。
+    for key in ("deny", "ask"):
+        hit = sorted(rule for rule in permissions.get(key, []) if any(bash_rule_matches(rule, c) for c in exact))
+        if hit:
+            errors.append(f"{SETTINGS}: permissions.{key} rules {hit} match the codex-handoff forms")
+    if sandbox.get("enabled") is not True:
+        errors.append(f"{SETTINGS}: sandbox.enabled must be true (the codex-handoff markers rely on the sandbox)")
+    filesystem = sandbox.get("filesystem", {})
+    if CODEX_HANDOFF_MARKERS not in filesystem.get("denyWrite", []):
+        errors.append(f"{SETTINGS}: sandbox.filesystem.denyWrite lacks {CODEX_HANDOFF_MARKERS}")
+    if CODEX_HANDOFF_EDIT_DENY not in permissions.get("deny", []):
+        errors.append(f"{SETTINGS}: permissions.deny lacks {CODEX_HANDOFF_EDIT_DENY}")
+    covering = [path for path in filesystem.get("allowWrite", [])
+                if CODEX_HANDOFF_MARKERS == path.rstrip("/") or CODEX_HANDOFF_MARKERS.startswith(path.rstrip("/") + "/")]
+    if covering:
+        errors.append(f"{SETTINGS}: sandbox.filesystem.allowWrite {covering} covers {CODEX_HANDOFF_MARKERS}")
     mode = tracked_modes(root).get(CODEX_HANDOFF_SCRIPT)
     if mode != "100755":
         errors.append(f"{CODEX_HANDOFF_SCRIPT}: mode {mode or 'untracked'}, but the allow rules run it directly (needs 100755)")

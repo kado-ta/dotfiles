@@ -87,6 +87,19 @@ Edit・Write ツールは sandbox の外で動くので、`permissions` の規�
 
 経緯は [docs/work/20261114_edit-write-rules/research-edit-write.md](../../docs/work/20261114_edit-write-rules/research-edit-write.md) を参照する。この規則の外に残る経路と、次の作業の候補は、その [8 章](../../docs/work/20261114_edit-write-rules/research-edit-write.md#residual-risks) にある。paranoid とフックの経緯と、受け入れたリスクは、[docs/work/20261116_sandbox-path-gaps/design.md](../../docs/work/20261116_sandbox-path-gaps/design.md) を参照する。
 
+<a name="codex-handoff"></a>
+
+## Codex の受け渡し（codex-handoff）
+
+個人スキル `/codex-handoff` のスクリプトは sandbox の中で動き、ユーザーが通常のターミナルに貼るコマンドを組み立てる。そのコマンドは sandbox の外でユーザーの権限で動くので、sandbox から書ける場所を読み書きさせない。`check-repo.py` の `codex-handoff` が次を確かめる。
+
+- `permissions.allow` は、スクリプトの決まった 5 つの形（`prepare review`・`prepare full`・`prepare challenge`・`wait`・`result`）の完全一致だけ。allow の規則は auto モードの分類器を通さないので、ワイルドカードの規則（`Bash(~/*)` など）がスクリプトの任意の引数に当たらないことも、照合で確かめる。5 つに当たる deny・ask は、allow より先に評価されて待ち受けを止めるので拒否する。スクリプトは `excludedCommands` に入れない（`push-permissions` がラッパーとの完全一致を確かめている）。書き換えられたスクリプトが動いても、sandbox の中にとどまる。
+- 完了の目印は `~/Library/Caches/codex-handoff/<セッション>/<prepare ごとの nonce>/` に、貼ったコマンドが作る。sandbox からは読めるが書けない場所（2026-11-28 に実測）なので、sandbox の中のプロセスが目印を symlink に差し替えて、貼ったコマンドにほかのファイルを上書きさせることはできない。`~` で起動したセッションでは allowWrite の `.` に入るので、`sandbox.filesystem.denyWrite` と `permissions.deny` の `Edit(…/**)` にも置き、`allowWrite` で覆わない。`sandbox.enabled` が false だと、どちらも効かない。
+- challenge のプロンプトは、`prepare` が sandbox の中で読み（symlink・ハードリンク・symlink を通る場所は拒否）、貼るコマンドに埋め込んでパイプで渡す。貼った時点で sandbox から書ける場所のファイルを読まない。
+- state（`$TMPDIR/codex-handoff/<セッション>/state.json`）は sandbox から書けるので、書き換えられると `wait`・`result` の表示を誤らせられる。コマンドの組み立てには使わない。`prepare`・`wait` が nonce を、`result` が絞り込みの基点を出し、Claude が見比べる（SKILL.md）。
+
+差分の外に残る経路（worktree の git ディレクトリ、Codex のプロジェクトの設定、比べる base を sandbox の refs で動かせること）は、Linear の KAD-42 に記録している。経緯は [docs/work/20261128_KAD-38_codex-handoff/test-report.md](../../docs/work/20261128_KAD-38_codex-handoff/test-report.md#review) を参照する。
+
 <a name="git-rerere"></a>
 
 ## git の rerere

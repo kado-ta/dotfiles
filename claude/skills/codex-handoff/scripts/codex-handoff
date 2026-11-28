@@ -9,12 +9,12 @@
 
 sandbox の中で動き、Codex は実行しない。渡すコマンドは sandbox の外で動くので、sandbox から書ける場所を
 そのコマンドに読み書きさせない。目印は ~/Library/Caches/codex-handoff/<セッション>/<prepare ごとの乱数>/ に
-コマンドが作り（sandbox からは書けない）、state は $TMPDIR/codex-handoff/<セッション>/state.json に置く。
-challenge のプロンプトは prepare が sandbox の中で読み、コマンドに埋め込む。
-Codex の記録からは、session_meta の時刻とコミット、task_complete の last_agent_message だけを出す
-（Codex は sandbox の外で動くので、記録には denyRead のファイルの中身も入りうる）。
+コマンドが作り（sandbox からは書けない。settings.json の denyWrite と Edit の deny でも守る）、state は
+$TMPDIR/codex-handoff/<セッション>/state.json に置く。challenge のプロンプトは prepare が sandbox の中で読み、
+コマンドに埋め込む。Codex の記録からは、session_meta の時刻とコミット、task_complete の last_agent_message
+だけを出す（Codex は sandbox の外で動くので、記録には denyRead のファイルの中身も入りうる）。
 終了コード: 0 成功、1 待った実行に失敗がある、2 拒否（引数・環境・前提が足りない）、
-3 要確認（実行回数の上限を超える）。
+3 要確認（実行回数が上限を超える、または読めない記録があって回数が確かでない）。
 """
 import json
 import os
@@ -31,27 +31,42 @@ from pathlib import Path
 
 LIMIT = 5
 POLL_SECONDS = 2
+MAX_PROMPT = 8000
 MODES = ("review", "full", "challenge")
-MARKER_NAMES = ("review", "challenge")
 MARKER = re.compile(r"exit=(?:\d+|interrupted)")
 SESSION_ID = re.compile(r"[A-Za-z0-9-]+")
 NONCE = re.compile(r"[0-9a-f]{16}")
+# 制御文字・書式文字（見えない文字）・行区切り・サロゲート。表示や貼り付けで行や見た目が変わりうる。
+INVISIBLE = ("Cc", "Cf", "Zl", "Zp", "Cs")
 PROMPT = Path(".gstack") / "tmp" / "codex-challenge.md"
 RO = "-c 'sandbox_mode=\"read-only\"' -c skills.include_instructions=false"
 NO_FINAL = "(no final message: interrupted or failed)"
 NO_BASE = "--uncommitted (default branch not found; committed changes are not reviewed)"
 USAGE = "usage: codex-handoff prepare {review|full|challenge} [--over-limit] | wait | result"
+EARLIEST = datetime.min.replace(tzinfo=timezone.utc)
 
 
 class Refused(Exception):
     """前提が足りないときに、終了コード 2 で止める。"""
 
 
-def git(*args, strip=True):
-    cp = subprocess.run(["git", *args], capture_output=True, text=True)
+def git(*args):
+    """git を実行し、成功なら出力（末尾の改行だけを除く）、失敗なら None を返す。UTF-8 で読めなければ止める。"""
+    cp = subprocess.run(["git", *args], capture_output=True)
     if cp.returncode != 0:
         return None
-    return cp.stdout.strip() if strip else cp.stdout.rstrip("\n")
+    try:
+        return cp.stdout.decode("utf-8").rstrip("\n")
+    except UnicodeDecodeError:
+        raise Refused("git printed bytes that are not UTF-8") from None
+
+
+def has_invisible(text):
+    return any(unicodedata.category(ch) in INVISIBLE for ch in text)
+
+
+def expected_markers(mode):
+    return ["review", "challenge"] if mode == "full" else [mode]
 
 
 def context():
@@ -67,8 +82,11 @@ def context():
     branch = git("branch", "--show-current")
     if not branch:
         raise Refused("no current branch (detached HEAD)")
-    return {"top": top, "branch": branch, "state_dir": Path(tmp) / "codex-handoff" / sid,
-            "marker_root": Path.home() / "Library" / "Caches" / "codex-handoff" / sid}
+    marker_root = Path.home() / "Library" / "Caches" / "codex-handoff" / sid
+    # 改行などを含むと、渡すコマンドが 1 行にならず、表示や貼り付けで壊れる。
+    if has_invisible(top) or has_invisible(branch) or has_invisible(str(marker_root)):
+        raise Refused("the repository path, branch name or home directory contains a control character")
+    return {"top": top, "branch": branch, "state_dir": Path(tmp) / "codex-handoff" / sid, "marker_root": marker_root}
 
 
 def codex_home():
@@ -111,7 +129,7 @@ def read_record(path):
             continue
         try:
             item = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             bad += 1
             continue
         payload = item.get("payload") if isinstance(item, dict) else None
@@ -128,7 +146,8 @@ def read_record(path):
 
 def is_review_child(meta):
     source = meta.get("source")
-    return isinstance(source, dict) and source.get("subagent") == "review" and bool(meta.get("parent_thread_id"))
+    return (isinstance(source, dict) and source.get("subagent") == "review"
+            and isinstance(meta.get("parent_thread_id"), str))
 
 
 def load_runs(home, toplevel, branch):
@@ -136,14 +155,19 @@ def load_runs(home, toplevel, branch):
 
     codex review は親（source: exec）と子（source: {subagent: review}。parent_thread_id が親の id）の
     2 件を作り、結果は子にある。challenge（codex exec）は 1 件で、結果は自分にある。対話の Codex
-    （source が exec でないもの）とほかの subagent は数えない。
+    （source が exec でないもの）とほかの subagent は数えない。同じ id の記録の写し（.jsonl と .jsonl.zst）は 1 件と数える。
     """
-    records, unreadable = [], 0
+    records, unreadable, seen = [], 0, set()
     for path in sorted(home.glob("sessions/*/*/*/rollout-*.jsonl*")):
         record, bad = read_record(path)
         unreadable += bad
-        if record is not None:
-            records.append(record)
+        if record is None:
+            continue
+        rid = record["meta"].get("id")
+        if not isinstance(rid, str) or rid in seen:
+            continue
+        seen.add(rid)
+        records.append(record)
     children = {r["meta"]["parent_thread_id"]: r for r in records if is_review_child(r["meta"])}
     runs = []
     for r in records:
@@ -151,7 +175,7 @@ def load_runs(home, toplevel, branch):
         info = meta.get("git") if isinstance(meta.get("git"), dict) else {}
         if meta.get("source") != "exec" or meta.get("cwd") != toplevel or info.get("branch") != branch:
             continue
-        child = children.get(meta.get("id"))
+        child = children.get(meta["id"])
         message = (child or r)["final"]
         # 子の記録ができる前に止まった review と、失敗した challenge は見分けられない。
         kind = "review" if child else ("challenge" if isinstance(message, str) else "run")
@@ -161,7 +185,8 @@ def load_runs(home, toplevel, branch):
             "commit": str(info.get("commit_hash") or "")[:7],
             "message": message,
         })
-    runs.sort(key=lambda run: run["timestamp"])
+    # 文字列ではなく時刻で並べる（オフセットの違う時刻が混ざっても順序を保つ）。
+    runs.sort(key=lambda run: (parse_time(run["timestamp"]) or EARLIEST, run["timestamp"]))
     return runs, unreadable
 
 
@@ -202,17 +227,26 @@ def read_prompt(prompt):
         raise Refused(f"{prompt} is not UTF-8") from None
     if not text.strip():
         raise Refused(f"{prompt} is empty")
+    # 長いと、Bash ツールの出力やチャットでコマンドが途中で切れる。
+    if len(text) > MAX_PROMPT:
+        raise Refused(f"{prompt} is too long ({len(text)} characters; the limit is {MAX_PROMPT})")
     if git("check-ignore", "-q", str(prompt)) is None:
         raise Refused(f"{prompt} must be ignored by git (add .gstack/ to .gitignore or .git/info/exclude)")
     return text
 
 
+def sh_quote(word):
+    """1 語をシェルの語にする。zsh は = で始まる語をコマンドのパスに、~ で始まる語をホームに展開するが、
+    shlex.quote はこの形を引用しないので、単一引用符で包む。"""
+    quoted = shlex.quote(word)
+    return f"'{word}'" if quoted == word and word[:1] in "=~" else quoted
+
+
 def zsh_quote(text):
-    """zsh の $'...' にする。1 行にし、制御文字と見えない文字（書式文字・行区切り）はエスケープする。
+    """zsh の $'...' にする。1 行にし、見えない文字は UTF-8 のバイトの \\xHH にする（\\u はロケールに左右される）。
     `!` は対話の zsh の履歴展開に当たらないよう \\x21 にする。"""
     out = []
     for ch in text:
-        code = ord(ch)
         if ch == "\\":
             out.append("\\\\")
         elif ch == "'":
@@ -223,80 +257,113 @@ def zsh_quote(text):
             out.append("\\t")
         elif ch == "!":
             out.append("\\x21")
-        elif code < 0x80 and unicodedata.category(ch) == "Cc":
-            out.append(f"\\x{code:02x}")
-        elif unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp", "Cs"):
-            out.append(f"\\u{code:04x}" if code <= 0xFFFF else f"\\U{code:08x}")
+        elif unicodedata.category(ch) in INVISIBLE:
+            out.append("".join(f"\\x{byte:02x}" for byte in ch.encode("utf-8", errors="surrogatepass")))
         else:
             out.append(ch)
     return "$'" + "".join(out) + "'"
 
 
+def visible(text):
+    """Codex の本文やメタデータを 1 行のまま出す。表示で改行や見た目を変えうる文字はエスケープする。"""
+    out = []
+    for ch in text:
+        if ch == "\t" or unicodedata.category(ch) not in INVISIBLE:
+            out.append(ch)
+        elif ch == "\r":
+            out.append("\\r")
+        elif ord(ch) < 0x80:
+            out.append(f"\\x{ord(ch):02x}")
+        elif ord(ch) <= 0xFFFF:
+            out.append(f"\\u{ord(ch):04x}")
+        else:
+            out.append(f"\\U{ord(ch):08x}")
+    return "".join(out)
+
+
 def review_command():
-    """渡す codex review と、読ませる範囲の説明を返す。default branch より先のコミットがあれば --base にする。"""
+    """渡す codex review、読ませる範囲の説明、merge-base からの変更（--base のとき）を返す。"""
     head = git("symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
     default = head[len("origin/"):] if head and head.startswith("origin/") else "main"
     uncommitted = f"codex review --uncommitted {RO}"
     # 手元の base が古いとマージ済みの変更まで読むので、origin があれば渡すコマンドの中で取り直す。
+    # 比べるときは完全な ref 名を使う（同じ名前のタグと取り違えない）。
     if git("rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{default}"):
-        base, fetch = f"origin/{default}", True
+        base, full_ref, fetch = f"origin/{default}", f"refs/remotes/origin/{default}", True
     elif git("rev-parse", "--verify", "--quiet", f"refs/heads/{default}"):
-        base, fetch = default, False
+        base, full_ref, fetch = default, f"refs/heads/{default}", False
     else:
-        has_commits = git("rev-parse", "--verify", "--quiet", "HEAD") is not None
-        return uncommitted, NO_BASE if has_commits else "--uncommitted"
-    ahead = git("rev-list", "--count", f"{base}..HEAD")
+        return uncommitted, NO_BASE, None
+    ahead = git("rev-list", "--count", f"{full_ref}..HEAD")
     if not ahead or int(ahead) == 0:
-        return uncommitted, "--uncommitted"
-    review = f"codex review --base {shlex.quote(base)} {RO}"
+        return uncommitted, "--uncommitted", None
+    review = f"codex review --base {sh_quote(base)} {RO}"
     if fetch:
-        refspec = shlex.quote(f"+{default}:refs/remotes/origin/{default}")
+        refspec = sh_quote(f"+{default}:refs/remotes/origin/{default}")
         review = f"git fetch --no-recurse-submodules origin {refspec} && {review}"
-    return review, f"--base {base} ({ahead} commits ahead)"
+    merge_base = git("merge-base", full_ref, "HEAD")
+    changes = git("diff", "--name-status", merge_base) if merge_base else None
+    return review, f"--base {base} ({ahead} commits ahead)", changes
+
+
+def write_state(ctx, state):
+    """state.json を置き換えで書く（途中まで書かれた state を wait や result が読まないように）。"""
+    ctx["state_dir"].mkdir(parents=True, exist_ok=True)
+    temporary = ctx["state_dir"] / f".state.{state['nonce']}.tmp"
+    temporary.write_text(json.dumps(state) + "\n", encoding="utf-8")
+    os.replace(temporary, ctx["state_dir"] / "state.json")
 
 
 def cmd_prepare(ctx, mode, over_limit):
-    markers = ["review", "challenge"] if mode == "full" else [mode]
+    markers = expected_markers(mode)
     top = ctx["top"]
     prompt = Path(top) / PROMPT
     text = read_prompt(prompt) if "challenge" in markers else None
+    if git("rev-parse", "--verify", "--quiet", "HEAD") is None:
+        raise Refused("no commits yet on this branch; Codex records name the branch only after the first commit")
     # 未追跡のディレクトリも中のファイルごとに出す（設定の status.showUntrackedFiles より優先する）。
-    status = git("-C", top, "status", "--short", "--untracked-files=all", strip=False)
+    status = git("-C", top, "status", "--short", "--untracked-files=all")
     if status is None:
         raise Refused("git status failed; check the repository before handing over Codex")
     runs, unreadable = load_runs(codex_home(), top, ctx["branch"])
     count, adds = len(runs), len(markers)
-    if count + adds > LIMIT and not over_limit:
-        print(f"limit: codex runs on this branch: {count}; {mode} adds {adds}; the limit is {LIMIT}.")
+    if not over_limit and (count + adds > LIMIT or unreadable):
+        if unreadable:
+            print(f"limit: {unreadable} Codex records are unreadable, so the run count ({count}) may be too low.")
+        else:
+            print(f"limit: codex runs on this branch: {count}; {mode} adds {adds}; the limit is {LIMIT}.")
         print("Ask the user before running more. Nothing was prepared.")
         warn_unreadable(unreadable)
         return 3
     # prepare ごとに目印の場所を変え、前に渡したコマンド（履歴からの再実行も）の目印を次の wait が読まないようにする。
     nonce = secrets.token_hex(8)
     marker_dir = ctx["marker_root"] / nonce
-    quoted = {name: shlex.quote(str(marker_dir / name)) for name in markers}
-    cd = f"cd {shlex.quote(top)} && "
+    quoted = {name: sh_quote(str(marker_dir / name)) for name in markers}
+    cd = f"cd {sh_quote(top)} && "
     # state.json は sandbox から書けるので、wait が同じ nonce を待ったかを Claude が見比べられるよう出す。
     lines = [f"mode: {mode} (codex runs on this branch: {count} -> {count + adds} of {LIMIT})", f"nonce: {nonce}"]
     pieces = []
     if "review" in markers:
-        review, scope = review_command()
-        pieces.append(f'{cd}{review}; echo "exit=$?" > {quoted["review"]}')
+        review, scope, changes = review_command()
+        pieces.append(f'{cd}{review}; builtin echo "exit=$?" > {quoted["review"]}')
         lines.append(f"scope: {scope}")
+        if changes is not None:
+            # --base の Codex は merge-base からの差分（コミット済みも）を読む。status には未コミットの分しか出ない。
+            lines += ["changes against the merge base:", changes or "(none)"]
     if "challenge" in markers:
         # here-string（<<<）は zsh が一時ファイルに書くので、プロンプトをディスクに残さないようパイプで渡す。
-        exec_ = f"print -rn -- {zsh_quote(text)} | codex exec - -s read-only -c skills.include_instructions=false"
-        pieces.append(f'{cd}{exec_}; echo "exit=$?" > {quoted["challenge"]}')
+        exec_ = (f"builtin print -rn -- {zsh_quote(text)} | "
+                 "codex exec - -s read-only -c skills.include_instructions=false")
+        pieces.append(f'{cd}{exec_}; builtin echo "exit=$?" > {quoted["challenge"]}')
         lines.append(f"prompt: {prompt} ({len(text)} characters, embedded in the command)")
     # zsh の always は、Ctrl-C で前のコマンドが止まっても動く（; の後ろは打ち切られる）。書かれなかった目印を埋める。
-    fills = "; ".join(f'[[ -s {q} ]] || echo "exit=interrupted" > {q}' for q in quoted.values())
-    command = (f"{{ mkdir -p -m 700 {shlex.quote(str(marker_dir))} && {{ " + "; ".join(pieces)
+    # 先頭の空白で、HIST_IGNORE_SPACE の zsh の履歴にプロンプトを残さない。alias に左右されないよう command・builtin を付ける。
+    fills = "; ".join(f'[[ -s {q} ]] || builtin echo "exit=interrupted" > {q}' for q in quoted.values())
+    command = (f" {{ command mkdir -p -m 700 {sh_quote(str(marker_dir))} && {{ " + "; ".join(pieces)
                + f" }} }} always {{ {fills} }}")
     created = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
-    state = {"mode": mode, "created": created, "toplevel": top, "branch": ctx["branch"], "nonce": nonce,
-             "markers": markers}
-    ctx["state_dir"].mkdir(parents=True, exist_ok=True)
-    (ctx["state_dir"] / "state.json").write_text(json.dumps(state) + "\n", encoding="utf-8")
+    write_state(ctx, {"mode": mode, "created": created, "toplevel": top, "branch": ctx["branch"], "nonce": nonce,
+                      "markers": markers})
     lines += ["status:", status or "(clean)", "command:", command]
     print("\n".join(lines))
     warn_unreadable(unreadable)
@@ -313,9 +380,10 @@ def read_marker(path):
 
 def cmd_wait(ctx):
     state = load_state(ctx) or {}
-    markers, nonce = state.get("markers"), state.get("nonce")
-    if (not isinstance(markers, list) or not markers or not all(isinstance(m, str) for m in markers)
-            or not set(markers) <= set(MARKER_NAMES) or not isinstance(nonce, str) or not NONCE.fullmatch(nonce)):
+    mode, markers, nonce = state.get("mode"), state.get("markers"), state.get("nonce")
+    # state は sandbox から書けるので、mode と目印の組が prepare の書く形と同じでなければ受け付けない。
+    if (mode not in MODES or markers != expected_markers(mode)
+            or not isinstance(nonce, str) or not NONCE.fullmatch(nonce)):
         raise Refused("no prepared Codex run in this session (run prepare first)")
     marker_dir = ctx["marker_root"] / nonce
     print(f"nonce: {nonce}", flush=True)
@@ -332,7 +400,7 @@ def cmd_wait(ctx):
             print(f"{name}: {value}")
             ok = ok and value == "exit=0"
         else:
-            print(f"{name}: unreadable marker: {value[:80]}")
+            print(f"{name}: unreadable marker: {visible(value[:80])}")
             ok = False
     return 0 if ok else 1
 
@@ -347,13 +415,13 @@ def cmd_result(ctx):
         since = parse_time(state.get("created"))
     if since is not None:
         shown = [run for run in runs if (parse_time(run["timestamp"]) or since) >= since]
-        print(f"since: {state.get('created')}")
+        print(f"since: {visible(str(state.get('created')))}")
     for run in shown:
-        print(f"== {run['kind']} {run['timestamp']} {run['commit']}")
+        print(f"== {run['kind']} {visible(run['timestamp'])} {visible(run['commit'])}")
         if isinstance(run["message"], str):
             # Codex の本文がスクリプトの区切りや回数の行に見えないよう、各行に接頭辞を付ける。
             for line in run["message"].rstrip("\n").split("\n"):
-                print(f"| {line}")
+                print(f"| {visible(line)}")
         else:
             print(NO_FINAL)
     if not shown:
@@ -372,6 +440,9 @@ def parse(argv):
 
 
 def main(argv):
+    # 出せない文字（対になっていないサロゲートなど）で落ちないようにする。
+    sys.stdout.reconfigure(errors="backslashreplace")
+    sys.stderr.reconfigure(errors="backslashreplace")
     try:
         command, mode, over_limit = parse(argv)
         ctx = context()

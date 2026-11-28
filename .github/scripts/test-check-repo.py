@@ -32,6 +32,8 @@ CODEX_HANDOFF = "~/.claude/skills/codex-handoff/scripts/codex-handoff"
 CODEX_HANDOFF_RULES = [f"Bash({CODEX_HANDOFF} {args})"
                        for args in ("prepare review", "prepare full", "prepare challenge", "wait", "result")]
 CODEX_HANDOFF_SCRIPT = "claude/skills/codex-handoff/scripts/codex-handoff"
+CODEX_HANDOFF_MARKERS = "~/Library/Caches/codex-handoff"
+CODEX_HANDOFF_EDIT_DENY = f"Edit({CODEX_HANDOFF_MARKERS}/**)"
 DENY_PUSH = ["Bash(git push)", "Bash(git push *)", "Bash(git -C * push *)", "Bash(git -c * push *)"]
 CRIT_DENY = ["Read(~/.cc-crit/**)", "Edit(~/.crit/**)", "Edit(~/.crit.config.json)", "Edit(~/.cc-crit/**)"]
 CRIT_DENY_READ = ["~/.cc-crit"]
@@ -156,17 +158,20 @@ def settings():
     return {
         "permissions": {
             "allow": [f"Bash({c})" for c in WRAPPER_COMMANDS] + CODEX_HANDOFF_RULES,
-            "deny": list(DENY_PUSH) + CRIT_DENY + LIMA_DENY + EDIT_DENY + MISE_EDIT_DENY + PLAYWRIGHT_DENY + OBSIDIAN_DENY,
+            "deny": list(DENY_PUSH) + CRIT_DENY + LIMA_DENY + EDIT_DENY + MISE_EDIT_DENY + PLAYWRIGHT_DENY + OBSIDIAN_DENY
+                    + [CODEX_HANDOFF_EDIT_DENY],
             "ask": list(MISE_ASK) + EDIT_ASK + MISE_EDIT_ASK + OBSIDIAN_ASK,
             "blockWritesOutsideWorkingDirectories": True,
             "additionalDirectories": ["~/.gstack/projects"],
         },
         "sandbox": {
+            "enabled": True,
             "excludedCommands": list(WRAPPER_COMMANDS),
             "filesystem": {
                 "allowWrite": ["~/.gstack/projects"],
                 "denyRead": CRIT_DENY_READ + LIMA_DENY_READ + PLAYWRIGHT_DENY_READ + OBSIDIAN_DENY_READ,
-                "denyWrite": list(MISE_DENY_WRITE) + PLAYWRIGHT_DENY_WRITE + OBSIDIAN_DENY_WRITE,
+                "denyWrite": list(MISE_DENY_WRITE) + PLAYWRIGHT_DENY_WRITE + OBSIDIAN_DENY_WRITE
+                             + [CODEX_HANDOFF_MARKERS],
             },
         },
         "hooks": {
@@ -779,10 +784,54 @@ class CheckRepoTests(unittest.TestCase):
 
     def test_codex_handoff_rules_matching_the_script_fail(self):
         # 名前もスキルの置き場所も含まないが、ワイルドカードでスクリプトのコマンドに当たる規則。
-        for rule in ("Bash(~/.claude/*)", "Bash(~/*)", "Bash(/Users/*)", "Bash($HOME/*)", "Bash(~/.claude:*)", "Bash"):
+        for rule in ("Bash(~/.claude/*)", "Bash(~/*)", "Bash(/Users/*)", "Bash($HOME/*)", "Bash", "Bash(~/* prepare full *)",
+                     "Bash(~/* challenge *)", "Bash(~/* wait *)"):
             with self.subTest(rule=rule):
                 data = settings()
                 data["permissions"]["allow"].append(rule)
+                self.write_settings(data)
+                self.assert_fails("FAIL codex-handoff")
+
+    def test_codex_handoff_unrelated_skill_rule_passes(self):
+        # ほかのスキルの決まった形の規則は、このスクリプトに当たらないので止めない。
+        data = settings()
+        data["permissions"]["allow"].append("Bash(~/.claude/skills/other/scripts/tool status)")
+        self.write_settings(data)
+        self.assert_passes()
+
+    def test_codex_handoff_prefix_rule_needs_word_boundary(self):
+        # :* は空白の区切りまでの前方一致（Claude Code の仕様）。codex-hand:* は codex-handoff に当たらない。
+        data = settings()
+        data["permissions"]["allow"].append("Bash(~/.claude/skills/codex-hand:*)")
+        self.write_settings(data)
+        self.assert_passes()
+
+    def test_codex_handoff_deny_or_ask_conflict_fails(self):
+        # deny・ask は allow より先に評価されるので、当たると待ち受けが確認や拒否で止まる。
+        for key, rule in (("deny", f"Bash({CODEX_HANDOFF} wait)"), ("ask", "Bash(~/*)")):
+            with self.subTest(key=key, rule=rule):
+                data = settings()
+                data["permissions"][key].append(rule)
+                self.write_settings(data)
+                self.assert_fails("FAIL codex-handoff")
+
+    def test_codex_handoff_marker_dir_must_stay_protected(self):
+        # 目印は sandbox の外のコマンドが書くので、sandbox からも Edit・Write ツールからも書かせない。
+        cases = []
+        data = settings()
+        data["sandbox"]["filesystem"]["denyWrite"].remove(CODEX_HANDOFF_MARKERS)
+        cases.append(("no denyWrite", data))
+        data = settings()
+        data["permissions"]["deny"].remove(CODEX_HANDOFF_EDIT_DENY)
+        cases.append(("no Edit deny", data))
+        data = settings()
+        data["sandbox"]["filesystem"]["allowWrite"].append("~/Library")
+        cases.append(("allowWrite covers it", data))
+        data = settings()
+        data["sandbox"]["enabled"] = False
+        cases.append(("sandbox disabled", data))
+        for name, data in cases:
+            with self.subTest(case=name):
                 self.write_settings(data)
                 self.assert_fails("FAIL codex-handoff")
 
