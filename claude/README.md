@@ -262,11 +262,10 @@ headless のブラウザを止めるサイトもある（login.salesforce.com �
 
 マーケットプレイスの宣言があるあいだは、`.github/scripts/check-repo.py` の `workbook-intake` が、これらの項目がそろっていること（`env` がダミーであること、取得元が `kado-ta/workbook-intake` で SHA に固定されていること、ユーザー設定の `enabledPlugins` でプラグインを有効にしていないことを含む）を確かめる。受取用フォルダのパスは、検査の `WORKBOOK_DIR` にも書いてある。
 
-プラグインを使わない Mac でも、次の 3 つは起こる。
+プラグインを使わない Mac でも、次の 2 つは起こる。
 
 - セッションの開始時に、Claude Code がマーケットプレイス（公開リポジトリ）を `~/.claude/plugins/marketplaces/` に clone する。プラグイン本体は、どこかで有効にしたときだけ取得される。
 - denyRead の項目が増えるので、cc-crit を入れ直すまで `/crit-review` が拒否される（[下記](#workbook-intake-all-macs)）。
-- `mise run claude:skills-check` が、`plugin removed: workbook-intake@workbook-intake` と `not installed but in SKILL_INVENTORY.md: workbook-intake` を出す。`claude/skills-snapshot.json` と `SKILL_INVENTORY.md` は、プラグインを入れた Mac の状態を記録しているため（local スコープの salesforce-development と同じ）。この 2 行を理由に、スナップショットや `SKILL_INVENTORY.md` からプラグインを消さない。
 
 <a name="workbook-intake-limits"></a>
 
@@ -347,7 +346,7 @@ headless のブラウザを止めるサイトもある（login.salesforce.com �
    git ls-remote https://github.com/kado-ta/workbook-intake 'refs/tags/v<版>^{}'
    ```
 
-2. 作業ブランチで、`settings.json` の `ref` を新しい SHA に変え、PR でマージする。全 Mac に効く。
+2. 作業ブランチで、`settings.json` の `ref` を新しい SHA に変え、PR でマージする。全 Mac に効く。同じ PR で、`SKILL_INVENTORY.md` の workbook-intake の行のスキル・エージェント・hooks を、新しいコミットの `skills/`・`agents/`・`hooks/hooks.json` と見比べて直す。skills-check は local スコープのプラグインを照合しないので、手で見る。
 3. 入れている Mac で、動いている Claude Code のセッションをすべて閉じてから `git pull` する。続けて、空のフォルダで Claude Code を対話で起動し、メッセージを 1 つ送ってから開いたままにする。そのフォルダにも親のフォルダにも `.mcp.json` がないこと（Claude Code 2.1.332 は、親のフォルダの `.mcp.json` も読む）。セッションが始まった後に、Claude Code が裏で、宣言した `ref` に取り直す。通常のターミナルで `claude plugin marketplace list` を実行し、workbook-intake が新しい SHA で出るまで待つ（試したときは、メッセージを送ってから 1 分以上開いておくと出た。3 秒で閉じたセッションでは出なかった）。手順 5 が終わるまで、解析をせず、ほかのセッションも起動しない。このあいだ、このマーケットプレイスから入れたプラグインとフックが、どのプロジェクトでも読み込まれないことがある（[plugins/troubleshooting](https://code.claude.com/docs/en/plugins/troubleshooting) の "added but ignored"。確かめていない）。
    - 新しい SHA で出ないときは、解析をせずに、`ref` を前の SHA に戻す revert の PR をマージする。全 Mac で `git pull` し、同じようにして前の SHA で出ることを確かめる。前の SHA でも出ないときは、プラグインは読み込まれないまま（読めない側に倒れる）なので、解析をせずにそのままにする。
    - `claude plugin marketplace remove` は使わない。そこから入れたプラグインを外し、確認の記録も消せる範囲で消す（[プラグインを外す](#workbook-intake-remove)）。
@@ -362,8 +361,6 @@ headless のブラウザを止めるサイトもある（login.salesforce.com �
    ```sh
    jq '.plugins["workbook-intake@workbook-intake"]' ~/.claude/plugins/installed_plugins.json
    ```
-
-6. 更新した Mac で `/sync-skill-docs` を実行し、`SKILL_INVENTORY.md` とスナップショットの版をそろえる。
 
 この手順は、2026-11-28 に Claude Code 2.1.332 で、local スコープで入れた 1 つのプロジェクトを v0.1.0 から v0.1.1 に更新して確かめた。取り直した後の `plugin update --scope local` で、そのプロジェクトの記録の `version`・`gitCommitSha`・`installPath` が新しい版になった。次は確かめていない: user スコープ、同じ版を複数のプロジェクトに入れた場合、裏の取り直しが起動から何秒で動くか、食い違いのあいだにほかのプロジェクトでプラグインが読み込まれないか。
 
@@ -387,7 +384,7 @@ headless のブラウザを止めるサイトもある（login.salesforce.com �
    cd <入れたプロジェクト> && claude plugin uninstall workbook-intake@workbook-intake --scope local
    ```
 
-2. どの Mac でも使わなくなったら、先に各 Mac で、Claude Code のセッションをすべて閉じてから受取用フォルダを空にする（項目を消すと、残ったブックが全 Mac で Claude から読め、書けるようになる）。残すブックは、Claude Code を起動するフォルダとその下ではない場所に移す（フォルダの外のファイルは守られず、そこで起動したセッションは確認なしに読める）。手順 1 で残した `disabledMcpjsonServers` の項目は、空にした後に消す。その後、`settings.json` の上の項目を消す。cc-crit からも受取用フォルダの項目を外して、全 Mac で入れ直す。`/sync-skill-docs` で、`SKILL_INVENTORY.md` とスナップショットからもプラグインを外す。`claude plugin marketplace list` に workbook-intake が残っていれば、`claude plugin marketplace remove workbook-intake` を実行する（残るかは確かめていない）。`marketplace remove` は、最後のスコープから外すと、そこから入れたプラグインを外し、データ（確認の記録）も消せる範囲で消す（[plugins/cli-reference](https://code.claude.com/docs/en/plugins/cli-reference)）。手順 1 で `--keep-data` を付けて残した記録まで消えるかは、確かめていない。
+2. どの Mac でも使わなくなったら、先に各 Mac で、Claude Code のセッションをすべて閉じてから受取用フォルダを空にする（項目を消すと、残ったブックが全 Mac で Claude から読め、書けるようになる）。残すブックは、Claude Code を起動するフォルダとその下ではない場所に移す（フォルダの外のファイルは守られず、そこで起動したセッションは確認なしに読める）。手順 1 で残した `disabledMcpjsonServers` の項目は、空にした後に消す。その後、`settings.json` の上の項目を消す。cc-crit からも受取用フォルダの項目を外して、全 Mac で入れ直す。`SKILL_INVENTORY.md` の行を消す。`claude plugin marketplace list` に workbook-intake が残っていれば、`claude plugin marketplace remove workbook-intake` を実行する（残るかは確かめていない）。`marketplace remove` は、最後のスコープから外すと、そこから入れたプラグインを外し、データ（確認の記録）も消せる範囲で消す（[plugins/cli-reference](https://code.claude.com/docs/en/plugins/cli-reference)）。手順 1 で `--keep-data` を付けて残した記録まで消えるかは、確かめていない。
 
 [目次に戻る](#toc)
 

@@ -44,13 +44,6 @@
       ],
       "version": "1.8.18"
     },
-    "housing-ops@housing-ops": {
-      "enabled": false,
-      "scopes": [
-        "local"
-      ],
-      "version": "0.1.0"
-    },
     "pstack@cursor-plugins": {
       "enabled": true,
       "scopes": [
@@ -65,13 +58,6 @@
       ],
       "version": "1.0.0"
     },
-    "salesforce-development@claude-plugins-official": {
-      "enabled": false,
-      "scopes": [
-        "local"
-      ],
-      "version": "2.5.0"
-    },
     "superpowers@claude-plugins-official": {
       "enabled": true,
       "scopes": [
@@ -85,13 +71,6 @@
         "user"
       ],
       "version": "2.9.8"
-    },
-    "workbook-intake@workbook-intake": {
-      "enabled": false,
-      "scopes": [
-        "local"
-      ],
-      "version": "0.1.1"
     }
   },
   "skills": {

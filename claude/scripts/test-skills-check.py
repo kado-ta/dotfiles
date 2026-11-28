@@ -211,6 +211,43 @@ class SkillsCheckTest(unittest.TestCase):
         self.write_settings()
         self.assert_check(1, "plugin enabled: demo@market true -> false", "skill removed: demo:alpha")
 
+    def add_local_only_plugin(self):
+        # ほかのプロジェクトで local・project スコープだけで入れたプラグイン（user スコープの登録がない）
+        root = self.tmp / "cache" / "localonly" / "2.0.0"
+        write(root / "skills" / "secret" / "SKILL.md", skill_md("secret", "Secret skill"))
+        self.installed["plugins"]["localonly@private"] = [
+            {"scope": scope, "installPath": str(root), "version": "2.0.0",
+             "projectPath": str(self.tmp / "other-project")} for scope in ("local", "project")]
+        self.write_installed()
+
+    def test_local_only_plugin_is_not_collected(self):
+        self.add_local_only_plugin()
+        self.snapshot()
+        text = (self.repo / "claude" / "skills-snapshot.json").read_text(encoding="utf-8")
+        self.assertNotIn("localonly", text)
+        self.assert_check(0, "RESULT: no differences")
+
+    def test_local_only_plugin_missing_on_another_mac(self):
+        self.add_local_only_plugin()
+        self.snapshot()
+        del self.installed["plugins"]["localonly@private"]
+        self.write_installed()
+        self.assert_check(0, "RESULT: no differences")
+
+    def test_user_entry_wins_over_local(self):
+        local = self.tmp / "cache" / "demo" / "0.9.0"
+        write(local / "skills" / "old" / "SKILL.md", skill_md("old", "Old skill"))
+        self.installed["plugins"]["demo@market"].insert(0, {
+            "scope": "local", "installPath": str(local), "version": "0.9.0",
+            "projectPath": str(self.tmp / "other-project")})
+        self.write_installed()
+        self.snapshot()
+        data = json.loads((self.repo / "claude" / "skills-snapshot.json").read_text(encoding="utf-8"))
+        self.assertEqual(data["plugins"]["demo@market"]["version"], "1.0.0")
+        self.assertEqual(data["plugins"]["demo@market"]["scopes"], ["local", "user"])
+        self.assertNotIn("demo:old", data["skills"])
+        self.assertIn("demo:alpha", data["skills"])
+
     def test_snapshot_has_no_local_paths(self):
         self.snapshot()
         text = (self.repo / "claude" / "skills-snapshot.json").read_text(encoding="utf-8")
