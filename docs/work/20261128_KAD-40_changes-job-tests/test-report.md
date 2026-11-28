@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-11-28
 ---
 
@@ -123,7 +123,7 @@ plan の手順 2。リポジトリの `ci.yaml` は書き換えず、`$TMPDIR` �
 | `outputs` の行の親キー、続きの行、式や複数行のジョブ名を見ない（わざと崩した書き方） | 敵対的レビュー | 直さない（plan の R4 に書いた。ユーザーが選んだ） |
 | `${rc}` のコメントが本番の不具合のように読める。CI の T12 は `$rc` に戻しても失敗しない見込み | 敵対的レビュー | 直した（コメントを手元のテストの話にし、plan の D9 に書いた） |
 | 名前の重なりのメッセージに、同じファイル名が並び行番号がない | 敵対的レビュー | 直した（`<ファイル>:<行>` で出す） |
-| 判定のパスの比べ方と、macOS のランナーのパスの扱いが一致しない場合がある | Red Team（確信度 4、付録） | この作業では扱わない（KAD-32 からある挙動で、この差分が持ち込んだものではない）。後続の候補としてユーザーに伝えた。詳細はこのリポジトリには書かない |
+| 判定のパスの比べ方と、macOS のランナーのパスの扱いが一致しない場合がある | Red Team（確信度 4、付録） | この作業では扱わない（KAD-32 からある挙動で、この差分が持ち込んだものではない）。後続の KAD-46 にした（ユーザーが選んだ）。詳細はこのリポジトリには書かない |
 
 ### 3 回目（2026-11-29、`140e897`）
 
@@ -160,3 +160,18 @@ plan の手順 2。リポジトリの `ci.yaml` は書き換えず、`$TMPDIR` �
 | [P3] ページの大きさの退行を検出する | 採用（plan の D13） | 指摘どおり、`per_page=1` にした写しで全件が通った。URL の値を固定する案より、実際の API の振る舞い（`per_page` 件まで返す）を偽の `gh` で再現するほうが、値を変えたときの意味（足りるか）を試せるので、そちらにした。同じ写しで T9・T10 が失敗するようになった |
 
 - 直した後の壊した写しでの試験は、21 通りのうち、結果が変わらない 1 通りを除く 20 通りをテストが検知した（[壊した写しでの試験](#mutations)の表に 2 行を足した）。
+
+<a name="ci"></a>
+
+## CI
+
+PR #171 と、そのマージの後の main への push で確かめた（2026-11-29）。ジョブの時間は、各ジョブの開始から終了まで。
+
+| 確かめたこと | run | コミット | 結果 |
+| --- | --- | --- | --- |
+| C3: 回帰テストを `Repository checks` で実行する | 46166181642（pull_request） | `d296ec3` | `Repository checks` success（3 分 10 秒）。新しいステップ「Tests for hook test change detection」は `Ran 18 tests in 0.946s`・`OK`（ubuntu の bash 5、Python 3.12）。`test-check-repo.py` は 168 件 OK（178.2 秒） |
+| `ci.yaml` が変わるので、macOS のジョブが動く | 46166181642（pull_request） | `d296ec3` | `Detect hook test changes` success（5 秒）、`Hook regression tests` success（2 分 03 秒） |
+| マージの後の main への push | 46166525815（push） | `231e918`（PR #171 のマージ） | 3 つとも success。`Detect hook test changes` 6 秒、`Repository checks` 2 分 38 秒、`Hook regression tests` 2 分 46 秒 |
+
+- R6（時間切れまでの余裕）: PR の run の `Repository checks` は 3 分 10 秒で、上限の 5 分まで約 1 分 50 秒だった。そのうち `test-check-repo.py` が 2 分 58 秒で、main の前の run（2 分 48 秒）より長い。新しいステップは 1 秒だった。速くするのは KAD-39 で扱う。
+- ジョブのログは `gh api --allow-escape-sequences repos/kado-ta/dotfiles/actions/jobs/<ジョブの ID>/logs` で読んだ（転送先の blob のホストを、sandbox の `allowed_domains` に足した）。

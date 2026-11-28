@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-11-28
 ---
 
@@ -9,7 +9,7 @@ created: 2026-11-28
 
 ## 関連
 
-- Linear: KAD-40（この作業）、KAD-32（`changes` ジョブを作った）、KAD-41（push の基点の選び方を直した）、KAD-39（同じジョブを触る後続。この作業が先）
+- Linear: KAD-40（この作業）、KAD-32（`changes` ジョブを作った）、KAD-41（push の基点の選び方を直した）、KAD-39（同じジョブを触る後続。この作業が先）、KAD-46（`/review` の Red Team の付録から作った後続）
 - 前の作業: [docs/work/20261128_KAD-32_ci-hook-tests-on-change/plan.md](../20261128_KAD-32_ci-hook-tests-on-change/plan.md)、[試験記録の「判定のスクリプトの試験」](../20261128_KAD-32_ci-hook-tests-on-change/test-report.md#simulation)
 
 <a name="goal"></a>
