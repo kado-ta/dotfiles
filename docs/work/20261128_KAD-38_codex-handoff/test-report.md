@@ -107,3 +107,58 @@ P5（`always` の形の `codex review`）は、P3 と P4 で目印が書かれ�
 | `python3 -B .github/scripts/check-repo.py` | 全項目 PASS |
 | `actionlint` / `zizmor --offline .` | 終了コード 0 / 0 |
 | `git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' \| xargs -0 shellcheck -S warning` | 終了コード 0（直す前に実行。シェルスクリプトは変えていない） |
+
+<a name="codex"></a>
+
+### Codex（`full`。worktree のスクリプトで試運転）
+
+マージ前の試運転として、worktree の `claude/skills/codex-handoff/scripts/codex-handoff` で `prepare full` と `wait` を動かした。allow の規則はまだ効いていない状態で、どちらも auto モードの判定で止まらなかった。ユーザーが貼ったコマンドが終わると、知らせなしで `wait` が終わり（`review: exit=0`・`challenge: exit=0`、nonce は prepare と一致）、`result` が 2 回を分けて出した（`since` は prepare の時刻、回数は 2 of 5）。
+
+| 回 | 時刻（UTC） | コミット | 結果 |
+| --- | --- | --- | --- |
+| review | 2026-11-28T17:26:41Z | `c7de56e` | 6 件（P1 1、P2 5）。送る範囲の確認がコミット済みの差分を含まない、PR の base と scope の食い違い、base が default branch でないときの challenge、初回コミット前の記録、wait の目印の組の照合、読めない記録があるときの回数 |
+| challenge | 2026-11-28T17:31:22Z | `c7de56e` | 58 件。コマンドの組み立て（14）、目印と待機（12）、記録と回数（13）、check-repo（6）、文書（7）、テスト（6）。最優先として、目印の保存先を設定でも守ることを挙げた |
+
+採否は次の節に書く。
+
+<a name="codex-triage"></a>
+
+### Codex の指摘の採否（2026-11-29。ユーザーが整理どおりと決めた）
+
+番号の R は review、C は challenge。
+
+採用（コード。どれも失敗するテストを先に書いた）:
+
+- R1: `--base` のとき、merge-base から変わったファイル（コミット済みも）を `prepare` が出す。
+- R4: 最初のコミットの前は `prepare` を止める（Codex の記録にブランチが入らない）。
+- R5・C21: `wait` は、mode と目印の組が `prepare` の書く形と同じ state だけを受け付ける。
+- R6・C33: 読めない記録があれば、回数が確かでないとして `prepare` を 3 で止める。
+- C1〜C3: git の出力を UTF-8 で読み、末尾の改行だけを除く。制御文字を含むパス・ブランチ名は拒否する。
+- C4・C12: `=`・`~` で始まる語も引用する。比べるときは完全な ref 名を使う。
+- C5: 見えない文字は UTF-8 のバイトで埋め込む（C ロケールでも渡る）。
+- C7・C8: `command mkdir`・`builtin print`・`builtin echo` にし、コマンドの先頭に空白を入れる（HIST_IGNORE_SPACE）。
+- C9: プロンプトの長さの上限（8000 文字）。
+- C22: state を置き換えで書く。
+- C31・C34・C35・C36: 同じ id の写しを 1 件と数える、id の型と深い JSON で落ちない、時刻で並べる、本文とメタデータの見えない文字をエスケープする。
+- C23・C40〜C44: check-repo の `codex-handoff` は、目印の場所の denyWrite・`Edit` の deny・`sandbox.enabled`・allowWrite で覆わないこと、決まった形の外のすべての引数、5 つの形に当たる deny・ask を確かめる。無関係なスキルの規則は止めない。`:*` は空白の区切りまでの前方一致として扱う。
+
+採用（文書）: R2・C11（commit-staged-pr で scope と PR の base を照合）、R3・C47・C48（base が default branch でないときの challenge と送る範囲の確かめ方）、C18（`prepare` をやり直したら前の `wait` を止める）、C46（Claude が自分から使うときは先に確かめる）、C49（回数の単位の書き方）。あわせて、ルートの CLAUDE.md の禁止事項と CLAUDE_CONFIG.md に、`codex-handoff` の守りの理由を書いた。
+
+後回し（Linear の KAD-47）: C10、C15・C16、C27、C38、C50、C53〜C58 のうち足したテストを超える分。
+
+不採用:
+
+| 番号 | 理由 |
+| --- | --- |
+| C6 | zsh が前提だと SKILL.md に書いた |
+| C13 | fetch は、手元の base が古いときの読み過ぎを防ぐための設計 |
+| C14・C20 | SKILL.md で扱った（待つあいだ作業ツリーを変えない、セッションが変わったらやり直す） |
+| C17 | ターミナルで使うローカルのセッションでは、バックグラウンドに時間の上限がない |
+| C19 | 同じコマンドを 2 回実行しても、同じ nonce の目印が書き直されるだけ |
+| C24 | 目印の場所は sandbox から書けないので、FIFO や読めない目印は置かれない |
+| C25 | 外側の終了コードには頼っていない（目印で判定する） |
+| C26 | challenge は review の結果と独立している |
+| C28 | 回数は多めに数える側に倒している |
+| C29・C30・C32・C37・C39・C45 | この流れでは起きない（resume・対話の review・複数の子・Codex の保存先の違い・gzip の記録・作業ツリーでの権限の変更） |
+| C51 | パスを引数で受け取らない設計 |
+| C52 | マージの後すぐ Task 8 でリンクを張る。PR の本文に書く |

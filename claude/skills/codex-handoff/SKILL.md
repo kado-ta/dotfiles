@@ -25,6 +25,7 @@ Claude は Bash から Codex を実行しない（auto モードの判定で拒�
 - 引数が `review`・`full`・`challenge` のどれかなら、それを使う。
 - それ以外（空を含む）なら、Claude が選ぶ。セキュリティの境界か設計判断を含む変更なら `full`（review の後に challenge）、それ以外は `review`。challenge の指摘を直した後のやり直しは `challenge`。
 - どれにしたかと理由を、コマンドを渡す前に示す。Claude が自分からこのスキルを使うときも同じ。
+- Claude が自分から使うとき（ユーザーが `/codex-handoff` や Codex のレビューを頼んでいないとき）は、グローバルの CLAUDE.md の「Codex レビューを提案する」に従い、準備の前に、Codex を実行してよいかをユーザーに確かめる。
 
 PR の base が default branch でないときは、スクリプトは default branch と比べるので `prepare` を使わない。[base が default branch でないとき](#other-base) の手順で渡す。
 
@@ -37,7 +38,7 @@ Write ツールで、リポジトリのルートの `.gstack/tmp/codex-challenge
 - 変更前と比べた後退や、壊れる入力を、具体的に挙げるよう頼む。重大なものだけ、などと絞らずに全件を挙げてもらう。
 - 攻撃者として迂回を探せ、という書き方はしない（OpenAI 側の判定で拒否されることがある）。
 
-`prepare` は、このファイルの中身を sandbox の中で読み、渡すコマンドに埋め込む（貼った時点ではファイルを読まない）。そのため、challenge を含むコマンドはプロンプトの分だけ長くなる。symlink やハードリンクのファイル、symlink を通る場所は拒否する。
+`prepare` は、このファイルの中身を sandbox の中で読み、渡すコマンドに埋め込む（貼った時点ではファイルを読まない）。そのため、challenge を含むコマンドはプロンプトの分だけ長くなる。長さの上限は 8000 文字。symlink やハードリンクのファイル、symlink を通る場所は拒否する。
 
 `.gstack/tmp/` が git 管理外でないリポジトリでは、次の `prepare` が 2 で止まる。`.gitignore` か `.git/info/exclude` に `.gstack/` を足すかを、ユーザーに聞く。
 
@@ -47,15 +48,15 @@ Write ツールで、リポジトリのルートの `.gstack/tmp/codex-challenge
 
 `prepare <パターン>` を実行する。
 
-- 終了コード 2: 理由（環境・リポジトリ・プロンプト・`git status` の失敗）を読んで伝える。
-- 終了コード 3: このブランチの Codex の実行回数が上限（5 回。challenge も数える）を超える。回数を伝えて、続けるかを確認する。承認されたら、`--over-limit` を付けて実行し直す（allow にないので、確認が出ることがある）。
+- 終了コード 2: 理由（環境・リポジトリ・プロンプト・`git status` の失敗・最初のコミットの前）を読んで伝える。最初のコミットの前は、Codex の記録にブランチが入らず、結果も回数も追えないので使えない。
+- 終了コード 3: このブランチの Codex の実行回数が上限（5 回。challenge も数える）を超えるか、読めない記録があって回数が確かでない。回数（と読めない記録の数）を伝えて、続けるかを確認する。承認されたら、`--over-limit` を付けて実行し直す（allow にないので、確認が出ることがある）。
 
 回数は、リポジトリの場所（worktree ならそのディレクトリ）とブランチ名が同じ `codex exec`・`codex review` の回を数える。ブランチの名前を変える前の回と、別のチェックアウトで実行した回は数えない。そのときは、それまでの回数をユーザーと確かめる。
 
 出力の `status:` を見て、Codex に送る範囲を確かめる。未追跡のファイルは、ディレクトリの中も 1 件ずつ出る。
 
 - この作業以外の変更か未追跡のファイル、外部に送れない内容（`.env`・認証情報など）があれば、コマンドを渡す前に伝え、片付けるか見送るかを選んでもらう。Codex は sandbox の外で動くので、Claude の denyRead も効かずに送られる。git が無視するファイルは `status:` に出ないが、Codex は読めることも念頭に置く。
-- `scope: --base ...` のときは、未追跡のファイルを Codex が見ないことを伝える。
+- `scope: --base ...` のときは、未追跡のファイルを Codex が見ないことを伝える。Codex はコミット済みの差分も読むので、`changes against the merge base:` の一覧（merge-base から変わったファイル）も、`status:` と同じように確かめる。
 - `scope:` に `default branch not found` と出たら、コミット済みの変更は Codex に読まれないことを伝える。
 - レビューのために先にコミットはしない。
 
@@ -63,7 +64,7 @@ Write ツールで、リポジトリのルートの `.gstack/tmp/codex-challenge
 
 ## 4. コマンドを渡す
 
-出力の `command:` の次の行を、そのままコードブロックで示し、「通常のターミナルの zsh で貼って実行してください。終わっても知らせる必要はありません」と伝える。コマンドは zsh の `always` を使うので、bash では動かない。`full` は 1 行で review と challenge を順に実行する。
+出力の `command:` の次の行を、先頭の空白も含めてそのままコードブロックで示し、「通常のターミナルの zsh で貼って実行してください。終わっても知らせる必要はありません」と伝える。コマンドは zsh の `always` を使うので、bash では動かない。`full` は 1 行で review と challenge を順に実行する。先頭の空白は、`HIST_IGNORE_SPACE` の zsh の履歴に、埋め込んだプロンプトを残さないためのもの（ほかの履歴の道具が除くかは確かめていない）。
 
 <a name="wait"></a>
 
@@ -73,7 +74,7 @@ Write ツールで、リポジトリのルートの `.gstack/tmp/codex-challenge
 
 `prepare` が出した `nonce:` を控えておく。state は sandbox から書ける場所にあるので、`wait` の最初の行の `nonce:` が違えば、state が書き換えられたとみなす。結果を信じずにユーザーに伝え、1 からやり直す。
 
-待っているあいだ、同じ作業ツリーでは編集・コミット・ブランチの切り替えをしない。Codex は貼られた時点の作業ツリーを読むので、3 で確かめた範囲と変わり、回数も別のブランチに数えられうる。ほかの作業は、別の worktree で行う。`prepare` をやり直すと、前に渡したコマンドの目印は読まなくなる。
+待っているあいだ、同じ作業ツリーでは編集・コミット・ブランチの切り替えをしない。Codex は貼られた時点の作業ツリーを読むので、3 で確かめた範囲と変わり、回数も別のブランチに数えられうる。ほかの作業は、別の worktree で行う。`prepare` をやり直すと、前に渡したコマンドの目印は読まなくなる。そのときは、前の `wait` のタスクを止めてから、新しい `wait` を始める。
 
 <a name="result"></a>
 
@@ -92,7 +93,16 @@ Write ツールで、リポジトリのルートの `.gstack/tmp/codex-challenge
 
 ## base が default branch でないとき
 
-積み重ねた PR など、PR の base が default branch でないときは、`prepare` を使わずに次のコマンドを渡す（`<repo>` はリポジトリのルート、`<base>` は PR の base）。完了の目印は付かないので、終わったら知らせてもらう。
+積み重ねた PR など、PR の base が default branch でないときは、review を `prepare` を使わずに渡す（`<repo>` はリポジトリのルート、`<base>` は PR の base）。完了の目印は付かないので、終わったら知らせてもらう。challenge は base によらないので、`full` と `challenge` の challenge の部分は `prepare challenge` で渡し、1〜6 の手順で待つ（`full` なら、review の結果を読んでから challenge を渡す）。
+
+渡す前に、送る範囲を次の 2 つで確かめる（3 と同じ観点）。
+
+```sh
+git status --short --untracked-files=all
+git diff --name-status "$(git merge-base 'refs/remotes/origin/<base>' HEAD)"
+```
+
+review のコマンド:
 
 ```sh
 cd '<repo>' && git fetch --no-recurse-submodules origin '+<base>:refs/remotes/origin/<base>' && codex review --base 'origin/<base>' -c 'sandbox_mode="read-only"' -c skills.include_instructions=false
