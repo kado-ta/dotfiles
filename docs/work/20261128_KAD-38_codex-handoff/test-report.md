@@ -67,3 +67,43 @@ P5（`always` の形の `codex review`）は、P3 と P4 で目印が書かれ�
 - C4（denyRead の中身）: 実測はしない。Task 1 のテスト（`test_result_prints_only_last_agent_message`）と SKILL.md の注意書きで扱う。
 - C5（スキルの引数）: ドキュメントで確かめた（plan の [確かめること](plan.md#checks)）。マージ後の E2E で、引数なしと引数ありを試す。
 - C6（決まった形だけの完全一致）: Task 2・5 のテストで確かめる。
+
+<a name="task-7"></a>
+
+## Task 7: PR の前の検証とレビュー（2026-11-29）
+
+<a name="review"></a>
+
+### `/review`
+
+専門のレビュアー 5 人（Testing・Maintainability・Security・Performance・Simplification）、Red Team、adversarial（Claude）で見た。Codex の段は `codex_reviews=disabled` で飛ばした。指摘の採否はユーザーが決めた（4 つの問い。すべて推奨案）。
+
+直したこと（要点）:
+
+- 貼ったコマンド（sandbox の外で動く）が、sandbox から書ける場所を読み書きしていた。sandbox の中で置かれた symlink をたどりうる。
+  - 完了の目印は、sandbox からは書けない `~/Library/Caches/codex-handoff/<セッション>/<prepare ごとの乱数>/` に、貼ったコマンドが作る形にした（sandbox からは読めて書けないことを実測した）。前に渡したコマンドの目印は、次の `wait` が読まない。
+  - challenge のプロンプトは、`prepare` が sandbox の中で読み（symlink・ハードリンク・symlink を通る場所は拒否）、コマンドに埋め込んでパイプで渡す。here-string は zsh が一時ファイルに書くので使わない。
+  - 直す前の再現と、直した後に再現しないことは、一時ディレクトリだけを使う QA のプローブで確かめた（証拠は git 管理外の `.gstack/tmp/qa-reports/`）。
+- 記録の行を `\n` だけで分ける（`splitlines()` は U+2028 などでも分け、今の記録で「読めない行 40」と誤って出ていた）。
+- `git status` が失敗したら止める。未追跡のファイルをディレクトリの中も 1 件ずつ出す。
+- 回数は `source` が `exec` の記録だけを数え、review の子は `{"subagent": "review"}` だけにする。子も最終メッセージもない回は `run` と出す。
+- `result` の本文の各行に `| ` を付け、SKILL.md で本文をデータとして扱うと書いた。
+- default branch が見つからないときは `scope:` で知らせる。オフセットのない時刻は UTC とみなす。state の目印の名前と nonce の形を確かめる。
+- check-repo の `codex-handoff` は、スキルの置き場所を指すワイルドカードの規則も拒否する。
+- SKILL.md: 待つあいだ同じ作業ツリーを変えない、回数の数え方、公開のリポジトリの test-report に直す前のセキュリティの指摘の詳細を書かない、base が default branch でない PR の手順。
+
+直さなかったこと:
+
+- 差分の外の、以前からある論点 3 つは、Linear の KAD-42 に移した。
+- challenge のプロンプトを、渡す前にユーザーに承認してもらう手順は入れていない。
+- `prepare`・`result` が毎回すべての記録を読む（今は約 1 秒）。
+
+検証（直した後）:
+
+| コマンド | 結果 |
+| --- | --- |
+| `/usr/bin/python3 -B claude/hooks/tests/test-codex-handoff.py` | 35 件 OK |
+| `python3 -B .github/scripts/test-check-repo.py` | 169 件 OK |
+| `python3 -B .github/scripts/check-repo.py` | 全項目 PASS |
+| `actionlint` / `zizmor --offline .` | 終了コード 0 / 0 |
+| `git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' \| xargs -0 shellcheck -S warning` | 終了コード 0（直す前に実行。シェルスクリプトは変えていない） |

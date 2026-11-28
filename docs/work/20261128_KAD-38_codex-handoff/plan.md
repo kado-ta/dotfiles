@@ -29,7 +29,7 @@ created: 2026-11-28
 - SKILL.md・allow・check-repo では、スクリプトを `~/.claude/skills/codex-handoff/scripts/codex-handoff` の字面で書く。`${CLAUDE_SKILL_DIR}` は使わない（絶対パスに展開されると、allow に当たらない見込み）。C1 の結果しだいで `$HOME/...` に替える。
 - 公開リポジトリなので、ユーザー名を含むパスを書かない（`check-repo.py` の `local-paths`）。
 - Python 3.9 で動く書き方にする。`X | Y` の型と `match` は使わない。`datetime.fromisoformat` は末尾の `Z` を読めないので、`+00:00` に置き換えてから読む。
-- 目印の場所は `$TMPDIR/codex-handoff/$CLAUDE_CODE_SESSION_ID/` とし、`review`・`challenge`・`state.json` を置く。目印の中身は `exit=<終了コード>` とする（形 B では `exit=interrupted` もある）。
+- 目印の場所は `$TMPDIR/codex-handoff/$CLAUDE_CODE_SESSION_ID/` とし、`review`・`challenge`・`state.json` を置く。目印の中身は `exit=<終了コード>` とする（形 B では `exit=interrupted` もある）。（2026-11-29 に変更: 目印は `~/Library/Caches/codex-handoff/<セッション>/<nonce>/` に置く。[レビューで変えたこと](#review-changes)）
 - challenge のプロンプトは `<toplevel>/.gstack/tmp/codex-challenge.md` に置く。git 管理外であること。
 - Codex の実行の上限は 1 ブランチ 5 回。challenge も 1 回、`full` は 2 回と数える。
 - Codex に渡す引数は、今の SKILL_ROUTING.md の表と同じにする（[コマンドの形](#command-forms)）。
@@ -140,6 +140,10 @@ CHALLENGE                            = codex exec - -s read-only -c skills.inclu
 ```
 
 使うのは形 B（2026-11-29 に決めた。[test-report の C3](test-report.md#c3)）。形 A は、決める前の候補として残す。
+
+<a name="review-changes"></a>
+
+レビューで変えたこと（2026-11-29。[test-report の `/review`](test-report.md#review)）: 貼ったコマンドに、sandbox から書ける場所を読み書きさせない。目印は `~/Library/Caches/codex-handoff/<セッション>/<prepare ごとの nonce>/` に置き、コマンドの先頭の `mkdir -p -m 700` で作る（`{ mkdir … && { <形 A> } } always { … }`）。state.json は `$TMPDIR` に残し、`nonce` を持つ。CHALLENGE は `print -rn -- $'<プロンプト>' | codex exec - …` にし、`prepare` が sandbox の中で読んだプロンプトを埋め込む。
 
 「先のコミット」は、`git rev-list --count <base>..HEAD` が 1 以上であること。`<base>` は `origin/d` があればそれ、なければ `d`。どちらもなければ `--uncommitted` にする。fetch は、手元の base が古いとマージ済みの変更まで読むのを防ぐためのもの（commit-staged-pr と同じ）。
 
