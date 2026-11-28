@@ -139,7 +139,14 @@ CI_YAML = (
     "      ACTIONLINT_VERSION: 1.7.12\n"
     "      ZIZMOR_VERSION: 1.33.1\n"
     "      GITLEAKS_VERSION: 8.30.1\n"
+    "  changes:\n"
+    "    outputs:\n"
+    "      hook_tests: ${{ steps.diff.outputs.hook_tests }}\n"
+    "    steps:\n"
+    "      - id: diff\n"
+    "        run: echo diff\n"
     "  hook-tests:\n"
+    "    name: Hook regression tests\n"
     "    needs: changes\n"
     "    if: " + HOOK_TESTS_IF + "\n"
     "    runs-on: macos-latest\n"
@@ -650,22 +657,54 @@ class CheckRepoTests(unittest.TestCase):
         # 式を簡単にすると、changes が失敗しただけで hook-tests が飛ばされ、テストなしで必須のチェックが通る。
         job_if = "    if: " + HOOK_TESTS_IF + "\n"
         step_if = "      - if: " + HOOK_TESTS_IF + "\n        run:"
+        keep_if, keep_needs = "hook-tests must keep if: " + HOOK_TESTS_IF, "hook-tests must keep needs: changes"
+        keep_name = "hook-tests must keep name: Hook regression tests"
+        output = "${{ steps.diff.outputs.hook_tests }}"
+        # 必須のチェックはジョブ名で照合される。hook-tests が失敗すると、needs する集約のジョブは skipped（成功扱い）になる。
+        aggregate = "  hook-gate:\n    name: Hook regression tests\n    needs: hook-tests\n    runs-on: ubuntu-latest\n"
         cases = {
-            "simplified if": CI_YAML.replace(HOOK_TESTS_IF, "${{ needs.changes.outputs.hook_tests == 'true' }}"),
-            "if without !cancelled()": CI_YAML.replace("!cancelled() && ", ""),
-            "if moved to a step": CI_YAML.replace(job_if, "").replace("      - run:", step_if),
-            "without needs": CI_YAML.replace("    needs: changes\n", ""),
-            "more needs": CI_YAML.replace("needs: changes", "needs: [changes, checks]"),
+            "simplified if": (CI_YAML.replace(HOOK_TESTS_IF, "${{ needs.changes.outputs.hook_tests == 'true' }}"), keep_if),
+            "if without !cancelled()": (CI_YAML.replace("!cancelled() && ", ""), keep_if),
+            "if moved to a step": (CI_YAML.replace(job_if, "").replace("      - run:", step_if), keep_if),
+            "without needs": (CI_YAML.replace("    needs: changes\n", ""), keep_needs),
+            "more needs": (CI_YAML.replace("needs: changes", "needs: [changes, checks]"), keep_needs),
+            # 出力がないときに 'false' になり、飛ばされる。
+            "output with a default": (CI_YAML.replace(output, "${{ steps.diff.outputs.hook_tests || 'false' }}"),
+                                      "changes must keep hook_tests: " + output),
+            "renamed job": (CI_YAML.replace("name: Hook regression tests", "name: Hook tests"), keep_name),
+            "name moved to an aggregate job": (CI_YAML.replace("    name: Hook regression tests\n", "") + aggregate,
+                                               keep_name),
         }
-        for name, text in cases.items():
+        for name, (text, message) in cases.items():
             with self.subTest(name):
                 self.write(CI_WORKFLOW, text)
-                self.assert_fails("FAIL hook-tests-gate", ".github/workflows/ci.yaml: hook-tests must keep "
-                                  + ("needs: changes" if "needs" in name else "if: " + HOOK_TESTS_IF))
+                self.assert_fails("FAIL hook-tests-gate", ".github/workflows/ci.yaml: " + message)
 
-    def test_missing_hook_tests_job_fails(self):
-        self.write(CI_WORKFLOW, CI_YAML.replace("  hook-tests:", "  hook-test:"))
-        self.assert_fails("FAIL hook-tests-gate", ".github/workflows/ci.yaml: the hook-tests job must appear exactly once")
+    def test_duplicate_hook_tests_name_fails(self):
+        other = "jobs:\n  gate:\n    name: 'Hook regression tests'\n    runs-on: ubuntu-latest\n"
+        cases = {
+            "another job in ci.yaml": (CI_YAML + "  gate:\n    name: Hook regression tests\n", None),
+            "a job in another workflow": (CI_YAML, other),
+        }
+        for name, (text, other_text) in cases.items():
+            with self.subTest(name):
+                self.write(CI_WORKFLOW, text)
+                if other_text:
+                    self.write(".github/workflows/other.yaml", other_text)
+                self.assert_fails("FAIL hook-tests-gate", "Hook regression tests must name only the hook-tests job")
+
+    def test_missing_gate_jobs_fail(self):
+        for job in ("hook-tests", "changes"):
+            with self.subTest(job):
+                self.write(CI_WORKFLOW, CI_YAML.replace(f"  {job}:", f"  {job}-renamed:"))
+                self.assert_fails("FAIL hook-tests-gate", f".github/workflows/ci.yaml: the {job} job must appear exactly once")
+
+    def test_hook_tests_gate_reads_only_its_jobs(self):
+        # ジョブのブロックは、次のジョブの行で終わる。後ろのジョブの needs・if は数えない。
+        later = ("  later:\n    needs: changes\n    if: ${{ always() }}\n    outputs:\n"
+                 "      hook_tests: 'false'\n    runs-on: ubuntu-latest\n")
+        self.write(CI_WORKFLOW, CI_YAML + later)
+        self.assert_passes()
 
     def test_missing_version_key_fails(self):
         self.write(CI_WORKFLOW, CI_YAML.replace("      GITLEAKS_VERSION: 8.30.1\n", ""))

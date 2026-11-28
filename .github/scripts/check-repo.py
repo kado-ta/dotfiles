@@ -38,11 +38,18 @@ CI_TOOLS = (
 )
 # hook-tests（macOS）は、changes が成功して hook_tests=false を出したときだけ飛ばす。if で飛ばしたジョブは成功を報告して
 # 必須のチェックを満たすので、式を簡単にすると、changes が失敗・取り消しになっただけでテストなしで通る（KAD-40）。
-HOOK_TESTS_JOB = "hook-tests"
-HOOK_TESTS_KEYS = (
-    ("needs", "changes"),
-    ("if", "${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.hook_tests == 'false') }}"),
+# if が読む changes の outputs の配線（既定値を足すと、出力がないときに飛ぶ）と、必須のチェックが照合するジョブ名も守る。
+HOOK_TESTS_NAME = "Hook regression tests"
+HOOK_TESTS_IF = ("${{ !cancelled() && !(needs.changes.result == 'success' "
+                 "&& needs.changes.outputs.hook_tests == 'false') }}")
+# (ジョブ, ジョブの中の行頭（字下げとキー）, 値)。
+HOOK_TESTS_GATE = (
+    ("changes", "      hook_tests:", "${{ steps.diff.outputs.hook_tests }}"),
+    ("hook-tests", "    name:", HOOK_TESTS_NAME),
+    ("hook-tests", "    needs:", "changes"),
+    ("hook-tests", "    if:", HOOK_TESTS_IF),
 )
+WORKFLOW_NAME = re.compile(rf"""\s*(?:- )?name:\s*(["']?){re.escape(HOOK_TESTS_NAME)}\1\s*(?:#.*)?""")
 TOOL_VERSION_TIMEOUT = 10
 TOOL_VERSION = re.compile(r"\d+\.\d+\.\d+")
 INTERPRETERS = {"bash", "/bin/bash", "sh", "/bin/sh"}
@@ -465,27 +472,44 @@ def check_tool_versions(root):
     return errors
 
 
-def check_hook_tests_gate(root):
-    path = root / CI_WORKFLOW
-    if not path.is_file():
-        return [f"{CI_WORKFLOW}: missing"]
-    # 標準ライブラリに YAML の parser がないので、jobs の直下（字下げ 2）のジョブのブロックを字下げで切り出し、
-    # ジョブのキー（字下げ 4）を読む。ステップの if:（字下げ 8 など）は数えない。
-    lines = path.read_text(encoding="utf-8").splitlines()
-    starts = [i for i, line in enumerate(lines) if line.rstrip() == f"  {HOOK_TESTS_JOB}:"]
+def job_block(lines, job):
+    """jobs の直下（字下げ 2）のジョブのブロックの行。ジョブがないか 2 つ以上あれば None。"""
+    starts = [i for i, line in enumerate(lines) if line.rstrip() == f"  {job}:"]
     if len(starts) != 1:
-        return [f"{CI_WORKFLOW}: the {HOOK_TESTS_JOB} job must appear exactly once"]
+        return None
     block = []
     for line in lines[starts[0] + 1:]:
         if line.strip() and not line.startswith("   ") and not line.lstrip().startswith("#"):
             break
         block.append(line)
-    errors = []
-    for key, expected in HOOK_TESTS_KEYS:
-        values = [line[len(f"    {key}:"):].strip() for line in block if line.startswith(f"    {key}:")]
+    return block
+
+
+def check_hook_tests_gate(root):
+    path = root / CI_WORKFLOW
+    if not path.is_file():
+        return [f"{CI_WORKFLOW}: missing"]
+    # 標準ライブラリに YAML の parser がないので、ジョブのブロックを字下げで切り出し、決まった字下げの行だけを読む。
+    # ステップの if:（字下げ 8 など）は数えない。
+    lines = path.read_text(encoding="utf-8").splitlines()
+    blocks, errors = {}, []
+    for job, prefix, expected in HOOK_TESTS_GATE:
+        if job not in blocks:
+            blocks[job] = job_block(lines, job)
+            if blocks[job] is None:
+                errors.append(f"{CI_WORKFLOW}: the {job} job must appear exactly once")
+        if blocks[job] is None:
+            continue
+        values = [line[len(prefix):].strip() for line in blocks[job] if line.startswith(prefix)]
         if values != [expected]:
-            errors.append(f"{CI_WORKFLOW}: {HOOK_TESTS_JOB} must keep {key}: {expected} "
-                          f"(update HOOK_TESTS_KEYS in check-repo.py too when changing it on purpose)")
+            errors.append(f"{CI_WORKFLOW}: {job} must keep {prefix.strip()} {expected} "
+                          f"(update HOOK_TESTS_GATE in check-repo.py too when changing it on purpose)")
+    # 必須のチェックはジョブ名で照合されるので、同じ名前のジョブ（hook-tests に needs する集約のジョブなど）がほかにあると、
+    # その結果（hook-tests の失敗で skipped になると成功扱い）で満たされうる。
+    named = [rel for rel in repo_files(root) if rel.startswith(".github/workflows/") and rel.endswith((".yml", ".yaml"))
+             for line in (root / rel).read_text(encoding="utf-8").splitlines() if WORKFLOW_NAME.fullmatch(line)]
+    if len(named) > 1:
+        errors.append(f"{HOOK_TESTS_NAME} must name only the hook-tests job ({', '.join(sorted(named))})")
     return errors
 
 

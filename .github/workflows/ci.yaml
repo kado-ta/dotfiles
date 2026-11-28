@@ -93,6 +93,7 @@ jobs:
     permissions:
       contents: read
       actions: read # 最後に成功した main の push の run を読む
+    # hook-tests の if が読む。既定値を足すと、出力がないときに飛ばされる（check-repo.py の hook-tests-gate が守る）。
     outputs:
       hook_tests: ${{ steps.diff.outputs.hook_tests }}
     steps:
@@ -163,7 +164,8 @@ jobs:
     needs: changes
     # if で飛ばしたジョブは Success を報告し、必須のチェックを満たす。changes が成功して false を出したときだけ飛ばす。
     # !cancelled() がないと、changes が失敗したときに飛ばされ、テストなしで必須のチェックが通る。
-    # needs と if は check-repo.py の hook-tests-gate が守る。わざと変えるときは、その定数も変える。
+    # name・needs・if と changes の outputs の hook_tests は、check-repo.py の hook-tests-gate が守る。必須のチェックは
+    # name で照合される。わざと変えるときは、その定数も変える。
     if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.hook_tests == 'false') }}
     runs-on: macos-latest
     timeout-minutes: 10
