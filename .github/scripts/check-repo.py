@@ -8,6 +8,7 @@
 CI は push の後に動くので、公開前に防ぐには push する前に手元で実行する。そのとき git add 前のファイルも見る。
 """
 
+import functools
 import getpass
 import json
 import os
@@ -306,8 +307,16 @@ def in_worktree(path):
     return True
 
 
+@functools.cache
+def listed_files(root):
+    """git が追跡しているファイルと、無視されていない未追跡のファイル。検査ごとに git を起動しないよう、1 回の main() の
+    中で使い回す（main() の始めで空にする）。どの検査もリポジトリを書き換えないことが前提。書き換える検査を足すときは外す。
+    """
+    return tuple(f for f in git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0") if f)
+
+
 def repo_files(root, include_deleted=False):
-    files = [f for f in git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0") if f]
+    files = list(listed_files(root))
     # 作業ツリーで消したが index に反映していないファイルは、読めないので既定では除く。
     return files if include_deleted else [f for f in files if in_worktree(root / f)]
 
@@ -1035,6 +1044,8 @@ def exception_detail(e, root):
 
 def main(argv):
     root = Path(argv[1]) if len(argv) > 1 else Path(__file__).resolve().parents[2]
+    # テストはモジュールを読み込んで main() を何度も呼ぶので、前の実行の一覧を使わない。
+    listed_files.cache_clear()
     failed = False
     for name, check in CHECKS:
         try:

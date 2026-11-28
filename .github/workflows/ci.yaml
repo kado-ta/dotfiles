@@ -17,6 +17,7 @@ concurrency:
 jobs:
   checks:
     name: Repository checks
+    # ubuntu-slim（1 CPU）は、PR #174 の run で 236 秒と 465 秒と速さが揺れ、上限に近づいたので使わない。
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -87,7 +88,8 @@ jobs:
   # macOS のジョブ（hook-tests）は、テストが読むファイルが変わったときだけ動かす。
   changes:
     name: Detect hook test changes
-    runs-on: ubuntu-latest
+    # git と gh api だけなので、1 CPU のコンテナ（料金は標準の Linux の 3 分の 1）で足りる。
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     # ジョブの permissions は、書かなかった権限を none にするので、contents も書く。
     permissions:
@@ -152,7 +154,8 @@ jobs:
           # macOS のランナーは大文字・小文字を区別しないので、claude/Hooks/tests/test-x.sh などもテストの glob に入る。
           git --icase-pathspecs diff --quiet "$base" HEAD -- \
             claude/hooks claude/bin claude/scripts claude/mcp claude/settings.json .github/workflows/ci.yaml \
-            .gitattributes claude/.gitattributes || rc=$?
+            .github/scripts/run-tests.sh .github/scripts/test-run-tests.py .gitattributes claude/.gitattributes \
+            .github/.gitattributes .github/scripts/.gitattributes || rc=$?
           case "$rc" in
             0) echo "hook_tests=false" >> "$GITHUB_OUTPUT" ;;
             1) echo "hook_tests=true" >> "$GITHUB_OUTPUT" ;;
@@ -185,32 +188,29 @@ jobs:
           command -v jq
           command -v git
 
-      # テストは "$BASH" でフックを起動するので、本番と同じ /bin/bash で実行する。
-      - name: Shell hook tests
+      # runner（run-tests.sh）の回帰テストは、本番と同じ /bin/bash 3.2 で、runner を通さずに動かす。runner が壊れて
+      # 失敗を成功と報告するとき、runner の中で動かした自分のテストも成功と報告されうるため。
+      - name: Tests for the hook test runner
+        run: /usr/bin/python3 -B .github/scripts/test-run-tests.py
+
+      # フックのテスト（.sh）、ラッパーのテストと、更新タスクのテスト（.py）を、ファイルごとに並行に動かす。
+      # テストは "$BASH" でフックを起動するので、本番と同じ /bin/bash で実行する。run-tests.sh は、.sh を /bin/bash、
+      # .py を /usr/bin/python3 -B で動かす（更新タスクも本番の /bin/bash 3.2 と /usr/bin/python3 で動く）。
+      # 同時に動かすのは、macos-latest の CPU の数（3）まで。時間の上限を持つテストが CPU の取り合いで落ちないよう、
+      # 増やさない。
+      # run を取り消すと、Actions はステップの入口のプロセス（この bash）に SIGINT を送る。exec で run-tests.sh を入口に
+      # して、終わっていないテストの途中の出力を出させる（exec しないと、入口の bash が runner の終わりを待つだけになる）。
+      - name: Hook, wrapper and update task tests
+        # runner の回帰テストが失敗しても動かし、その run のテストの結果を残す（ジョブは前のステップの失敗で失敗する）。
+        if: ${{ !cancelled() }}
         # test-check-vault-note.sh は sandbox-exec を使えないとき Seatbelt の確認をスキップする。CI ではスキップを失敗にする。
         env:
           CHECK_VAULT_NOTE_SEATBELT_REQUIRED: "1"
         run: |
-          rc=0
-          for t in claude/hooks/tests/test-*.sh; do
-            echo "== $t"
-            /bin/bash "$t" || rc=1
-          done
-          exit "$rc"
-
-      - name: Python wrapper tests
-        run: |
-          rc=0
-          for t in claude/hooks/tests/test-*.py; do
-            echo "== $t"
-            /usr/bin/python3 -B "$t" || rc=1
-          done
-          exit "$rc"
-
-      # 更新タスクは本番の /bin/bash 3.2 と /usr/bin/python3 で動くので、このジョブで確かめる。
-      - name: Update task tests
-        run: |
-          /usr/bin/python3 -B claude/scripts/test-settings-home-paths.py
-          /usr/bin/python3 -B claude/scripts/test-update-skills.py
-          /usr/bin/python3 -B claude/scripts/test-update-modern-web-guidance.py
-          /usr/bin/python3 -B claude/scripts/test-register-mcp.py
+          exec /bin/bash .github/scripts/run-tests.sh 3 \
+            claude/hooks/tests/test-*.sh \
+            claude/hooks/tests/test-*.py \
+            claude/scripts/test-settings-home-paths.py \
+            claude/scripts/test-update-skills.py \
+            claude/scripts/test-update-modern-web-guidance.py \
+            claude/scripts/test-register-mcp.py

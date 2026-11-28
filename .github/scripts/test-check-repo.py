@@ -284,6 +284,8 @@ class CheckRepoTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         self.git("init", "-q")
+        # 最小構成のファイルは、最後に 1 回の git add で入れる（1 回ずつだと、git の起動だけで 1 件あたり約 0.15 秒かかる）。
+        self.pending_add = []
         self.write_settings(settings())
         self.write_project_settings(project_settings())
         self.write("claude/hooks/direct.sh", "#!/bin/bash\n", 0o755)
@@ -297,6 +299,8 @@ class CheckRepoTests(unittest.TestCase):
         self.write("bin/.gitconfig", GITCONFIG)
         self.write("aws/link.sh", link_script(), 0o755)
         self.write(CI_WORKFLOW, CI_YAML)
+        self.git("add", "--", *self.pending_add)
+        self.pending_add = None
         self.path_dirs = [self.fake_bin]
 
     def override_tool(self, name, body):
@@ -314,7 +318,9 @@ class CheckRepoTests(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
         path.chmod(mode)
-        if add:
+        if add and self.pending_add is not None:
+            self.pending_add.append(rel)
+        elif add:
             self.git("add", "--", rel)
 
     def write_settings(self, data):
@@ -764,14 +770,37 @@ class CheckRepoTests(unittest.TestCase):
         self.assert_fails("FAIL tool-versions", "cannot read the version of zizmor")
 
     def test_hanging_tool_fails_without_path_and_checks_the_rest(self):
-        # 版のコマンドがタイムアウト（10 秒）したとき。例外のメッセージにはツールのパスが入る。
+        # 版のコマンドがタイムアウトしたとき。例外のメッセージにはツールのパスが入る。
+        # 上限の 10 秒は待たず、モジュールを読み込んで 1 秒にする（test_hanging_gitleaks_fails_without_path と同じ）。
         self.override_tool("zizmor", "exec sleep 30\n")
         self.write(CI_WORKFLOW, CI_YAML.replace("GITLEAKS_VERSION: 8.30.1", "GITLEAKS_VERSION: 8.31.0"))
-        code, out = self.check()
-        self.assertEqual(code, 1, out)
-        self.assertIn("cannot read the version of zizmor", out)
-        self.assertIn("gitleaks 8.30.1 on PATH", out)
-        self.assertNotIn(str(self.path_dirs[0]), out)
+        check_repo = load_check_repo()
+        path = os.pathsep.join([*map(str, self.path_dirs), os.environ["PATH"]])
+        out = io.StringIO()
+        # 前のサブプロセスの版と同じく、標準出力と標準エラーの両方にパスが出ないことを確かめる。
+        with (mock.patch.object(check_repo, "TOOL_VERSION_TIMEOUT", 1), mock.patch.dict(os.environ, {"PATH": path}),
+              contextlib.redirect_stdout(out), contextlib.redirect_stderr(out)):
+            code = check_repo.main(["check-repo.py", str(self.root)])
+        self.assertEqual(code, 1, out.getvalue())
+        self.assertIn("cannot read the version of zizmor", out.getvalue())
+        self.assertIn("gitleaks 8.30.1 on PATH", out.getvalue())
+        self.assertNotIn(str(self.path_dirs[0]), out.getvalue())
+
+    def test_main_lists_the_files_again_on_each_run(self):
+        # check-repo.py は 1 回の main() の中で git ls-files の結果を使い回す。同じモジュールで main() を続けて呼んだとき、
+        # 前の実行の一覧を使うと、後から足したファイルを見ない。
+        check_repo = load_check_repo()
+        path = os.pathsep.join([*map(str, self.path_dirs), os.environ["PATH"]])
+        first, second = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, {"PATH": path}):
+            with contextlib.redirect_stdout(first):
+                first_code = check_repo.main(["check-repo.py", str(self.root)])
+            self.write("broken.json", "{\n", add=False)
+            with contextlib.redirect_stdout(second):
+                second_code = check_repo.main(["check-repo.py", str(self.root)])
+        self.assertEqual(first_code, 0, first.getvalue())
+        self.assertEqual(second_code, 1, second.getvalue())
+        self.assertIn("FAIL syntax\n  broken.json:", second.getvalue())
 
     def test_tool_that_cannot_start_fails_without_path(self):
         self.override_tool("shellcheck", "")
