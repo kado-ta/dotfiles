@@ -92,7 +92,8 @@ jobs:
   # macOS のジョブ（hook-tests）は、テストが読むファイルが変わったときだけ動かす。
   changes:
     name: Detect hook test changes
-    runs-on: ubuntu-latest
+    # git と gh api だけなので、1 CPU のコンテナ（料金は標準の Linux の 3 分の 1）で足りる。
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     # ジョブの permissions は、書かなかった権限を none にするので、contents も書く。
     permissions:
