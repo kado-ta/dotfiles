@@ -16,19 +16,19 @@ created: 2026-11-28
 
 ## 手元の検査
 
-`/review` の 1 回目の指摘を直した後（2026-11-29）の結果。
+`/review` の 2 回目の指摘を直した後（2026-11-29）の結果。
 
 | 検査 | コマンド | 結果 |
 | --- | --- | --- |
-| 判定の回帰テスト | `python3 -B .github/scripts/test-detect-hook-test-changes.py` | 17 件 OK（約 6 秒。Python 3.15.2、`/bin/bash` 3.2.57、Git 2.56.1） |
+| 判定の回帰テスト | `python3 -B .github/scripts/test-detect-hook-test-changes.py` | 18 件 OK（5.5 秒。Python 3.15.2、`/bin/bash` 3.2.57、Git 2.56.1） |
 | リポジトリの検査 | `python3 -B .github/scripts/check-repo.py` | 19 項目すべて PASS（`hook-tests-gate` を含む。終了コード 0） |
-| 検査のテスト | `python3 -B .github/scripts/test-check-repo.py` | 168 件 OK（114.9 秒） |
+| 検査のテスト | `python3 -B .github/scripts/test-check-repo.py` | 168 件 OK（117.2 秒） |
 | shellcheck | `git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' \| xargs -0 shellcheck -S warning` | 指摘なし（終了コード 0） |
 | actionlint | `actionlint` | 指摘なし（終了コード 0） |
 | zizmor | `zizmor --offline .` と `zizmor --offline --persona=auditor .` | どちらも "No findings to report."（1.33.1、終了コード 0） |
 
 - フックとラッパーは変えていないので、フック回帰テストは手元では実行していない。`ci.yaml` を変えるので、PR の `Hook regression tests` で動く。
-- 2026-11-28 の初回（`/review` の前）は、回帰テストが 17 件、検査のテストが 166 件（106.5 秒）で、どちらも OK だった。
+- 2026-11-28 の初回（`/review` の前）は、回帰テストが 17 件、検査のテストが 166 件（106.5 秒）で、どちらも OK だった。`/review` の 1 回目の指摘を直した後は、17 件と 168 件（114.9 秒）で OK だった。
 - 回帰テストの初回は、T12（最後の成功のコミットがリポジトリにない）が `UnicodeDecodeError` で止まった。手元の `/bin/bash` 3.2 が、`ja_JP.UTF-8`（zsh から引き継いだ `LANG`）で、警告の `$rc）` の `）` の先頭のバイトを変数名として読み、`128` とそのバイトが消えたため。`LC_ALL=C` では起きず、`${rc}` にするとどのロケールでも正しく出た。判定のスクリプトを `${rc}）` に直した（plan の D9）。テストの側でも、出力を `errors="replace"` で読むようにした。
 
 <a name="mutations"></a>
@@ -62,6 +62,7 @@ plan の手順 2。リポジトリの `ci.yaml` は書き換えず、`$TMPDIR` �
 - 最後の 1 つは、結果が変わらない書き換え。空の基点でも `git diff` が終了コード 128 で失敗し、同じく判定できない扱い（終了コード 0・`hook_tests=true`・警告）になる。違うのは警告の文面だけで、テストは文面を固定しない。
 - 初回（2026-11-28）は、jq の `event` の確かめを外しても全件が通った。T9 の PR の run が `head_branch` も `feature` だったので、`head_branch` の確かめで除かれていた。fork の main ブランチからの PR の run（`head_branch` が `main`）に変え、取り直した。
 - 初回は、パスの一覧から外す書き換えを `claude/settings.json` と `.gitattributes` でしか試していなかった。`/review` の敵対的レビューが、`claude/bin` などを外しても全件が通ることを見つけた。T1 を全パスの subTest にし（plan の D10）、パスを 1 つずつ外す書き換えを足した。
+- `/review` の 2 回目の後、テストの `HOOK_TEST_INPUTS` と `ci.yaml` のパスの一覧を突き合わせるテスト（`test_hook_test_inputs_match_the_pathspec`）を足した（plan の D11）。パスの一覧に `claude/new` を足した写しでは、このテストだけが失敗した（T1 は通る。写し忘れを、このテストが止める）。
 
 <a name="gate"></a>
 
@@ -69,6 +70,7 @@ plan の手順 2。リポジトリの `ci.yaml` は書き換えず、`$TMPDIR` �
 
 - 初回（2026-11-28）: `test-check-repo.py` の新しいテスト（`test_changed_hook_tests_gate_fails` の 5 つの subTest と `test_missing_hook_tests_job_fails`）は、検査を足す前に 6 件とも失敗し、足した後に通った。
 - `/review` の 1 回目の後（2026-11-29、plan の D10）: 検査を広げる前の `check-repo.py`（`cfcc0e3`）の写しで、新しいテストを実行した。足した 6 つの subTest（`outputs` の既定値、ジョブ名の変更、集約のジョブへの移動、名前の重なり 2 件、`changes` のジョブがない）が失敗した。前からある subTest と、ブロックの終わりで止まることの確かめ（通る側のテスト）は通った。広げた後の検査では、すべて通った。
+- `/review` の 2 回目の後（2026-11-29、plan の D11）: ステップのキーの行（字下げ 8）の `if:` と、`.yml` のワークフローの同じ名前のテストを足した。検査の写しで、キーの照合を字下げを問わない形にすると前者が、名前の重なりの走査から `.yml` を外すと後者が、それぞれ失敗した。今の検査では通る。
 - 実物の `ci.yaml` の写しを書き換え、`check-repo.py` の `check_hook_tests_gate` を当てた（2026-11-29）。
 
 | 書き換え | 結果 |
@@ -106,3 +108,17 @@ plan の手順 2。リポジトリの `ci.yaml` は書き換えず、`$TMPDIR` �
 | plan の C1 の「T1〜T14」（表は T15 まで）、抜き出しのテストの件数（2 件） | 本体のレビュー | 直した |
 | CI ではまだ実行していない（C3） | 敵対的レビュー | 対応しない（plan の手順 9 で確かめる） |
 | 回帰テストが `GIT_*`・`GITHUB_*` 以外の環境変数（`BASH_ENV` など）を引き継ぐ | 敵対的レビュー | 対応しない（この環境と CI では `BASH_ENV` は空。手元の偽の結果の原因になるだけ） |
+
+### 2 回目（2026-11-29、`1fbb9c7`）
+
+1 回目と同じ 7 つを出した（ユーザーが全体のパスを選んだ。直した範囲だけのパスは、1 回目が未コミットの内容を含む作業ツリーから始まったので、記録ツールが受け付けなかった）。Security・Performance・Simplification は NO FINDINGS。QA の確認は、`1fbb9c7` で取り直した。
+
+| 指摘 | 出どころ | 扱い |
+| --- | --- | --- |
+| `HOOK_TEST_INPUTS` は `ci.yaml` のパスの一覧の写しで、写し忘れると D10 の穴が戻る | 敵対的レビュー・Maintainability | 直した（突き合わせるテストを足した。plan の D11。ユーザーが選んだ） |
+| ステップのキーの行（字下げ 8）の `if:` を試していない | Testing | 直した（plan の D11。ユーザーが選んだ） |
+| 名前の重なりの `.yml` のワークフローを試していない | Testing | 直した（plan の D11。ユーザーが選んだ） |
+| `outputs` の行の親キー、続きの行、式や複数行のジョブ名を見ない（わざと崩した書き方） | 敵対的レビュー | 直さない（plan の R4 に書いた。ユーザーが選んだ） |
+| `${rc}` のコメントが本番の不具合のように読める。CI の T12 は `$rc` に戻しても失敗しない見込み | 敵対的レビュー | 直した（コメントを手元のテストの話にし、plan の D9 に書いた） |
+| 名前の重なりのメッセージに、同じファイル名が並び行番号がない | 敵対的レビュー | 直した（`<ファイル>:<行>` で出す） |
+| 判定のパスの比べ方と、macOS のランナーのパスの扱いが一致しない場合がある | Red Team（確信度 4、付録） | この作業では扱わない（KAD-32 からある挙動で、この差分が持ち込んだものではない）。後続の候補としてユーザーに伝えた。詳細はこのリポジトリには書かない |
