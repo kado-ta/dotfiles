@@ -4,12 +4,14 @@
 使い方（Claude Code の Bash ツールから、ほかのコマンドと連結せずに実行する）:
   codex-handoff prepare {review|full|challenge} [--over-limit]
                           ユーザーに渡すコマンドを出す。コマンドは終わると完了の目印に終了コードを書く
+  codex-handoff wait      目印がそろうまで待ち、終了コードを出す（Bash のバックグラウンドで実行する）
   codex-handoff result    このブランチの Codex の結果と実行回数を出す
 
 sandbox の中で動き、Codex は実行しない。Codex の記録からは、session_meta の時刻とコミット、
 task_complete の last_agent_message だけを出す（Codex は sandbox の外で動くので、記録には
 denyRead のファイルの中身も入りうる）。目印は $TMPDIR/codex-handoff/$CLAUDE_CODE_SESSION_ID/ に置く。
-終了コード: 0 成功、2 拒否（引数・環境・前提が足りない）、3 要確認（実行回数の上限を超える）。
+終了コード: 0 成功、1 待った実行に失敗がある、2 拒否（引数・環境・前提が足りない）、
+3 要確認（実行回数の上限を超える）。
 """
 import json
 import os
@@ -17,16 +19,19 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 LIMIT = 5
+POLL_SECONDS = 2
+MARKER = re.compile(r"exit=(?:\d+|interrupted)")
 MODES = ("review", "full", "challenge")
 SESSION_ID = re.compile(r"[A-Za-z0-9-]+")
 PROMPT = Path(".gstack") / "tmp" / "codex-challenge.md"
 RO = "-c 'sandbox_mode=\"read-only\"' -c skills.include_instructions=false"
 NO_FINAL = "(no final message: interrupted or failed)"
-USAGE = "usage: codex-handoff prepare {review|full|challenge} [--over-limit] | result"
+USAGE = "usage: codex-handoff prepare {review|full|challenge} [--over-limit] | wait | result"
 
 
 class Refused(Exception):
@@ -229,6 +234,37 @@ def cmd_prepare(ctx, mode, over_limit):
     return 0
 
 
+def read_marker(path):
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    return text.strip() or None
+
+
+def cmd_wait(ctx):
+    state = load_state(ctx)
+    markers = state.get("markers") if state else None
+    if not isinstance(markers, list) or not markers or not set(markers) <= {"review", "challenge"}:
+        raise Refused("no prepared Codex run in this session (run prepare first)")
+    # 空でない目印がそろったら判定する（echo は 1 回の書き込みなので、途中の中身は見えない見込み）。
+    while True:
+        values = {name: read_marker(ctx["dir"] / name) for name in markers}
+        if all(value is not None for value in values.values()):
+            break
+        time.sleep(POLL_SECONDS)
+    ok = True
+    for name in markers:
+        value = values[name]
+        if MARKER.fullmatch(value):
+            print(f"{name}: {value}")
+            ok = ok and value == "exit=0"
+        else:
+            print(f"{name}: unreadable marker: {value[:80]}")
+            ok = False
+    return 0 if ok else 1
+
+
 def cmd_result(ctx):
     runs, unreadable = load_runs(codex_home(), ctx["top"], ctx["branch"])
     state = load_state(ctx)
@@ -251,8 +287,8 @@ def cmd_result(ctx):
 
 
 def parse(argv):
-    if argv == ["result"]:
-        return "result", None, False
+    if argv in (["wait"], ["result"]):
+        return argv[0], None, False
     if argv[:1] == ["prepare"] and len(argv) in (2, 3) and argv[1] in MODES and argv[2:] in ([], ["--over-limit"]):
         return "prepare", argv[1], len(argv) == 3
     raise Refused(USAGE)
@@ -264,6 +300,8 @@ def main(argv):
         ctx = context()
         if command == "prepare":
             return cmd_prepare(ctx, mode, over_limit)
+        if command == "wait":
+            return cmd_wait(ctx)
         return cmd_result(ctx)
     except Refused as e:
         print(f"codex-handoff: {e}", file=sys.stderr)

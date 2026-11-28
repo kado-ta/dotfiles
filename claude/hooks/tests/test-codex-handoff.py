@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -359,6 +360,49 @@ class PrepareTest(Base):
         self.assertEqual((self.marker_dir / "challenge").read_text(encoding="utf-8"), "exit=1\n")
         self.assertEqual(log[-8:], [f"cwd={self.top}", "arg=exec", "arg=-", "arg=-s", "arg=read-only", "arg=-c",
                                     "arg=skills.include_instructions=false", "stdin=PROMPT-BODY"])
+
+
+class WaitTest(Base):
+    def write_marker(self, name, text):
+        (self.marker_dir / name).write_text(text, encoding="utf-8")
+
+    def test_wait_returns_after_all_markers(self):
+        self.write_state("2026-11-28T09:30:00.000Z", mode="full")
+        proc = subprocess.Popen([sys.executable, "-I", str(SCRIPT), "wait"], cwd=self.repo, env=self.env,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            self.write_marker("review", "exit=0\n")
+            time.sleep(3)
+            self.assertIsNone(proc.poll())  # challenge の目印がまだない
+            self.write_marker("challenge", "exit=0\n")
+            self.assertEqual(proc.wait(timeout=5), 0)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+            stdout, stderr = proc.communicate()
+        self.assertIn("review: exit=0", stdout)
+        self.assertIn("challenge: exit=0", stdout)
+
+    def test_wait_reports_failure(self):
+        self.write_state("2026-11-28T09:30:00.000Z", mode="full")
+        self.write_marker("review", "exit=1\n")
+        self.write_marker("challenge", "exit=interrupted\n")
+        out = self.run_script("wait")
+        self.assertEqual(out.returncode, 1, out.stderr)
+        self.assertIn("review: exit=1", out.stdout)
+        self.assertIn("challenge: exit=interrupted", out.stdout)
+
+    def test_wait_without_state(self):
+        out = self.run_script("wait")
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("no prepared Codex run", out.stderr)
+
+    def test_wait_treats_unreadable_marker_as_failure(self):
+        self.write_state("2026-11-28T09:30:00.000Z", mode="review")
+        self.write_marker("review", "garbage\n")
+        out = self.run_script("wait")
+        self.assertEqual(out.returncode, 1, out.stderr)
+        self.assertIn("garbage", out.stdout)
 
 
 if __name__ == "__main__":
