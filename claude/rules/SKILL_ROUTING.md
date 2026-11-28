@@ -33,6 +33,7 @@
 - セキュリティのレビューは `/security-review`。`/cso` はユーザーが指定したときだけ使う。sandbox が読めないファイル（`.env.example` など）を追跡していると失敗するので、始める前に `~/dotfiles/claude/SKILL_INVENTORY.md` の「`/cso` を sandbox で使う」に従う。
 - コードの理解は、まず通常の読解（広く探すなら Explore）を使う。understand-anything のグラフ（`.ua/`）が既にあるリポジトリで、全体にまたがる質問なら `understand-chat` を使ってよい。グラフを作る `understand` は、自分では起動せず提案する（下の表）。
 - PR とリリースは CLAUDE.md の Git 節に従う。`finishing-a-development-branch` の push と PR 作成の手順は使わない。
+- Codex のレビューと challenge は `/codex-handoff`（引数は `review`・`full`・`challenge`）で行う。複雑か高リスクの変更が完了する前に使う。ブランチの差分を `/crit-review` で開くときは、その前。
 
 ## Skills to suggest instead of starting
 
@@ -47,21 +48,10 @@
 | `/pstack:arena` | 実装・文面・設定の候補を並べて比べたいとき（`architect` の中でも使われるので、重ねない） |
 | `/pstack:blast-radius` | 高リスクの差分で、差分の外への影響を確かめたいとき |
 | `/pstack:interrogate` | `/review` の後に、実行で確かめられる不変条件が残るとき |
-| 通常ターミナルで `cd <repo> && codex review --uncommitted -c 'sandbox_mode="read-only"' -c skills.include_instructions=false`（ブランチに base より先のコミットがあれば、`--uncommitted` の代わりに `--base <base>`） | 複雑か高リスクの変更が完了する前。ブランチの差分を `/crit-review` で開くときは、その前（Bash からは実行しない。`!` では失敗することがある）。レビューのために先にコミットはしない。`--uncommitted` は未コミットの変更と未追跡のファイルを、`--base` は `git diff <merge-base>`（未追跡のファイルを含まない）を読ませるので、`--base` のときは Codex が見ない未追跡のファイルを伝える。Codex に送る範囲に、この作業以外の変更（未追跡のファイルも）か、この作業のものでも外部に送れない内容（`.env`・認証情報など）があれば、Claude の denyRead も効かずに送られるので、コマンドを渡す前に伝え、片付けるか見送るかを選んでもらう |
-| 通常ターミナルで `cd <repo> && codex exec - -s read-only -c skills.include_instructions=false < <プロンプトのファイル>`（challenge） | セキュリティの境界か設計判断を含む変更で、上の `codex review` に加えて 1 回（5 回の上限に数える）。プロンプトは Claude が書く。攻撃者として迂回を探せという書き方は OpenAI 側の判定で拒否されることがあるので、変更前と比べた後退や、壊れる入力を具体的に挙げるよう頼む。重大なものだけ、などと絞らずに全件を挙げてもらう。作業ディレクトリの中の git 管理外の場所（`git check-ignore` で確かめる）に置いて絶対パスで渡し、全文をチャットにも示す |
 | `/careful`・`/freeze <dir>` | 本番に近い環境を調べる前（危険なコマンドの警告と、編集範囲の制限） |
 
 ## Exit criteria
 
 - 調査: 根拠（ファイルと行）を付けて問いに答えたら終える。
 - レビュー: 指摘への対応が決まったら終える。別のレビューを重ねるのは、ユーザーが指定したときと、高リスクのときだけ。
-- Codex のレビュー: 結果は貼り付けに頼らず、次のコマンドで、そのブランチで実行した全回の最終メッセージ（`last_agent_message`）を読む。1 回ずつ test-report に記録してから、採否を整理する。記録のほかの部分は読まない。Codex は sandbox の外で動くので、コマンドの出力に denyRead のファイルの中身が入りうる。今回実行した回（時刻とコミットで見分ける）が出なければ、記録の形式か実行した場所が違う見込みがあるので、その回の結果を貼り付けてもらう。
-
-```sh
-top=$(git rev-parse --show-toplevel) b=$(git branch --show-current)
-for f in ~/.codex/sessions/*/*/*/rollout-*.jsonl*; do
-  zstd -dcfq "$f" | jq -rn --arg cwd "$top" --arg b "$b" '[inputs] | (map(select(.type=="session_meta"))[0].payload) as $m
-    | select($m.cwd==$cwd and $m.git.branch==$b) | .[] | select(.type=="event_msg" and .payload.type=="task_complete" and .payload.last_agent_message!=null)
-    | "== \($m.timestamp) \($m.git.commit_hash[0:7])\n\(.payload.last_agent_message)"'
-done
-```
+- Codex のレビュー: `codex-handoff` の手順で結果を読み、1 回ずつ test-report に記録してから、採否を整理する。
