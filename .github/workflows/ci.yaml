@@ -63,7 +63,7 @@ jobs:
       - name: Tests for repository checks
         run: python3 -B .github/scripts/test-check-repo.py
 
-      # changes ジョブの判定（Compare with the base の run:）を ci.yaml から抜き出し、偽の gh で試す。
+      # changes ジョブの判定（Compare with the base の run:）を ci.yaml から抜き出し、一時的なリポジトリで試す。
       - name: Tests for hook test change detection
         run: python3 -B .github/scripts/test-detect-hook-test-changes.py
 
@@ -137,7 +137,10 @@ jobs:
                 || run_hook_tests "HEAD が PR のテスト用のマージコミットではない。"
               base=$(git rev-parse 'HEAD^1') ;;
             # マージした結果そのものの macOS のテストはしない。PR の run は、その時点のマージ先の先端と比べている。
+            # main 以外への push（on.push を広げた場合）で飛ばすと、PR の先端と同じコミットに skipped（成功扱い）の
+            # hook-tests が付きうるので、判定できない扱いにする。
             push)
+              [ "${GITHUB_REF:-}" = refs/heads/main ] || run_hook_tests "main 以外への push（${GITHUB_REF:-ref なし}）。"
               echo "hook_tests=false" >> "$GITHUB_OUTPUT"
               exit 0 ;;
             *) echo "unexpected event: $EVENT_NAME" >&2; exit 1 ;;

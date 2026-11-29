@@ -66,6 +66,32 @@ RED の実行では、本物の `gh` に届かないよう、失敗するだけ�
 - `CLAUDE.md` は、規約の一文に加えて、冒頭の「PR と main への push で GitHub Actions が実行する」にも「フックの回帰テストは PR だけ」を足した。
 - `claude/README.md` に、R2 の運用（向き先を main に変えた PR は push し直してからマージする）も書いた。plan では R2 を運用で受けるとしたが、どこに書くかを決めていなかった。
 
+<a name="review"></a>
+
+## /review（手順 7）
+
+2026-11-29、1 回目のパス（コミット 06f1a03 を対象）。レビュワーには明示のコミット範囲（`0ce1150..06f1a03`）を渡した。
+
+| 読み手 | 結果 |
+| --- | --- |
+| 専門（Testing・Maintainability・Security・Performance・Simplification） | Security・Performance は指摘なし（Security はテストのファイルを要約モードで読んだ）。Testing・Maintainability・Simplification が、`ci.yaml:66` の「偽の gh で試す」のコメントが古いことを、それぞれ独立に指摘した。Maintainability は `push()` の docstring が古いこと、Simplification は `push()` の引数と戻り値が要らなくなったことと、`fetch-depth: 0` のコメントを挙げた |
+| Red Team | `CLAUDE.md` の規約の「これら」に macOS のジョブでしか動かないテストが入る、費用の見込みの上限が枠を超えたときの扱い、積み重ねた PR の向き先の自動の変更、push の分岐がブランチを見ない、の 4 件（すべて情報） |
+| 敵対的（Claude。Codex は gstack の設定で無効） | 7 件、どれも Blocks: no。push の分岐がブランチを見ない、README の「push し直し」は同じ SHA だと run が動かない、ジョブだけの再実行では飛ばされる、plan のロールバックが悲観しすぎ、など。推奨は「Ship as-is」 |
+
+扱い:
+
+- 自動で直した: `ci.yaml:66` のコメント、`push()` の docstring、`CLAUDE.md` の規約の一文（ジョブごとに書き分け、再実行で動くことを足した）、`claude/README.md`（新しいコミットを push するか閉じて開き直す、自動の向き先の変更、ジョブだけの再実行）、plan の R2・ロールバック、plan の R4（費用の見込みの上限が枠を超える。扱いは KAD-34 で決める）。
+- ユーザーが選んだ（AskUserQuestion）:
+  - ゲートの変更（RH-1 のテストの削除と、push で飛ばす CI の変更）は、理由を記録して残す。
+  - push の分岐でブランチを確かめる（plan の D9、T17）。
+  - `workflow_dispatch` と `edited` は後続の KAD-55 で決める（D10）。
+  - `push()` を `push(self, changes)` に簡単にする。
+- 落とした:
+  - `fetch-depth: 0` のコメントは今も正しいので、指摘から落とした。PR の基点の `HEAD^1` は、深さ 1 の取得の外にある。
+  - `hook-tests-gate` が `EVENT_NAME` の行を字下げだけで照合する件は、わざと 3 か所を変える迂回で、KAD-40 の R4（検査は手違いを止める仕掛けで、境界ではない）と同じ種類なので落とした。
+
+D9 はテストを先に書いた。今の `ci.yaml` では、T17 の 3 つの subTest だけが失敗した（13 件中）。直した後は 13 件 OK。壊した写しは 7 つに増やした。ブランチの確認を外す写しと、前方一致にする写しも、T17 で捕まった。macOS の `/bin/bash` 3.2（`LC_ALL=ja_JP.UTF-8`）で、警告の文の `${GITHUB_REF:-ref なし}` の直後の全角の括弧が正しく表示されることも確かめた。
+
 <a name="pr-run"></a>
 
 ## PR の run（手順 7）

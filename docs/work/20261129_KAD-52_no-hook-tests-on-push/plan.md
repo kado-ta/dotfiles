@@ -9,7 +9,7 @@ created: 2026-11-29
 
 ## 関連
 
-- Linear: KAD-52（この作業）、KAD-34（リポジトリを非公開にする。この作業が先）、KAD-39（費用を数え直し、ユーザーがこの形を選んだ。plan の D9）、KAD-32（`changes` ジョブを作った。push の基点は D8・D9）、KAD-41（push の基点の選び方を直した）、KAD-40（判定の回帰テストと `hook-tests-gate`）
+- Linear: KAD-52（この作業）、KAD-55（`/review` の後に作った後続。D10）、KAD-34（リポジトリを非公開にする。この作業が先）、KAD-39（費用を数え直し、ユーザーがこの形を選んだ。plan の D9）、KAD-32（`changes` ジョブを作った。push の基点は D8・D9）、KAD-41（push の基点の選び方を直した）、KAD-40（判定の回帰テストと `hook-tests-gate`）
 - 前の作業: [KAD-39 の plan の D9 と費用の見込み](../20261129_KAD-39_ci-job-time/plan.md#decisions)、[KAD-32 の plan](../20261128_KAD-32_ci-hook-tests-on-change/plan.md)、[KAD-40 の plan](../20261128_KAD-40_changes-job-tests/plan.md)
 
 <a name="goal"></a>
@@ -48,6 +48,8 @@ created: 2026-11-29
   - 代わりの案: スクリプトで、ランナーが入れる `GITHUB_EVENT_NAME` を直接読む（`GITHUB_RUN_ATTEMPT` は既に直接読んでいる）。ワークフローの `env` で上書きできないかを公式の文書で確かめていないので、今の配線を守る形にする。
 - D7: 判定の回帰テスト（`test-detect-hook-test-changes.py`）は、[テストする場合](#cases)のとおりに直す。PR の T1〜T6 と T15 は変えない。偽の `gh` と、API の一覧を作る補助（`run_entry` など）は、スクリプトが `gh` を呼ばなくなるので消す。新しいテストの番号は、KAD-40 の続き（T16）にする。
 - D8: 終わった作業（KAD-32・KAD-39・KAD-40）の作業文書は変えない。push の基点に触れる記述は、この plan から参照する。
+- D9: push の分岐は、`GITHUB_REF` が `refs/heads/main` のときだけ飛ばし、それ以外（空を含む）は判定できない扱い（警告を出して hook-tests を動かす）にする（2026-11-29、`/review` の後にユーザーが選んだ）。ブランチを見ずに飛ばすと、後で `on.push` を広げたときに、PR の作業ブランチへの push の run が、PR の先端と同じコミットに skipped（成功扱い）の hook-tests を付けうる。同じ名前のチェックが複数あるとき、必須のチェックがどれを使うかは確かめていない（`/review` の敵対的レビューと Red Team の指摘）。`GITHUB_RUN_ATTEMPT` と同じく、ランナーが入れる変数を直接読む。
+- D10: マージした結果を手で確かめる `workflow_dispatch` と、積み重ねた PR の向き先の変更（`edited`）で run を動かすかは、この PR では扱わず、KAD-55 で決める（2026-11-29、`/review` の後にユーザーが選んだ）。それまでは `claude/README.md` の手順と注意で受ける。
 
 <a name="cases"></a>
 
@@ -59,7 +61,8 @@ created: 2026-11-29
 | T7〜T13 | push の基点の選び方（最後の成功、API の絞り込み、失敗の後、成功がない、ない SHA、`gh` の失敗） | — | 消す（D2） |
 | T14 | 再実行（`GITHUB_RUN_ATTEMPT` が 2）。push と PR（subTest）で、変更は `docs/` だけ | `true`、`base:` を出さない | `gh` を呼ばないことの確かめを消す（D3 で期待は変わらない） |
 | T15 | 想定外のイベント（`workflow_dispatch`） | 終了コードが 0 でない。`GITHUB_OUTPUT` は空 | 変えない |
-| T16 | push（最初の試行）。subTest で、(a) HEAD が判定のパスの一覧のすべてを変えたコミット、(b) HEAD が親のないコミット | `false`、`base:` を出さない、警告を出さない、終了コード 0 | 足す（D1） |
+| T16 | push（最初の試行、`GITHUB_REF` は `refs/heads/main`）。subTest で、(a) HEAD が判定のパスの一覧のすべてを変えたコミット、(b) HEAD が親のないコミット | `false`、`base:` を出さない、警告を出さない、終了コード 0 | 足す（D1） |
+| T17 | push。`GITHUB_REF` が `refs/heads/feature`・`refs/heads/main-old`・空（subTest） | 判定できない | 足す（D9。`/review` の後） |
 
 `test-check-repo.py` の `hook-tests-gate` のテストに、`EVENT_NAME` の行を消す・値を変える（`'push'`）の 2 つの場合を足す（D6）。
 
@@ -69,7 +72,7 @@ created: 2026-11-29
 
 | ファイル | 変更 |
 | --- | --- |
-| `.github/workflows/ci.yaml` | `changes` の判定で push は `hook_tests=false` を出す（D1）。push の基点の処理、`GH_TOKEN`・`REPO`、ジョブの `permissions` を消す（D2）。push の基点を前提にしたコメント（`concurrency`、ジョブの冒頭、判定できないとき、push の分岐）を書き直す（D4・D5） |
+| `.github/workflows/ci.yaml` | `changes` の判定で main への push は `hook_tests=false` を出す（D1・D9）。push の基点の処理、`GH_TOKEN`・`REPO`、ジョブの `permissions` を消す（D2）。push の基点を前提にしたコメント（`concurrency`、ジョブの冒頭、判定できないとき、push の分岐）を書き直す（D4・D5） |
 | `.github/scripts/test-detect-hook-test-changes.py` | [テストする場合](#cases)のとおり（D7） |
 | `.github/scripts/check-repo.py` | `HOOK_TESTS_GATE` に `EVENT_NAME` の行を足し、そのコメントを直す（D6） |
 | `.github/scripts/test-check-repo.py` | `CI_YAML` に `EVENT_NAME` の行を足し、D6 のテストの場合を足す |
@@ -96,11 +99,12 @@ created: 2026-11-29
 
 - R1: マージした結果そのものの macOS のテストをしなくなる（Issue の注記。ユーザーが受け入れた）。並行する 2 つの PR がどちらも判定のパスのファイルを変えると、後からマージする PR の run は、前の PR が入る前の main と比べたままになる。main の必須のチェックは「マージの前に最新にする」（`strict_required_status_checks_policy`）が false（2026-11-29 に API で確かめた）なので、そのままマージでき、組み合わせの壊れ方には次にそのパスを変える PR まで気づかない。確かめたいときは、main の push の run を「Re-run all jobs」する（D3）。
   - 代わりの案: `strict` を有効にする。マージの前に PR を最新にすることが必須になり、組み合わせもマージの前に PR の run で確かめられる。main が進むたびに PR の更新と run が要る。リポジトリの外の設定なので、この作業では変えない（必要ならユーザーが決める）。
-- R2: KAD-32 の R8（積み重ねた PR の向き先を main に変えると、古い向き先と比べて飛ばした結果が残る）は、マージの後の main への push で確かめる前提だった。その守りがなくなる。積み重ねた PR はまれなので、向き先を main に変えたら、PR に push し直して新しい run で比べさせる運用で受ける。PR の run の再実行で足りるか（再実行が、向き先を変える前のテスト用のマージコミットを使うか）は、確かめていない。
+- R2: KAD-32 の R8（積み重ねた PR の向き先を main に変えると、古い向き先と比べて飛ばした結果が残る）は、マージの後の main への push で確かめる前提だった。その守りがなくなる。向き先は、下の PR のブランチを消したときに GitHub が自動で変えることもあり、そのときも run は動かない（向き先の変更は `edited` のイベントで、既定の types に入らない）。積み重ねた PR はまれなので、向き先が main に変わったら、新しいコミットを push するか PR を閉じて開き直し、新しい run で比べさせる運用で受ける（`claude/README.md` に書いた）。run の再実行は、前のテスト用のマージコミットを使う見込みで、足りない（確かめていない）。同じ SHA を push し直しても run は動かない（`/review` の敵対的レビューと Red Team の指摘で直した）。
 - R3: KAD-32 の R7・R10 は前提（push の基点）がなくなるので消える。main が macOS のテストで赤くなることもなくなり、main の状態は R1 の再実行でしか見えない。
+- R4: 費用の見込み（月 9.7〜13.2 ドル）の上限は、Free の枠（月 12 ドル）を超える。非公開にした後に枠を使い切ると、支出の上限の設定によっては Actions のジョブが始まらず、必須のチェックがそろわない。ルールセットには bypass する人がいない（`/review` のレビュワーが API で読んだ値）ので、その月は、ルールセットを変えない限り main にマージできなくなる見込み。この作業では変えない。予算と使用量の確かめ方、止まったときの手順は KAD-34 で決める（`/review` の敵対的レビューと Red Team の指摘）。
 
 <a name="rollback"></a>
 
 ## ロールバック
 
-マージコミットを `git revert -m 1` で打ち消す PR を作る。戻した後の最初の main への push は、この作業の期間の成功した run を基点にする。その run は macOS のジョブを動かしていないので、KAD-32 の D8 の前提（成功した run のコミットは確かめた状態）が崩れ、その期間にマージした変更の組み合わせを飛ばしうる。戻したら、main の push の run を「Re-run all jobs」して（再実行は判定せずに動かす）、macOS のジョブが通ることを確かめる。
+マージコミットを `git revert -m 1` で打ち消す PR を作る。戻した後の最初の main への push は、この作業の期間の成功した run（macOS のジョブを動かしていない）を基点にするので、KAD-32 の D8 の前提（成功した run のコミットは確かめた状態）は崩れる。ただし、戻すと判定のパスにある `ci.yaml` が基点と変わるので、その push で macOS のジョブが動き、その時点の main を確かめる（Plan の承認の時点では、手で再実行が要ると書いていたが、要らなかった。`/review` の敵対的レビューの指摘）。

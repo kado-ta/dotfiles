@@ -194,7 +194,7 @@ class DetectHookTestChangesTests(unittest.TestCase):
         self.repo = Repo(self.tmp / "repo")
         self.root = self.repo.commit(INITIAL_FILES)
 
-    def run_step(self, event, head_sha="", attempt="1"):
+    def run_step(self, event, head_sha="", attempt="1", ref=""):
         output = self.tmp / "github_output"
         output.write_text("", encoding="utf-8")
         env = {
@@ -202,6 +202,7 @@ class DetectHookTestChangesTests(unittest.TestCase):
             # ステップの env と、ランナーが渡す変数。
             "EVENT_NAME": event,
             "HEAD_SHA": head_sha,
+            "GITHUB_REF": ref,
             "GITHUB_RUN_ATTEMPT": attempt,
             "GITHUB_OUTPUT": str(output),
         }
@@ -217,13 +218,9 @@ class DetectHookTestChangesTests(unittest.TestCase):
         self.repo.checkout(self.repo.commit(changes, parents=(target, tip)))
         return target, tip
 
-    def push(self, *changes):
-        """最後の成功（self.root）の上に changes を 1 つずつ重ねて HEAD にし、作ったコミットを返す。"""
-        commits = [self.root]
-        for files in changes:
-            commits.append(self.repo.commit(files, parents=(commits[-1],)))
-        self.repo.checkout(commits[-1])
-        return commits[1:]
+    def push(self, changes):
+        """self.root の上に changes を当てたコミットを HEAD にする。"""
+        self.repo.checkout(self.repo.commit(changes, parents=(self.root,)))
 
     def assert_decided(self, value, base):
         self.assertEqual(self.code, 0, self.log)
@@ -319,11 +316,20 @@ class DetectHookTestChangesTests(unittest.TestCase):
         for name, prepare in cases.items():
             with self.subTest(name):
                 prepare()
-                self.run_step("push")
+                self.run_step("push", ref="refs/heads/main")
                 self.assertEqual(self.code, 0, self.log)
                 self.assertEqual(self.output, "hook_tests=false\n", self.log)
                 self.assertNotIn("base:", self.stdout, self.log)
                 self.assertNotIn(WARNING, self.stdout, self.log)
+
+    # T17: main 以外への push（on.push を広げた場合）は、PR の先端と同じコミットに skipped（成功扱い）の hook-tests を
+    # 付けうるので、飛ばさない（KAD-52 の D9）。
+    def test_push_to_another_ref_runs(self):
+        self.push(DOCS_CHANGE)
+        for ref in ("refs/heads/feature", "refs/heads/main-old", ""):
+            with self.subTest(ref=ref):
+                self.run_step("push", ref=ref)
+                self.assert_undecided()
 
 
 if __name__ == "__main__":
