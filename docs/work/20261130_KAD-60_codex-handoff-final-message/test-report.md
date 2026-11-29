@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-11-30
 ---
 
@@ -53,3 +53,12 @@ SKILL.md のアンカー 8 つは一意で、内部リンク（`#handoff`・`#ot
 | 1 | ヘッドレスのセッションでは、最後の返信でバックグラウンドのタスクが終わり、完了が通知されない | 不採用 | このスキルは、ユーザーが通常のターミナルでコマンドを貼る対話のセッションで使う。変更前も、同じターンで `wait` を始めてからターンを終えていたので、後退ではない。この試しでは、最後のメッセージの後も `wait` が動き、通知が来た |
 | 2 | 手順 3 で伝えた送る範囲の注意（未追跡のファイルを見ない、`default branch not found` など）も、ツールを呼ぶ前の文に入り、見えないおそれがある | 採用 | パターンと理由を最後のメッセージに書き直すのと同じ理由。見えないと、レビューされた範囲を誤解しうる。手順 5 に、当てはまる注意を最後のメッセージにもう一度書く段落を足し、other-base の節の括弧書きにも送る範囲の注意を足した |
 | 3 | `/copy` は `<context>…</context>` などのタグを中身ごと取り除くので、challenge のプロンプトが欠ける | 不採用 | 2.1.332 の実行ファイルで `/copy` の処理を読んだ。最後の応答から取り除くのは、`cc-memory` 系の名前（`cc-memory`・`cc_memory`・`ccmemory` と、その大文字の形）のタグの字面だけで、タグの中身は残る。`<context>` は対象ではない。challenge のプロンプトにそのタグを書く場面はない |
+
+<a name="merge"></a>
+
+## マージ
+
+- PR #183 を 2026-11-30 08:30（JST）にマージした（マージコミット `1bdcede`）。Linear の KAD-60 は、マージで Done になった。
+- PR の run: Detect hook test changes・Hook regression tests・Repository checks がすべて pass。
+- main への push の run（46323641584）: Repository checks・Detect hook test changes が success、Hook regression tests は skipped（KAD-52 の設計どおり）。
+- 本物の `/codex-handoff` の経路（`~/.claude/skills/codex-handoff` から `~/dotfiles` の SKILL.md を読む）では、確かめていない。マージの時点で `~/dotfiles` の作業ツリーは別の作業のブランチにあり、`~/.claude/skills/codex-handoff/SKILL.md` は直す前の内容だった。`~/dotfiles` が main に戻った後、次に Codex を使うときに確かめる。
