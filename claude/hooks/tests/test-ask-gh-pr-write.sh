@@ -44,7 +44,23 @@ check() {
   verdict "$1" "$input" "${3:-$2}"
 }
 
-# Pull request writes and gh api need a human, however they are spelled
+# check_reason <substring> <command> [description]: the hook asks, and the reason on the prompt contains substring
+check_reason() {
+  local input output reason
+  input=$(jq -n --arg cmd "$2" '{tool_input: {command: $cmd}}')
+  output=$(PATH="${HOOK_PATH:-$PATH}" "$BASH" "${HOOK_FILE:-$HOOK}" <<<"$input" 2>/dev/null)
+  reason=$(jq -r '.hookSpecificOutput | select(.permissionDecision == "ask") | .permissionDecisionReason' \
+    <<<"$output" 2>/dev/null)
+  if [ -n "$reason" ] && [[ "$reason" == *"$1"* ]]; then
+    pass=$((pass + 1))
+    echo "PASS [reason] ${3:-$2}"
+  else
+    fail=$((fail + 1))
+    echo "FAIL [reason: want '$1', got '$reason'] ${3:-$2}"
+  fi
+}
+
+# Pull request writes and gh api calls that are not plain GETs need a human, however they are spelled
 check ask 'gh pr create --title x'
 check ask 'gh pr new'
 check ask 'gh pr edit 1 --title x'
@@ -67,8 +83,8 @@ check ask 'env GH_REPO=o/r gh pr create'
 check ask 'command gh pr merge 1'
 check ask "bash -c 'gh pr ready 1'"
 check ask 'cd sub && gh pr merge 1' 'after another command'
-check ask 'gh api user'
 check ask 'gh api repos/o/r/pulls/1/merge -X PUT'
+check ask 'gh api repos/o/r/issues -f title=x' 'gh api fields without a method (POST)'
 check ask '"gh" pr merge 1' 'quoted command'
 check ask 'gh "pr" merge 1' 'quoted subcommand'
 check ask 'gh pr mer""ge 1' 'quotes inside a word'
@@ -92,6 +108,33 @@ check none '/usr/local/libexec/claude-push/cc-safe-pr edit'
 check none 'my-gh pr merge 1' 'another program whose name ends in gh'
 check none 'gh pr merges' 'a verb only as a prefix'
 check none ''
+
+# Plain gh api GETs run without a prompt (judge-gh-api.py decides)
+check none 'gh api user'
+check none "gh api repos/o/r/actions/runs?branch=main --jq '.workflow_runs[0].status'"
+check none "gh api repos/o/r/contents/a.rb -H 'Accept: application/vnd.github.raw'"
+check none 'gh api -X get search/issues -f q=repo:o/r'
+
+# The prompt says where an asked call goes and what it does
+check_reason '書き込み: PATCH' 'gh api repos/o/r/pulls/1 -X PATCH -f title=x'
+check_reason 'gh の PR 書き込みは人間の承認が必要です' 'gh pr merge 1'
+check_reason '書き込み: mutation' \
+  "gh api graphql -f query='mutation { deleteRef(input: {refId: \"x\"}) { clientMutationId } }'"
+check_reason 'gh の PR 書き込みは人間の承認が必要です' \
+  'gh pr merge 1 && gh api -X DELETE repos/o/r/git/refs/heads/x' 'pull request write and gh api together: PR text'
+check_reason '書き込み: DELETE' \
+  'gh pr merge 1 && gh api -X DELETE repos/o/r/git/refs/heads/x' 'pull request write and gh api together: api text'
+
+# When judge-gh-api.py fails, is missing or misbehaves, the call is asked, never let through
+for case in exit1 missing noisy; do
+  mkdir -p "$T/helper-$case"
+  cp "$HOOK" "$T/helper-$case/ask-gh-pr-write.sh"
+done
+printf 'import sys\nsys.exit(1)\n' >"$T/helper-exit1/judge-gh-api.py"
+printf 'print("x")\n' >"$T/helper-noisy/judge-gh-api.py"
+for case in exit1 missing noisy; do
+  HOOK_FILE="$T/helper-$case/ask-gh-pr-write.sh" check_reason '判定できなかった' 'gh api user' "judge-gh-api.py $case"
+done
 
 # Known misses: this hook is not a security boundary
 check none 'gh pr $X 1' 'known miss: variable'
@@ -165,6 +208,17 @@ if awk -v e="$elapsed" 'BEGIN { exit !(e < 3) }'; then
 else
   fail=$((fail + 1))
   echo "FAIL longer command took ${elapsed}s"
+fi
+
+# The same command after a gh api GET goes through judge-gh-api.py and still finishes well below the timeout
+{ time check none "gh api user && $longer" 'gh api GET followed by a longer command'; } 2>"$T/longer-api.time"
+elapsed=$(<"$T/longer-api.time")
+if awk -v e="$elapsed" 'BEGIN { exit !(e < 3) }'; then
+  pass=$((pass + 1))
+  echo "PASS gh api with a longer command took ${elapsed}s"
+else
+  fail=$((fail + 1))
+  echo "FAIL gh api with a longer command took ${elapsed}s"
 fi
 
 echo "---"
