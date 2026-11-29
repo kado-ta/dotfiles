@@ -208,6 +208,10 @@ PLAYWRIGHT_DENY_READ = ("~/.crit",)
 PLAYWRIGHT_SERVER = "playwright"
 PLAYWRIGHT_HOOK = "hooks/guard-playwright-mcp.sh"
 PLAYWRIGHT_MATCHER = "mcp__playwright__.*"
+# gh の PR の書き込みと、読み取りと判定できない gh api を承認に回すフック。Bash(gh *) が allow なので、外れると
+# gh api の書き込みも承認なしで動く（sandbox の中では読み取り専用のトークンなので 403 になる）。
+GH_WRITE_HOOK = "hooks/ask-gh-pr-write.sh"
+GH_WRITE_MATCHER = "Bash"
 # Obsidian の Vault。.obsidian/plugins のコードは、次に Obsidian が起動したとき sandbox の外で動き、その設定（data.json など）
 # には認証情報がある。.obsidian の中の symlink はリンク自体を差し替えられるので、.obsidian ごと書かせない。Vault を
 # 動かしても外れないよう、場所を問わず名前で判定する。Vault の .gitignore で .obsidian を外すと、sandbox の外の
@@ -620,6 +624,14 @@ def bash_rule_matches(rule, command):
         pattern, tail = pattern[:-2], "(?: .*)?"
     regex = ".*".join(re.escape(part) for part in pattern.split("*")) + tail
     return re.fullmatch(regex, command, re.S) is not None
+
+
+def check_gh_write_hook(root):
+    settings = load_settings(root)
+    if any(group.get("matcher") == GH_WRITE_MATCHER and blocking_hook(group, GH_WRITE_HOOK)
+           for group in settings.get("hooks", {}).get("PreToolUse", [])):
+        return []
+    return [f"{SETTINGS}: hooks.PreToolUse lacks {GH_WRITE_HOOK} for {GH_WRITE_MATCHER} with onFailure block"]
 
 
 def check_codex_handoff(root):
@@ -1095,6 +1107,7 @@ CHECKS = (
     ("hook-tests-gate", check_hook_tests_gate),
     ("hook-scripts", check_hook_scripts),
     ("push-permissions", check_push_permissions),
+    ("gh-write-hook", check_gh_write_hook),
     ("codex-handoff", check_codex_handoff),
     ("edit-permissions", check_edit_permissions),
     ("playwright-mcp", check_playwright_mcp),
