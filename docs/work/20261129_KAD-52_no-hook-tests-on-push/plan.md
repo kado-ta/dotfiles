@@ -62,7 +62,7 @@ created: 2026-11-29
 | T14 | 再実行（`GITHUB_RUN_ATTEMPT` が 2）。push と PR（subTest）で、変更は `docs/` だけ | `true`、`base:` を出さない | `gh` を呼ばないことの確かめを消す（D3 で期待は変わらない） |
 | T15 | 想定外のイベント（`workflow_dispatch`） | 終了コードが 0 でない。`GITHUB_OUTPUT` は空 | 変えない |
 | T16 | push（最初の試行、`GITHUB_REF` は `refs/heads/main`）。subTest で、(a) HEAD が判定のパスの一覧のすべてを変えたコミット、(b) HEAD が親のないコミット | `false`、`base:` を出さない、警告を出さない、終了コード 0 | 足す（D1） |
-| T17 | push。`GITHUB_REF` が `refs/heads/feature`・`refs/heads/main-old`・空（subTest） | 判定できない | 足す（D9。`/review` の後） |
+| T17 | push。`GITHUB_REF` が `refs/heads/feature`・`refs/heads/main-old`・`refs/heads/feature/main`・`refs/tags/main`・空（subTest） | 判定できない | 足す（D9。`/review` の後） |
 
 `test-check-repo.py` の `hook-tests-gate` のテストに、`EVENT_NAME` の行を消す・値を変える（`'push'`）の 2 つの場合を足す（D6）。
 
@@ -99,7 +99,7 @@ created: 2026-11-29
 
 - R1: マージした結果そのものの macOS のテストをしなくなる（Issue の注記。ユーザーが受け入れた）。並行する 2 つの PR がどちらも判定のパスのファイルを変えると、後からマージする PR の run は、前の PR が入る前の main と比べたままになる。main の必須のチェックは「マージの前に最新にする」（`strict_required_status_checks_policy`）が false（2026-11-29 に API で確かめた）なので、そのままマージでき、組み合わせの壊れ方には次にそのパスを変える PR まで気づかない。確かめたいときは、main の push の run を「Re-run all jobs」する（D3）。
   - 代わりの案: `strict` を有効にする。マージの前に PR を最新にすることが必須になり、組み合わせもマージの前に PR の run で確かめられる。main が進むたびに PR の更新と run が要る。リポジトリの外の設定なので、この作業では変えない（必要ならユーザーが決める）。
-- R2: KAD-32 の R8（積み重ねた PR の向き先を main に変えると、古い向き先と比べて飛ばした結果が残る）は、マージの後の main への push で確かめる前提だった。その守りがなくなる。向き先は、下の PR のブランチを消したときに GitHub が自動で変えることもあり、そのときも run は動かない（向き先の変更は `edited` のイベントで、既定の types に入らない）。積み重ねた PR はまれなので、向き先が main に変わったら、新しいコミットを push するか PR を閉じて開き直し、新しい run で比べさせる運用で受ける（`claude/README.md` に書いた）。run の再実行は、前のテスト用のマージコミットを使う見込みで、足りない（確かめていない）。同じ SHA を push し直しても run は動かない（`/review` の敵対的レビューと Red Team の指摘で直した）。
+- R2: KAD-32 の R8（積み重ねた PR の向き先を main に変えると、古い向き先と比べて飛ばした結果が残る）は、マージの後の main への push で確かめる前提だった。その守りがなくなる。向き先は、下の PR のブランチを消したときに GitHub が自動で変えることもあり、そのときも run は動かない（向き先の変更は `edited` のイベントで、既定の types に入らない）。積み重ねた PR はまれなので、向き先が main に変わったら、新しいコミット（空のコミットでよい）を push し、新しい run で比べさせる運用で受ける（`claude/README.md` に書いた）。PR を閉じて開き直す方法は、テスト用のマージコミットが作り直されるかを確かめていないので、手順に書かない（`/review` の 2 回目の敵対的レビューの指摘）。run の再実行は、前のテスト用のマージコミットを使う見込みで、足りない（確かめていない）。同じ SHA を push し直しても run は動かない（`/review` の敵対的レビューと Red Team の指摘で直した）。
 - R3: KAD-32 の R7・R10 は前提（push の基点）がなくなるので消える。main が macOS のテストで赤くなることもなくなり、main の状態は R1 の再実行でしか見えない。
 - R4: 費用の見込み（月 9.7〜13.2 ドル）の上限は、Free の枠（月 12 ドル）を超える。非公開にした後に枠を使い切ると、支出の上限の設定によっては Actions のジョブが始まらず、必須のチェックがそろわない。ルールセットには bypass する人がいない（`/review` のレビュワーが API で読んだ値）ので、その月は、ルールセットを変えない限り main にマージできなくなる見込み。この作業では変えない。予算と使用量の確かめ方、止まったときの手順は KAD-34 で決める（`/review` の敵対的レビューと Red Team の指摘）。
 

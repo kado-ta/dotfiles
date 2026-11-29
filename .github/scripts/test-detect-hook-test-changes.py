@@ -326,7 +326,8 @@ class DetectHookTestChangesTests(unittest.TestCase):
     # 付けうるので、飛ばさない（KAD-52 の D9）。
     def test_push_to_another_ref_runs(self):
         self.push(DOCS_CHANGE)
-        for ref in ("refs/heads/feature", "refs/heads/main-old", ""):
+        # 前方一致・後方一致・末尾の名前だけの比較では、どれかが飛ばしてしまう。
+        for ref in ("refs/heads/feature", "refs/heads/main-old", "refs/heads/feature/main", "refs/tags/main", ""):
             with self.subTest(ref=ref):
                 self.run_step("push", ref=ref)
                 self.assert_undecided()
