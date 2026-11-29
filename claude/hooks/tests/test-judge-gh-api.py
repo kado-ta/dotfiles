@@ -97,5 +97,94 @@ class RestJudgeTest(unittest.TestCase):
         self.assertEqual(code, 2)
 
 
+def reason(cmd):
+    decision, text = judge(cmd)
+    assert decision == "ask", cmd
+    return text
+
+
+class ReasonTest(unittest.TestCase):
+    def test_rest_reasons(self):
+        # 承認画面の説明の表（plan.md）を、そのまま期待値にする。
+        self.assertEqual(
+            reason("gh api repos/o/r/pulls/1 -X PATCH -f title=x"),
+            "gh api（書き込み: PATCH）／送り先: github.com／エンドポイント: 「repos/o/r/pulls/1」／送るフィールド: title")
+        self.assertEqual(
+            reason("gh api repos/o/r/issues -f title=x"),
+            "gh api（書き込み: POST。--method がなく -f/-F があるため）／送り先: github.com"
+            "／エンドポイント: 「repos/o/r/issues」／送るフィールド: title")
+        self.assertEqual(
+            reason("gh api repos/o/r/git/refs/heads/x -X DELETE"),
+            "gh api（書き込み: DELETE）／送り先: github.com／エンドポイント: 「repos/o/r/git/refs/heads/x」"
+            "／目安: 削除の操作（メソッドからの目安）")
+        for cmd, part in (
+            ("gh api markdown -F text=@a.md", "手元のファイルを送る: 「a.md」"),
+            ("gh api --input body.json repos/o/r/issues", "手元のファイルを送る: 「body.json」"),
+            ("gh api --hostname h.example user", "送り先: 「h.example」"),
+            ("gh api https://example.com/x", "送り先: URL「https://example.com/x」"),
+            ('gh api "repos/$R/pulls"', "判定できない: エンドポイントに変数がある。送り先が決まらない"),
+            ('echo "$(gh api user)"', "判定できない: コマンド置換や別のシェルの中にある"),
+            ("bash -c 'gh api user'", "判定できない: コマンド置換や別のシェルの中にある"),
+            ("gh api --verbose user", "読み取り: GET。承認に回す理由: --verbose はリクエストのヘッダーを出す"),
+            ("gh api -XPOST repos/o/r/issues", "知らないオプション「-XPOST」がある"),
+            ("gh api repos/o/r -H 'X-HTTP-Method-Override: DELETE'", "許していないヘッダー「X-HTTP-Method-Override」を送る"),
+            ("GH_HOST=h.example gh api user", "GH_・GITHUB_ の環境変数を設定している"),
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertIn(part, reason(cmd))
+
+    def test_graphql_reasons(self):
+        self.assertEqual(
+            reason("gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: $id}) "
+                   "{ clientMutationId } }' -f id=PR_x"),
+            "gh api graphql（書き込み: mutation）／送り先: github.com の GraphQL API"
+            "／操作: mergePullRequest(input: {pullRequestId: $id})／変数: id=「PR_x」"
+            "／目安: merge で始まる名前。元に戻しにくい操作の見込み（名前からの目安）／ID が指すものは確かめていない")
+        self.assertEqual(
+            reason("gh api graphql -f query='{ viewer { login } }'"),
+            "gh api graphql（読み取り: query）／送り先: github.com の GraphQL API／操作: viewer")
+        for cmd, parts, absent in (
+            ("gh api graphql -F query=@q.graphql",
+             ("中身を確かめられない: クエリを「q.graphql」から読む", "書き込みの可能性がある"), ()),
+            ('gh api graphql -f query="$Q"', ("中身を確かめられない: クエリが変数か入力ファイルにある",), ()),
+            ("gh api graphql --input body.json", ("中身を確かめられない: クエリが変数か入力ファイルにある",), ()),
+            ("gh api graphql -f query='mutation {'", ("中身を確かめられない: クエリを解析できない",), ()),
+            # 別名で操作を隠せない。
+            ("gh api graphql -f query='mutation { safe: deleteRef(input: {refId: $id}) { clientMutationId } }'",
+             ("操作: deleteRef(",), ("safe",)),
+            # 一番上のフラグメントは展開する。
+            ("gh api graphql -f query='mutation { ...F } fragment F on Mutation "
+             "{ deleteRef(input: {refId: \"x\"}) { clientMutationId } }'",
+             ("書き込み: mutation", "操作: deleteRef("), ()),
+            ("gh api graphql -f query='query A { viewer { login } } mutation B "
+             "{ deleteRef(input: {refId: \"x\"}) { clientMutationId } }' -f operationName=B",
+             ("viewer", 'deleteRef(input: {refId: "x"})（operationName で選択）'), ()),
+            ("gh api graphql -f query='subscription { x }'", ("中身を確かめられない",), ()),
+        ):
+            with self.subTest(cmd=cmd):
+                text = reason(cmd)
+                for part in parts:
+                    self.assertIn(part, text)
+                for part in absent:
+                    self.assertNotIn(part, text)
+
+    def test_sanitized(self):
+        # コマンドの中の値に制御文字やエスケープシーケンスがあっても、説明には残さない。
+        rlo = chr(0x202E)  # 文の向きを右から左に変える制御文字。ソースに実物を置かない。
+        text = reason("gh api graphql -f query='{ viewer { login } }' -f note='a\x1b[2Jb\nc\td" + rlo + "e'")
+        for bad in ("\x1b", "\n", "\t", rlo):
+            self.assertNotIn(bad, text)
+        self.assertIn("note=「a [2Jb c d e」", text)
+        long_value = "v" * 70
+        self.assertIn("「" + "v" * 60 + "…」", reason(f"gh api graphql -f query='{{ viewer {{ login }} }}' -f x={long_value}"))
+        many = " && ".join(f"gh api -X DELETE repos/o/r/git/refs/heads/branch-{i}" for i in range(20))
+        self.assertLessEqual(len(reason(many)), 600)
+
+    def test_multiple_calls(self):
+        text = reason("gh api -X DELETE a && gh api -X DELETE b")
+        self.assertIn("[1] gh api（書き込み: DELETE）", text)
+        self.assertIn("[2] gh api（書き込み: DELETE）", text)
+
+
 if __name__ == "__main__":
     unittest.main()
