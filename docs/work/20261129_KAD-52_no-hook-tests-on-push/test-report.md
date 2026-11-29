@@ -104,6 +104,15 @@ D9 はテストを先に書いた。今の `ci.yaml` では、T17 の 3 つの s
 - 向き先の確かめを強める案（`git merge-base --is-ancestor`）も、KAD-55 に書いた。
 - このエージェントは、指示（ファイルを変えない）に反して、スクラッチパッドの私の `mutate.py` を自分の変異のスクリプトで上書きした。リポジトリの作業ツリーは変わっていないことを `git status` で確かめた。私の確かめには、別の名前（`mutate-kad52.py`）で書き直したものを使った。
 
+<a name="codex"></a>
+
+## Codex のレビュー
+
+- 1 回目（2026-11-29、`/codex-handoff review`、bd0322a、このブランチの Codex の実行は 1/5）。作業ツリーの `claude/settings.json` の未コミットの変更（この作業の外）も、ユーザーの判断で退避せずに送った。
+  - [P2] T14 の push の場合は `ref` を渡さず、空の ref で試している。push の分岐（ブランチの確認を含む）を再実行の確かめより前に動かすと、本番の main の Re-run all jobs は `hook_tests=false` で飛ぶ。T14 では判定できない側の `true` が返るので、この退行を見逃す。→ 採る。T14 の push の場合に `ref="refs/heads/main"` を渡し、警告が出ないことも確かめる。
+    - 先に、ブランチの確認を含む push の分岐ごと再実行の確かめより前に動かした写しを足し、今の T14 では全件が通る（見逃す）ことを確かめた。T14 を直した後は 13 件 OK で、この写しは T14 で失敗する。壊した写しは 10 になり、すべて捕まった。
+  - 補足（Codex の説明）: actionlint・ShellCheck・zizmor は指摘なし。Python の回帰テストは、Codex の読み取り専用の環境で一時ディレクトリを作れず、完走していない。`claude/settings.json` の未コミットの変更を含めると `local-paths` が失敗する（この PR には含めない）。
+
 <a name="pr-run"></a>
 
 ## PR の run（手順 7）

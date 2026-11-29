@@ -59,7 +59,7 @@ created: 2026-11-29
 | --- | --- | --- | --- |
 | T1〜T6 | PR の判定（KAD-40 の plan のとおり） | 今と同じ | 変えない（偽の `gh` を呼ばないことの確かめだけを消す） |
 | T7〜T13 | push の基点の選び方（最後の成功、API の絞り込み、失敗の後、成功がない、ない SHA、`gh` の失敗） | — | 消す（D2） |
-| T14 | 再実行（`GITHUB_RUN_ATTEMPT` が 2）。push と PR（subTest）で、変更は `docs/` だけ | `true`、`base:` を出さない | `gh` を呼ばないことの確かめを消す（D3 で期待は変わらない） |
+| T14 | 再実行（`GITHUB_RUN_ATTEMPT` が 2）。push（`GITHUB_REF` は `refs/heads/main`）と PR（subTest）で、変更は `docs/` だけ | `true`、`base:` を出さない、警告を出さない | `gh` を呼ばないことの確かめを消す（D3 で期待は変わらない）。push の ref と警告の確かめは、Codex のレビューの後に足した |
 | T15 | 想定外のイベント（`workflow_dispatch`） | 終了コードが 0 でない。`GITHUB_OUTPUT` は空 | 変えない |
 | T16 | push（最初の試行、`GITHUB_REF` は `refs/heads/main`）。subTest で、(a) HEAD が判定のパスの一覧のすべてを変えたコミット、(b) HEAD が親のないコミット | `false`、`base:` を出さない、警告を出さない、終了コード 0 | 足す（D1） |
 | T17 | push。`GITHUB_REF` が `refs/heads/feature`・`refs/heads/main-old`・`refs/heads/feature/main`・`refs/tags/main`・空（subTest） | 判定できない | 足す（D9。`/review` の後） |

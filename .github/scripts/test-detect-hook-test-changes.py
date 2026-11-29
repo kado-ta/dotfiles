@@ -287,17 +287,21 @@ class DetectHookTestChangesTests(unittest.TestCase):
                 self.run_step("pull_request", head_sha=head_sha)
                 self.assert_undecided()
 
-    # T14: 再実行は判定し直さない（KAD-32 の D10）。main への push の run でも動かす（KAD-52 の D3）。
+    # T14: 再実行は判定し直さない（KAD-32 の D10）。main への push の run でも動かす（KAD-52 の D3）。push は本番と同じ
+    # ref で試し、警告がないことも確かめる。空の ref だと、push の分岐を再実行の確かめより前に動かしても、判定できない側の
+    # true が返って見逃す（Codex のレビューの指摘）。
     def test_rerun_runs_without_deciding(self):
         for event in ("push", "pull_request"):
             with self.subTest(event):
                 head_sha = self.pr(DOCS_CHANGE)[1] if event == "pull_request" else ""
                 if event == "push":
                     self.push(DOCS_CHANGE)
-                self.run_step(event, head_sha=head_sha, attempt="2")
+                ref = "refs/heads/main" if event == "push" else ""
+                self.run_step(event, head_sha=head_sha, attempt="2", ref=ref)
                 self.assertEqual(self.code, 0, self.log)
                 self.assertEqual(self.output, "hook_tests=true\n", self.log)
                 self.assertNotIn("base:", self.stdout, self.log)
+                self.assertNotIn(WARNING, self.stdout, self.log)
 
     # T15: 設定の誤りなので、ジョブを失敗させる（hook-tests は if: で動く）。
     def test_unexpected_event_fails(self):
