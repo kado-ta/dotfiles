@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-11-29
 ---
 
@@ -117,10 +117,26 @@ D9 はテストを先に書いた。今の `ci.yaml` では、T17 の 3 つの s
 
 ## PR の run（手順 7）
 
-未実施。
+PR #181 の run 46213354747（pull_request、4eded0c、2026-11-29T01:55Z）。`ci.yaml` を変えたので、macOS のジョブが動く側。
+
+| ジョブ | 結論 | 時間 |
+| --- | --- | --- |
+| Detect hook test changes | success | 20 秒 |
+| Hook regression tests | success | 1 分 25 秒 |
+| Repository checks | success | 3 分 01 秒 |
+
+`/crit-review` のブランチの差分の承認は、Codex のレビューの指摘を直した後（4eded0c）に得た（コメントなし）。
 
 <a name="after-merge"></a>
 
 ## マージの後の main への push の run（手順 8、C1）
 
-未実施。
+PR #181 は 2026-11-29T02:00:50Z にマージされた（マージコミット 27f35fd）。main への push の run 46213786692（push、27f35fd）:
+
+| ジョブ | 結論 | 時間 |
+| --- | --- | --- |
+| Detect hook test changes | success | 8 秒 |
+| Hook regression tests | skipped | — |
+| Repository checks | success | 2 分 33 秒 |
+
+run の結論は success。C1（main への push の run で Hook regression tests が動かず、run は成功する）を満たした。`changes` が `hook_tests=false` を出したことは、hook-tests が skipped になったことから読んだ（ステップのログは読んでいない）。
