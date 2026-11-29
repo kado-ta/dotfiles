@@ -180,6 +180,15 @@ class ReasonTest(unittest.TestCase):
         many = " && ".join(f"gh api -X DELETE repos/o/r/git/refs/heads/branch-{i}" for i in range(20))
         self.assertLessEqual(len(reason(many)), 600)
 
+    def test_long_paths_keep_both_ends(self):
+        # 末尾を切ると、違いのある部分（ブランチ名やファイル名）が消える。パスは真ん中を省く（実機の確認の V4）。
+        base = "repos/kado-ta/dotfiles/git/refs/heads/kad56-v4-nonexistent-branch-"
+        text = reason(f"gh api -X DELETE {base}a && gh api -X DELETE {base}b")
+        self.assertIn("「repos/kado-ta/dotfiles/git/ref…kad56-v4-nonexistent-branch-a」", text)
+        self.assertIn("「repos/kado-ta/dotfiles/git/ref…kad56-v4-nonexistent-branch-b」", text)
+        long_file = "docs/" + "x" * 80 + "/body.json"
+        self.assertIn("…" + "x" * 19 + "/body.json」", reason(f"gh api --input {long_file} repos/o/r/issues"))
+
     def test_multiple_calls(self):
         text = reason("gh api -X DELETE a && gh api -X DELETE b")
         self.assertIn("[1] gh api（書き込み: DELETE）", text)

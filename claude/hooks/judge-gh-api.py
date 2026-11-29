@@ -74,6 +74,15 @@ def quote(value, limit=VALUE_LIMIT):
     return f"「{clip(value, limit)}」"
 
 
+def quote_path(value, limit=VALUE_LIMIT):
+    """パスとエンドポイントは、違いの出やすい末尾を残すため、真ん中を省いて先頭と末尾を出す。"""
+    text = sanitize(value)
+    if len(text) > limit:
+        head = limit // 2
+        text = text[:head] + "…" + text[-(limit - head - 1):]
+    return f"「{text}」"
+
+
 def read_word(text, i):
     """i から 1 語を読み、(Word, 次の位置) を返す。"""
     n, start = len(text), i
@@ -288,7 +297,7 @@ def unique(items):
 def sent_files(info):
     files = [path for path in info["inputs"] if path is not None]
     files += [detail for code, detail in info["problems"] if code == "file-field"]
-    return [f"手元のファイルを送る: {quote(path)}" for path in files]
+    return [f"手元のファイルを送る: {quote_path(path)}" for path in files]
 
 
 def explain_rest(info):
@@ -314,11 +323,11 @@ def explain_rest(info):
         if info["hostname"] is not None:
             segments.append(f"送り先: {quote(info['hostname'])}")
         elif "url" in codes:
-            segments.append(f"送り先: URL{quote(endpoint.value)}")
+            segments.append(f"送り先: URL{quote_path(endpoint.value)}")
         else:
             segments.append("送り先: github.com")
     if endpoint is not None and "url" not in codes:
-        segments.append(f"エンドポイント: {quote(endpoint.value)}")
+        segments.append(f"エンドポイント: {quote_path(endpoint.value)}")
     if info["fields"]:
         keys = unique(clip(field.partition("=")[0], 30) for _, field, _ in info["fields"])
         segments.append(f"送るフィールド: {', '.join(keys)}")
@@ -487,7 +496,7 @@ def explain_graphql(info):
         return unknown("クエリが変数か入力ファイルにある")
     files = [val[1:] for flag, val, _ in queries if flag in ("-F", "--field") and val.startswith("@")]
     if files:
-        return unknown(f"クエリを{quote(files[0])}から読む")
+        return unknown(f"クエリを{quote_path(files[0])}から読む")
     if not queries:
         return unknown("クエリがない")
     try:
@@ -504,7 +513,7 @@ def explain_graphql(info):
         shown = []
         for flag, key, val in variables:
             if flag in ("-F", "--field") and val.startswith("@"):
-                shown.append(f"{clip(key, 30)}=ファイル{quote(val[1:])}")
+                shown.append(f"{clip(key, 30)}=ファイル{quote_path(val[1:])}")
             else:
                 shown.append(f"{clip(key, 30)}={quote(val)}")
         segments.append("変数: " + "、".join(shown))
