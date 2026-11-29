@@ -1,35 +1,20 @@
 """ci.yaml の changes ジョブの判定（Compare with the base の run:）の回帰テスト。
 
-ci.yaml から run: を抜き出し、Git の配管コマンドで作った一時的なリポジトリと偽の gh を使って、shell を指定しない
-run: と同じ bash -e で実行する。使い方: python3 -B .github/scripts/test-detect-hook-test-changes.py
+ci.yaml から run: を抜き出し、Git の配管コマンドで作った一時的なリポジトリで、shell を指定しない run: と同じ bash -e で
+実行する。使い方: python3 -B .github/scripts/test-detect-hook-test-changes.py
 """
 
-import json
 import os
 import re
 import shutil
 import subprocess
 import tempfile
 import unittest
-import urllib.parse
 from pathlib import Path
 
 CI_WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/ci.yaml"
 STEP_ID = "diff"
-REPO = "owner/repo"
 WARNING = "::warning::"
-# 引数を記録し、api <URL> --jq <式> の形のときだけ、用意した JSON に本物の jq で式を当てて出す。実際の API と同じく、
-# URL の per_page（既定は 30）件までしか返さない。
-FAKE_GH = """#!/bin/sh
-printf '%s\\n' "$@" > "$FAKE_GH_ARGS"
-[ -z "$FAKE_GH_FAIL" ] || { echo 'HTTP 500' >&2; exit 1; }
-if [ "$#" -ne 4 ] || [ "$1" != api ] || [ "$3" != --jq ]; then
-  echo 'unexpected arguments' >&2
-  exit 1
-fi
-per_page=$(printf '%s\\n' "$2" | sed -n 's/.*[?&]per_page=\\([0-9][0-9]*\\).*/\\1/p')
-exec jq -r --argjson n "${per_page:-30}" "(.workflow_runs |= .[:\\$n]) | ($4)" "$FAKE_GH_RESPONSE"
-"""
 INITIAL_FILES = {
     "claude/hooks/guard.sh": "#!/bin/bash\n",
     "claude/settings.json": "{}\n",
@@ -54,7 +39,6 @@ HOOK_TEST_INPUTS = (
 )
 HOOK_CHANGE = {"claude/hooks/guard.sh": "#!/bin/bash\necho changed\n"}
 DOCS_CHANGE = {"docs/notes.md": "# Notes\n\nchanged\n"}
-MISSING_SHA = "0123456789abcdef0123456789abcdef01234567"
 
 
 def indent_of(line):
@@ -107,16 +91,10 @@ def extract_run(text, step_id=STEP_ID):
 
 
 def base_env():
-    """手元の git の設定と、CI の GITHUB_* に結果を左右させない環境。HOME は変えない（mise の shim の jq が動かない）。"""
+    """手元の git の設定と、CI の GITHUB_* に結果を左右させない環境。"""
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GITHUB_"))}
     env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
     return env
-
-
-def run_entry(sha, conclusion="success", event="push", branch="main", status="completed"):
-    """API の workflow_runs の 1 件。判定が読むのは head_sha・conclusion・event・head_branch で、status は読まないが、
-    実際の一覧に合わせて入れる（T9 の実行中の run）。"""
-    return {"head_sha": sha, "status": status, "conclusion": conclusion, "event": event, "head_branch": branch}
 
 
 class Repo:
@@ -204,16 +182,10 @@ class ExtractRunTests(unittest.TestCase):
 class DetectHookTestChangesTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        if shutil.which("jq") is None:
-            raise RuntimeError("jq not found (the fake gh evaluates --jq with it)")
         cls.shared = Path(tempfile.mkdtemp(prefix="detect-hook-test-changes-"))
         cls.addClassCleanup(shutil.rmtree, cls.shared)
         cls.script = cls.shared / "step.sh"
         cls.script.write_text(extract_run(CI_WORKFLOW.read_text(encoding="utf-8")), encoding="utf-8")
-        cls.bin = cls.shared / "bin"
-        cls.bin.mkdir()
-        (cls.bin / "gh").write_text(FAKE_GH, encoding="utf-8")
-        (cls.bin / "gh").chmod(0o755)
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix="detect-hook-test-changes-")
@@ -222,33 +194,22 @@ class DetectHookTestChangesTests(unittest.TestCase):
         self.repo = Repo(self.tmp / "repo")
         self.root = self.repo.commit(INITIAL_FILES)
 
-    def run_step(self, event, head_sha="", runs=(), gh_fails=False, attempt="1"):
+    def run_step(self, event, head_sha="", attempt="1", ref=""):
         output = self.tmp / "github_output"
         output.write_text("", encoding="utf-8")
-        gh_args = self.tmp / "gh_args"
-        gh_args.unlink(missing_ok=True)
-        response = self.tmp / "runs.json"
-        response.write_text(json.dumps({"total_count": len(runs), "workflow_runs": list(runs)}), encoding="utf-8")
         env = {
             **base_env(),
-            "PATH": os.pathsep.join([str(self.bin), os.environ["PATH"]]),
             # ステップの env と、ランナーが渡す変数。
             "EVENT_NAME": event,
             "HEAD_SHA": head_sha,
-            "GH_TOKEN": "test-token",
-            "REPO": REPO,
+            "GITHUB_REF": ref,
             "GITHUB_RUN_ATTEMPT": attempt,
             "GITHUB_OUTPUT": str(output),
-            "FAKE_GH_ARGS": str(gh_args),
-            "FAKE_GH_RESPONSE": str(response),
-            "FAKE_GH_FAIL": "1" if gh_fails else "",
         }
         cp = subprocess.run(["bash", "-e", str(self.script)], cwd=self.repo.path, env=env, capture_output=True,
                             text=True, errors="replace", timeout=60)
         self.code, self.stdout, self.output = cp.returncode, cp.stdout, output.read_text(encoding="utf-8")
-        self.gh_args = gh_args.read_text(encoding="utf-8").splitlines() if gh_args.exists() else None
-        self.log = (f"exit code {cp.returncode}\nstdout:\n{cp.stdout}\nstderr:\n{cp.stderr}\n"
-                    f"GITHUB_OUTPUT:\n{self.output}\ngh arguments: {self.gh_args}")
+        self.log = f"exit code {cp.returncode}\nstdout:\n{cp.stdout}\nstderr:\n{cp.stderr}\nGITHUB_OUTPUT:\n{self.output}"
 
     def pr(self, changes, main_changes=None):
         """PR のテスト用のマージコミットを HEAD にし、(1 つ目の親 = マージ先, 2 つ目の親 = PR の先端) を返す。"""
@@ -257,13 +218,9 @@ class DetectHookTestChangesTests(unittest.TestCase):
         self.repo.checkout(self.repo.commit(changes, parents=(target, tip)))
         return target, tip
 
-    def push(self, *changes):
-        """最後の成功（self.root）の上に changes を 1 つずつ重ねて HEAD にし、作ったコミットを返す。"""
-        commits = [self.root]
-        for files in changes:
-            commits.append(self.repo.commit(files, parents=(commits[-1],)))
-        self.repo.checkout(commits[-1])
-        return commits[1:]
+    def push(self, changes):
+        """self.root の上に changes を当てたコミットを HEAD にする。"""
+        self.repo.checkout(self.repo.commit(changes, parents=(self.root,)))
 
     def assert_decided(self, value, base):
         self.assertEqual(self.code, 0, self.log)
@@ -294,7 +251,6 @@ class DetectHookTestChangesTests(unittest.TestCase):
                 target, tip = self.pr({rel: "changed\n"})
                 self.run_step("pull_request", head_sha=tip)
                 self.assert_decided("true", target)
-                self.assertIsNone(self.gh_args, self.log)
 
     # T2
     def test_pr_changing_only_docs_skips(self):
@@ -331,89 +287,54 @@ class DetectHookTestChangesTests(unittest.TestCase):
                 self.run_step("pull_request", head_sha=head_sha)
                 self.assert_undecided()
 
-    # T7
-    def test_push_changing_settings_since_the_last_success_runs(self):
-        self.push({"claude/settings.json": '{"a": 1}\n'})
-        self.run_step("push", runs=[run_entry(self.root)])
-        self.assert_decided("true", self.root)
-        self.assertEqual(self.gh_args[0], "api", self.log)
-        url = urllib.parse.urlsplit(self.gh_args[1])
-        self.assertEqual(url.path, f"repos/{REPO}/actions/workflows/ci.yaml/runs", self.log)
-        query = urllib.parse.parse_qs(url.query)
-        self.assertEqual((query.get("branch"), query.get("event")), (["main"], ["push"]), self.log)
-        # status の絞り込みの索引は、終わった run を in_progress のまま持つことがある（KAD-41）。
-        self.assertNotIn("status", query, self.log)
-
-    # T8
-    def test_push_changing_only_docs_skips(self):
-        self.push(DOCS_CHANGE)
-        self.run_step("push", runs=[run_entry(self.root)])
-        self.assert_decided("false", self.root)
-
-    # T9: API の絞り込みが効かず、ほかの run が先に返っても、最後に成功した main の push の run を選ぶ。
-    def test_push_picks_the_last_successful_main_push_run(self):
-        head, = self.push(HOOK_CHANGE)
-        # 先頭の 3 件は、HEAD と同じ内容なので、基点にすると飛ばしてしまう。1 件ずつ、conclusion・event・head_branch の
-        # どれか 1 つだけが合わない。
-        same_as_head = self.repo.commit(HOOK_CHANGE, parents=(self.root,))
-        runs = [
-            run_entry(head, conclusion=None, status="in_progress"),
-            # fork の main ブランチからの PR の run は、head_branch が main になる。
-            run_entry(same_as_head, event="pull_request"),
-            run_entry(same_as_head, branch="feature"),
-            run_entry(self.root),
-            # 一覧は新しい順。後ろの古い成功を基点にすると飛ばしてしまうので、最初の成功を選ぶことも確かめる。
-            run_entry(same_as_head),
-        ]
-        self.run_step("push", runs=runs)
-        self.assert_decided("true", self.root)
-
-    # T10: 前の push の run が失敗しても、その変更を差分に入れる（KAD-32 の D8）。
-    def test_push_after_a_failed_run_compares_with_the_last_success(self):
-        failed, _ = self.push(HOOK_CHANGE, DOCS_CHANGE)
-        self.run_step("push", runs=[run_entry(failed, conclusion="failure"), run_entry(self.root)])
-        self.assert_decided("true", self.root)
-
-    # T11
-    def test_push_without_a_successful_run_runs(self):
-        self.push(DOCS_CHANGE)
-        for runs in ([], [run_entry(self.root, conclusion="failure")]):
-            with self.subTest(runs=runs):
-                self.run_step("push", runs=runs)
-                self.assert_undecided()
-
-    # T12
-    def test_push_with_a_base_missing_from_the_clone_runs(self):
-        self.push(DOCS_CHANGE)
-        self.run_step("push", runs=[run_entry(MISSING_SHA)])
-        self.assert_undecided()
-        self.assertIn("128", self.stdout, self.log)
-
-    # T13
-    def test_push_when_gh_fails_runs(self):
-        self.push(DOCS_CHANGE)
-        self.run_step("push", runs=[run_entry(self.root)], gh_fails=True)
-        self.assert_undecided()
-
-    # T14: 再実行は判定し直さない（KAD-32 の D10）。
+    # T14: 再実行は判定し直さない（KAD-32 の D10）。main への push の run でも動かす（KAD-52 の D3）。push は本番と同じ
+    # ref で試し、警告がないことも確かめる。空の ref だと、push の分岐を再実行の確かめより前に動かしても、判定できない側の
+    # true が返って見逃す（Codex のレビューの指摘）。
     def test_rerun_runs_without_deciding(self):
         for event in ("push", "pull_request"):
             with self.subTest(event):
                 head_sha = self.pr(DOCS_CHANGE)[1] if event == "pull_request" else ""
                 if event == "push":
                     self.push(DOCS_CHANGE)
-                self.run_step(event, head_sha=head_sha, runs=[run_entry(self.root)], attempt="2")
+                ref = "refs/heads/main" if event == "push" else ""
+                self.run_step(event, head_sha=head_sha, attempt="2", ref=ref)
                 self.assertEqual(self.code, 0, self.log)
                 self.assertEqual(self.output, "hook_tests=true\n", self.log)
-                self.assertIsNone(self.gh_args, self.log)
                 self.assertNotIn("base:", self.stdout, self.log)
+                self.assertNotIn(WARNING, self.stdout, self.log)
 
     # T15: 設定の誤りなので、ジョブを失敗させる（hook-tests は if: で動く）。
     def test_unexpected_event_fails(self):
         self.push(DOCS_CHANGE)
-        self.run_step("workflow_dispatch", runs=[run_entry(self.root)])
+        self.run_step("workflow_dispatch")
         self.assertNotEqual(self.code, 0, self.log)
         self.assertEqual(self.output, "", self.log)
+
+    # T16: main への push の run（最初の試行）は、判定せずに飛ばす（KAD-52 の D1）。基点を探さないので、判定のパスを
+    # すべて変えても、比べる親がなくても同じ。
+    def test_push_skips_without_deciding(self):
+        cases = {
+            "every hook test input changed": lambda: self.push({rel: "changed\n" for rel in HOOK_TEST_INPUTS}),
+            "a commit without parents": lambda: self.repo.checkout(self.root),
+        }
+        for name, prepare in cases.items():
+            with self.subTest(name):
+                prepare()
+                self.run_step("push", ref="refs/heads/main")
+                self.assertEqual(self.code, 0, self.log)
+                self.assertEqual(self.output, "hook_tests=false\n", self.log)
+                self.assertNotIn("base:", self.stdout, self.log)
+                self.assertNotIn(WARNING, self.stdout, self.log)
+
+    # T17: main 以外への push（on.push を広げた場合）は、PR の先端と同じコミットに skipped（成功扱い）の hook-tests を
+    # 付けうるので、飛ばさない（KAD-52 の D9）。
+    def test_push_to_another_ref_runs(self):
+        self.push(DOCS_CHANGE)
+        # 前方一致・後方一致・末尾の名前だけの比較では、どれかが飛ばしてしまう。
+        for ref in ("refs/heads/feature", "refs/heads/main-old", "refs/heads/feature/main", "refs/tags/main", ""):
+            with self.subTest(ref=ref):
+                self.run_step("push", ref=ref)
+                self.assert_undecided()
 
 
 if __name__ == "__main__":

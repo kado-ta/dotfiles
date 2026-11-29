@@ -128,7 +128,7 @@ bash claude/hooks/tests/test-check-vault-note.sh
 /usr/bin/python3 -B claude/hooks/tests/test-cc-safe-pr.py
 ```
 
-PR と main への push では、GitHub Actions が macOS の `/bin/bash` と `/usr/bin/python3` で同じテストを実行する。ただし、`.github/workflows/ci.yaml` の `changes` ジョブが挙げるパスのファイルが変わったときと、その判定に失敗したときだけ動く。PR の run を手で取り消すと、macOS のジョブが飛ばされて成功扱いになり、テストなしで必須のチェックがそろうことがあるので、取り消した PR は再実行してからマージする。
+PR では、GitHub Actions が macOS の `/bin/bash` と `/usr/bin/python3` で同じテストを実行する。ただし、`.github/workflows/ci.yaml` の `changes` ジョブが挙げるパスのファイルが変わったときと、その判定に失敗したときだけ動く。main への push では動かさない（費用のため）。マージした結果を確かめたいときは、main の push の run を Re-run all jobs する（再実行は判定せずに動かす）。`Hook regression tests` のジョブだけを再実行すると、`changes` の前の結果を使うので飛ばされる見込み。積み重ねた PR の向き先が main に変わったら（下の PR のブランチを消したときに、GitHub が自動で変える場合も含む）、新しいコミット（空のコミットでよい）を push し、新しい run で main と比べさせてからマージする。向き先の変更だけでは run は動かず、run の再実行は前のテスト用のマージコミットを使う見込み。PR の run を手で取り消すと、macOS のジョブが飛ばされて成功扱いになり、テストなしで必須のチェックがそろうことがあるので、取り消した PR は再実行してからマージする。
 
 <a name="vault-note-check"></a>
 

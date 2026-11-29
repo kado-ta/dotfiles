@@ -40,12 +40,15 @@ CI_TOOLS = (
 # hook-tests（macOS）は、changes が成功して hook_tests=false を出したときだけ飛ばす。if で飛ばしたジョブは成功を報告して
 # 必須のチェックを満たすので、式を簡単にすると、changes が失敗・取り消しになっただけでテストなしで通る（KAD-40）。
 # if が読む changes の outputs の配線（既定値を足すと、出力がないときに飛ぶ）と、必須のチェックが照合するジョブ名も守る。
+# changes は main への push の run では判定せずに false を出すので、判定のステップに渡すイベント名も守る（PR の run に
+# push が渡ると、テストなしで通る。KAD-52）。
 HOOK_TESTS_NAME = "Hook regression tests"
 HOOK_TESTS_IF = ("${{ !cancelled() && !(needs.changes.result == 'success' "
                  "&& needs.changes.outputs.hook_tests == 'false') }}")
 # (ジョブ, ジョブの中の行頭（字下げとキー）, 値)。
 HOOK_TESTS_GATE = (
     ("changes", "      hook_tests:", "${{ steps.diff.outputs.hook_tests }}"),
+    ("changes", "          EVENT_NAME:", "${{ github.event_name }}"),
     ("hook-tests", "    name:", HOOK_TESTS_NAME),
     ("hook-tests", "    needs:", "changes"),
     ("hook-tests", "    if:", HOOK_TESTS_IF),

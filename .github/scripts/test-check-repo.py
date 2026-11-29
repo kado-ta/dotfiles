@@ -150,6 +150,8 @@ CI_YAML = (
     "      hook_tests: ${{ steps.diff.outputs.hook_tests }}\n"
     "    steps:\n"
     "      - id: diff\n"
+    "        env:\n"
+    "          EVENT_NAME: ${{ github.event_name }}\n"
     "        run: echo diff\n"
     "  hook-tests:\n"
     "    name: Hook regression tests\n"
@@ -676,6 +678,8 @@ class CheckRepoTests(unittest.TestCase):
         keep_if, keep_needs = "hook-tests must keep if: " + HOOK_TESTS_IF, "hook-tests must keep needs: changes"
         keep_name = "hook-tests must keep name: Hook regression tests"
         output = "${{ steps.diff.outputs.hook_tests }}"
+        event_name = "          EVENT_NAME: ${{ github.event_name }}\n"
+        keep_event = "changes must keep EVENT_NAME: ${{ github.event_name }}"
         # 必須のチェックはジョブ名で照合される。hook-tests が失敗すると、needs する集約のジョブは skipped（成功扱い）になる。
         aggregate = "  hook-gate:\n    name: Hook regression tests\n    needs: hook-tests\n    runs-on: ubuntu-latest\n"
         cases = {
@@ -690,6 +694,9 @@ class CheckRepoTests(unittest.TestCase):
             # 出力がないときに 'false' になり、飛ばされる。
             "output with a default": (CI_YAML.replace(output, "${{ steps.diff.outputs.hook_tests || 'false' }}"),
                                       "changes must keep hook_tests: " + output),
+            # 判定は push の run では飛ばすので、PR の run に push が渡ると、テストなしで必須のチェックが通る（KAD-52 の D6）。
+            "event name fixed to push": (CI_YAML.replace(event_name, "          EVENT_NAME: push\n"), keep_event),
+            "without the event name": (CI_YAML.replace(event_name, ""), keep_event),
             "renamed job": (CI_YAML.replace("name: Hook regression tests", "name: Hook tests"), keep_name),
             "name moved to an aggregate job": (CI_YAML.replace("    name: Hook regression tests\n", "") + aggregate,
                                                keep_name),
