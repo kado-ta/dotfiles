@@ -18,16 +18,20 @@ created: 2026-11-30
 
 | コマンド | 結果 |
 | --- | --- |
-| `cd "$TMPDIR" && /usr/bin/python3 -B ~/dotfiles/claude/hooks/tests/test-judge-gh-api.py` | 9 件 OK |
-| `cd "$TMPDIR" && bash ~/dotfiles/claude/hooks/tests/test-ask-gh-pr-write.sh` | `pass=83 fail=0` |
+2 回目の `/review` の修正の後の結果（最終）。
+
+| コマンド | 結果 |
+| --- | --- |
+| `cd "$TMPDIR" && /usr/bin/python3 -B ~/dotfiles/claude/hooks/tests/test-judge-gh-api.py` | 30 件 OK |
+| `cd "$TMPDIR" && bash ~/dotfiles/claude/hooks/tests/test-ask-gh-pr-write.sh` | `pass=87 fail=0` |
 | ルートの CLAUDE.md の「規約」にあるフックのテスト 8 本（`$TMPDIR` から） | すべて `fail=0`。`test-check-vault-note.sh` の Seatbelt の 1 件は、sandbox の中なのでスキップ |
-| `python3 -B .github/scripts/test-check-repo.py` | 183 件 OK |
+| `python3 -B .github/scripts/test-check-repo.py` | 185 件 OK |
 | `python3 -B .github/scripts/check-repo.py` | 21 項目すべて PASS（下の注を参照） |
 | `git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' \| xargs -0 shellcheck -S warning` | 終了コード 0 |
 | `actionlint` | 終了コード 0 |
-| `zizmor --offline .` | 終了コード 0、指摘なし |
+| `zizmor --offline .` | 終了コード 0、指摘なし（1 回目の修正の前に実行。ワークフローは変えていない） |
 
-- 引用符の多い 135 KB のコマンドの前に `gh api` の GET を置いても、フックは 0.21 秒で終わった（目標は 3 秒未満）。
+- 引用符の多い 135 KB のコマンドの前に `gh api` の GET を置いても、フックは 0.24 秒で終わった（目標は 3 秒未満。単純な形に当たらないので承認に回る）。
 - `check-repo.py` の `local-paths` は、作業の途中まで、ユーザーの未コミットの `claude/settings.json`（この作業の外の変更）が原因で FAIL だった。その変更がユーザーの側で変わった後は PASS。
 
 <a name="red"></a>
@@ -86,10 +90,32 @@ gstack の `/review` で、専門のレビュワー 5 つ（Testing・Maintainab
 | フックのテスト | 合格（83 件） | 合格（87 件） |
 | 検査のテスト | 合格 | 合格 |
 
+2 回目の `/review`（専門の 5 つと敵対的レビュー。Red Team は、設計を変えたので 3 回目に回した）で、解析をすり抜ける形がさらに見つかった。ユーザーが決めて、自動の判定に「安全と分かる形だけ通す」関門を足した（[実装計画](plan.md#decisions)の D13）。あわせて直したもの:
+
+- GraphQL のエンドポイントの別の書き方（`#`・`%`・`.` や `..` の区切り）を承認に回す
+- URL のエンドポイントを `--hostname` より先に送り先として出す
+- 深い入れ子のクエリを「解析できない」と出す
+- 波括弧の検出を線形の時間で終わる正規表現にする
+- 説明を重い順に並べ、先頭に件数を出す
+- 呼び出しが見つからないときは承認に回す
+- 解析の側でも `<` と、1 桁の数字でないファイル記述子の語を受け付けない
+- `check-repo.py` の timeout の下限を 20 秒にする（判定の処理の時間制限の 10 秒より長く）
+
+2 回目の修正の後の動作確認:
+
+| 確認 | 結果 |
+| --- | --- |
+| GET の入力でフックが何も返さない | 合格 |
+| 書き込みの入力でフックが承認と説明を返す | 合格 |
+| `/graphql` の形で承認に回す | 合格（再現も同じ） |
+| 判定の処理の単体テスト | 合格（30 件） |
+| フックのテスト | 合格（87 件） |
+| 検査のテスト | 合格（185 件） |
+
 直していないもの:
 
-- Monitor ツールで動かすコマンドにこのフックが効くか（matcher は `Bash` だけ）。Claude Code の文書で確かめていない。
-- `gh` の後ろの語が波括弧やグロブでできている形は、フックの入り口の照合に当たらない。前の `Bash(gh api *)` の ask でも同じだった（この変更の前からある）。
+- Monitor ツールで動かすコマンドにこのフックが効くか（matcher は `Bash` だけ）。Linear の KAD-62 で扱う。
+- `gh` の後ろの語が波括弧やグロブでできている形、ask にない gh の書き込みのサブコマンド、ユーザーの zsh のグローバルエイリアスと `extended_glob` の影響。どれも `Bash(gh *)` の allow に関わるので、Linear の KAD-61 で扱う。関門は、大文字 1〜2 文字の語を含む形を自動にしない。
 - 読み取り専用のトークンという前提は、gh の設定ファイルに平文のトークンがないことに依る。この Mac ではないことを確かめた（ほかの Mac は確かめていない）。
 
 <a name="findings"></a>
