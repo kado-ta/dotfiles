@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-11-30
 ---
 
@@ -102,3 +102,25 @@ Codex の 2 回目の後、ユーザーの判断（2026-12-01）で、次も推�
 | 3 | `cc-safe-pr create`（依頼は承認と同じ文面） | `CREATED: https://github.com/kado-ta/dotfiles/pull/193` |
 | 4 | `gh pr checks 193` | `Detect hook test changes`・`Repository checks` は pass。`Hook regression tests` は fail と出たが、ジョブは `cancelled`、ランナーの名前は空、ステップは 0 件だった（macOS のランナーが割り当てられないまま 15 分で取り消された） |
 | 5 | `Hook regression tests` の再実行（人間。Re-run failed jobs） | pass（3 分 27 秒、ランナー `GitHub Actions 1000000861`）。3 つのチェックがすべて pass |
+
+<a name="after-merge"></a>
+
+## 6. マージの後
+
+- PR #193 は 2026-11-30 16:38 UTC にマージされた（マージコミット `4cda08a`）。Linear の KAD-75 は、マージで自動で Done になった。
+- `07a3eb8`（2 回目の push）の CI: `Hook regression tests` は、1 回目がランナーの割り当てを待ったまま 15 分 1 秒で取り消された（表示は fail、ステップは 0 件）。再実行（attempt 2、人間）で pass（2 分 13 秒）。3 つのチェックがすべて pass。
+
+| 確認 | 方法 | 結果 |
+| --- | --- | --- |
+| マージした木のテスト | `4cda08a` で `test-cc-crit.py`・`test-cc-safe-push.py`・`test-cc-safe-pr.py`（作業ディレクトリは `$TMPDIR`） | 185 件・87 件・88 件、すべて OK（`test-cc-crit.py` は、このブランチの 183 件に KAD-82 が足した 2 件が加わった） |
+| リポジトリの検査 | `4cda08a` で `python3 -B .github/scripts/check-repo.py` | 21 件 PASS |
+| スキルの棚卸し | `4cda08a` で `/usr/bin/python3 -B claude/scripts/skills-check.py check` | 21 件の差分（終了コード 1）。この Mac の gstack が 1.105.4.0 に、pstack が 0.15.49 に上がったことによるもので、この PR の変更ではない。文書を合わせるのは別の作業 |
+| 入れたファイル | `cmp` で main と照らし合わせる（人間）。`cc-crit` は blob のハッシュでも照らし合わせる | `cc-crit.sb`・`cc-safe-push`・`cc-safe-pr` は main と同じ。`cc-crit` は KAD-75 の前の版（`7a90f53` の blob）だった。main の版を入れ直し、一致した |
+
+`cc-crit` が前の版だったのは、2026-11-30 15:53 UTC に、KAD-82 のマージの後の入れ直し（[KAD-82 の試験記録](../20261130_KAD-82_protected-branches/test-report.md#after-merge)）で、その時点の main の `cc-crit` が入ったため。このブランチの版を上書きしていた。
+
+- 5 章の 1 回目の push のレビュー（`b8c86c1`）は、その前に新しい一覧で開いていた。
+- 2 回目の push（`07a3eb8`、16:10 UTC より後）のレビューは、前の版の一覧で開いた。この push で足したのは、この試験記録だけ。
+- 2026-11-30 20:13 UTC に、main の版を入れ直した（ユーザー）。この記録の PR の push のレビューは、入れ直した版で開く。
+
+ほかの Mac は、pull の後に 4 つのファイルを `cmp` で照らし合わせ、違うものを入れ直す（README の cc-safe-push・cc-safe-pr・cc-crit の節）。
