@@ -359,7 +359,7 @@ COVERED = ["~/.ssh/id_*", "~/.ssh/config", "~/.aws/credentials", "~/dotfiles/aws
 # 偽物は python の実体で動かす。/usr/bin/python3 は xcrun の中継役で、SDKROOT などを環境変数に足すため。
 PYTHON = os.path.realpath(sys.executable)
 
-# sandbox-exec の偽物。受け取った引数と環境変数を記録し、-f / -D を飛ばして残りを実行する（sandbox はかけない）。
+# sandbox-exec の偽物。受け取った引数と環境変数を記録し、-f / -p / -D を飛ばして残りを実行する（sandbox はかけない）。
 FAKE_SANDBOX = """\
 #!{python} -I
 import json, os, sys
@@ -367,7 +367,7 @@ args = sys.argv[1:]
 with open({calls!r}, "a") as f:
     f.write(json.dumps({{"tool": "sandbox-exec", "argv": args, "env": dict(os.environ), "cwd": os.getcwd()}}) + "\\n")
 i = 0
-while i < len(args) and args[i] in ("-f", "-D"):
+while i < len(args) and args[i] in ("-f", "-p", "-D"):
     i += 2
 os.execv(args[i], args[i:])
 """
@@ -498,6 +498,10 @@ class RunBase(Base):
         self.browser_clients = False
         self.healthy = True
         self.alive = None  # None なら、どの PID も生きているとみなす
+        # 一覧に書く偽のディレクトリ（作るのは各テスト）と、一覧の設定ファイル（作るのは write_deny_config）。
+        # 手元の Mac の本物の設定ファイルは、どのテストも読まない。
+        self.other = self.home / "Dev" / "other-repo"
+        self.deny_config = self.root / "etc" / "claude-crit" / "deny-read-dirs"
         for name, value in (
             ("SANDBOX_EXEC", str(self.fake_sandbox)),
             ("CRIT", str(self.fake_crit)),
@@ -507,10 +511,22 @@ class RunBase(Base):
             ("real_home", lambda: self.home),
             ("crit_health", self.health),
             ("pid_alive", lambda pid: self.alive is None or pid in self.alive),
+            ("DENY_READ_CONFIG", self.deny_config),
+            ("DENY_READ_CONFIG_OWNER", os.getuid()),
+            ("DENY_READ_CONFIG_TOP", self.root),
+            ("DENY_DIRS", ()),
         ):
             patcher = mock.patch.object(wrapper, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
+
+    def write_deny_config(self, text):
+        self.deny_config.parent.mkdir(parents=True, exist_ok=True)
+        for directory in (self.root / "etc", self.deny_config.parent):
+            os.chmod(directory, 0o755)
+        self.deny_config.write_text(text, encoding="utf-8")
+        os.chmod(self.deny_config, 0o644)
+        return self.deny_config
 
     def write_script(self, path, text):
         path.write_text(text, encoding="utf-8")
@@ -1581,6 +1597,18 @@ class PushReviewTests(CopyBase):
         self.assertNotEqual(moved, self.head)
         self.assertEqual(record["head"], self.head)
 
+    def test_push_review_passes_the_dirs(self):
+        # 写しを作る git、crit、crit stop のどれも、一覧の拒否を足した profile で動く。
+        self.other.mkdir(parents=True)
+        self.write_deny_config("~/Dev/other-repo\n")
+        self.assertEqual(self.push_review({"pr": self.pr}), 0, self.stderr)
+        calls = self.recorded("sandbox-exec")
+        self.assertIn("stop", [c["argv"][-1] for c in calls])
+        self.assertIn(str(self.fake_crit), [a for c in calls for a in c["argv"]])
+        for call in calls:
+            self.assertEqual(call["argv"][0], "-p")
+            self.assertIn(f"DENY_READ_DIR_0={self.other}", call["argv"])
+
     def test_daemon_is_stopped_before_the_copy_is_removed(self):
         self.push_review(mode="push-unresolved")
         stops = [c for c in self.recorded("crit") if c["argv"][:1] == ["stop"]]
@@ -1819,9 +1847,26 @@ class ReplyTests(RunBase):
 
 
 class DenyReadTests(RunBase):
-    def settings(self, path, deny_read):
+    def settings(self, path, deny_read=None, deny=None):
+        data = {}
+        if deny_read is not None:
+            data["sandbox"] = {"filesystem": {"denyRead": deny_read}}
+        if deny is not None:
+            data["permissions"] = {"deny": deny}
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"sandbox": {"filesystem": {"denyRead": deny_read}}}), encoding="utf-8")
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+    def project(self, deny_read=None, deny=None):
+        self.settings(self.repo / ".claude" / "settings.json", deny_read, deny)
+
+    def list_other(self):
+        self.other.mkdir(parents=True)
+        self.write_deny_config("~/Dev/other-repo\n")
+
+    def assertProject(self, code, deny_read=None, deny=None):
+        with self.subTest(deny_read=deny_read, deny=deny):
+            self.project(deny_read, deny)
+            self.assertEqual(self.review(), code, self.stderr)
 
     def test_covered_entries_pass(self):
         self.settings(self.home / ".claude" / "settings.json", COVERED)
@@ -1885,6 +1930,382 @@ class DenyReadTests(RunBase):
         settings = json.loads((BIN.parent / "settings.json").read_text(encoding="utf-8"))
         deny_read = set(settings["sandbox"]["filesystem"]["denyRead"])
         self.assertEqual(deny_read - wrapper.COVERED_DENY_READ - wrapper.OWN_DENY_READ, set())
+
+    # --- 一覧のディレクトリ（deny-read-dirs）による照合 ---
+
+    def test_listed_dir_covers_deny_read(self):
+        self.list_other()
+        self.assertProject(0, ["~/Dev/other-repo", "~/Dev/other-repo/**/.env", f"{self.other}/secret"])
+
+    def test_listed_dir_covers_read_rules(self):
+        self.list_other()
+        self.assertProject(0, deny=["Read(~/Dev/other-repo/**)", f"Read(/{self.other}/**)", f"Read(/{self.other}/x.txt)"])
+
+    def test_symlinked_spelling_covers_both_forms(self):
+        self.other.mkdir(parents=True)
+        (self.home / "link").symlink_to(self.other)
+        self.write_deny_config("~/link\n")
+        self.assertProject(0, ["~/link/**/.env", f"{self.other}/secret"])
+
+    def test_neighbour_with_the_same_prefix_is_denied(self):
+        self.list_other()
+        self.assertProject(2, ["~/Dev/other-repo2/**"])
+        self.assertProject(2, deny=["Read(~/Dev/other-repo2/**)"])
+
+    def test_glob_in_the_last_part_is_denied(self):
+        self.list_other()
+        self.assertProject(2, ["~/Dev/other-repo*/x"])
+        self.assertProject(2, deny=["Read(~/Dev/other-repo*/**)"])
+
+    def test_dotdot_is_denied(self):
+        self.list_other()
+        self.assertProject(2, ["~/Dev/other-repo/../x"])
+        for rule in ("Read(~/Dev/other-repo/../x)", "Read(../x/**)", "Read(docs/../../x)"):
+            self.assertProject(2, deny=[rule])
+
+    def test_relative_read_rules_are_not_checked(self):
+        # リポジトリの中を指す形。crit はリポジトリを読めないとレビューできない（設計の 4.2）。
+        self.assertProject(0, deny=["Read(/x/**)", "Read(./x)", "Read(**/x)", "Read(x)", "Read(*.pem)", "Read()"])
+
+    def test_read_rule_inside_the_repository_is_not_checked(self):
+        self.assertProject(0, deny=[f"Read(/{self.repo})", f"Read(/{self.repo}/docs/**)"])
+
+    def test_other_rules_are_not_checked(self):
+        self.assertProject(0, deny=["Read", "Edit(~/elsewhere/**)", "Bash(rm *)", "WebFetch(domain:example.com)"])
+
+    def test_spaces_inside_read_are_denied(self):
+        # Claude Code がどう読むかを確かめていないので、覆えないとみなす。
+        self.list_other()
+        self.assertProject(2, deny=["Read( ~/Dev/other-repo/** )"])
+        self.assertProject(2, deny=["Read(~/Dev/other-repo/** )"])
+
+    def test_broken_permissions_are_denied(self):
+        path = self.repo / ".claude" / "settings.json"
+        path.parent.mkdir()
+        for data in ({"permissions": []}, {"permissions": {"deny": {}}}, {"permissions": {"deny": [1]}}):
+            with self.subTest(data=data):
+                path.write_text(json.dumps(data), encoding="utf-8")
+                self.assertEqual(self.review(), 2)
+        self.assertEqual(self.recorded("crit"), [])
+
+    def test_relative_deny_read_is_unchanged(self):
+        self.list_other()
+        self.assertProject(2, ["./secrets"])
+
+    def test_generic_outside_read_rule_is_denied(self):
+        # cc-crit.sb が正規表現で拒否していても、対応表がないので覆えない（設計の 10 章の 8。KAD-70）。
+        self.assertProject(2, deny=["Read(~/.ssh/**)"])
+
+    def test_user_read_rules_are_not_checked(self):
+        # ユーザー設定の Read(...) は KAD-70 で扱う。
+        self.settings(self.home / ".claude" / "settings.json", deny=["Read(~/elsewhere/**)"])
+        self.assertEqual(self.review(), 0, self.stderr)
+
+    def test_denied_message_names_the_config_and_candidates(self):
+        (self.home / "Dev" / "third").mkdir(parents=True)
+        self.assertProject(2, ["~/Dev/other-repo/**/.env", "~/Dev/other-repo/sub/x"], ["Read(~/Dev/third/**)"])
+        self.assertIn(str(wrapper.DENY_READ_CONFIG), self.stderr)
+        self.assertIn("claude/README.md#cc-crit-deny-read-dirs", self.stderr)
+        self.assertIn("Read(~/Dev/third/**)", self.stderr)
+        # ほかの候補の下（~/Dev/other-repo/sub）は出さない。
+        self.assertIn("candidates: ['~/Dev/other-repo', '~/Dev/third']", self.stderr)
+
+    def test_dotfiles_project_settings_pass(self):
+        # dotfiles 自身のプロジェクト設定は、一覧がなくても通る。
+        target = self.repo / ".claude" / "settings.json"
+        target.parent.mkdir()
+        shutil.copyfile(BIN.parent.parent / ".claude" / "settings.json", target)
+        self.assertEqual(self.review(), 0, self.stderr)
+
+    def test_local_read_rule_is_checked(self):
+        self.settings(self.repo / ".claude" / "settings.local.json", deny=["Read(~/Dev/other-repo/**)"])
+        self.assertEqual(self.review(), 2)
+        self.list_other()
+        self.assertEqual(self.review(), 0, self.stderr)
+
+    def test_symlink_below_listed_dir_is_not_covered(self):
+        # 一覧の下に見えても、実体が一覧の外なら、profile はそこを拒否しない。
+        self.list_other()
+        elsewhere = self.home / "elsewhere"
+        elsewhere.mkdir()
+        (self.other / "data").symlink_to(elsewhere)
+        (self.other / "secret").symlink_to(elsewhere / "secret")
+        self.assertProject(2, ["~/Dev/other-repo/data/**"])
+        self.assertProject(2, ["~/Dev/other-repo/secret"])
+        self.assertProject(2, deny=["Read(~/Dev/other-repo/data/**)"])
+        # 一覧の中を指す symlink は覆われる。
+        (self.other / "sub").mkdir()
+        (self.other / "alias").symlink_to(self.other / "sub")
+        self.assertProject(0, ["~/Dev/other-repo/alias/**"])
+
+    def test_read_rule_through_a_repository_symlink_is_checked(self):
+        # リポジトリの中に見えても、実体がリポジトリの外なら照合する。
+        (self.repo / "docs" / "out").symlink_to(self.home)
+        self.assertProject(2, deny=[f"Read(/{self.repo}/docs/out/**)"])
+
+    def test_hidden_dotdot_is_denied(self):
+        self.list_other()
+        self.assertProject(2, ["~/Dev/other-repo/{..,x}/secret"])
+        self.assertProject(2, deny=["Read(~/Dev/other-repo/{..,x}/**)"])
+        self.assertProject(2, deny=["Read(docs/{..,x}/**)"])
+
+    def test_tilde_without_slash_is_denied(self):
+        self.assertProject(2, deny=["Read(~)"])
+        self.assertProject(2, deny=["Read(~other/**)"])
+
+    def test_candidates_skip_links_into_the_repository(self):
+        # 実体がリポジトリと重なる候補は、一覧に足すと DENIED になるので出さない。
+        (self.home / "Dev").mkdir()
+        (self.home / "Dev" / "repo-link").symlink_to(self.repo)
+        self.assertProject(2, ["~/Dev/repo-link/x/**"])
+        self.assertNotIn("candidates:", self.stderr)
+
+
+class DenyReadConstantTests(unittest.TestCase):
+    def test_production_constants(self):
+        self.assertEqual(wrapper.DENY_READ_CONFIG, Path("/usr/local/etc/claude-crit/deny-read-dirs"))
+        self.assertEqual(wrapper.DENY_READ_CONFIG_OWNER, 0)
+        self.assertEqual(wrapper.DENY_READ_CONFIG_TOP, Path("/"))
+        self.assertEqual(wrapper.DENY_DIRS, ())
+
+
+class DenyReadConfigTests(RunBase):
+    def read(self):
+        return wrapper.read_deny_read_config()
+
+    def assertConfigDenied(self, *needles):
+        with self.assertRaises(wrapper.Denied) as cm:
+            self.read()
+        for needle in (str(self.deny_config), *needles):
+            self.assertIn(needle, cm.exception.reason)
+
+    def test_missing_file_is_empty(self):
+        self.assertEqual(self.read(), [])
+
+    def test_missing_file_under_unsafe_ancestor_is_empty(self):
+        # 設定ファイルのない Mac は、/usr/local/etc が root 所有でなくても今と同じに動く。
+        self.deny_config.parent.mkdir(parents=True)
+        os.chmod(self.deny_config.parent, 0o777)
+        self.assertEqual(self.read(), [])
+
+    def test_comments_and_blank_lines_are_skipped(self):
+        self.write_deny_config("# other repo\n\n~/Dev/other-repo/\n~/Dev/third\n")
+        self.assertEqual(self.read(), ["~/Dev/other-repo", "~/Dev/third"])
+
+    def test_largest_size_passes(self):
+        self.write_deny_config("#" * (64 * 1024 - 1) + "\n")
+        self.assertEqual(self.read(), [])
+
+    def test_too_large_is_denied(self):
+        self.write_deny_config("#" * (64 * 1024) + "\n")
+        self.assertConfigDenied()
+
+    def test_symlink_is_denied(self):
+        self.write_deny_config("~/Dev/other-repo\n")
+        real = self.root / "real-config"
+        self.deny_config.rename(real)
+        os.symlink(real, self.deny_config)
+        self.assertConfigDenied()
+
+    def test_directory_is_denied(self):
+        self.write_deny_config("").unlink()
+        self.deny_config.mkdir()
+        self.assertConfigDenied()
+
+    def test_other_owner_is_denied(self):
+        self.write_deny_config("~/Dev/other-repo\n")
+        with mock.patch.object(wrapper, "DENY_READ_CONFIG_OWNER", os.getuid() + 1):
+            self.assertConfigDenied()
+
+    def test_group_or_other_writable_is_denied(self):
+        path = self.write_deny_config("~/Dev/other-repo\n")
+        for mode in (0o664, 0o646):
+            with self.subTest(mode=oct(mode)):
+                os.chmod(path, mode)
+                self.assertConfigDenied()
+
+    def test_unsafe_ancestor_is_denied(self):
+        self.write_deny_config("~/Dev/other-repo\n")
+        os.chmod(self.deny_config.parent, 0o775)
+        self.assertConfigDenied(str(self.deny_config.parent))
+
+    def test_not_utf8_is_denied(self):
+        self.write_deny_config("").write_bytes(b"~/Dev/\xff\n")
+        self.assertConfigDenied()
+
+    def test_bad_lines_are_denied(self):
+        for line in ("Dev/other-repo", "/Users/example/Dev", "~", "~/", "~//x", "~/Dev//x", "~/Dev/x//", "~/Dev/../x",
+                     "~/Dev/a..b", "~/./x", "~/Dev/x/..", " ~/Dev/x", "~/Dev/x ", "  ", "~/Dev/x\t", "~/Dev/x\r", "~/Dev/\x1bx",
+                     "~/Dev/x" + chr(0x3000), "~/Dev/*", "~/Dev/x?", "~/Dev/[x]", "~/Dev/{a,b}", "~/Dev/a\\b"):
+            with self.subTest(line=line):
+                self.write_deny_config(f"~/Dev/other-repo\n{line}\n")
+                self.assertConfigDenied(repr(line))
+
+    def test_too_many_dirs_are_denied(self):
+        # 引数の長さの上限（E2BIG）に届く前に止める。
+        lines = [f"~/Dev/d{i}" for i in range(257)]
+        self.write_deny_config("\n".join(lines[:256]) + "\n")
+        self.assertEqual(self.read(), lines[:256])
+        self.write_deny_config("\n".join(lines) + "\n")
+        self.assertConfigDenied("256")
+
+    def test_symlinked_ancestor_is_denied(self):
+        self.write_deny_config("~/Dev/other-repo\n")
+        real = self.root / "etc-real"
+        (self.root / "etc").rename(real)
+        (self.root / "etc").symlink_to(real)
+        self.assertConfigDenied(str(self.root / "etc"))
+
+    def test_ancestor_with_another_owner_is_denied(self):
+        self.write_deny_config("~/Dev/other-repo\n")
+        parent, real_lstat = self.deny_config.parent, os.lstat
+
+        def other_owner(path):
+            st = real_lstat(path)
+            if Path(path) != parent:
+                return st
+            return os.stat_result((st.st_mode, st.st_ino, st.st_dev, st.st_nlink, os.getuid() + 1, *st[5:]))
+
+        with mock.patch.object(os, "lstat", other_owner):
+            self.assertConfigDenied(str(parent))
+
+
+class DenyReadDirTests(RunBase):
+    def setUp(self):
+        super().setUp()
+        self.other.mkdir(parents=True)
+
+    def check(self, *lines, top=None):
+        return wrapper.check_deny_read_dirs(list(lines), self.home, top or self.repo)
+
+    def assertDirDenied(self, line, top=None):
+        with self.assertRaises(wrapper.Denied) as cm:
+            self.check(line, top=top)
+        self.assertIn(str(wrapper.DENY_READ_CONFIG), cm.exception.reason)
+        self.assertIn(line, cm.exception.reason)
+
+    def test_listed_dir_is_returned(self):
+        self.assertEqual(self.check("~/Dev/other-repo"), (wrapper.DenyDir(str(self.other), str(self.other)),))
+
+    def test_symlinked_spelling_resolves(self):
+        (self.home / "link").symlink_to(self.other)
+        self.assertEqual(self.check("~/link"), (wrapper.DenyDir(str(self.home / "link"), str(self.other)),))
+
+    def test_missing_dir_is_denied(self):
+        self.assertDirDenied("~/Dev/missing")
+
+    def test_file_is_denied(self):
+        (self.home / "Dev" / "file").write_text("x", encoding="utf-8")
+        self.assertDirDenied("~/Dev/file")
+
+    def test_wrong_case_is_denied(self):
+        if not (self.home / "dev" / "OTHER-REPO").exists():
+            self.skipTest("this volume is case-sensitive")
+        self.assertDirDenied("~/dev/OTHER-REPO")
+
+    def test_repository_overlap_is_denied(self):
+        # 同じ・中（claude -w の worktree の形も）・外。
+        for top in (self.other, self.other / "nested", self.other / ".claude" / "worktrees" / "x", self.home / "Dev"):
+            with self.subTest(top=str(top)):
+                top.mkdir(parents=True, exist_ok=True)
+                self.assertDirDenied("~/Dev/other-repo", top=top)
+
+    def test_private_home_overlap_is_denied(self):
+        for line in ("~/.cc-crit", "~/.cc-crit/crit-home"):
+            with self.subTest(line=line):
+                (self.home / line[2:]).mkdir(parents=True, exist_ok=True)
+                self.assertDirDenied(line)
+
+    def test_tools_inside_are_denied(self):
+        tool = self.other / "tool"
+        tool.write_text("x", encoding="utf-8")
+        for name, value in (("CRIT", str(tool)), ("GIT", str(tool)), ("PROFILE", tool)):
+            with self.subTest(name=name), mock.patch.object(wrapper, name, value):
+                self.assertDirDenied("~/Dev/other-repo")
+
+    def test_resolved_with_glob_or_control_characters_is_denied(self):
+        # 照合は解決した形でも行うので、解決した形にもグロブの文字と制御文字を許さない。
+        for name in ("a[1]", "b{x}", "c" + chr(1) + "d"):
+            with self.subTest(name=repr(name)):
+                target = self.home / "Dev" / name
+                target.mkdir()
+                link = self.home / f"link-{len(name)}-{ord(name[0])}"
+                link.symlink_to(target)
+                self.assertDirDenied(f"~/{link.name}")
+
+
+class DenyReadProfileTests(RunBase):
+    def setUp(self):
+        super().setUp()
+        self.other.mkdir(parents=True)
+
+    def deny_params(self, call):
+        return [a for a in call["argv"] if a.startswith("DENY_READ_DIR_")]
+
+    def test_profile_text_appends_the_rules_last(self):
+        text = wrapper.profile_text(2)
+        self.assertTrue(text.startswith(self.profile.read_text(encoding="utf-8")))
+        self.assertEqual(text.rstrip("\n").splitlines()[-2:], [
+            '(deny file-read* (subpath (param "DENY_READ_DIR_0")))',
+            '(deny file-read* (subpath (param "DENY_READ_DIR_1")))',
+        ])
+
+    def test_review_passes_the_dirs(self):
+        third = self.root / "third"
+        third.mkdir()
+        (self.home / "third-link").symlink_to(third)
+        self.write_deny_config("~/Dev/other-repo\n~/third-link\n")
+        self.assertEqual(self.review(), 0, self.stderr)
+        [call] = self.recorded("sandbox-exec")
+        argv = call["argv"]
+        self.assertEqual(argv[:2], ["-p", wrapper.profile_text(2)])
+        self.assertEqual(argv[2:argv.index(str(self.fake_crit))], [
+            "-D", f"HOME_REAL={self.home}",
+            "-D", f"CRIT_HOME={self.crit_home}",
+            "-D", f"PRIVATE_TMP={self.crit_home.parent / 'tmp'}",
+            "-D", f"DENY_READ_DIR_0={self.other}",
+            "-D", f"DENY_READ_DIR_1={third}",
+        ])
+
+    def test_reply_passes_the_dirs(self):
+        self.write_deny_config("~/Dev/other-repo\n")
+        self.write_request(reply_request())
+        self.assertEqual(self.main("reply"), 0, self.stderr)
+        [call] = self.recorded("sandbox-exec")
+        self.assertEqual(call["argv"][0], "-p")
+        self.assertEqual(self.deny_params(call), [f"DENY_READ_DIR_0={self.other}"])
+
+    def test_comment_only_config_keeps_the_file_profile(self):
+        self.write_deny_config("# none\n\n")
+        self.assertEqual(self.review(), 0, self.stderr)
+        [call] = self.recorded("sandbox-exec")
+        self.assertEqual(call["argv"][:2], ["-f", str(self.profile)])
+        self.assertEqual(self.deny_params(call), [])
+
+    def test_nested_and_duplicate_dirs(self):
+        (self.other / "sub").mkdir()
+        self.write_deny_config("~/Dev/other-repo\n~/Dev/other-repo/sub\n~/Dev/other-repo\n")
+        settings = self.repo / ".claude" / "settings.json"
+        settings.parent.mkdir()
+        settings.write_text(json.dumps({"sandbox": {"filesystem": {"denyRead": ["~/Dev/other-repo/sub/**"]}}}),
+                            encoding="utf-8")
+        self.assertEqual(self.review(), 0, self.stderr)
+        [call] = self.recorded("sandbox-exec")
+        self.assertEqual(self.deny_params(call), [f"DENY_READ_DIR_0={self.other}",
+                                                  f"DENY_READ_DIR_1={self.other / 'sub'}",
+                                                  f"DENY_READ_DIR_2={self.other}"])
+
+    def test_bad_config_stops_before_crit(self):
+        self.write_deny_config("Dev/other-repo\n")
+        self.assertEqual(self.review(), 2)
+        self.assertIn(str(self.deny_config), self.stderr)
+        self.assertEqual(self.recorded("sandbox-exec"), [])
+
+    def test_config_is_read_once(self):
+        self.write_deny_config("~/Dev/other-repo\n")
+        with mock.patch.object(wrapper, "read_deny_read_config", wraps=wrapper.read_deny_read_config) as read:
+            self.assertEqual(self.review(), 0, self.stderr)
+        self.assertEqual(read.call_count, 1)
 
 
 class MainTests(RunBase):

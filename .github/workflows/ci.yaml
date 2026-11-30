@@ -149,9 +149,9 @@ jobs:
           rc=0
           # macOS のランナーは大文字・小文字を区別しないので、claude/Hooks/tests/test-x.sh などもテストの glob に入る。
           git --icase-pathspecs diff --quiet "$base" HEAD -- \
-            claude/hooks claude/bin claude/scripts claude/mcp claude/settings.json claude/skills/codex-handoff \
+            claude/hooks claude/bin claude/scripts claude/mcp claude/settings.json .claude/settings.json claude/skills/codex-handoff \
             .github/workflows/ci.yaml .github/scripts/run-tests.sh .github/scripts/test-run-tests.py \
-            .gitattributes claude/.gitattributes .github/.gitattributes .github/scripts/.gitattributes || rc=$?
+            .gitattributes claude/.gitattributes .claude/.gitattributes .github/.gitattributes .github/scripts/.gitattributes || rc=$?
           case "$rc" in
             0) echo "hook_tests=false" >> "$GITHUB_OUTPUT" ;;
             1) echo "hook_tests=true" >> "$GITHUB_OUTPUT" ;;

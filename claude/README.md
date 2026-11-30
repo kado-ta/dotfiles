@@ -33,6 +33,7 @@ Claude Code の設定を管理するディレクトリ。`setup.sh` で `~/.clau
 - [cc-crit](#cc-crit)
   - [使い方](#cc-crit-usage)
   - [インストール](#cc-crit-install)
+  - [別のリポジトリを読ませない](#cc-crit-deny-read-dirs)
   - [更新するとき](#cc-crit-update)
 - [sandbox 内の gh](#gh-read-token)
   - [トークンの作成と配置](#gh-read-token-setup)
@@ -647,13 +648,57 @@ push のレビューは、[cc-safe-push](#cc-safe-push-install) と [cc-safe-pr]
 cmp claude/bin/cc-crit.sb /usr/local/libexec/claude-crit/cc-crit.sb && cmp claude/bin/cc-crit /usr/local/libexec/claude-crit/cc-crit && mise run crit:profile-test
 ```
 
+<a name="cc-crit-deny-read-dirs"></a>
+
+### 別のリポジトリを読ませない（deny-read-dirs）
+
+プロジェクトの設定（`.claude/settings.json`・`settings.local.json`）が、別のリポジトリの下を Claude に読ませない項目（`sandbox.filesystem.denyRead`、`permissions.deny` の `Read(~/…)`・`Read(//…)`）を持つと、cc-crit はその項目を覆えず、そのプロジェクトでは DENIED になる。手元のパスを公開の dotfiles（`COVERED_DENY_READ` と `cc-crit.sb`）に書かずに覆うため、読ませないディレクトリの一覧を、リポジトリの外の root 所有の設定ファイル `/usr/local/etc/claude-crit/deny-read-dirs` に書く。cc-crit は起動のたびにこのファイルを 1 回だけ読み、同じ一覧を次の 2 つに使う。
+
+- 照合: 一覧のディレクトリの下を指す項目を、覆われたとみなす。
+- profile: 一覧のディレクトリの下を、crit と、crit と同じ profile で動く git に読ませない（`cc-crit.sb` の後ろに拒否を足して `sandbox-exec -p` で渡し、パスは `-D` で渡す）。どのプロジェクトで動かしても効く。
+
+設定ファイルは、使う Mac ごとに作る。ないときは今までどおりに動く。通常のターミナルで、sandbox から書けない一時ファイル（`DARWIN_USER_TEMP_DIR` の下に `mktemp` で作る）に書いてから入れる。変えるときも同じ手順で入れ直す。
+
+```sh
+sudo install -d -o root -g wheel -m 0755 /usr/local/etc/claude-crit
+t=$(mktemp "$(getconf DARWIN_USER_TEMP_DIR)deny-read-dirs.XXXXXX")
+printf '%s\n' '# 別のリポジトリ' '~/Dev/other-repo' > "$t"
+sudo install -o root -g wheel -m 0644 "$t" /usr/local/etc/claude-crit/deny-read-dirs
+rm "$t"
+```
+
+形式:
+
+- 1 行に 1 つ、`~/` で始まるディレクトリを書く。ディレクトリは存在し、大文字・小文字までディスクの上の名前と同じであること（symlink を通して書くと、拒否は実体に掛かる。実体のパスにも下の文字は使えない）。
+- 空の行と `#` で始まる行は飛ばす。
+- 前後の空白、制御文字、`*` `?` `[` `]` `{` `}` `\`、`..`（名前の中も）、`.`・空の部分（`//`）は書けない。末尾の `/` は 1 つまでよい。
+- 256 件まで。
+
+次のときは DENIED になる。
+
+- 設定ファイルが symlink か通常のファイルでない、root 以外が持つ、グループかほかのユーザーが書ける。親のディレクトリ（`/` まで）のどれかが root 所有のディレクトリでないか、グループかほかのユーザーが書ける。64 KiB を超える。UTF-8 でない。形式に合わない行がある。
+- 一覧のディレクトリが、レビューするリポジトリと重なる（同じ・中・外のどれでも）。一覧に書いたリポジトリと、その中の worktree（`claude -w`）では、その Mac では Crit を使えない。一覧のディレクトリが `~/.cc-crit` と重なるか、crit・git・profile を含むときも DENIED。
+
+使うときの注意:
+
+- 読ませないリポジトリを足すときは、プロジェクトの設定と設定ファイルの 2 か所に書く。プロジェクトの項目だけを足すと、覆えない項目として DENIED になる。DENIED の文には、設定ファイルの場所と、足せば覆えるディレクトリの候補が出る。
+- 照合するのは、`denyRead` の `~/`・`/` で始まる項目と、プロジェクトの `Read(~/…)`・`Read(//…)` のうちリポジトリの外を指すもの（途中の symlink は実体で判定する）。リポジトリの中を指す相対の形（`Read(/x/**)`・`Read(./x)` など）は照合しない。`..` を含む項目、`Read(~)` のように `~/` で始まらない `~` の形、一覧の外を指す汎用の形（`Read(~/.ssh/**)` など）は DENIED になる。一覧の下に見えても、途中の symlink が一覧の外を指す項目も DENIED になる。ユーザー設定の `Read(...)` は照合しない。
+- `claude -w` の worktree では、リポジトリ自身の本体（worktree の外）を絶対形で指す `Read(...)` は覆えず、DENIED になる（本体を一覧に書くと worktree と重なる）。そうした項目は相対の形で書く。
+- cc-crit が照合するのは、git の toplevel（worktree ならそのルート）の `.claude/settings.json` と `settings.local.json`。Claude Code は、共有の設定をセッションを始めたディレクトリから、worktree の local の設定を本体の checkout から読むので、そこにだけ書いた項目は照合しない（Linear の KAD-85）。読ませないリポジトリは、一覧にも書けば、どの設定に書かれていても crit から拒否される。
+- 一覧のディレクトリが無くなるか、名前の大文字・小文字が変わると、その Mac ではすべてのリポジトリで cc-crit が DENIED になる（push のレビューも開けない）。リポジトリを消すか名前を変えるときは、先に設定ファイルから行を消す。
+- 設定ファイルを変えると、次の cc-crit の起動から効く。動いている daemon（開いたままのレビュー）は前の profile のままで、cc-crit はそれにつなぐ（照合は新しい一覧で通る）。[更新するとき](#cc-crit-update)のとおり止めてから開き直す。
+
+確かめ方: `mise run crit:profile-test`（一覧の拒否は偽の HOME の下のディレクトリで試す）と、対象のプロジェクトで `/crit-review` を開いて DENIED にならないこと。
+
 <a name="cc-crit-update"></a>
 
 ### 更新するとき
 
 `cc-crit` か `cc-crit.sb` を変更したら、再度インストールする。入れ直す前に、開いたままの Crit のレビューを Finish Review で閉じ、`lsof -nP -iTCP:47810-47829 -sTCP:LISTEN` で何も出ないことを確かめる。cc-crit の crit は、このポートの範囲で待ち受ける。`pgrep -x crit` は、Crit プラグインやターミナルの crit も数えるので、この確認には使わない。cc-crit は、同じレビューの daemon が動いていればそれにつなぐ。動いている daemon は、入れ直した後も古い profile のまま使われ続ける。crit、git、macOS を更新したら、profile のテストをやり直す（`mise run crit:profile-test`）。profile は crit と git の実行ファイルの場所と、動作に要る権限に依存する。
 
-アンインストールは、`settings.json` の `cc-crit` の行を消して `sudo rm -r /usr/local/libexec/claude-crit` を実行する。専用 HOME の `~/.cc-crit` は残るので、要らなければ消す。
+未解決のコメントが残ったレビューの daemon は、Finish Review の後も残る（次のラウンドでつなぐため）。`lsof` で出た PID は、通常のターミナルで `kill <PID>` で止めてから入れ直す（Claude Code の sandbox の中の `lsof` には、ほかのプロセスの待ち受けが出ない）。`~/.cc-crit` は消さない。コメントの履歴と push の承認の記録があり、止めたレビューも開き直せば続きから使える。
+
+アンインストールは、`settings.json` の `cc-crit` の行を消して `sudo rm -r /usr/local/libexec/claude-crit` を実行する。[一覧の設定ファイル](#cc-crit-deny-read-dirs)を作っていれば、`sudo rm -r /usr/local/etc/claude-crit` で消す。専用 HOME の `~/.cc-crit` は残るので、要らなければ消す。
 
 [目次に戻る](#toc)
 

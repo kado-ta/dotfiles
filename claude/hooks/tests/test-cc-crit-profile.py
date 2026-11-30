@@ -8,6 +8,8 @@ profile を確かめられないので、スキップせずに失敗する。確
 付けてもスキップのまま。
 """
 import errno
+import importlib.machinery
+import importlib.util
 import json
 import os
 import platform
@@ -22,8 +24,15 @@ import time
 import unittest
 import urllib.request
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
+# 一覧のディレクトリ（deny-read-dirs）の拒否は、cc-crit が作る引数（sandbox_argv）のまま確かめる。
+_loader = importlib.machinery.SourceFileLoader("cc_crit", str(ROOT / "claude" / "bin" / "cc-crit"))
+_spec = importlib.util.spec_from_loader(_loader.name, _loader)
+wrapper = importlib.util.module_from_spec(_spec)
+sys.modules[_spec.name] = wrapper
+_loader.exec_module(wrapper)
 # 変更前の profile と比べるときだけ、CC_CRIT_PROFILE で差し替える（テストのための指定で、ラッパーは読まない）。
 PROFILE = Path(os.environ.get("CC_CRIT_PROFILE", ROOT / "claude" / "bin" / "cc-crit.sb"))
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
@@ -414,6 +423,58 @@ class ProfileTests(unittest.TestCase):
     def test_exec_osascript_denied(self):
         cp = self.run_in_profile(["/usr/bin/osascript", "-e", "return 1"])
         self.assertNotEqual(cp.returncode, 0)
+
+    # --- 一覧のディレクトリ（deny-read-dirs） ---
+    # cc-crit の sandbox_argv で、cc-crit.sb の後ろに拒否を足した profile（-p）とパス（-D）を作って動かす。
+    # PROFILE だけを、探査用の python を許すテストの profile に差し替える。
+
+    def run_with_dirs(self, argv, dirs):
+        deny_dirs = tuple(wrapper.DenyDir(str(d), os.path.realpath(d)) for d in dirs)
+        with mock.patch.object(wrapper, "PROFILE", self.test_profile), \
+                mock.patch.object(wrapper, "DENY_DIRS", deny_dirs):
+            full = wrapper.sandbox_argv(self.home_real, self.crit_home, argv)
+        self.assertEqual(full[1], "-p")
+        return subprocess.run(full, cwd=self.repo, env=self.env(), capture_output=True, text=True, timeout=30)
+
+    def probe_with_dirs(self, dirs, statement):
+        cp = self.run_with_dirs([sys.executable, "-I", "-S", "-c", PROBE + statement], dirs)
+        return cp.stdout.strip() + cp.stderr.strip()
+
+    def deny_home(self):
+        # 偽の HOME の下の、一覧に書くディレクトリと、名前の前の部分だけが同じ隣のディレクトリ。
+        home = self.root / "deny-home"
+        listed, neighbour = home / "Dev" / "other-repo", home / "Dev" / "other-repo2"
+        for d in (listed, neighbour):
+            d.mkdir(parents=True, exist_ok=True)
+            (d / "secret.txt").write_text("secret\n")
+        link = self.root / "deny-link"
+        if not link.is_symlink():
+            link.symlink_to(listed)
+        return listed, neighbour, link
+
+    def test_deny_read_dirs_denied(self):
+        listed, neighbour, link = self.deny_home()
+        paths = [listed / "secret.txt", link / "secret.txt"]
+        # 大文字と小文字だけ違う表記。区別するボリュームでは、その表記のファイルがないので試さない。
+        variant = listed.parent.parent / "dev" / "OTHER-REPO" / "secret.txt"
+        if variant.exists():
+            paths.append(variant)
+        for path in paths:
+            with self.subTest(path=str(path)):
+                out = self.probe_with_dirs([listed], f"attempt(lambda: open({str(path)!r}, 'rb').read())")
+                self.assertTrue(out.startswith("DENIED"), out)
+        out = self.probe_with_dirs([listed], f"attempt(lambda: os.listdir({str(listed)!r}))")
+        self.assertTrue(out.startswith("DENIED"), out)
+        # 隣のディレクトリは読める。拒否がこの規則によることと、名前の前の部分だけでは拒否しないことの確かめ。
+        out = self.probe_with_dirs([listed], f"attempt(lambda: open({str(neighbour / 'secret.txt')!r}, 'rb').read())")
+        self.assertTrue(out.startswith("ALLOWED"), out)
+
+    def test_git_and_crit_run_with_deny_read_dirs(self):
+        listed, _, _ = self.deny_home()
+        for argv in ([GIT, "status", "--short"], [CRIT, "--version"]):
+            with self.subTest(argv=argv[0]):
+                cp = self.run_with_dirs(argv, [listed])
+                self.assertEqual(cp.returncode, 0, cp.stderr)
 
 
 if __name__ == "__main__":
