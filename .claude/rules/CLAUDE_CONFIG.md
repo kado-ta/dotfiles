@@ -17,7 +17,7 @@ Claude からの PR の作成・編集は、`claude/bin/cc-safe-pr` を root 所
 
 許可リストにないリポジトリでは拒否するので、人間が自分のターミナルで `gh pr create` を実行する。sandbox 内の `gh` は読み取り専用トークンで動くので、`permissions.ask` と `hooks/ask-gh-pr-write.sh` の承認画面で承認しても書き込めない（403）。
 
-`gh api` は、`hooks/ask-gh-pr-write.sh` が隣の `judge-gh-api.py` で GET と判定したものだけ、承認なしで動かす（`permissions.ask` に `Bash(gh api *)` を置かない）。読める範囲は `Bash(gh *)` の allow で動く `gh pr view` などと同じで、書き込みは 403 になるため。それ以外の `gh api` は承認に回し、承認画面に送り先と操作の説明を出す。このフックが外れると `gh api` の書き込みも承認なしで動くので、`check-repo.py` の `gh-write-hook` が登録（ほかのキーのない同期のコマンドフックであること）と、`disableAllHooks` がないことを確かめる。フックが判定するのは `gh api` の部分だけで、パイプの先のコマンドは Claude Code の通常の権限の評価に任せる。
+`gh api` は、`hooks/ask-gh-pr-write.sh` が隣の `judge-gh-api.py` で GET と判定したものだけ、承認なしで動かす（`permissions.ask` に `Bash(gh api *)` を置かない）。読める範囲は `Bash(gh *)` の allow で動く `gh pr view` などと同じで、書き込みは 403 になるため。それ以外の `gh api` は承認に回し、承認画面に送り先と操作の説明を出す。このフックが外れると `gh api` の書き込みも承認なしで動くので、`check-repo.py` の `gh-write-hook` が登録（ほかのキーのない同期のコマンドフックであること）と、`disableAllHooks` がないことを確かめる。フックが判定するのは `gh api` の部分だけで、パイプの先のコマンドは Claude Code の通常の権限の評価に任せる。matcher は `Bash|Monitor` にする。Monitor のコマンドにも `Bash(gh *)` の allow が当たるが、matcher が `Bash` だけでは、このフックは Monitor のコマンドに効かなかった（Claude Code 2.1.332 で確かめた。公式文書の「Bash の matcher は Monitor のコマンドにも効く」とは食い違う）。
 
 ラッパーは `evaluate()` の外で git を実行しない。index を読む git は `core.fsmonitor` を起動し、`core.hooksPath` では止まらないので、sandbox の外で任意のコードが動く経路になる。
 

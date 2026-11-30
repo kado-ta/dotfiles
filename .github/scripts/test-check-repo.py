@@ -70,7 +70,7 @@ PLAYWRIGHT_DENY_READ = ["~/.crit"]
 PLAYWRIGHT_DENY_WRITE = ["~/.local/share/claude-mcp", "~/Library/Caches/playwright-mcp"]
 PLAYWRIGHT_OUTPUT_DIR = "${HOME}/Library/Caches/playwright-mcp"
 PLAYWRIGHT_HOOK_ERROR = "hooks.PreToolUse lacks hooks/guard-playwright-mcp.sh"
-GH_WRITE_HOOK_ERROR = "hooks.PreToolUse lacks hooks/ask-gh-pr-write.sh for Bash with onFailure block"
+GH_WRITE_HOOK_ERROR = "hooks.PreToolUse lacks hooks/ask-gh-pr-write.sh for Bash|Monitor with onFailure block"
 OBSIDIAN_DENY_WRITE = ["/**/.obsidian", "~/Obsidian/*/.gitignore"]
 OBSIDIAN_DENY_READ = ["/**/.obsidian/plugins"]
 OBSIDIAN_DENY = ["Edit(//**/.obsidian/**)", "Read(//**/.obsidian/plugins/**)"]
@@ -203,7 +203,7 @@ def settings():
                     ],
                 },
                 {
-                    "matcher": "Bash",
+                    "matcher": "Bash|Monitor",
                     "hooks": [
                         {
                             "type": "command",
@@ -1287,10 +1287,13 @@ class CheckRepoTests(unittest.TestCase):
         self.assert_fails("FAIL gh-write-hook", GH_WRITE_HOOK_ERROR)
 
     def test_gh_write_hook_other_matcher_fails(self):
-        data = settings()
-        self.gh_write_group(data)["matcher"] = "Edit"
-        self.write_settings(data)
-        self.assert_fails("FAIL gh-write-hook", GH_WRITE_HOOK_ERROR)
+        # Bash だけでは、Monitor のコマンドにフックが効かない（Claude Code 2.1.332 で確かめた）。
+        for matcher in ("Edit", "Bash", "Monitor"):
+            with self.subTest(matcher=matcher):
+                data = settings()
+                self.gh_write_group(data)["matcher"] = matcher
+                self.write_settings(data)
+                self.assert_fails("FAIL gh-write-hook", "hooks.PreToolUse lacks hooks/ask-gh-pr-write.sh for Bash|Monitor")
 
     def test_gh_write_hook_other_command_fails(self):
         data = settings()

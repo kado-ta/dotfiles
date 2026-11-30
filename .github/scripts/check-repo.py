@@ -213,8 +213,10 @@ PLAYWRIGHT_MATCHER = "mcp__playwright__.*"
 # command は完全一致で比べる（末尾だけでは exit 0; … のような、フックが動かない書き方も通る）。timeout が短いと、
 # 判定の途中で打ち切られる。判定の処理（hooks/judge-gh-api.py）の TIME_LIMIT（10 秒）に、jq と grep の時間を足した
 # 余裕が要るので、下限は 20 秒にする。TIME_LIMIT を変えたら、ここも見直す。
+# matcher は Bash|Monitor。Monitor のコマンドにも Bash の権限の規則（Bash(gh *) の allow）が当たるが、matcher が
+# Bash だけだと、このフックは Monitor のコマンドに効かなかった（Claude Code 2.1.332 で確かめた）。
 GH_WRITE_HOOK = "hooks/ask-gh-pr-write.sh"
-GH_WRITE_MATCHER = "Bash"
+GH_WRITE_MATCHER = "Bash|Monitor"
 GH_WRITE_COMMAND = "/bin/bash ~/.claude/hooks/ask-gh-pr-write.sh"
 GH_WRITE_MIN_TIMEOUT = 20
 GH_WRITE_KEYS = {"type", "command", "timeout", "onFailure"}
