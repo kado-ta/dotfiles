@@ -136,3 +136,8 @@ created: 2026-11-30
 | 回 | 内容 | 結果 |
 | --- | --- | --- |
 | 1 | 最初の push のレビュー（HEAD `c010016`、範囲 `412d6d3..c010016`、PR の文面つき） | crit は起動の行を出して開き、コメント 1 件で Finish された（`approved: false`）。承認の記録は書かれず、push もしていない。出力に「reply を使わず開き直す」の案内が出た。コメントは「一覧を Markdown ファイルとして作成してほしい」。一覧を `PUSH.md` に戻し、外から入る値をコードスパンに入れた |
+| 2 | 直した後の push のレビュー（HEAD `36ec2d3`、範囲 `412d6d3..36ec2d3`、PR の文面つき。cc-crit だけ入れ直し、4 つのファイルを `cmp` で照合） | コメントなしで Finish され、`approved: true` と `APPROVED FOR PUSH: kado-ta/dotfiles fix/KAD-59-crit-push-approval 36ec2d38bd67` が出た |
+| 3 | `cc-safe-push`（引数なし、単独） | `PUSHED: kado-ta/dotfiles, 36ec2d38bd67 -> refs/heads/fix/KAD-59-crit-push-approval`。GitHub の base の確かめと push で、1Password の承認は 1 回 |
+| 4 | `cc-safe-pr create`（依頼は承認と同じ文面） | `CREATED: https://github.com/kado-ta/dotfiles/pull/190` |
+| 5 | `gh pr checks 190` | `Detect hook test changes`・`Repository checks`・`Hook regression tests` のすべてが pass |
+| 6 | 追加の push（この記録のコミット。`since` に `36ec2d3` の 40 桁、PR の文面なし） | この行を含むコミットの push のレビューで確かめる |
