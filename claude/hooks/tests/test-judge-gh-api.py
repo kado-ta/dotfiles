@@ -146,11 +146,11 @@ class ReasonTest(unittest.TestCase):
             "gh api graphql（読み取り: query）／送り先: gh の既定のホスト（通常は github.com）の GraphQL API／操作: viewer")
         for cmd, parts, absent in (
             ("gh api graphql -F query=@q.graphql",
-             ("中身を確かめられない: クエリがファイルにある", "書き込みの可能性がある", "手元のファイルを送る: 「q.graphql」"),
+             ("中身を確かめられない: クエリをファイルから読む", "書き込みの可能性がある", "手元のファイルを送る: 「q.graphql」"),
              ()),
             ('gh api graphql -f query="$Q"', ("中身を確かめられない: クエリが変数にある",), ()),
             ("gh api graphql --input body.json",
-             ("中身を確かめられない: クエリが入力ファイルにある", "手元のファイルを送る: 「body.json」"), ()),
+             ("中身を確かめられない: クエリを --input から読む", "手元のファイルを送る: 「body.json」"), ()),
             ("gh api graphql -f query='mutation {'", ("中身を確かめられない: クエリを解析できない",), ()),
             # 別名で操作を隠せない。
             ("gh api graphql -f query='mutation { safe: deleteRef(input: {refId: $id}) { clientMutationId } }'",
@@ -495,6 +495,54 @@ class ReviewPassThreeTest(unittest.TestCase):
         self.assertTrue(timeouts)
         for timeout in timeouts:
             self.assertLessEqual(judge_gh_api.TIME_LIMIT + 10, timeout)
+
+
+class CodexReviewTwoTest(unittest.TestCase):
+    """Codex の 2 回目のレビューの指摘（承認画面の説明）の回帰テスト。"""
+
+    MUTATION = 'mutation B { deleteRef(input: {refId: "x"}) { clientMutationId } }'
+
+    def test_selected_operation_decides_the_kind(self):
+        # GitHub は operationName で選んだ操作だけを実行する。区分はその操作で決め、先頭に出す。
+        text = reason(f"gh api graphql -f query='query A {{ viewer {{ login }} }} {self.MUTATION}' -f operationName=A")
+        self.assertIn("読み取り: query", text)
+        self.assertLess(text.index("viewer（operationName で選択）"), text.index("deleteRef"))
+        long_query = " ".join(f'f{i}: repository(owner: "o{i}", name: "a-long-repository-name-{i}") {{ id }}'
+                              for i in range(30))
+        text = reason(f"gh api graphql -f query='query A {{ {long_query} }} {self.MUTATION}' -f operationName=B")
+        self.assertIn("書き込み: mutation", text)
+        self.assertIn('deleteRef(input: {refId: "x"})（operationName で選択）', text)
+
+    def test_operation_name_or_query_that_gh_rewrites(self):
+        # -F の値は、@ で始まればファイルの中身になり、ほかはプレースホルダーが埋まる（gh 2.106.0 の fields.go）。
+        for cmd, part in (
+            ("gh api graphql -f query='{ viewer { login } }' -F operationName=@sel.txt", "手元のファイルを送る: 「sel.txt」"),
+            ("gh api graphql -f query='{ viewer { login } }' -F operationName={owner}", "operationName"),
+            ('gh api graphql -f query=\'{ viewer { login } }\' -f operationName="$OP"', "operationName"),
+            ("gh api graphql -F query='{owner} { deleteRef(input: {refId: \"x\"}) { clientMutationId } }'",
+             "プレースホルダー"),
+        ):
+            with self.subTest(cmd=cmd):
+                text = reason(cmd)
+                self.assertIn("中身を確かめられない", text)
+                self.assertIn(part, text)
+
+    def test_standard_input_is_named(self):
+        for cmd in ("gh api --input - repos/o/r/issues", "gh api markdown -F text=@-", "gh api graphql --input -"):
+            with self.subTest(cmd=cmd):
+                text = reason(cmd)
+                self.assertIn("標準入力から送る", text)
+                self.assertNotIn("「-」", text)
+        text = reason("gh api graphql -f query='query($v: String!) { viewer { login } }' -F v=@-")
+        self.assertIn("v=標準入力", text)
+        self.assertNotIn("「-」", text)
+
+    def test_head_is_not_called_a_write(self):
+        text = reason("gh api -X HEAD user")
+        self.assertIn("読み取り: HEAD", text)
+        self.assertNotIn("書き込み", text)
+        text = reason("gh api -X HEAD user && gh api -X DELETE x")
+        self.assertTrue(text.startswith("呼び出し 2 件（書き込み 1・判定できない 0・読み取り 1）"), text[:40])
 
 
 if __name__ == "__main__":

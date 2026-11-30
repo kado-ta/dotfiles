@@ -94,6 +94,9 @@ NOTES = {
     "jq-env": "--jq が環境変数を読む（トークンが出うる）",
     "placeholder": "プレースホルダー（{owner} など）を埋めた後の送り先を確かめられない",
 }
+# gh は --input - と -F x=@- で標準入力を読む。送る中身は、パイプの前のコマンドの出力になる。
+STDIN_NOTE = "標準入力から送る（パイプの前のコマンドの出力）"
+HEAD_NOTE = "GET 以外のメソッドは承認に回す"
 # これがあると、メソッドや送り先が説明のとおりだと言えない。説明の種類を「判定できない」にする。
 UNCERTAIN = {"unknown-option", "extra-positional", "expansion", "missing-value", "no-endpoint", "variable", "header",
              "graphql-path", "unusual-path", "placeholder"}
@@ -383,10 +386,13 @@ def unique(items):
     return list(dict.fromkeys(items))
 
 
-def sent_files(info):
+def files_sent(info):
     files = [path for path in info["inputs"] if path is not None]
-    files += [detail for code, detail in info["problems"] if code == "file-field"]
-    return [f"{NOTES['input']}: {quote_path(path)}" for path in files]
+    return files + [detail for code, detail in info["problems"] if code == "file-field"]
+
+
+def sent_files(info):
+    return unique(STDIN_NOTE if path == "-" else f"{NOTES['input']}: {quote_path(path)}" for path in files_sent(info))
 
 
 def explain_rest(info):
@@ -401,7 +407,7 @@ def explain_rest(info):
         shown.add("variable")
     notes = unique(note(code, detail) for code, detail in problems if code not in shown)
     uncertain = unique(note(code, detail) for code, detail in problems if code in UNCERTAIN and code not in shown)
-    if "write-method" in codes:
+    if "write-method" in codes and method != "HEAD":
         weight, kind = WRITE, f"書き込み: {clip(method, 20)}"
     elif "implicit-post" in codes and "unknown-option" not in codes:
         # 知らないオプション（-iX GET など）はメソッドを変えうるので、そのときは POST と言い切らない。
@@ -413,9 +419,14 @@ def explain_rest(info):
         weight, kind = UNKNOWN, "判定できない: " + "、".join(uncertain)
         notes = [text for text in notes if text not in uncertain]
     else:
-        reasons = unique([note(code, detail) for code, detail in problems if code in ("hostname", "url")]
-                         + ([NOTES["input"]] if codes & {"input", "file-field"} else []) + notes)
-        weight, kind = READ, "読み取り: GET" + (f"。承認に回す理由: {'、'.join(reasons)}" if reasons else "")
+        # HEAD はレスポンスのヘッダーだけを取る読み取り。GET ではないので承認には回す。
+        files = files_sent(info)
+        sending = [STDIN_NOTE if all(path == "-" for path in files) else NOTES["input"]] if files else []
+        reasons = unique(([HEAD_NOTE] if method == "HEAD" else [])
+                         + [note(code, detail) for code, detail in problems if code in ("hostname", "url")]
+                         + sending + notes)
+        verb = "HEAD" if method == "HEAD" else "GET"
+        weight, kind = READ, f"読み取り: {verb}" + (f"。承認に回す理由: {'、'.join(reasons)}" if reasons else "")
         notes = []
     segments = []
     # gh は URL のエンドポイントを --hostname より優先して送る。
@@ -588,13 +599,16 @@ def explain_graphql(info):
     """(重さ, 承認画面の説明) を返す。"""
     host = quote(info["hostname"]) if info["hostname"] is not None else DEFAULT_HOST
     destination = f"送り先: {host}の GraphQL API"
-    queries, variables, operation_name = [], [], None
+    queries, variables, operation_name, operation_unsure = [], [], None, False
+    # -F の値は、@ で始まればファイルの中身になり、ほかはプレースホルダーが埋まる（gh 2.106.0 の fields.go）。
+    # そうして gh が書き換える値は、ここで読んだ文字列とは別のものになる。
     for flag, field, dynamic in info["fields"]:
         key, _, val = field.partition("=")
+        changed = flag in ("-F", "--field") and (val.startswith("@") or PLACEHOLDER.search(val) is not None)
         if key == "query":
-            queries.append((flag, val, dynamic))
+            queries.append((flag, val, dynamic, changed))
         elif key == "operationName":
-            operation_name = val
+            operation_name, operation_unsure = val, dynamic or changed
         else:
             variables.append((flag, key, val))
 
@@ -605,34 +619,47 @@ def explain_graphql(info):
                          + "".join("／" + segment for segment in segments))
 
     if info["inputs"]:
-        return unknown("クエリが入力ファイルにある")
-    if any(dynamic for _, _, dynamic in queries):
+        return unknown("クエリを --input から読む")
+    if any(dynamic for _, _, dynamic, _ in queries):
         return unknown("クエリが変数にある")
-    if any(flag in ("-F", "--field") and val.startswith("@") for flag, val, _ in queries):
-        return unknown("クエリがファイルにある")
+    files = [val for flag, val, _, _ in queries if flag in ("-F", "--field") and val.startswith("@")]
+    if files:
+        return unknown("クエリを標準入力から読む" if files[0] == "@-" else "クエリをファイルから読む")
+    if any(changed for _, _, _, changed in queries):
+        return unknown("クエリにプレースホルダーがあり、gh が埋めた後の中身を確かめられない")
+    if operation_unsure:
+        return unknown("実行する操作の名前（operationName）を、ファイル・変数・プレースホルダーから決める")
     if not queries:
         return unknown("クエリがない")
     try:
-        operations = [op for _, val, _ in queries for op in parse_graphql(val, operation_name)]
+        operations = [op for _, val, _, _ in queries for op in parse_graphql(val, operation_name)]
     except (ValueError, RecursionError):
         # RecursionError は、入れ子が深すぎるクエリ。
         return unknown("クエリを解析できない")
     if any(kind == "subscription" for kind, _, _ in operations):
         return unknown("subscription の操作がある")
-    mutation = any(kind == "mutation" for kind, _, _ in operations)
+    # GitHub は operationName で選んだ操作だけを実行する。1 つに決まれば、区分はその操作で決め、先頭に出す
+    # （長くて切れても、実行する操作の説明が残るように）。
+    chosen = [operation for operation in operations if operation[2]]
+    if len(chosen) == 1:
+        operations = chosen + [operation for operation in operations if not operation[2]]
+    mutation = (chosen[0][0] == "mutation") if len(chosen) == 1 else any(kind == "mutation" for kind, _, _ in operations)
     parts = ["、".join(text for _, text in fields) + ("（operationName で選択）" if selected else "")
              for _, fields, selected in operations]
     segments = [destination, "操作: " + "；".join(parts)]
     if variables:
         shown = []
         for flag, key, val in variables:
-            if flag in ("-F", "--field") and val.startswith("@"):
+            if flag in ("-F", "--field") and val == "@-":
+                shown.append(f"{clip(key, 30)}=標準入力")
+            elif flag in ("-F", "--field") and val.startswith("@"):
                 shown.append(f"{clip(key, 30)}=ファイル{quote_path(val[1:])}")
             else:
                 shown.append(f"{clip(key, 30)}={quote(val)}")
         segments.append("変数: " + "、".join(shown))
     if mutation:
-        names = [name for kind, fields, _ in operations if kind == "mutation" for name, _ in fields]
+        names = [name for kind, fields, _ in (chosen if len(chosen) == 1 else operations) if kind == "mutation"
+                 for name, _ in fields]
         prefixes = unique(prefix for name in names for prefix in RISKY_PREFIXES if name.startswith(prefix))
         if prefixes:
             segments.append(f"目安: {'・'.join(prefixes)} で始まる名前。元に戻しにくい操作の見込み（名前からの目安）")
