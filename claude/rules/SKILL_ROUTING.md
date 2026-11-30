@@ -22,7 +22,7 @@
 | --- | --- |
 | 軽微 | スキルを使わない。テストか確認コマンドを実行して終える |
 | 通常 | 振る舞いを変えるなら `test-driven-development`。PR の前に `/review` |
-| 複雑 | `brainstorming` → `writing-plans` → `/crit-review <plan>` → 実装 → `/review` → Codex レビューを提案する → PR を作るならブランチの差分の `/crit-review` |
+| 複雑 | `brainstorming` → `writing-plans` → `/crit-review <plan>` → 実装 → `/review`（Claude が始めるときは、Codex レビューを始める前に提案し、並行して動かす）→ PR を作るならブランチの差分の `/crit-review` |
 | 高リスク | 規模の構成に次を足す。実装の前に変更の影響を確かめる（`/pstack:blast-radius` を提案する）。セキュリティの境界に触れるなら `/security-review`。ロールバックの手順。Codex レビューの提案 |
 
 ## Overlapping skills
@@ -33,7 +33,7 @@
 - セキュリティのレビューは `/security-review`。`/cso` はユーザーが指定したときだけ使う。sandbox が読めないファイル（`.env.example` など）を追跡していると失敗するので、始める前に `~/dotfiles/claude/SKILL_INVENTORY.md` の「`/cso` を sandbox で使う」に従う。
 - コードの理解は、まず通常の読解（広く探すなら Explore）を使う。understand-anything のグラフ（`.ua/`）が既にあるリポジトリで、全体にまたがる質問なら `understand-chat` を使ってよい。グラフを作る `understand` は、自分では起動せず提案する（下の表）。
 - PR とリリースは CLAUDE.md の Git 節に従う。`finishing-a-development-branch` の push と PR 作成の手順は使わない。
-- Codex のレビューと challenge は `/codex-handoff`（引数は `review`・`full`・`challenge`）で行う。複雑か高リスクの変更が完了する前に使う。ブランチの差分を `/crit-review` で開くときは、その前。
+- Codex のレビューと challenge は `/codex-handoff`（引数は `review`・`full`・`challenge`）で行う。複雑か高リスクの変更が完了する前に使う。Claude が `/review` を始めるときは、その前に準備して、並行して動かす。ブランチの差分を `/crit-review` で開くときは、その前。
 
 ## Skills to suggest instead of starting
 
@@ -54,4 +54,4 @@
 
 - 調査: 根拠（ファイルと行）を付けて問いに答えたら終える。
 - レビュー: 指摘への対応が決まったら終える。別のレビューを重ねるのは、ユーザーが指定したときと、高リスクのときだけ。
-- Codex のレビュー: `codex-handoff` の手順で結果を読み、1 回ずつ test-report に記録してから、採否を整理する。
+- Codex のレビュー: `codex-handoff` の手順で結果を読み、1 回ずつ test-report に記録してから、採否を整理する（`/review` と並行するときは、作業ツリーの外に控え、`/review` の記録の後に test-report に書く）。
