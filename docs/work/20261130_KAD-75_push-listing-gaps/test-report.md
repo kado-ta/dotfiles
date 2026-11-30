@@ -29,7 +29,7 @@ Codex の 2 回目の指摘を直した後の作業ツリーで実行した（`/
 | 一覧の見た目 | `listing_text()` を一時リポジトリで実行（`profile_git` を素の git に差し替え） | 読み方の規則、見出しの画面の件数、途中の削除、名前の変更の 1 件、バックスラッシュの表記が計画どおり |
 | インストール | ブランチの `cc-crit` を `sudo install` し、`cc-crit`・`cc-crit.sb`・`cc-safe-push`・`cc-safe-pr` を `cmp` でリポジトリと照らし合わせる（人間） | 4 つとも一致（`cc-crit` 以外はこのブランチで変えていない） |
 | profile のテスト | `/usr/bin/python3 -B claude/hooks/tests/test-cc-crit-profile.py`（`mise run crit:profile-test` と同じ中身。sandbox の外、人間。crit 0.24.0、git 2.56.1、macOS 26.7.1） | 34 件 OK（1 件は `~/.lima/_config` がないのでスキップ） |
-| E2E | ブランチの `cc-crit` を入れて、この PR の push のレビューを開く（人間） | 未実行 |
+| E2E | ブランチの `cc-crit` を入れて、この PR の push のレビューを開く（人間） | 5 章 |
 
 <a name="review"></a>
 
@@ -93,4 +93,12 @@ Codex の 2 回目の後、ユーザーの判断（2026-12-01）で、次も推�
 
 ## 5. E2E（この PR 自体）
 
-未実行。ブランチの `cc-crit` を `sudo install` して `cmp` で照らし合わせた後、この PR の push のレビューで、新しい一覧（読み方の規則、見出しの画面の件数、末尾の改行）を確かめる。
+ブランチの `cc-crit` を `sudo install` し、4 つのファイルを `cmp` で照らし合わせた後に行った（1 章）。
+
+| 回 | 内容 | 結果 |
+| --- | --- | --- |
+| 1 | 最初の push のレビュー（HEAD `b8c86c1`、範囲 `ab196ed..b8c86c1`、PR の文面つき） | 新しい一覧で開いた。画面のファイルは 8 件で、一覧の見出しの「画面に出る」件数（変わるファイル 7 件と一覧）と合った。コメントなしで Finish され、`approved: true` と `APPROVED FOR PUSH: kado-ta/dotfiles fix/KAD-75-push-listing-gaps b8c86c113fc5` が出た |
+| 2 | `cc-safe-push`（引数なし、単独。承認の後に HEAD が変わっていないことを確かめてから） | `PUSHED: kado-ta/dotfiles, b8c86c113fc5 -> refs/heads/fix/KAD-75-push-listing-gaps` |
+| 3 | `cc-safe-pr create`（依頼は承認と同じ文面） | `CREATED: https://github.com/kado-ta/dotfiles/pull/193` |
+| 4 | `gh pr checks 193` | `Detect hook test changes`・`Repository checks` は pass。`Hook regression tests` は fail と出たが、ジョブは `cancelled`、ランナーの名前は空、ステップは 0 件だった（macOS のランナーが割り当てられないまま 15 分で取り消された） |
+| 5 | `Hook regression tests` の再実行（人間。Re-run failed jobs） | pass（3 分 27 秒、ランナー `GitHub Actions 1000000861`）。3 つのチェックがすべて pass |
