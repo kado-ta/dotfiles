@@ -101,7 +101,7 @@ mise run claude:update
 | -------------------------------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `hooks/validate-command.sh`      | PreToolUse（Bash）                                 | `rm -rf` と、本番環境（`prod` / `prd`）を含むコマンドをブロックする。`sf devops` の参照系コマンドと PR 作成は、単独のコマンドに限り許可する。`cc-safe-push` / `cc-safe-pr` / `cc-crit` は、前後にコマンドや引数を付けた実行をブロックする |
 | `hooks/protect-main-branch.sh`   | PreToolUse（Bash）                                 | `main`・`master`・`staging` ブランチへの `git commit` をブロックする                                                                                                                                                                      |
-| `hooks/ask-gh-pr-write.sh`       | PreToolUse（Bash）                                 | `gh` の PR 書き込みと `gh api` を、表記ゆれも含めて人間の承認に回す                                                                                                                                                                       |
+| `hooks/ask-gh-pr-write.sh`       | PreToolUse（Bash・Monitor）                        | `gh` の PR 書き込みと、読み取り（GET）と判定できない `gh api` を、表記ゆれも含めて人間の承認に回し、承認画面に送り先と操作を出す。`gh api` の判定は隣の `judge-gh-api.py` が行い、単純な形の GET（`cd … && gh api …` と jq などへのパイプ）だけが承認なしで動く（パイプの先のコマンドは、Claude Code の通常の権限の評価に任せる） |
 | `hooks/ask-shared-tree-git.sh`   | PreToolUse（Bash）                                 | ブランチの切り替えなど作業ツリーの状態を動かす git 操作の前に、同じ作業ツリーで別の Claude セッションが動いていれば人間の承認に回す。検査できないときは何もしない                                                                         |
 | `hooks/guard-additional-dirs.sh` | PreToolUse（Edit・Write・MultiEdit・NotebookEdit） | `~/.gstack/projects`（`additionalDirectories`）が symlink に差し替えられているあいだ、Edit・Write 系のツールをすべてブロックする                                                                                                          |
 | `hooks/guard-playwright-mcp.sh`  | PreToolUse（`mcp__playwright__.*`）                | Playwright MCP の呼び出しのうち、ローカルのファイルを指す `filename`・`paths` 引数を含むものと、`url` が `file:` で始まるもの、Crit のポート（47800〜47829）を指すものをブロックする。入力を検査できないときもブロックする                |
@@ -124,6 +124,7 @@ bash claude/hooks/tests/test-gh-read-token.sh
 bash claude/hooks/tests/test-guard-additional-dirs.sh
 bash claude/hooks/tests/test-guard-playwright-mcp.sh
 bash claude/hooks/tests/test-check-vault-note.sh
+/usr/bin/python3 -B claude/hooks/tests/test-judge-gh-api.py
 /usr/bin/python3 -B claude/hooks/tests/test-cc-safe-push.py
 /usr/bin/python3 -B claude/hooks/tests/test-cc-safe-pr.py
 ```
@@ -649,6 +650,7 @@ sandbox 内の `gh` には、`hooks/gh-read-token.sh` が owner ごとの読み�
 | 操作                                                       | 結果                                                                                                   |
 | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | 読み取り（`gh pr view`、`gh pr list`、`gh run list` など） | 成功する                                                                                               |
+| `gh api` の GET（`hooks/ask-gh-pr-write.sh` が GET と判定したもの） | 承認なしで成功する。それ以外の `gh api` は、承認画面に送り先と操作が出る（承認しても書き込みは 403） |
 | 書き込み（PR の作成・編集・マージ、Issue の作成など）      | 403 で失敗する。許可リストのリポジトリの PR は `cc-safe-pr` で、それ以外は人間が自分のターミナルで行う |
 | トークンを置いていない owner、origin のないディレクトリ    | `GH_TOKEN` が空になり未認証になる（private リポジトリは読めない）                                      |
 

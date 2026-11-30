@@ -70,6 +70,7 @@ PLAYWRIGHT_DENY_READ = ["~/.crit"]
 PLAYWRIGHT_DENY_WRITE = ["~/.local/share/claude-mcp", "~/Library/Caches/playwright-mcp"]
 PLAYWRIGHT_OUTPUT_DIR = "${HOME}/Library/Caches/playwright-mcp"
 PLAYWRIGHT_HOOK_ERROR = "hooks.PreToolUse lacks hooks/guard-playwright-mcp.sh"
+GH_WRITE_HOOK_ERROR = "hooks.PreToolUse lacks hooks/ask-gh-pr-write.sh for Bash|Monitor with onFailure block"
 OBSIDIAN_DENY_WRITE = ["/**/.obsidian", "~/Obsidian/*/.gitignore"]
 OBSIDIAN_DENY_READ = ["/**/.obsidian/plugins"]
 OBSIDIAN_DENY = ["Edit(//**/.obsidian/**)", "Read(//**/.obsidian/plugins/**)"]
@@ -201,6 +202,17 @@ def settings():
                         {"type": "command", "command": "/bin/bash ~/.claude/hooks/viabash.sh"},
                     ],
                 },
+                {
+                    "matcher": "Bash|Monitor",
+                    "hooks": [
+                        {
+                            "type": "command",
+                            "command": "/bin/bash ~/.claude/hooks/ask-gh-pr-write.sh",
+                            "timeout": 30,
+                            "onFailure": "block",
+                        },
+                    ],
+                },
                 # guard-additional-dirs.sh の組は、テストが [-1] で触るので最後に置く。
                 {
                     "matcher": "mcp__playwright__.*",
@@ -303,6 +315,7 @@ class CheckRepoTests(unittest.TestCase):
         self.write("claude/hooks/viabash.sh", "#!/bin/bash\n")
         self.write("claude/hooks/guard-additional-dirs.sh", "#!/bin/bash\n")
         self.write("claude/hooks/guard-playwright-mcp.sh", "#!/bin/bash\n")
+        self.write("claude/hooks/ask-gh-pr-write.sh", "#!/bin/bash\n")
         self.write_playwright_args(["cli.js", "--output-dir", PLAYWRIGHT_OUTPUT_DIR])
         self.write("claude/scripts/status.sh", "#!/bin/bash\n", 0o755)
         self.write(CODEX_HANDOFF_SCRIPT, "#!/usr/bin/python3 -I\n", 0o755)
@@ -1261,6 +1274,85 @@ class CheckRepoTests(unittest.TestCase):
 
     def playwright_group(self, data):
         return next(g for g in data["hooks"]["PreToolUse"] if g["matcher"] == "mcp__playwright__.*")
+
+    def gh_write_group(self, data):
+        return next(g for g in data["hooks"]["PreToolUse"]
+                    if any(h["command"].endswith("hooks/ask-gh-pr-write.sh") for h in g["hooks"]))
+
+    def test_missing_gh_write_hook_fails(self):
+        # Bash(gh *) が allow なので、このフックが外れると gh api の書き込みも承認なしで動く。
+        data = settings()
+        data["hooks"]["PreToolUse"].remove(self.gh_write_group(data))
+        self.write_settings(data)
+        self.assert_fails("FAIL gh-write-hook", GH_WRITE_HOOK_ERROR)
+
+    def test_gh_write_hook_other_matcher_fails(self):
+        # Bash だけでは、Monitor のコマンドにフックが効かない（Claude Code 2.1.332 で確かめた）。
+        for matcher in ("Edit", "Bash", "Monitor"):
+            with self.subTest(matcher=matcher):
+                data = settings()
+                self.gh_write_group(data)["matcher"] = matcher
+                self.write_settings(data)
+                self.assert_fails("FAIL gh-write-hook", "hooks.PreToolUse lacks hooks/ask-gh-pr-write.sh for Bash|Monitor")
+
+    def test_gh_write_hook_other_command_fails(self):
+        data = settings()
+        self.gh_write_group(data)["hooks"][0]["command"] = "/bin/bash ~/.claude/hooks/viabash.sh"
+        self.write_settings(data)
+        self.assert_fails("FAIL gh-write-hook", GH_WRITE_HOOK_ERROR)
+
+    def test_gh_write_hook_without_block_fails(self):
+        data = settings()
+        del self.gh_write_group(data)["hooks"][0]["onFailure"]
+        self.write_settings(data)
+        self.assert_fails("FAIL gh-write-hook", GH_WRITE_HOOK_ERROR)
+
+    def test_gh_write_hook_prefixed_command_fails(self):
+        # 末尾だけを比べると、フックが動かない書き方（exit 0; …）でも通ってしまう。
+        data = settings()
+        self.gh_write_group(data)["hooks"][0]["command"] = "exit 0; /bin/bash ~/.claude/hooks/ask-gh-pr-write.sh"
+        self.write_settings(data)
+        self.assert_fails("FAIL gh-write-hook", GH_WRITE_HOOK_ERROR)
+
+    def test_gh_write_hook_short_or_missing_timeout_fails(self):
+        # timeout が短いと、判定の途中でフックが打ち切られる。下限は GH_WRITE_MIN_TIMEOUT（20 秒）で、
+        # 判定の処理の時間制限（10 秒）に、jq・grep・python の起動の余裕を足したもの。
+        for timeout in (5, 15, 19, None):
+            with self.subTest(timeout=timeout):
+                data = settings()
+                hook = self.gh_write_group(data)["hooks"][0]
+                if timeout is None:
+                    del hook["timeout"]
+                else:
+                    hook["timeout"] = timeout
+                self.write_settings(data)
+                self.assert_fails("FAIL gh-write-hook", GH_WRITE_HOOK_ERROR)
+
+    def test_gh_write_hook_minimum_timeout_passes(self):
+        data = settings()
+        self.gh_write_group(data)["hooks"][0]["timeout"] = 20
+        self.write_settings(data)
+        self.assert_passes()
+
+    def test_gh_write_hook_extra_keys_or_other_type_fail(self):
+        # async・asyncRewake のフックは、判断を返す前にツールが動く。if で絞ると gh api のときに動かないことがある。
+        for key, value in (("async", True), ("asyncRewake", True), ("if", "Bash(gh pr *)"), ("once", True),
+                           ("type", "http")):
+            with self.subTest(key=key):
+                data = settings()
+                self.gh_write_group(data)["hooks"][0][key] = value
+                self.write_settings(data)
+                self.assert_fails("FAIL gh-write-hook", GH_WRITE_HOOK_ERROR)
+
+    def test_disable_all_hooks_fails(self):
+        # disableAllHooks は、このフックも止める。gh api の書き込みを承認に回すものがなくなる。
+        # CLAUDE.md の規則は「置かない」なので、false でもキーがあれば失敗にする。
+        for value in (True, False):
+            with self.subTest(value=value):
+                data = settings()
+                data["disableAllHooks"] = value
+                self.write_settings(data)
+                self.assert_fails("FAIL gh-write-hook", "disableAllHooks must not be set")
 
     def test_missing_playwright_deny_fails(self):
         # Playwright MCP は sandbox の外で動く。run_code_unsafe は任意のコード、file_upload はプロジェクトのファイルを渡せる。

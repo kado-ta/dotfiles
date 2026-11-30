@@ -208,6 +208,18 @@ PLAYWRIGHT_DENY_READ = ("~/.crit",)
 PLAYWRIGHT_SERVER = "playwright"
 PLAYWRIGHT_HOOK = "hooks/guard-playwright-mcp.sh"
 PLAYWRIGHT_MATCHER = "mcp__playwright__.*"
+# gh の PR の書き込みと、読み取りと判定できない gh api を承認に回すフック。Bash(gh *) が allow なので、外れると
+# gh api の書き込みも承認なしで動く（sandbox の中では読み取り専用のトークンなので 403 になる）。
+# command は完全一致で比べる（末尾だけでは exit 0; … のような、フックが動かない書き方も通る）。timeout が短いと、
+# 判定の途中で打ち切られる。判定の処理（hooks/judge-gh-api.py）の TIME_LIMIT（10 秒）に、jq と grep の時間を足した
+# 余裕が要るので、下限は 20 秒にする。TIME_LIMIT を変えたら、ここも見直す。
+# matcher は Bash|Monitor。Monitor のコマンドにも Bash の権限の規則（Bash(gh *) の allow）が当たるが、matcher が
+# Bash だけだと、このフックは Monitor のコマンドに効かなかった（Claude Code 2.1.332 で確かめた）。
+GH_WRITE_HOOK = "hooks/ask-gh-pr-write.sh"
+GH_WRITE_MATCHER = "Bash|Monitor"
+GH_WRITE_COMMAND = "/bin/bash ~/.claude/hooks/ask-gh-pr-write.sh"
+GH_WRITE_MIN_TIMEOUT = 20
+GH_WRITE_KEYS = {"type", "command", "timeout", "onFailure"}
 # Obsidian の Vault。.obsidian/plugins のコードは、次に Obsidian が起動したとき sandbox の外で動き、その設定（data.json など）
 # には認証情報がある。.obsidian の中の symlink はリンク自体を差し替えられるので、.obsidian ごと書かせない。Vault を
 # 動かしても外れないよう、場所を問わず名前で判定する。Vault の .gitignore で .obsidian を外すと、sandbox の外の
@@ -620,6 +632,29 @@ def bash_rule_matches(rule, command):
         pattern, tail = pattern[:-2], "(?: .*)?"
     regex = ".*".join(re.escape(part) for part in pattern.split("*")) + tail
     return re.fullmatch(regex, command, re.S) is not None
+
+
+def gh_write_hook(hook):
+    # ほかのキーは付けさせない。async・asyncRewake は判断を返す前にツールを動かし、if は gh api のときに
+    # フックを動かさないことがある。
+    timeout = hook.get("timeout")
+    return (set(hook) == GH_WRITE_KEYS and hook.get("type") == "command" and hook.get("command") == GH_WRITE_COMMAND
+            and hook.get("onFailure") == "block" and isinstance(timeout, int) and not isinstance(timeout, bool)
+            and timeout >= GH_WRITE_MIN_TIMEOUT)
+
+
+def check_gh_write_hook(root):
+    settings = load_settings(root)
+    errors = []
+    # CLAUDE.md の規則は「置かない」。false でも、後で true に変える差分を見逃しやすいので、キーごと拒む。
+    if "disableAllHooks" in settings:
+        errors.append(f"{SETTINGS}: disableAllHooks must not be set (it turns off {GH_WRITE_HOOK})")
+    if not any(group.get("matcher") == GH_WRITE_MATCHER and any(gh_write_hook(hook) for hook in group.get("hooks", []))
+               for group in settings.get("hooks", {}).get("PreToolUse", [])):
+        errors.append(f"{SETTINGS}: hooks.PreToolUse lacks {GH_WRITE_HOOK} for {GH_WRITE_MATCHER} with onFailure block "
+                      f"(command {GH_WRITE_COMMAND}, timeout >= {GH_WRITE_MIN_TIMEOUT}, "
+                      f"keys {', '.join(sorted(GH_WRITE_KEYS))} only)")
+    return errors
 
 
 def check_codex_handoff(root):
@@ -1095,6 +1130,7 @@ CHECKS = (
     ("hook-tests-gate", check_hook_tests_gate),
     ("hook-scripts", check_hook_scripts),
     ("push-permissions", check_push_permissions),
+    ("gh-write-hook", check_gh_write_hook),
     ("codex-handoff", check_codex_handoff),
     ("edit-permissions", check_edit_permissions),
     ("playwright-mcp", check_playwright_mcp),

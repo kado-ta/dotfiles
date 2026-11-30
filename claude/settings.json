@@ -217,7 +217,6 @@
       "Bash(gh release create*)",
       "Bash(gh release delete*)",
       "Bash(gh repo sync*)",
-      "Bash(gh api *)",
       "Edit(~/dotfiles/claude/**)",
       "Edit(//**/.git/**/hooks/**)",
       "Edit(//**/.git/config)",
@@ -327,7 +326,7 @@
         ]
       },
       {
-        "matcher": "Bash",
+        "matcher": "Bash|Monitor",
         "hooks": [
           {
             "type": "command",
