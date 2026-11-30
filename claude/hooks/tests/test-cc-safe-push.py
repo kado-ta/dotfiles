@@ -455,6 +455,154 @@ class RealPushTests(Base):
         self.assertFalse(has_ref(self.dest, "refs/heads/feature/demo"))
 
 
+class ApprovalTests(Base):
+    """Crit の push のレビューの承認の記録（~/.cc-crit/approvals）の読み書きと照合。"""
+
+    def setUp(self):
+        super().setUp()
+        self.home = self.root / "home"
+        self.home.mkdir()
+
+    def record(self, d, **changes):
+        return {"version": 1, "git_common_dir": d.common, "github": d.slug, "branch": d.branch,
+                "head": d.sha, "base": "0" * 40, "pr": None,
+                "approved_at": "2026-11-30T00:00:00+00:00", "crit_session": "abcdefabcdef", **changes}
+
+    def approve(self, d, **changes):
+        return policy.write_approval(self.home, self.record(d, **changes))
+
+    def plant(self, d, data):
+        # ラッパーを通さずに、このブランチの記録の場所へ書く。
+        adir = policy.approvals_dir(self.home)
+        adir.mkdir(parents=True, exist_ok=True)
+        os.chmod(adir.parent, 0o700)
+        os.chmod(adir, 0o700)
+        path = adir / (policy.approval_key(d.common, d.branch) + ".json")
+        path.write_text(data if isinstance(data, str) else json.dumps(data), encoding="utf-8")
+        os.chmod(path, 0o600)
+        return path
+
+    def assert_denied(self, d):
+        with self.assertRaises(policy.PolicyError):
+            policy.check_approval(policy.load_approval(self.home, d), d)
+
+    def test_written_record_is_read_back(self):
+        d = self.evaluate()
+        self.assertEqual(d.common, str((self.repo / ".git").resolve()))
+        path = self.approve(d)
+        self.assertEqual(path.parent, policy.approvals_dir(self.home))
+        record = policy.load_approval(self.home, d)
+        policy.check_approval(record, d)
+        self.assertEqual((record["head"], record["branch"]), (d.sha, "feature/demo"))
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(policy.approvals_dir(self.home).stat().st_mode), 0o700)
+
+    def test_missing_record_is_denied(self):
+        self.assert_denied(self.evaluate())
+
+    def test_other_head_is_denied(self):
+        self.approve(self.evaluate())
+        local_git(self.repo, "commit", "--allow-empty", "-m", "more")
+        self.assert_denied(self.evaluate())
+
+    def test_other_repository_is_denied(self):
+        d = self.evaluate()
+        for changes in ({"git_common_dir": "/elsewhere/.git"}, {"github": "Example/Other"}, {"branch": "feature/other"}):
+            with self.subTest(changes=changes):
+                self.plant(d, self.record(d, **changes))
+                self.assert_denied(d)
+
+    def test_version_mismatch_is_denied(self):
+        d = self.evaluate()
+        self.plant(d, self.record(d, version=2))
+        self.assert_denied(d)
+
+    def test_malformed_record_is_denied(self):
+        d = self.evaluate()
+        for data in ("not json", "[]", self.record(d, base="0" * 39), self.record(d, base="G" * 40)):
+            with self.subTest(data=data):
+                self.plant(d, data)
+                self.assert_denied(d)
+
+    def test_branches_have_separate_records(self):
+        first = self.evaluate()
+        self.approve(first)
+        wt = self.root / "worktree"
+        local_git(self.repo, "worktree", "add", "-b", "feature/other", str(wt))
+        second = self.evaluate(wt)
+        self.approve(second)
+        for d in (first, second):
+            policy.check_approval(policy.load_approval(self.home, d), d)
+        self.assertEqual(len(list(policy.approvals_dir(self.home).glob("*.json"))), 2)
+
+    def test_symlinked_record_is_denied(self):
+        d = self.evaluate()
+        path = self.approve(d)
+        real = self.root / "real.json"
+        real.write_bytes(path.read_bytes())
+        os.chmod(real, 0o600)
+        path.unlink()
+        path.symlink_to(real)
+        self.assert_denied(d)
+
+    def test_hard_linked_record_is_denied(self):
+        d = self.evaluate()
+        path = self.approve(d)
+        os.link(path, self.root / "second-link.json")
+        self.assert_denied(d)
+
+    def test_record_owned_by_someone_else_is_denied(self):
+        d = self.evaluate()
+        self.approve(d)
+        real_fstat = os.fstat
+
+        def other_owner(fd):
+            st = real_fstat(fd)
+            return os.stat_result((st.st_mode, st.st_ino, st.st_dev, st.st_nlink, st.st_uid + 1, *st[5:]))
+
+        with mock.patch.object(os, "fstat", other_owner):
+            self.assert_denied(d)
+
+    def test_symlinked_approvals_directory_is_denied(self):
+        d = self.evaluate()
+        self.approve(d)
+        adir = policy.approvals_dir(self.home)
+        moved = self.root / "elsewhere"
+        os.rename(adir, moved)
+        adir.symlink_to(moved)
+        self.assert_denied(d)
+
+    def test_group_writable_directory_is_denied(self):
+        d = self.evaluate()
+        self.approve(d)
+        for directory in (policy.approvals_dir(self.home), policy.approvals_dir(self.home).parent):
+            with self.subTest(directory=directory):
+                os.chmod(directory, 0o770)
+                self.assert_denied(d)
+                os.chmod(directory, 0o700)
+
+    def test_write_does_not_follow_a_planted_symlink(self):
+        d = self.evaluate()
+        adir = policy.approvals_dir(self.home)
+        adir.mkdir(parents=True)
+        victim = self.root / "victim.txt"
+        victim.write_text("keep\n", encoding="utf-8")
+        (adir / (policy.approval_key(d.common, d.branch) + ".json")).symlink_to(victim)
+        self.approve(d)
+        self.assertEqual(victim.read_text(encoding="utf-8"), "keep\n")
+        policy.check_approval(policy.load_approval(self.home, d), d)
+
+    def test_write_refuses_a_symlinked_directory(self):
+        d = self.evaluate()
+        elsewhere = self.root / "elsewhere"
+        elsewhere.mkdir()
+        (self.home / ".cc-crit").mkdir()
+        policy.approvals_dir(self.home).symlink_to(elsewhere)
+        with self.assertRaises(policy.PolicyError):
+            self.approve(d)
+        self.assertEqual(list(elsewhere.iterdir()), [])
+
+
 CLT = "/Library/Developer/CommandLineTools/usr/bin"
 
 
