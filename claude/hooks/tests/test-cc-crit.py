@@ -18,6 +18,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 BIN = Path(__file__).resolve().parents[2] / "bin"
@@ -672,7 +673,7 @@ class ReviewTests(RunBase):
         self.assertEqual(self.recorded("crit"), [])
 
 
-class CopyTests(RunBase):
+class CopyBase(RunBase):
     """push のレビューの、ハッシュを検証した写し。偽の sandbox-exec は git をそのまま動かす。"""
 
     def setUp(self):
@@ -706,6 +707,8 @@ class CopyTests(RunBase):
     def leftovers(self):
         return sorted(p.name for p in wrapper.private_tmp(self.crit_home).iterdir())
 
+
+class CopyTests(CopyBase):
     def test_copy_has_the_range_with_verified_objects(self):
         copy = self.copy()
         self.check(copy)
@@ -788,6 +791,137 @@ class CopyTests(RunBase):
         self.assertTrue(outside.exists())
         wrapper.remove_copy(copy, self.crit_home)
         self.assertEqual(self.leftovers(), [])
+
+
+def escaped(cp):
+    # バックスラッシュと u と 16 進 4 桁（一覧での見えない文字の書き方）。
+    return chr(92) + "u%04x" % cp
+
+
+class InvisibleTests(Base):
+    def test_zero_width_space_is_found(self):
+        self.assertEqual(wrapper.invisible_chars("a" + chr(0x200B) + "b"), [(1, 2, escaped(0x200B))])
+
+    def test_bidi_override_is_found(self):
+        self.assertEqual(wrapper.invisible_chars("x\nab" + chr(0x202E) + "c"), [(2, 3, escaped(0x202E))])
+
+    def test_zwj_is_listed_but_not_denied(self):
+        family = chr(0x1F468) + chr(0x200D) + chr(0x1F469)
+        self.assertEqual(wrapper.invisible_chars(family), [(1, 2, escaped(0x200D))])
+        pr_module, _ = wrapper.load_push_wrappers(BIN)
+        pr = {"title": "feat: family", "body": family}
+        self.assertEqual(wrapper.parse_push({"pr": pr}, pr_module), {"since": None, "pr": pr})
+        self.assertEqual(wrapper.escape_invisible(family), chr(0x1F468) + escaped(0x200D) + chr(0x1F469))
+
+    def test_tab_and_newline_are_not_listed(self):
+        # CRLF の CR は改行の一部とみなす。単独の CR は挙げる。
+        self.assertEqual(wrapper.invisible_chars("a\tb\nc d\r\ne"), [])
+        self.assertEqual(wrapper.invisible_chars("a\rb"), [(1, 2, escaped(0x000D))])
+
+    def test_hangul_filler_and_nbsp_are_found(self):
+        self.assertEqual([c for _, _, c in wrapper.invisible_chars(chr(0x3164) + chr(0x00A0) + " ")],
+                         [escaped(0x3164), escaped(0x00A0)])
+
+
+class ListingTests(CopyBase):
+    """公開されるもの一覧と、表示のためだけのコミット。"""
+
+    def setUp(self):
+        super().setUp()
+        self.decision = SimpleNamespace(slug="Example/Safe", branch="feature/demo")
+        self.pr = {"title": "feat: demo", "body": "PR body line", "base": "main", "draft": False}
+
+    def listing(self, head=None, pr=None, base=None):
+        head = head or self.head
+        copy = self.copy(head)
+        self.addCleanup(wrapper.remove_copy, copy, self.crit_home)
+        text = wrapper.listing_text(copy, base or self.base, head, self.decision, {"since": None, "pr": pr},
+                                    self.home, self.crit_home)
+        return copy, text
+
+    def commit_file(self, name, content, message):
+        path = self.repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+        self.git("--literal-pathspecs", "add", "--", name)
+        self.git("commit", "-q", "-m", message)
+        return self.git("rev-parse", "HEAD")
+
+    def test_lists_destination_range_and_pr_text(self):
+        _, text = self.listing(pr=self.pr)
+        for expected in ("Example/Safe", "feature/demo", f"{self.base}..{self.head}", "feat: demo", "PR body line",
+                         "add a", "push されない"):
+            self.assertIn(expected, text)
+        _, text = self.listing(pr=None)
+        self.assertIn("PR の文面はない", text)
+
+    def test_raw_commit_headers_are_listed(self):
+        tree = self.git("rev-parse", f"{self.head}^{{tree}}")
+        raw = (f"tree {tree}\nparent {self.head}\nauthor T <t@e> 0 +0000\ncommitter Other <o@e> 0 +0000\n"
+               f"encoding ISO-8859-1\nx-extra hidden-header-value\n\nodd commit\n")
+        sha = subprocess.run(["git", "-C", str(self.repo), "hash-object", "--literally", "-t", "commit", "-w", "--stdin"],
+                             input=raw, capture_output=True, text=True, check=True).stdout.strip()
+        self.git("update-ref", "refs/heads/feature/demo", sha)
+        _, text = self.listing(head=sha)
+        for expected in ("x-extra hidden-header-value", "encoding ISO-8859-1", "committer Other <o@e> 0 +0000"):
+            self.assertIn(expected, text)
+
+    def test_change_hidden_by_a_later_commit_is_listed(self):
+        first = self.commit_file("tmp-note.txt", "TEMP-ONLY-LINE\n", "add note")
+        self.commit_file("a.txt", "hello\nline-only-in-the-middle\n", "middle version")
+        self.git("rm", "-q", "tmp-note.txt")
+        self.commit_file("a.txt", "hello\nfinal\n", "final version")
+        head = self.git("rev-parse", "HEAD")
+        _, text = self.listing(head=head)
+        hidden = text.split("## 累積の差分に出ない変更", 1)[1]
+        self.assertIn("TEMP-ONLY-LINE", hidden)
+        self.assertIn("line-only-in-the-middle", hidden)
+        self.assertIn(first[:12], hidden)
+        self.assertNotIn("+final", hidden)
+
+    def test_mode_change_and_symlink_target_are_listed(self):
+        (self.repo / "run.sh").write_text("echo hi\n", encoding="utf-8")
+        os.chmod(self.repo / "run.sh", 0o755)
+        os.symlink("README.md", self.repo / "link")
+        self.git("add", "run.sh", "link")
+        self.git("commit", "-q", "-m", "script and link")
+        self.git("update-index", "--chmod=-x", "run.sh")
+        self.git("commit", "-q", "-m", "not executable")
+        head = self.git("rev-parse", "HEAD")
+        _, text = self.listing(head=head)
+        self.assertIn("link -> README.md", text)
+        self.assertIn("100755", text)
+
+    def test_invisible_characters_in_paths_messages_and_pr_are_listed(self):
+        head = self.commit_file("a" + chr(0x200B) + ".txt", "see" + chr(0x2060) + "this\n",
+                                "docs: zero" + chr(0x200B) + "width")
+        pr = dict(self.pr, body="right" + chr(0x202E) + "left")
+        _, text = self.listing(head=head, pr=pr)
+        section = text.split("## 見えない文字", 1)[1]
+        for cp in (0x200B, 0x2060, 0x202E):
+            self.assertIn(escaped(cp), section)
+        # 一覧の本文にも、見えない文字そのものは残さない。
+        self.assertEqual(wrapper.invisible_chars(text), [])
+
+    def test_listing_commit_adds_only_the_listing_file(self):
+        copy, text = self.listing(pr=self.pr)
+        listing = wrapper.add_listing_commit(copy, self.head, text, self.home, self.crit_home)
+
+        def in_copy(*args):
+            return subprocess.run(["git", "-C", str(copy), *args], check=True, capture_output=True,
+                                  text=True).stdout.strip()
+
+        self.assertEqual(in_copy("rev-parse", f"{listing}^"), self.head)
+        self.assertEqual(in_copy("diff-tree", "-r", "--name-only", "--no-commit-id", self.head, listing),
+                         wrapper.LISTING_PATH)
+        self.assertEqual(in_copy("show", f"{listing}:{wrapper.LISTING_PATH}"), text.rstrip("\n"))
+        self.assertIn("not pushed", in_copy("log", "-1", "--format=%s", listing))
+
+    def test_listing_commit_is_not_in_the_working_repository(self):
+        copy, text = self.listing()
+        listing = wrapper.add_listing_commit(copy, self.head, text, self.home, self.crit_home)
+        missing = subprocess.run(["git", "-C", str(self.repo), "cat-file", "-e", listing], capture_output=True)
+        self.assertNotEqual(missing.returncode, 0)
 
 
 class BrowserTests(RunBase):

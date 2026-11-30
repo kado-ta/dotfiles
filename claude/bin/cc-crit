@@ -28,6 +28,7 @@ import stat
 import subprocess
 import sys
 import time
+import unicodedata
 import uuid
 from pathlib import Path
 from typing import Any
@@ -88,6 +89,13 @@ PUSH_WRAPPERS_MISSING = "cc-safe-push and cc-safe-pr must be installed for the p
 LISTING_DIR = ".cc-crit-push"
 LISTING_PATH = f"{LISTING_DIR}/PUSH.md"
 COPY_FAILED = "the commits could not be copied with verified hashes"
+LISTING_MESSAGE = "cc-crit: push review listing (not pushed)"
+LISTING_IDENTITY = ("-c", "user.name=cc-crit", "-c", "user.email=cc-crit@localhost")
+# 見えない文字として一覧に挙げるもの: Unicode の Cf・Cc（改行とタブを除く）・Zs（U+0020 を除く）・Zl・Zp と、
+# 分類では見える文字でも、表示では空白になるか何も出ない文字（ハングルの埋め字、点字の空白、異体字セレクタなど）。
+INVISIBLE_RANGES = ((0x034F, 0x034F), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F), (0x2800, 0x2800),
+                    (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFFA0, 0xFFA0), (0xE0100, 0xE01EF))
+BACKSLASH = chr(92)
 REPLY_FIELDS = {"reply_to", "body"}
 # Finish の後に crit が出す案内文（crit の Go のテンプレート）。既定の案内は crit comment で返信し、
 # crit --session で次のラウンドへ進むよう書くが、Claude Code からは crit を直接実行できない。
@@ -685,6 +693,143 @@ def check_range(copy: Path, base: str, head: str, home_real: Path, crit_home: Pa
             raise Denied(f"{LISTING_DIR} is reserved for the push review listing")
     if profile_git(home_real, crit_home, copy, "ls-tree", "--name-only", head, "--", LISTING_DIR).strip():
         raise Denied(f"{LISTING_DIR} is reserved for the push review listing")
+
+
+def is_invisible(ch: str) -> bool:
+    if ch in "\n\t":
+        return False
+    category = unicodedata.category(ch)
+    if category in ("Cf", "Cc", "Zl", "Zp") or (category == "Zs" and ch != " "):
+        return True
+    return any(low <= ord(ch) <= high for low, high in INVISIBLE_RANGES)
+
+
+def escape_char(ch: str) -> str:
+    code = ord(ch)
+    return BACKSLASH + ("u%04x" % code if code <= 0xFFFF else "U%08x" % code)
+
+
+def crlf(text: str, i: int) -> bool:
+    # CRLF の CR は改行の一部とみなす。
+    return text[i] == "\r" and text[i + 1:i + 2] == "\n"
+
+
+def invisible_chars(text: str) -> list[tuple[int, int, str]]:
+    """見えない文字の（行, 列, 表記）。行と列は 1 から数え、列は Unicode の文字単位。"""
+    result, line, column = [], 1, 0
+    for i, ch in enumerate(text):
+        if ch == "\n":
+            line, column = line + 1, 0
+            continue
+        column += 1
+        if is_invisible(ch) and not crlf(text, i):
+            result.append((line, column, escape_char(ch)))
+    return result
+
+
+def escape_invisible(text: str) -> str:
+    return "".join(escape_char(ch) if is_invisible(ch) and not crlf(text, i) else ch for i, ch in enumerate(text))
+
+
+def fenced(text: str, info: str = "text") -> list[str]:
+    # 中身のバッククォートより長い囲みにする。中身で囲みを閉じさせない。
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    fence = "`" * max(3, longest + 1)
+    return [fence + info, text.rstrip("\n"), fence]
+
+
+def raw_entries(raw: bytes) -> list[tuple[str, str, str, str, str]]:
+    """git の --raw -z の出力を（old mode, new mode, old sha, new sha, path）にする。"""
+    tokens, result, i = raw.split(b"\0"), [], 0
+    while i < len(tokens):
+        header = tokens[i].lstrip(b"\n")
+        if not header.startswith(b":"):
+            i += 1
+            continue
+        fields = header[1:].decode("ascii", "replace").split(" ")
+        if len(fields) != 5 or i + 1 >= len(tokens):
+            raise Denied("unexpected git output")
+        result.append((fields[0], fields[1], fields[2], fields[3], tokens[i + 1].decode("utf-8", "surrogateescape")))
+        i += 2
+    return result
+
+
+def listing_text(copy: Path, base: str, head: str, decision: Any, push: dict[str, Any],
+                 home_real: Path, crit_home: Path) -> str:
+    """push で公開されるもののうち、crit の range モードの画面に出ないものを、すべて書いた Markdown。"""
+    def git(*args: str) -> bytes:
+        return profile_git(home_real, crit_home, copy, "--literal-pathspecs", *args)
+
+    commits = git("rev-list", "--reverse", f"{base}..{head}").decode("ascii").split()
+    cumulative = raw_entries(git("diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-abbrev", base, head))
+    final = {path: (new_mode, new_sha) for _, new_mode, _, new_sha, path in cumulative}
+    scan: list[tuple[str, str]] = [("ブランチ名", decision.branch)]
+    out = ["# 公開されるもの一覧（push のレビュー）", "",
+           "このファイルは、画面に出ないものを見せるために cc-crit が作った。push されない。", "",
+           "## 送り先", "", f"- リポジトリ: {decision.slug}", f"- ブランチ: {escape_invisible(decision.branch)}",
+           f"- 範囲: {base}..{head}（コミット {len(commits)} 個）", "", "## PR", ""]
+    pr = push.get("pr")
+    if pr is None:
+        out += ["PR の文面はない（push だけを承認する）。この承認では PR を作れない。", ""]
+    else:
+        out += [f"- タイトル: {escape_invisible(pr['title'])}", f"- base: {pr.get('base', '（リポジトリの既定のブランチ）')}",
+                f"- draft: {'true' if pr.get('draft') else 'false'}", "", "本文:", "",
+                *fenced(escape_invisible(pr["body"])), ""]
+        scan += [("PR のタイトル", pr["title"]), ("PR の本文", pr["body"])]
+    out += ["## コミット", ""]
+    hidden: list[str] = []
+    for sha in commits:
+        raw = git("cat-file", "commit", sha).decode("utf-8", "replace")
+        out += [f"### {sha}", "", *fenced(escape_invisible(raw)), ""]
+        scan.append((f"コミット {sha[:12]}", raw))
+        parents = git("rev-list", "--parents", "-n", "1", sha).decode("ascii").split()[1:]
+        # 根のコミットは空の木と比べる。マージは最初の親と比べる（ほかの親のコミットも範囲に入る）。
+        changes = git("diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-abbrev", "--root",
+                      *(parents[:1] or []), sha)
+        for old_mode, new_mode, _, new_sha, path in raw_entries(changes):
+            scan.append((f"パス（{sha[:12]}）", path))
+            if new_mode == "000000" or final.get(path) == (new_mode, new_sha):
+                continue
+            if parents:
+                patch = git("diff", "--no-color", "--no-ext-diff", "--no-textconv", parents[0], sha, "--", path)
+            else:
+                patch = git("show", "--no-color", "--no-ext-diff", "--no-textconv", "--format=", sha, "--", path)
+            text = patch.decode("utf-8", "replace")
+            hidden += [f"### {sha[:12]} {escape_invisible(path)}", "", *fenced(escape_invisible(text), "diff"), ""]
+            scan.append((f"途中の変更 {sha[:12]} {path}", text))
+    out += ["## 累積の差分に出ない変更", ""]
+    out += hidden or ["なし（途中のコミットにだけある変更はない）。", ""]
+    modes: list[str] = []
+    for path, (new_mode, new_sha) in final.items():
+        if new_mode == "120000":
+            target = git("cat-file", "blob", new_sha).decode("utf-8", "surrogateescape")
+            modes.append(f"- symlink: {escape_invisible(path)} -> {escape_invisible(target)}")
+            scan.append((f"symlink の先 {path}", target))
+        elif new_mode in ("100644", "100755"):
+            content = git("cat-file", "blob", new_sha)
+            # NUL を含むファイルはバイナリとみなし、見えない文字を数えない（git の判定と同じ）。
+            if b"\0" not in content:
+                scan.append((f"ファイル {path}", content.decode("utf-8", "replace")))
+    for old_mode, new_mode, _, _, path in cumulative:
+        if old_mode != "000000" and new_mode != "000000" and old_mode != new_mode:
+            modes.append(f"- mode: {escape_invisible(path)}: {old_mode} -> {new_mode}")
+    out += ["## mode の変化と symlink の先", "", *(modes or ["なし。"]), ""]
+    found = [f"- {escape_invisible(where)}: {line} 行 {column} 列 {code}"
+             for where, text in scan for line, column, code in invisible_chars(text)]
+    out += ["## 見えない文字", "", *(found or ["なし。"]), ""]
+    return "\n".join(out)
+
+
+def add_listing_commit(copy: Path, head: str, text: str, home_real: Path, crit_home: Path) -> str:
+    """head の木に一覧のファイルを足した、表示のためだけのコミットを写しの中に作る。"""
+    def git(*args: str, stdin: bytes | None = None) -> str:
+        return profile_git(home_real, crit_home, copy, *LISTING_IDENTITY, *args, stdin=stdin).decode("ascii").strip()
+
+    blob = git("hash-object", "-w", "--stdin", stdin=(text.rstrip("\n") + "\n").encode("utf-8"))
+    sub = git("mktree", "-z", stdin=f"100644 blob {blob}\tPUSH.md\0".encode("ascii"))
+    entries = profile_git(home_real, crit_home, copy, "ls-tree", "-z", head)
+    root = git("mktree", "-z", stdin=entries + f"040000 tree {sub}\t{LISTING_DIR}\0".encode("ascii"))
+    return git("commit-tree", root, "-p", head, "-m", LISTING_MESSAGE)
 
 
 def run_review(files: list[str], top: Path, home_real: Path, crit_home: Path, lock: StartLock) -> int:
