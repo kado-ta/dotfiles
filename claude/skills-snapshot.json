@@ -15,7 +15,7 @@
     "understand-anything:tour-builder"
   ],
   "gstack": {
-    "version": "1.103.3.0"
+    "version": "1.105.4.0"
   },
   "plugin_hooks": {
     "crit@crit": [
@@ -49,7 +49,7 @@
       "scopes": [
         "user"
       ],
-      "version": "0.15.48"
+      "version": "0.15.50"
     },
     "ruby-lsp@claude-plugins-official": {
       "enabled": true,
@@ -115,7 +115,7 @@
       "user_invocable": true
     },
     "build-check": {
-      "description": "sha256:fd345b08048e300f",
+      "description": "sha256:5a39a9a1e59ddafb",
       "dmi": false,
       "hooks": null,
       "override": "on",
@@ -242,14 +242,6 @@
       "provider": "crit",
       "user_invocable": true
     },
-    "cso": {
-      "description": "sha256:281e49787367e45f",
-      "dmi": false,
-      "hooks": null,
-      "override": "on",
-      "provider": "gstack",
-      "user_invocable": true
-    },
     "design-consultation": {
       "description": "sha256:992f651462b3ff37",
       "dmi": false,
@@ -354,6 +346,14 @@
       "provider": "gstack",
       "user_invocable": true
     },
+    "gstack-ship": {
+      "description": "sha256:97e3e5951b7172f7",
+      "dmi": false,
+      "hooks": null,
+      "override": "off",
+      "provider": "gstack",
+      "user_invocable": true
+    },
     "gstack-upgrade": {
       "description": "sha256:5966eea32f7e8d2b",
       "dmi": false,
@@ -443,7 +443,7 @@
       "user_invocable": true
     },
     "make-pdf": {
-      "description": "sha256:30995b5e98f9f04f",
+      "description": "sha256:a7e0b598f058f25e",
       "dmi": false,
       "hooks": null,
       "override": "on",
@@ -947,7 +947,7 @@
       "user_invocable": true
     },
     "pstack:statechart": {
-      "description": "sha256:0e27192a6370d29f",
+      "description": "sha256:c7b2f9d295ab64a4",
       "dmi": true,
       "hooks": null,
       "override": null,
@@ -1084,14 +1084,6 @@
     },
     "setup-gbrain": {
       "description": "sha256:c1bdbc036a0c0b00",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
-    "ship": {
-      "description": "sha256:97e3e5951b7172f7",
       "dmi": false,
       "hooks": null,
       "override": "off",
@@ -1243,7 +1235,7 @@
       "user_invocable": true
     },
     "sync-gbrain": {
-      "description": "sha256:a9929434438588d6",
+      "description": "sha256:b81eff8213ec7a7f",
       "dmi": false,
       "hooks": null,
       "override": "off",

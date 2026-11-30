@@ -272,7 +272,7 @@
     "ios-design-review": "off",
     "ios-sync": "off",
     "ios-clean": "off",
-    "ship": "off",
+    "gstack-ship": "off",
     "land-and-deploy": "off",
     "setup-deploy": "off",
     "landing-report": "off",
@@ -493,8 +493,7 @@
     },
     "filesystem": {
       "allowWrite": [
-        "~/.gstack/projects",
-        "~/.gstack/security/cso"
+        "~/.gstack/projects"
       ],
       "denyWrite": [
         "~/.config/mise",
