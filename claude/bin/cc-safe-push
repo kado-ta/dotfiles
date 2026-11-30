@@ -34,6 +34,9 @@ PROTECTED = frozenset(("main", "master", "staging"))
 HEADS = "refs/heads/"
 TRANSPORT = "ssh"
 PUSH_TIMEOUT = 600
+# base の確認と push で SSH の接続を 1 本にまとめ、1Password の承認を 1 回にする。push の後に閉じる。
+CONTROL_PERSIST = 30
+REMOTE_UNREADABLE = "PUSH FAILED: could not read the remote branches"
 EXIT_FAILED = 1
 EXIT_DENIED = 2
 SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*\Z")
@@ -53,6 +56,10 @@ FAILURE_HINTS = (
 
 
 class PolicyError(Exception):
+    pass
+
+
+class RemoteError(Exception):
     pass
 
 
@@ -77,20 +84,25 @@ def agent_socket(home: Path) -> Path:
     return home / ".1password/agent.sock"
 
 
-def ssh_command(home: Path) -> str:
+def ssh_command(home: Path, control: Path | None = None) -> str:
     # ~/.ssh/config は読まない（ProxyCommand や Match exec を含みうるため）。
     # エージェントの鍵を使うので、IdentityFile なしで IdentitiesOnly=yes にしない。
     # ssh は -o を設定ファイルの行と同じように解釈するので、空白を含む値には二重引用符が必要。
-    return " ".join((
+    parts = [
         SSH, "-F", "/dev/null", "-o", "BatchMode=yes",
         "-o", "StrictHostKeyChecking=yes", "-o", "ProxyCommand=none",
         "-o", "IdentityFile=none",
         "-o", shlex.quote(f'IdentityAgent="{agent_socket(home)}"'),
         "-o", shlex.quote(f'UserKnownHostsFile="{home / ".ssh/known_hosts"}"'),
-    ))
+    ]
+    if control is not None:
+        # 制御用のソケットは private_root() の下に置く。sandbox からは書けず、UNIX ソケットにもつなげない。
+        parts += ["-o", "ControlMaster=auto", "-o", shlex.quote(f'ControlPath="{control / "cm"}"'),
+                  "-o", f"ControlPersist={CONTROL_PERSIST}"]
+    return " ".join(parts)
 
 
-def clean_env(home: Path) -> dict[str, str]:
+def clean_env(home: Path, control: Path | None = None) -> dict[str, str]:
     # GIT_*、DYLD_*、PYTHON*、PATH、SSH_ASKPASS などを引き継がない。
     # GIT_NO_LAZY_FETCH は、オブジェクトが欠けているときにリポジトリの設定に従って fetch が動くのを止める。
     return {
@@ -99,16 +111,16 @@ def clean_env(home: Path) -> dict[str, str]:
         "GIT_CONFIG_SYSTEM": "/dev/null", "GIT_TERMINAL_PROMPT": "0",
         "GIT_ALLOW_PROTOCOL": TRANSPORT,
         "GIT_NO_LAZY_FETCH": "1",
-        "GIT_SSH_COMMAND": ssh_command(home),
+        "GIT_SSH_COMMAND": ssh_command(home, control),
         "SSH_AUTH_SOCK": str(agent_socket(home)),
     }
 
 
-def run(cwd: Path, *args: str, timeout: int = 30) -> subprocess.CompletedProcess:
+def run(cwd: Path, *args: str, timeout: int = 30, control: Path | None = None) -> subprocess.CompletedProcess:
     # text=True にしない。CR を LF に変換するので、CR を含むパスを別のパスと誤認する。
     return subprocess.run(
         [GIT, "-C", str(cwd), "-c", "core.hooksPath=/dev/null", *args],
-        env=clean_env(user_home()), stdin=subprocess.DEVNULL, check=False,
+        env=clean_env(user_home(), control), stdin=subprocess.DEVNULL, check=False,
         capture_output=True, timeout=timeout,
     )
 
@@ -298,7 +310,54 @@ def private_root() -> Path:
     return Path(subprocess.check_output(["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"], env={}, text=True).strip())
 
 
-def push(d: Decision) -> int:
+def approved_base(d: Decision) -> str:
+    record = load_approval(user_home(), d)
+    check_approval(record, d)
+    return record["base"]
+
+
+def verify_base_on_remote(d: Decision, base: str, control: Path | None = None) -> None:
+    """レビューの範囲の base が、GitHub のどれかのブランチから届くことを確かめる。
+
+    base がリモートにあれば、push で送られるコミット（リモートにないもの）は、すべて base..HEAD に入る。
+    作業リポジトリのオブジェクトと remote-tracking ref は sandbox から書き換えられるので使わない。
+    alternates のない空のリポジトリに、リモートのすべてのブランチのコミットだけ（木とファイルなし）を取り、
+    取ったオブジェクトだけで確かめる。
+    """
+    try:
+        check = Path(tempfile.mkdtemp(prefix="cc-safe-push.check.", dir=private_root()))
+    except OSError:
+        raise RemoteError()
+    try:
+        git(check, "init", "--quiet", "--bare", "--template=", ".")
+        # 木を省いて取るには、取得元を名前付きの promisor にしておく。URL のままでは、ローカルのパスのときに
+        # git が promisor を記録できず、木のないコミットを受け取れない。
+        for key, value in (("url", remote_url(d.slug)), ("promisor", "true"), ("partialclonefilter", "tree:0")):
+            git(check, "config", f"remote.check.{key}", value)
+        cp = run(check, "fetch", "--quiet", "--no-tags", "--filter=tree:0", "check",
+                 f"+{HEADS}*:refs/remotes/check/*", timeout=PUSH_TIMEOUT, control=control)
+        if cp.returncode:
+            raise RemoteError()
+        # 取ったコミットは、取ったブランチの先端から届くものだけ。
+        if run(check, "cat-file", "-e", f"{base}^{{commit}}").returncode:
+            raise PolicyError("the reviewed range does not start at a commit on GitHub; open the push review again")
+    except (PolicyError, RemoteError):
+        raise
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        raise RemoteError()
+    finally:
+        shutil.rmtree(check, ignore_errors=True)
+
+
+def close_control(control: Path) -> None:
+    # ControlPersist を待たずに、まとめた接続を閉じる。
+    if os.path.lexists(control / "cm"):
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+            subprocess.run([SSH, "-F", "/dev/null", "-o", f"ControlPath={control / 'cm'}", "-O", "exit", "git@github.com"],
+                           env={"PATH": "/usr/bin:/bin"}, stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+
+
+def push(d: Decision, control: Path | None = None) -> int:
     """オブジェクトだけを借りる空のリポジトリから push する。
 
     この push は作業リポジトリの設定とフックを読まないので、実行中でも送り先を変えられない。
@@ -316,7 +375,7 @@ def push(d: Decision) -> int:
         (work / "objects/info").mkdir(parents=True, exist_ok=True)
         (work / "objects/info/alternates").write_text(d.objects + "\n", encoding="utf-8")
         cp = run(work, "push", "--no-verify", "--",
-                 remote_url(d.slug), f"{d.sha}:{HEADS}{d.branch}", timeout=PUSH_TIMEOUT)
+                 remote_url(d.slug), f"{d.sha}:{HEADS}{d.branch}", timeout=PUSH_TIMEOUT, control=control)
     except (PolicyError, OSError, ValueError, subprocess.TimeoutExpired):
         print("PUSH FAILED: git could not be run", file=sys.stderr)
         return EXIT_FAILED
@@ -333,10 +392,35 @@ def push(d: Decision) -> int:
 
 def execute() -> int:
     decision = evaluate(Path.cwd())
+    base = ""
+    if decision.kind == "allow":
+        # Crit の push のレビューで承認された HEAD だけを送る。
+        try:
+            base = approved_base(decision)
+        except PolicyError as e:
+            decision = Decision("deny", str(e))
     if decision.kind == "deny":
         print("DENIED: " + decision.reason, file=sys.stderr)
         return EXIT_DENIED
-    return push(decision)
+    try:
+        control = Path(tempfile.mkdtemp(prefix="cc-safe-push.ssh.", dir=private_root()))
+    except OSError:
+        print("PUSH FAILED: cannot create a private temporary directory;"
+              " run cc-safe-push alone so that it runs outside the sandbox", file=sys.stderr)
+        return EXIT_FAILED
+    try:
+        try:
+            verify_base_on_remote(decision, base, control)
+        except PolicyError as e:
+            print("DENIED: " + str(e), file=sys.stderr)
+            return EXIT_DENIED
+        except RemoteError:
+            print(REMOTE_UNREADABLE, file=sys.stderr)
+            return EXIT_FAILED
+        return push(decision, control)
+    finally:
+        close_control(control)
+        shutil.rmtree(control, ignore_errors=True)
 
 
 def main() -> int:

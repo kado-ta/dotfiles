@@ -275,6 +275,18 @@ class PolicyTests(Base):
         self.assertEqual(options["identityfile"], "none")
         self.assertEqual(options["batchmode"], "yes")
         self.assertNotIn("proxycommand", options)
+        self.assertEqual(options["controlmaster"], "false")
+
+    def test_ssh_command_can_share_one_connection(self):
+        # base の確認と push で、SSH の接続（1Password の承認）を 1 本にまとめる。
+        home, control = Path("/Users/some one"), Path("/private/var/folders/x/T/cc-safe-push.ssh.abc")
+        cp = subprocess.run(["/bin/sh", "-c", policy.ssh_command(home, control) + " -G github.com"],
+                            capture_output=True, text=True)
+        self.assertEqual(cp.returncode, 0, cp.stderr)
+        options = dict(line.split(" ", 1) for line in cp.stdout.splitlines() if " " in line)
+        self.assertEqual(options["controlmaster"], "auto")
+        self.assertEqual(options["controlpath"], str(control / "cm"))
+        self.assertEqual(options["controlpersist"], str(policy.CONTROL_PERSIST))
 
 
 class ProductionAllowlistTests(Base):
@@ -314,7 +326,19 @@ class ProductionAllowlistTests(Base):
 
 
 class ExecuteTests(Base):
-    decision = {"slug": "Example/Safe", "branch": "feature/demo", "sha": "a" * 40, "objects": "/x"}
+    decision = {"slug": "Example/Safe", "branch": "feature/demo", "sha": "a" * 40, "objects": "/x", "common": "/r/.git"}
+
+    def setUp(self):
+        super().setUp()
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.caches = self.root / "caches"
+        self.caches.mkdir()
+        for name, value in (("user_home", lambda: self.home), ("private_root", lambda: self.caches),
+                            ("verify_base_on_remote", lambda d, base, control=None: None)):
+            patcher = mock.patch.object(policy, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def execute(self, kind):
         d = policy.Decision(kind, "reason", **self.decision)
@@ -323,14 +347,21 @@ class ExecuteTests(Base):
                 with contextlib.redirect_stderr(io.StringIO()):
                     return policy.execute(), pushed.called
 
-    def test_allow_pushes(self):
+    def test_approved_head_pushes(self):
+        d = policy.Decision("allow", "reason", **self.decision)
+        policy.write_approval(self.home, {"version": 1, "git_common_dir": d.common, "github": d.slug,
+                                          "branch": d.branch, "head": d.sha, "base": "b" * 40})
         self.assertEqual(self.execute("allow"), (0, True))
+        self.assertEqual(list(self.caches.iterdir()), [])
+
+    def test_missing_approval_never_pushes(self):
+        self.assertEqual(self.execute("allow"), (policy.EXIT_DENIED, False))
 
     def test_deny_never_pushes(self):
         self.assertEqual(self.execute("deny"), (policy.EXIT_DENIED, False))
 
 
-class RealPushTests(Base):
+class PushBase(Base):
     """SSH と GitHub だけをローカルの bare リポジトリへの file 転送に置き換える。"""
 
     def setUp(self):
@@ -339,6 +370,8 @@ class RealPushTests(Base):
         self.other = self.root / "other.git"
         for bare in (self.dest, self.other):
             subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
+        # GitHub と同じく、コミットだけの取得（--filter）に応じる。
+        local_git(self.dest, "config", "uploadpack.allowFilter", "true")
         self.caches = self.root / "caches"
         self.caches.mkdir()
         for name, value in (("TRANSPORT", "file"), ("private_root", lambda: self.caches), ("remote_url", lambda slug: str(self.dest))):
@@ -354,6 +387,8 @@ class RealPushTests(Base):
             rc = policy.push(d)
         return rc, out.getvalue() + err.getvalue()
 
+
+class RealPushTests(PushBase):
     def test_pushes_only_the_current_branch(self):
         local_git(self.repo, "tag", "-a", "v1", "-m", "v1")
         local_git(self.repo, "branch", "feature/other")
@@ -453,6 +488,101 @@ class RealPushTests(Base):
         with mock.patch.object(policy, "TRANSPORT", "ssh"):
             self.assertEqual(self.push()[0], policy.EXIT_FAILED)
         self.assertFalse(has_ref(self.dest, "refs/heads/feature/demo"))
+
+
+class BaseCheckTests(PushBase):
+    """push の前に、レビューの範囲の base が GitHub（ここでは dest）にあることを確かめる。"""
+
+    def setUp(self):
+        super().setUp()
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.init = local_git(self.repo, "rev-parse", "HEAD")
+
+    def commit(self, message):
+        local_git(self.repo, "commit", "-q", "--allow-empty", "-m", message)
+        return local_git(self.repo, "rev-parse", "HEAD")
+
+    def publish(self, sha, ref="refs/heads/main"):
+        local_git(self.repo, "push", "-q", "--force", str(self.dest), f"{sha}:{ref}")
+
+    def approve_and_execute(self, base):
+        d = self.evaluate()
+        policy.write_approval(self.home, {"version": 1, "git_common_dir": d.common, "github": d.slug,
+                                          "branch": d.branch, "head": d.sha, "base": base})
+        real_evaluate = policy.evaluate
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(policy, "evaluate", lambda cwd: real_evaluate(cwd, self.config)), \
+                mock.patch.object(policy, "user_home", lambda: self.home), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            cwd = os.getcwd()
+            os.chdir(self.repo)
+            try:
+                rc = policy.execute()
+            finally:
+                os.chdir(cwd)
+        return rc, out.getvalue() + err.getvalue()
+
+    def test_base_on_the_remote_default_branch_pushes(self):
+        self.publish(self.init)
+        head = self.commit("feature")
+        self.assertEqual(self.approve_and_execute(self.init)[0], 0)
+        self.assertEqual(local_git(self.dest, "rev-parse", "feature/demo"), head)
+        self.assertEqual(list(self.caches.iterdir()), [])
+
+    def test_base_at_the_remote_branch_tip_pushes(self):
+        self.publish(self.init)
+        first = self.commit("first")
+        self.assertEqual(self.approve_and_execute(self.init)[0], 0)
+        second = self.commit("second")
+        self.assertEqual(self.approve_and_execute(first)[0], 0)
+        self.assertEqual(local_git(self.dest, "rev-parse", "feature/demo"), second)
+
+    def test_base_missing_on_remote_is_denied(self):
+        self.publish(self.init)
+        local_only = self.commit("local only")
+        self.commit("feature")
+        local_git(self.repo, "update-ref", "refs/remotes/origin/main", local_only)
+        rc, output = self.approve_and_execute(local_only)
+        self.assertEqual(rc, policy.EXIT_DENIED, output)
+        self.assertIn("open the push review again", output)
+        self.assertFalse(has_ref(self.dest, "refs/heads/feature/demo"))
+
+    def test_base_check_ignores_local_objects(self):
+        self.publish(self.init)
+        local_only = self.commit("local only")
+        self.commit("feature")
+        self.assertEqual(self.approve_and_execute(local_only)[0], policy.EXIT_DENIED)
+
+    def test_base_removed_from_remote_is_denied(self):
+        self.publish(self.init)
+        base = self.commit("base")
+        self.publish(base)
+        self.commit("feature")
+        self.publish(self.init)
+        self.assertEqual(self.approve_and_execute(base)[0], policy.EXIT_DENIED)
+        self.assertFalse(has_ref(self.dest, "refs/heads/feature/demo"))
+
+    def test_unreadable_remote_fails(self):
+        self.publish(self.init)
+        self.commit("feature")
+        with mock.patch.object(policy, "remote_url", lambda slug: str(self.root / "missing.git")):
+            rc, output = self.approve_and_execute(self.init)
+        self.assertEqual(rc, policy.EXIT_FAILED)
+        self.assertIn("PUSH FAILED: could not read the remote branches", output)
+
+    def test_base_check_does_not_write_the_working_repository(self):
+        self.publish(self.init)
+        self.commit("feature")
+        git_dir = self.repo / ".git"
+
+        def snapshot():
+            return sorted((str(p.relative_to(git_dir)), p.lstat().st_mtime_ns) for p in git_dir.rglob("*"))
+
+        before = snapshot()
+        policy.verify_base_on_remote(self.evaluate(), self.init)
+        self.assertEqual(snapshot(), before)
+        self.assertEqual(list(self.caches.iterdir()), [])
 
 
 class ApprovalTests(Base):
