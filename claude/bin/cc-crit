@@ -711,6 +711,9 @@ def check_range(copy: Path, base: str, head: str, home_real: Path, crit_home: Pa
             raise Denied("submodule changes cannot be pushed from Claude; push them from a terminal")
         if name == LISTING_DIR or name.startswith(LISTING_DIR + "/"):
             raise Denied(f"{LISTING_DIR} is reserved for the push review listing")
+        if unshowable_name(name):
+            raise Denied("file names crit cannot show (not UTF-8, not NFC, control characters or a leading ':')"
+                         " cannot be pushed from Claude; push them from a terminal")
     if profile_git(home_real, crit_home, copy, "ls-tree", "--name-only", head, "--", LISTING_DIR).strip():
         raise Denied(f"{LISTING_DIR} is reserved for the push review listing")
     # crit は拡張子だけで画面からファイルを外す（--no-ignore でも外れない）。累積で足すか変えるファイルにあれば拒否する。
@@ -728,6 +731,18 @@ def check_range(copy: Path, base: str, head: str, home_real: Path, crit_home: Pa
         raise Denied("binary files cannot be pushed from Claude; push them from a terminal")
 
 
+def unshowable_name(path: str) -> bool:
+    """crit の画面で、名前は出ても中身を取り損ねるパス。
+
+    UTF-8 でない名前は crit の JSON で � に変わる。NFC でない名前は macOS の git が引数を合成形に変える。
+    制御文字は crit が組み立てるパッチの見出しを崩す。「:」で始まる名前は、crit が渡す git の pathspec の
+    magic として読まれる。どれも、別の差分か空の差分が出る。
+    """
+    if path.startswith(":") or any(unicodedata.category(ch) in ("Cs", "Cc") for ch in path):
+        return True
+    return not unicodedata.is_normalized("NFC", path)
+
+
 def crit_extension(path: str) -> str:
     """crit が画面から外すかを決める拡張子。Go の filepath.Ext と strings.ToLower に合わせる。"""
     name = path.rsplit("/", 1)[-1]
@@ -743,10 +758,15 @@ def new_blobs(copy: Path, base: str, head: str, home_real: Path, crit_home: Path
         return []
     typed = profile_git(home_real, crit_home, copy, "cat-file", "--batch-check=%(objectname) %(objecttype)",
                         stdin=objects)
+    wanted = objects.decode("ascii", "replace").split()
+    lines = typed.decode("ascii", "replace").splitlines()
+    # 出力は入力と同じ順に 1 行ずつ。件数か OID が違えば、検査が抜けないように拒否する。
+    if len(lines) != len(wanted):
+        raise Denied("unexpected git output")
     blobs = []
-    for line in typed.decode("ascii", "replace").splitlines():
+    for sha, line in zip(wanted, lines):
         fields = line.split(" ")
-        if len(fields) != 2 or fields[1] == "missing":
+        if len(fields) != 2 or fields[0] != sha or fields[1] == "missing":
             raise Denied("unexpected git output")
         if fields[1] == "blob":
             blobs.append(fields[0])

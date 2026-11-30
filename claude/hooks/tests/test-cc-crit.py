@@ -840,6 +840,30 @@ class CopyTests(CopyBase):
                 self.git("rm", "-q", "--", name)
                 self.git("commit", "-q", "-m", "remove")
 
+    def test_file_name_crit_cannot_show_is_denied(self):
+        # crit の画面で中身を取り損ねる名前。途中のコミットにだけあっても拒否する。ファイルシステムを通さずに木に入れる。
+        blob = self.git("hash-object", "-w", "--stdin", "--path", "x")
+        names = (b":(literal)notes.txt", b"note-\xff.txt", "café.txt".encode(), b"line\nbreak.txt")
+        for name in names:
+            with self.subTest(name=name):
+                subprocess.run(["git", "-C", str(self.repo), "update-index", "-z", "--index-info"],
+                               input=b"100644 " + blob.encode() + b"\t" + name + b"\0", check=True)
+                self.git("commit", "-q", "-m", "add")
+                subprocess.run(["git", "-C", str(self.repo), "update-index", "-z", "--index-info"],
+                               input=b"0 " + ("0" * 40).encode() + b"\t" + name + b"\0", check=True)
+                self.git("commit", "-q", "-m", "remove")
+                head = self.git("rev-parse", "HEAD")
+                with self.assertRaises(wrapper.Denied) as raised:
+                    self.check(self.copy(head), head=head)
+                self.assertIn("file names", raised.exception.reason)
+
+    def test_unexpected_batch_check_output_is_denied(self):
+        sha = "a" * 40
+        for out in (b"", f"{'b' * 40} blob\n".encode(), f"{sha} blob\n{sha} blob\n".encode()):
+            with self.subTest(out=out), \
+                    mock.patch.object(wrapper, "profile_git", side_effect=[f"{sha}\n".encode(), out]):
+                self.assertDenied(wrapper.new_blobs, self.repo, self.base, self.head, self.home, self.crit_home)
+
     def test_extension_only_in_base_or_deleted_is_allowed(self):
         # base がすでに持つものと、消すだけのものは、新しく公開されないので通す。
         (self.repo / "old.svg").write_text("<svg/>\n", encoding="utf-8")
@@ -869,7 +893,12 @@ class CopyTests(CopyBase):
         self.git("--literal-pathspecs", "add", "--", name)
         self.git("commit", "-q", "-m", "odd name")
         head = self.git("rev-parse", "HEAD")
-        self.check(self.copy(head), head=head)
+        # 見出し（gitlink の追加）とは読まず、パスとして読む。そのうえで「:」で始まる名前として拒否する。
+        with self.assertRaises(wrapper.Denied) as raised:
+            self.check(self.copy(head), head=head)
+        self.assertIn("file names", raised.exception.reason)
+        raw = self.git("log", "--format=", "--raw", "-z", "--no-abbrev", "-1", head)
+        self.assertEqual([entry[4] for entry in wrapper.raw_entries(raw.encode())], [name])
 
     def test_git_runs_in_the_profile(self):
         self.check(self.copy())
