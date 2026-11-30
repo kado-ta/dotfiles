@@ -1343,10 +1343,13 @@ class CheckRepoTests(unittest.TestCase):
 
     def test_disable_all_hooks_fails(self):
         # disableAllHooks は、このフックも止める。gh api の書き込みを承認に回すものがなくなる。
-        data = settings()
-        data["disableAllHooks"] = True
-        self.write_settings(data)
-        self.assert_fails("FAIL gh-write-hook", "disableAllHooks must not be set")
+        # CLAUDE.md の規則は「置かない」なので、false でもキーがあれば失敗にする。
+        for value in (True, False):
+            with self.subTest(value=value):
+                data = settings()
+                data["disableAllHooks"] = value
+                self.write_settings(data)
+                self.assert_fails("FAIL gh-write-hook", "disableAllHooks must not be set")
 
     def test_missing_playwright_deny_fails(self):
         # Playwright MCP は sandbox の外で動く。run_code_unsafe は任意のコード、file_upload はプロジェクトのファイルを渡せる。

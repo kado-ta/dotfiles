@@ -644,7 +644,8 @@ def gh_write_hook(hook):
 def check_gh_write_hook(root):
     settings = load_settings(root)
     errors = []
-    if settings.get("disableAllHooks", False) is not False:
+    # CLAUDE.md の規則は「置かない」。false でも、後で true に変える差分を見逃しやすいので、キーごと拒む。
+    if "disableAllHooks" in settings:
         errors.append(f"{SETTINGS}: disableAllHooks must not be set (it turns off {GH_WRITE_HOOK})")
     if not any(group.get("matcher") == GH_WRITE_MATCHER and any(gh_write_hook(hook) for hook in group.get("hooks", []))
                for group in settings.get("hooks", {}).get("PreToolUse", [])):
