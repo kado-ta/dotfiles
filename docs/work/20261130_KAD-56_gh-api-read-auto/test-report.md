@@ -16,11 +16,11 @@ created: 2026-11-30
 
 どれも sandbox の中で実行した。フックのテストは、ここに書いた場所から実行した（`<<<` に書き込める作業ディレクトリが要るため）。
 
-3 回目の `/review` と Codex の 1 回目のレビューの修正の後の結果（最終）。
+Codex の 2 回目のレビューの修正の後の結果（最終）。
 
 | コマンド | 結果 |
 | --- | --- |
-| `cd "$TMPDIR" && /usr/bin/python3 -B ~/dotfiles/claude/hooks/tests/test-judge-gh-api.py` | 38 件 OK |
+| `cd "$TMPDIR" && /usr/bin/python3 -B ~/dotfiles/claude/hooks/tests/test-judge-gh-api.py` | 42 件 OK |
 | `cd "$TMPDIR" && bash ~/dotfiles/claude/hooks/tests/test-ask-gh-pr-write.sh` | `pass=87 fail=0` |
 | ルートの CLAUDE.md の「規約」にあるフックのテスト 8 本（`$TMPDIR` から） | すべて `fail=0`。`test-check-vault-note.sh` の Seatbelt の 1 件は、sandbox の中なのでスキップ |
 | `python3 -B .github/scripts/test-check-repo.py` | 188 件 OK |
@@ -144,6 +144,11 @@ gstack の `/review` で、専門のレビュワー 5 つ（Testing・Maintainab
 | 回 | 日付・対象 | 結果 |
 | --- | --- | --- |
 | 1 | 2026-11-30、`623e731`（`codex review --base origin/main`） | 指摘 5 件（P2 が 4 件、P3 が 1 件）。全体の判定は patch is incorrect。中身: プレースホルダーを埋めた後の送り先、`gh-write-hook` の検査の範囲、承認画面の送り先と操作の表示（3 件）。5 件とも採用して直した（D14・D15） |
+| 2 | 2026-11-30、`076f05d`（同じ形） | 指摘 6 件（P2 が 2 件、P3 が 4 件）。全体の判定は patch is incorrect。中身: GraphQL の `operationName` で選んだ操作の表示（2 件）、標準入力から送るデータの表示、`HEAD` の表示、フックの照合する文の作り方の速さ、`disableAllHooks` の検査（値ではなくキーの有無）。書き込みが承認なしで動く経路の指摘はない。照合する文の速さを除く 5 件を採用して直した（D16）。速さは D10 と同じく記録だけ |
+
+`/security-review`（2026-11-30、`076f05d`）: 信頼度 8 以上の指摘はなかった。報告から外れた候補 1 件（`--jq` で環境変数を読む別の書き方）は、gh に組み込まれた gojq が構文の誤りとして拒むことを確かめた。
+
+Codex の 2 回目の修正では、失敗するテストを先に書き、今の実装で 13 件が失敗することを確かめてから直した。gh のソース（`fields.go`）を確かめる中で、`-F query=…` のクエリにプレースホルダーがあると、gh が埋めた後に中身が変わり、承認画面の区分と食い違いうることも分かったので、あわせて「中身を確かめられない」にした（graphql は前からすべて承認に回るので、変わるのは説明だけ）。
 
 <a name="findings"></a>
 
