@@ -170,6 +170,15 @@ class ParsePushTests(Base):
             with self.subTest(pr=pr):
                 self.assertDenied(self.parse, {"push": {"pr": pr}})
 
+    def test_pr_text_with_unpaired_surrogates_is_denied(self):
+        # 一覧は、読めないバイトを x と 16 進 2 桁で書く。PR の文面（JSON）の対になっていないサロゲートと取り違えさせない。
+        for pr in (self.pr(title="a" + chr(0xDCFF)), self.pr(body="b" + chr(0xD800))):
+            with self.subTest(pr=pr):
+                self.assertDenied(self.parse, {"push": {"pr": pr}})
+        # 対になったサロゲート（BMP の外の文字）は通す。
+        emoji = self.pr(body="ok " + chr(0x1F600))
+        self.assertEqual(self.parse({"push": {"pr": emoji}})["push"]["pr"], emoji)
+
     def test_files_review_is_unchanged(self):
         self.assertEqual(self.parse({"files": ["docs/plan.md"]}), {"files": ["docs/plan.md"]})
         self.assertEqual(self.parse({}), {"files": []})
@@ -578,10 +587,13 @@ class ReviewTests(RunBase):
                             ("GIT_CONFIG_COUNT", "2"),
                             ("GIT_CONFIG_KEY_0", "core.fsmonitor"), ("GIT_CONFIG_VALUE_0", "false"),
                             ("GIT_CONFIG_KEY_1", "core.hooksPath"), ("GIT_CONFIG_VALUE_1", "/dev/null"),
-                            ("CRIT_NO_UPDATE_CHECK", "1"), ("CRIT_NO_INTEGRATION_CHECK", "1")):
+                            ("CRIT_NO_UPDATE_CHECK", "1"), ("CRIT_NO_INTEGRATION_CHECK", "1"),
+                            # crit はパスを git diff … -- <パス> で渡す。glob や「:」の magic として読ませない。
+                            ("GIT_LITERAL_PATHSPECS", "1")):
             self.assertEqual(env.get(name), value, name)
         allowed = {"HOME", "USER", "LOGNAME", "PATH", "LANG", "TMPDIR", "CRIT_NO_UPDATE_CHECK",
-                   "CRIT_NO_INTEGRATION_CHECK", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_COUNT",
+                   "CRIT_NO_INTEGRATION_CHECK", "GIT_LITERAL_PATHSPECS", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM",
+                   "GIT_CONFIG_COUNT",
                    "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GIT_CONFIG_KEY_1", "GIT_CONFIG_VALUE_1",
                    "__CF_USER_TEXT_ENCODING"}
         self.assertEqual(set(env) - allowed, set())
@@ -716,7 +728,8 @@ class CopyBase(RunBase):
         self.crit_home = wrapper.prepare_home(self.home)
 
     def git(self, *args):
-        return subprocess.run(["git", "-C", str(self.repo), *args], check=True,
+        # 標準入力はつながない。hash-object --stdin などが、対話ターミナルで入力を待たないように。
+        return subprocess.run(["git", "-C", str(self.repo), *args], check=True, stdin=subprocess.DEVNULL,
                               capture_output=True, text=True).stdout.strip()
 
     def copy(self, head=None):
@@ -786,6 +799,73 @@ class CopyTests(CopyBase):
         self.git("commit", "-q", "-m", "remove")
         head = self.git("rev-parse", "HEAD")
         self.assertDenied(self.check, self.copy(head), self.base, head)
+
+    def index_entry(self, line):
+        subprocess.run(["git", "-C", str(self.repo), "update-index", "-z", "--index-info"], input=line, check=True)
+
+    def test_listing_dir_with_other_case_or_width_is_denied(self):
+        # 本物の一覧と並べて、似た名前のファイルを見せさせない。大文字・小文字と NFKC（全角など）だけの違いも拒否する。
+        blob = self.git("hash-object", "-w", "--stdin", "--path", "x")
+        fullwidth = "".join(chr(ord(ch) + 0xFEE0) for ch in wrapper.LISTING_DIR)
+        # 英数字以外の違い（前後の空白、ゼロ幅の文字、別のハイフン、異体字セレクタ）も同じとみなす。
+        variants = (" .cc-crit-push/PUSH.md", ".cc-crit-push /PUSH.md", ".cc-crit" + chr(0x200B) + "-push/PUSH.md",
+                    ".cc" + chr(0x2010) + "crit" + chr(0x2010) + "push/PUSH.md", ".cc-crit-push" + chr(0xFE0F) + "/x")
+        for name in (".CC-CRIT-PUSH/PUSH.md", ".Cc-Crit-Push", fullwidth + "/PUSH.md", *variants):
+            with self.subTest(name=name):
+                start = self.git("rev-parse", "HEAD")
+                self.index_entry(f"100644 {blob}\t{name}\0".encode())
+                self.git("commit", "-q", "-m", "plant")
+                self.index_entry(f"0 {'0' * 40}\t{name}\0".encode())
+                self.git("commit", "-q", "-m", "remove")
+                head = self.git("rev-parse", "HEAD")
+                with self.assertRaises(wrapper.Denied) as raised:
+                    self.check(self.copy(head), base=start, head=head)
+                self.assertIn("reserved", raised.exception.reason)
+        # 直下でなければ、今のとおり通す。
+        start = self.git("rev-parse", "HEAD")
+        head = self.commit_file("docs/.cc-crit-push/x.txt", "nested\n")
+        self.check(self.copy(head), base=start, head=head)
+
+    def test_listing_dir_variant_kept_from_base_is_denied(self):
+        # base にある別表記は範囲の差分に出ないが、一覧のコミットの木で本物と並ぶので、HEAD の直下の名前も調べる。
+        start = self.commit_file(".CC-CRIT-PUSH/PUSH.md", "planted\n")
+        head = self.commit_file("other.txt", "change\n")
+        with self.assertRaises(wrapper.Denied) as raised:
+            self.check(self.copy(head), base=start, head=head)
+        self.assertIn("reserved", raised.exception.reason)
+
+    def commit_file(self, name, content):
+        path = self.repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+        self.git("--literal-pathspecs", "add", "--", name)
+        self.git("commit", "-q", "-m", "add " + name)
+        return self.git("rev-parse", "HEAD")
+
+    def mktree(self, entries):
+        return subprocess.run(["git", "-C", str(self.repo), "mktree"], input=entries.encode(), capture_output=True,
+                              check=True).stdout.decode().strip()
+
+    def test_empty_tree_in_the_range_is_denied(self):
+        # 空の木（空のディレクトリ）は名前だけが公開され、画面にも一覧にも出ない。途中のコミットにだけあっても拒否する。
+        empty = self.mktree("")
+        nested = self.mktree(f"040000 tree {empty}\tinner\n")
+        for name, tree in (("secret-dir", empty), ("outer", nested)):
+            with self.subTest(name=name):
+                start = self.git("rev-parse", "HEAD")
+                root = self.mktree(self.git("ls-tree", "HEAD") + f"\n040000 tree {tree}\t{name}\n")
+                self.git("update-ref", "refs/heads/feature/demo", self.git("commit-tree", root, "-p", "HEAD", "-m", "dir"))
+                # index には空の木がないので、そのままコミットすると空の木を消したコミットになる。
+                self.git("commit", "-q", "--allow-empty", "-m", "remove the empty tree")
+                head = self.git("rev-parse", "HEAD")
+                self.assertNotIn(name, self.git("ls-tree", "--name-only", head))
+                with self.assertRaises(wrapper.Denied) as raised:
+                    self.check(self.copy(head), base=start, head=head)
+                self.assertIn("empty", raised.exception.reason)
+        # 中身のあるディレクトリの追加は通す。
+        start = self.git("rev-parse", "HEAD")
+        head = self.commit_file("dir/sub/x.txt", "plain\n")
+        self.check(self.copy(head), base=start, head=head)
 
     def test_binary_blob_in_the_range_is_denied(self):
         # 中身が画面に出ないので、NUL を含む blob は、途中のコミットにだけあっても、後ろの方に 1 つだけでも拒否する。
@@ -937,7 +1017,7 @@ class InvisibleTests(Base):
         pr_module, _ = wrapper.load_push_wrappers(BIN)
         pr = {"title": "feat: family", "body": family}
         self.assertEqual(wrapper.parse_push({"pr": pr}, pr_module), {"since": None, "pr": pr})
-        self.assertEqual(wrapper.escape_invisible(family), chr(0x1F468) + escaped(0x200D) + chr(0x1F469))
+        self.assertEqual(wrapper.escape(family), chr(0x1F468) + escaped(0x200D) + chr(0x1F469))
 
     def test_tab_and_newline_are_not_listed(self):
         # CRLF の CR は改行の一部とみなす。単独の CR は挙げる。
@@ -947,6 +1027,106 @@ class InvisibleTests(Base):
     def test_hangul_filler_and_nbsp_are_found(self):
         self.assertEqual([c for _, _, c in wrapper.invisible_chars(chr(0x3164) + chr(0x00A0) + " ")],
                          [escaped(0x3164), escaped(0x00A0)])
+
+
+def unescape(text):
+    """一覧の表記を読み戻す。一覧の冒頭に書く読み方の規則を、そのまま書いたもの。
+
+    バックスラッシュ 2 つは 1 つのバックスラッシュ、バックスラッシュと u・U・x は 16 進 4・8・2 桁の表記の始まり
+    （x は UTF-8 として読めないバイト）、ほかのバックスラッシュはそのまま。
+    """
+    backslash, out, i = chr(92), [], 0
+    while i < len(text):
+        nxt = text[i + 1:i + 2]
+        if text[i] != backslash or nxt not in ("u", "U", "x", backslash):
+            out.append(text[i])
+            i += 1
+        elif nxt == backslash:
+            out.append(backslash)
+            i += 2
+        else:
+            width = {"u": 4, "U": 8, "x": 2}[nxt]
+            digits = text[i + 2:i + 2 + width]
+            if len(digits) != width or not all(ch in "0123456789abcdef" for ch in digits):
+                raise ValueError(f"broken notation at {i}: {text!r}")
+            code = int(digits, 16)
+            # surrogateescape は、読めないバイト N を U+DC00 + N にする。
+            out.append(chr(0xDC00 + code) if nxt == "x" else chr(code))
+            i += 2 + width
+    return "".join(out)
+
+
+class EscapeTests(unittest.TestCase):
+    """一覧の表記は一通りに読める（取り違えるペアがない）。"""
+
+    # バックスラッシュ、表記の始まりの文字、16 進の文字、改行・タブ・CR、見えない文字、読めないバイト、BMP の外の文字。
+    PIECES = ("a", chr(92), "u", "U", "x", "0", "f", "\n", "\t", "\r", chr(0x200B), chr(0xDCFF), chr(0xDCE9), " ",
+              chr(0x1F468), chr(0xE0100))
+
+    def test_every_notation_reads_back_to_the_original(self):
+        pieces = self.PIECES
+        for line in (False, True):
+            for a in pieces:
+                for b in pieces:
+                    for c in pieces:
+                        for d in pieces:
+                            text = a + b + c + d
+                            notation = wrapper.escape(text, line)
+                            if unescape(notation) != text:
+                                self.fail(f"{text!r} (line={line}) -> {notation!r}")
+
+    def test_lookalike_strings_get_different_notation(self):
+        backslash = chr(92)
+        self.assertEqual(wrapper.escape("a\nb", True), "a" + escaped(0x000A) + "b")
+        self.assertEqual(wrapper.escape("a" + backslash + "u000ab", True), "a" + backslash + escaped(0x000A) + "b")
+        self.assertEqual(wrapper.escape(chr(0xDCFF)), backslash + "xff")
+        self.assertEqual(wrapper.escape(backslash + "xff"), backslash * 2 + "xff")
+
+    def test_backslash_before_other_text_stays_single(self):
+        # 途中の変更のパッチ（シェルや正規表現）の見た目を変えない。
+        backslash = chr(92)
+        for text in (backslash + "d+", "a" + backslash + "n", backslash + ".", "end" + backslash):
+            self.assertEqual(wrapper.escape(text), text)
+        # 直後が表記になるときは 2 つ重ねる。
+        self.assertEqual(wrapper.escape(backslash + chr(0x200B)), backslash * 2 + escaped(0x200B))
+
+    def test_unreadable_bytes_are_listed_as_hex(self):
+        self.assertEqual(wrapper.invisible_chars("caf" + chr(0xDCE9)), [(1, 4, chr(92) + "xe9")])
+
+    def test_unassigned_default_ignorable_chars_are_found(self):
+        # 未割り当てでも、既定で無視される範囲の文字は描画で何も出ない（Unicode の Default_Ignorable_Code_Point）。
+        for cp in (0x2065, 0xFFF0, 0xE0000, 0xE0FFF):
+            with self.subTest(cp=hex(cp)):
+                self.assertEqual(wrapper.invisible_chars("a" + chr(cp)), [(1, 2, wrapper.escape_char(chr(cp)))])
+
+    def test_notation_has_no_raw_cr_or_invisible_chars(self):
+        # CR は CRLF の一部でも表記にする（描画で LF と区別するため）。1 行の値には改行とタブも残さない。
+        pieces = self.PIECES
+        for line in (False, True):
+            for a in pieces:
+                for b in pieces:
+                    for c in pieces:
+                        notation = wrapper.escape(a + b + c, line)
+                        self.assertEqual(wrapper.invisible_chars(notation), [], repr(notation))
+                        self.assertNotIn("\r", notation, repr(notation))
+                        if line:
+                            self.assertFalse(set(notation) & {"\n", "\t"}, repr(notation))
+
+
+class NameStatusTests(unittest.TestCase):
+    """git の --name-status -z の出力の解析。想定と違う形は拒否する。"""
+
+    def test_renames_and_plain_changes_are_parsed(self):
+        self.assertEqual(wrapper.name_status(b"R100\0a\0b\0M\0c\0D\0d\0T\0e\0"),
+                         [("R", "a", "b"), ("M", "", "c"), ("D", "", "d"), ("T", "", "e")])
+        self.assertEqual(wrapper.name_status(b""), [])
+
+    def test_unexpected_output_is_denied(self):
+        for raw in (b"M\0a", b"Z\0a\0", b"R100\0old\0", b"A\0\0", b"R\0a\0b\0", b"R1000\0a\0b\0", b"R101\0a\0b\0",
+                    b"R999\0a\0b\0", b"A123\0x\0", b"\0"):
+            with self.subTest(raw=raw):
+                with self.assertRaises(wrapper.Denied):
+                    wrapper.name_status(raw)
 
 
 class ListingTests(CopyBase):
@@ -1053,7 +1233,7 @@ class ListingTests(CopyBase):
         self.git("commit", "-q", "-m", "change")
         _, text = self.listing(head=self.git("rev-parse", "HEAD"))
         section = text.split("## 変わるファイル", 1)[1].split("\n## ", 1)[0]
-        self.assertIn("（2 件）", section.splitlines()[0])
+        self.assertEqual(section.splitlines()[0], "（2 件。画面に出るのは、この一覧を含めて 3 件）")
         for line in ("- 変更: ` README.md `", "- 追加: ` .crit/notes.txt `"):
             self.assertIn(line, section)
         self.assertNotIn("a.txt", section)  # base..HEAD で足して消したので、累積では変わらない
@@ -1093,17 +1273,217 @@ class ListingTests(CopyBase):
         self.git("add", "latin.txt")
         self.git("commit", "-q", "-m", "latin")
         _, text = self.listing(head=self.git("rev-parse", "HEAD"))
-        self.assertIn("` ファイル latin.txt `: 1 行 4 列 " + escaped(0xDCE9), text)
+        self.assertIn("` ファイル latin.txt `: 1 行 4 列 " + chr(92) + "xe9", text)
 
-    def test_invalid_utf8_in_a_commit_message_is_shown_as_bytes(self):
-        tree = self.git("rev-parse", f"{self.head}^{{tree}}")
-        raw = b"tree " + tree.encode() + b"\nparent " + self.head.encode() + \
-            b"\nauthor T <t@e> 0 +0000\ncommitter T <t@e> 0 +0000\nencoding ISO-8859-1\n\nlatin \xe9\xff\n"
+    def raw_commit(self, raw):
+        """生のテキストのコミットを作り、ブランチを進める。"""
         sha = subprocess.run(["git", "-C", str(self.repo), "hash-object", "--literally", "-t", "commit", "-w", "--stdin"],
                              input=raw, capture_output=True, check=True).stdout.decode().strip()
         self.git("update-ref", "refs/heads/feature/demo", sha)
+        return sha
+
+    def test_invalid_utf8_in_a_commit_message_is_shown_as_bytes(self):
+        tree = self.git("rev-parse", f"{self.head}^{{tree}}")
+        sha = self.raw_commit(b"tree " + tree.encode() + b"\nparent " + self.head.encode() +
+                              b"\nauthor T <t@e> 0 +0000\ncommitter T <t@e> 0 +0000\nencoding ISO-8859-1\n\nlatin \xe9\xff\n")
         _, text = self.listing(head=sha)
         self.assertIn("latin " + chr(92) + "xe9" + chr(92) + "xff", text)
+        # 読めないバイトの場所も、見えない文字の節に出す。
+        section = text.split("## 見えない文字", 1)[1]
+        self.assertIn(f"` コミット {sha[:12]} `: 7 行 7 列 " + chr(92) + "xe9", section)
+
+    def section(self, text, heading):
+        return text.split(f"## {heading}", 1)[1].split("\n## ", 1)[0]
+
+    def test_listing_explains_the_notation(self):
+        _, text = self.listing()
+        intro = text.split("## 送り先", 1)[0]
+        for piece in (chr(92) + "uXXXX", chr(92) + "xNN", chr(92) * 2):
+            self.assertIn(piece, intro)
+        # 書き方だけでなく、読み方の規則も冒頭に書く。CRLF の CR を見えない文字の節に挙げないことも書く。
+        self.assertIn("読み方: `" + chr(92) * 2 + "` は 1 つのバックスラッシュ", intro)
+        self.assertIn("ほかのバックスラッシュはそのまま", intro)
+        self.assertIn("CRLF の CR は挙げない", intro)
+
+    def test_lookalike_symlink_targets_are_distinguished(self):
+        # 実際の改行と、文字列の「バックスラッシュ u000a」を、一覧で別の表記にする。
+        backslash = chr(92)
+        os.symlink("a\nb", self.repo / "real")
+        os.symlink("a" + backslash + "u000ab", self.repo / "text")
+        self.git("add", "real", "text")
+        self.git("commit", "-q", "-m", "links")
+        _, text = self.listing(head=self.git("rev-parse", "HEAD"))
+        self.assertIn("- symlink: ` real ` -> ` a" + escaped(0x000A) + "b `", text)
+        self.assertIn("- symlink: ` text ` -> ` a" + backslash + escaped(0x000A) + "b `", text)
+
+    def test_trailing_newlines_are_counted(self):
+        # 囲みは末尾の改行を落とすので、PR の本文とコミットの生のテキストには数を書く。CR は表記になるので、
+        # 数えるのは最後の表記の後の LF だけ。
+        for body, count in (("body", 0), ("body\n", 1), ("body\n\n\n", 3), ("body\r\n\r\n", 1)):
+            with self.subTest(body=body):
+                _, text = self.listing(pr=dict(self.pr, body=body))
+                self.assertIn(f"末尾の LF: {count} 個", text.split("本文:", 1)[1].split("\n## ", 1)[0])
+        tree = self.git("rev-parse", f"{self.head}^{{tree}}")
+        sha = self.raw_commit(b"tree " + tree.encode() + b"\nparent " + self.head.encode() +
+                              b"\nauthor T <t@e> 0 +0000\ncommitter T <t@e> 0 +0000\n\nno newline at the end")
+        _, text = self.listing(head=sha)
+        self.assertIn("末尾の LF: 0 個", text.split(f"### {sha}", 1)[1].split("\n### ", 1)[0])
+        self.assertIn("末尾の LF: 1 個", text.split(f"### {self.head}", 1)[1].split("\n### ", 1)[0])
+
+    def test_deletion_restored_later_is_listed(self):
+        # 消して次のコミットで戻したファイルの削除は、累積の差分に出ないので、一覧に 1 行で出す。
+        self.git("rm", "-q", "README.md")
+        self.git("commit", "-q", "-m", "remove readme")
+        removed = self.git("rev-parse", "HEAD")
+        head = self.commit_file("README.md", "base\n", "restore readme")
+        _, text = self.listing(head=head)
+        hidden = self.section(text, "累積の差分に出ない変更")
+        self.assertIn(f"### {removed[:12]} ` README.md `\n\nこのコミットで削除した。", hidden)
+
+    def test_deletion_kept_in_head_is_not_repeated(self):
+        self.git("rm", "-q", "README.md")
+        self.git("commit", "-q", "-m", "remove readme")
+        _, text = self.listing(head=self.git("rev-parse", "HEAD"))
+        self.assertNotIn("README.md", self.section(text, "累積の差分に出ない変更"))
+        self.assertIn("- 削除: ` README.md `", self.section(text, "変わるファイル"))
+
+    def test_change_on_a_merged_side_branch_is_listed(self):
+        # マージで捨てた側の変更は、その側のコミットの変更として出る（ほかの親との差分は出さない。plan の D1）。
+        self.git("checkout", "-q", "-b", "side")
+        side = self.commit_file("a.txt", "hello\nSIDE-ONLY-LINE\n", "side change")
+        self.git("checkout", "-q", "feature/demo")
+        self.commit_file("README.md", "feature\n", "feature change")
+        self.git("merge", "-q", "-s", "ours", "--no-edit", "side")
+        _, text = self.listing(head=self.git("rev-parse", "HEAD"))
+        hidden = self.section(text, "累積の差分に出ない変更")
+        self.assertIn(f"### {side[:12]} ` a.txt `", hidden)
+        self.assertIn("+SIDE-ONLY-LINE", hidden)
+        self.assertIn("最初の親", hidden)
+
+    def test_rename_is_one_file_and_the_screen_count_is_listed(self):
+        # crit と同じく名前の変更を 1 件に数え、拡張子で画面から外れる削除に印を付けて、画面の件数から外す。
+        (self.repo / "logo.png").write_text("png-like text\n", encoding="utf-8")
+        self.git("add", "logo.png")
+        self.git("commit", "-q", "-m", "logo")
+        base = self.git("rev-parse", "HEAD")
+        self.git("mv", "a.txt", "b.txt")
+        self.git("rm", "-q", "logo.png")
+        self.git("commit", "-q", "-m", "rename and remove")
+        _, text = self.listing(head=self.git("rev-parse", "HEAD"), base=base)
+        changed = self.section(text, "変わるファイル")
+        self.assertEqual(changed.splitlines()[0], "（2 件。画面に出るのは、この一覧を含めて 2 件）")
+        self.assertIn("- 名前の変更: ` a.txt ` -> ` b.txt `", changed)
+        self.assertIn("- 削除（画面に出ない）: ` logo.png `", changed)
+
+    def test_screen_count_includes_the_listing_file(self):
+        _, text = self.listing()
+        self.assertEqual(self.section(text, "変わるファイル").splitlines()[0], "（1 件。画面に出るのは、この一覧を含めて 2 件）")
+
+    def test_file_list_that_disagrees_with_the_cumulative_diff_is_denied(self):
+        # 名前の変更を数える出力が、名前の変更なしの累積の差分とパスで合わなければ、件数を書かずに拒否する。
+        with mock.patch.object(wrapper, "name_status", return_value=[]), self.assertRaises(wrapper.Denied):
+            self.listing()
+
+    def test_lf_and_crlf_are_distinguished(self):
+        # CR は CRLF の一部でも表記にする。描画しても LF と CRLF を取り違えない。
+        _, lf = self.listing(pr=dict(self.pr, body="demo\n"))
+        _, crlf = self.listing(pr=dict(self.pr, body="demo\r\n"))
+        def body(text):
+            return text.split("本文:", 1)[1].split("\n## ", 1)[0]
+
+        self.assertNotEqual(body(lf), body(crlf))
+        self.assertIn("demo" + escaped(0x000D) + "\n```", body(crlf))
+
+    def blob(self, content):
+        return subprocess.run(["git", "-C", str(self.repo), "hash-object", "-w", "--stdin"], input=content,
+                              capture_output=True, check=True).stdout.decode().strip()
+
+    def commit_blob(self, path, content, message):
+        """フィルターを通さずに、中身そのままのファイルをコミットする。"""
+        self.git("update-index", "--add", "--cacheinfo", f"100644,{self.blob(content)},{path}")
+        self.git("commit", "-q", "-m", message)
+        return self.git("rev-parse", "HEAD")
+
+    def test_cr_at_the_end_of_an_intermediate_patch_is_shown(self):
+        added = self.commit_blob("t.txt", b"secret\r\n", "crlf file")
+        self.git("update-index", "--force-remove", "t.txt")
+        self.git("commit", "-q", "-m", "remove")
+        _, text = self.listing(head=self.git("rev-parse", "HEAD"))
+        hidden = self.section(text, "累積の差分に出ない変更")
+        self.assertIn(f"### {added[:12]} ` t.txt `", hidden)
+        self.assertIn("+secret" + escaped(0x000D) + "\n```", hidden)
+
+    def test_invalid_utf8_in_an_intermediate_patch_is_shown_as_bytes(self):
+        middle = self.commit_blob("latin.txt", b"caf\xe9\n", "latin")
+        head = self.commit_file("latin.txt", "cafe\n", "ascii")
+        _, text = self.listing(head=head)
+        self.assertIn("+caf" + chr(92) + "xe9", self.section(text, "累積の差分に出ない変更"))
+        self.assertIn(f"` 途中の変更 {middle[:12]} latin.txt `", self.section(text, "見えない文字"))
+
+    def test_new_text_behind_a_binary_patch_is_shown(self):
+        # base のバイナリを途中でテキストにして戻すと、git のパッチは Binary files の行だけになる。新しい版の中身を出す。
+        base = self.commit_blob("data.txt", b"\0base\n", "binary in base")
+        middle = self.commit_blob("data.txt", b"only-maintainer-note\n", "text in the middle")
+        head = self.commit_blob("data.txt", b"\0base\n", "binary again")
+        _, text = self.listing(head=head, base=base)
+        hidden = self.section(text, "累積の差分に出ない変更")
+        self.assertIn(f"### {middle[:12]} ` data.txt `", hidden)
+        self.assertIn("only-maintainer-note", hidden)
+
+    def test_final_text_behind_a_binary_diff_is_shown(self):
+        # base のバイナリを最終版でテキストにすると、crit の画面の差分は Binary files の行だけになる。中身を一覧に出す。
+        base = self.commit_blob("data.txt", b"\0base\n", "binary in base")
+        head = self.commit_blob("data.txt", b"release-notes\n", "text now")
+        _, text = self.listing(head=head, base=base)
+        self.assertIn("` data.txt `", self.section(text, "画面の差分に出ない最終版の中身"))
+        self.assertIn("release-notes", self.section(text, "画面の差分に出ない最終版の中身"))
+        self.assertIn("なし（途中のコミットにだけある変更はない）", self.section(text, "累積の差分に出ない変更"))
+
+    def test_binary_marker_of_another_path_is_not_attributed(self):
+        # パッチの別の区画（ディレクトリ d の下の d/f の削除）がバイナリでも、ファイル d の版をバイナリの裏の中身とは書かない。
+        base = self.commit_blob("d/f", b"\0base\n", "binary under d")
+        self.git("update-index", "--force-remove", "d/f")
+        self.commit_blob("d", b"ordinary\n", "d becomes a file")
+        self.git("update-index", "--force-remove", "d")
+        head = self.commit_blob("d/f", b"\0base\n", "d is a directory again")
+        _, text = self.listing(head=head, base=base)
+        hidden = self.section(text, "累積の差分に出ない変更")
+        self.assertIn("+ordinary", hidden)
+        self.assertNotIn("新しい版の中身", hidden)
+
+    def test_patch_paths_are_not_quoted_by_git(self):
+        # git は ASCII でないパスを 8 進数で引用する。一覧の表記の規則だけで読めるように、引用させない。
+        self.commit_file("é.txt", "one\n", "add")
+        head = self.commit_file("é.txt", "two\n", "change")
+        self.commit_file("é.txt", "three\n", "final")
+        _, text = self.listing(head=self.git("rev-parse", "HEAD"))
+        hidden = self.section(text, "累積の差分に出ない変更")
+        self.assertIn(f"### {head[:12]} ` é.txt `", hidden)
+        self.assertIn("diff --git a/é.txt b/é.txt", hidden)
+        self.assertNotIn(chr(92) + "303", hidden)
+
+    def test_duplicate_file_list_entries_are_denied(self):
+        # 名前の変更を数える出力は、累積の差分のパスと、重複も含めて同じ数でなければならない。
+        with mock.patch.object(wrapper, "name_status", return_value=[("A", "", "a.txt"), ("A", "", "a.txt")]), \
+                self.assertRaises(wrapper.Denied):
+            self.listing()
+
+    def test_listing_paired_as_a_rename_is_denied(self):
+        # 一覧のファイルが、範囲で消したファイルの名前の変更の相手に組まれると、画面の件数が一覧と合わない。
+        # 先に、普通の一覧が通ることを確かめる（ブランチを進める前に）。
+        copy, text = self.listing(pr=self.pr)
+        listing = wrapper.add_listing_commit(copy, self.head, text, self.home, self.crit_home)
+        wrapper.check_screen_files(copy, self.base, self.head, listing, self.home, self.crit_home)
+        content = "review note 0123456789\n" * 1000
+        base = self.commit_file("old.md", content, "old note")
+        self.git("rm", "-q", "old.md")
+        self.git("commit", "-q", "-m", "remove the note")
+        head = self.git("rev-parse", "HEAD")
+        copy, text = self.listing(head=head, base=base, pr=dict(self.pr, body=content))
+        listing = wrapper.add_listing_commit(copy, head, text, self.home, self.crit_home)
+        with self.assertRaises(wrapper.Denied) as raised:
+            wrapper.check_screen_files(copy, base, head, listing, self.home, self.crit_home)
+        self.assertIn("rename", raised.exception.reason)
 
     def test_listing_commit_is_not_in_the_working_repository(self):
         copy, text = self.listing()

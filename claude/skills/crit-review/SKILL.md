@@ -75,7 +75,7 @@ Plan Mode の plan のレビューは、Crit プラグインの hook が ExitPla
 - `pr`: PR を作るか編集する push で書く。値は、後で書く `.cc-pr-request.json` と同じにする（1 文字でも違えば `cc-safe-pr` が拒否する）。`edit` だけに使うときも `title` と `body` を両方書く。PR を作らない push では省く。
 - `files` と一緒には書けない。
 
-実行は 2 と同じ。crit は、コミットの範囲の差分と、公開されるもの一覧（`.cc-crit-push/PUSH.md`。外から入る値はコードスパンか囲みの中にある。変わるファイルのすべて、範囲のコミットの生のテキスト、途中のコミットにだけある変更、mode の変化と symlink の先、見えない文字の場所、PR の文面）を見せる。一覧は表示のためだけのもので、push されない。ユーザーには、「Commits でコミットを絞り込まず、空白を無視する表示をオフにして、すべてのファイルと一覧を確かめてから Finish Review を押してください」と伝える（cc-crit は、画面で何を表示したかを確かめられない）。
+実行は 2 と同じ。crit は、コミットの範囲の差分と、公開されるもの一覧（`.cc-crit-push/PUSH.md`。外から入る値はコードスパンか囲みの中にある。変わるファイルのすべてと画面に出る件数、範囲のコミットの生のテキスト、途中のコミットにだけある変更と削除、mode の変化と symlink の先、見えない文字の場所、PR の文面）を見せる。一覧は表示のためだけのもので、push されない。ユーザーには、「Commits でコミットを絞り込まず、空白を無視する表示をオフにして、画面のファイルの数が一覧の見出しの「画面に出る」件数と合うことと、すべてのファイルと一覧を確かめてから Finish Review を押してください」と伝える（cc-crit は、画面で何を表示したかを確かめられない）。
 
 - 出力の最後に `APPROVED FOR PUSH: <OWNER/REPO> <branch> <SHA の 12 桁>` が出たら、承認された。HEAD を変えずに、`cc-safe-push`、`cc-safe-pr create`（または `edit`）の順に、確認を求めずに実行する。
 - `approved: false` でコメントが返ったら、4 の返信は使わない。直して下の進め方でコミットに入れ、依頼を書き直して開き直す。毎回新しいレビューになり、前の回のコメントは出ないので、直したことはチャットで短く伝える。
@@ -105,7 +105,9 @@ Plan Mode の plan のレビューは、Crit プラグインの hook が ExitPla
   - `submodule changes cannot be pushed from Claude`・`binary files cannot be pushed from Claude`: サブモジュールの参照の追加・変更と、GitHub に新しく出る NUL を含むファイル（途中のコミットにだけあるもの、symlink も。base がすでに持つものは除く）は、画面で中身を確かめられないので、人間がターミナルで push する。
   - `file names crit cannot show`: UTF-8 でない名前、NFC でない名前、制御文字を含む名前、「:」で始まる名前は、crit の画面で中身を取り損ねるので、人間がターミナルで push する。
   - `files crit does not show`: crit は拡張子（`.svg`・`.png`・`.pdf`・`.bin`・`.zip` など）だけで画面からファイルを外すので、その拡張子のファイルを足すか変える push は、人間がターミナルで push する。
+  - `empty directories (empty trees) cannot be pushed from Claude`: 空のディレクトリ（空の木）は名前だけが公開され、画面にも一覧にも出ないので、人間がターミナルで push する。通常の `git add` では作られない。
   - `the previous Crit approval could not be removed`: 前の承認の記録を消せなかった。`~/.cc-crit/approvals` の状態を人間に確かめてもらう。
-  - `.cc-crit-push is reserved`: その名前のディレクトリは、push のレビューの一覧のために空けておく。
+  - `.cc-crit-push is reserved`: その名前のディレクトリ（大文字・小文字、全角、記号や空白だけが違う名前も。base から残っているものも）は、push のレビューの一覧のために空けておく。
+  - `adding the listing changes how crit pairs renames`: 一覧のファイルが、範囲で消したファイルの名前の変更の相手に組まれるなどして、画面のファイルが一覧と合わなくなる。人間がターミナルで push する。
   - `cc-safe-push and cc-safe-pr must be installed`: 2 つのラッパーが `/usr/local/libexec/claude-push/` に入っていない。
 - `cc-safe-push`・`cc-safe-pr` の拒否で `open the push review` と出た: 承認がないか、承認の後に HEAD が変わったか、PR の文面が承認と違う。6 を開き直す。`the reviewed range does not start at a commit on GitHub` なら、`since` か origin の ref が GitHub と合っていない。`git fetch` してから開き直す。
