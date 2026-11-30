@@ -99,6 +99,8 @@ LISTING_DIR = ".cc-crit-push"
 # リンクで文字を隠させない。
 LISTING_NAME = "PUSH.md"
 LISTING_PATH = f"{LISTING_DIR}/{LISTING_NAME}"
+# 似た名前を比べるときの形（英数字だけ）。reserved_path() を参照。
+LISTING_KEY = re.sub(r"[^0-9a-z]", "", LISTING_DIR)
 # crit 0.24.0 が拡張子だけで画面から外すもの（internal/session/session.go の isBinaryExtension）。
 # crit を更新したら、この一覧と合っているかを確かめる。
 CRIT_HIDDEN_EXTENSIONS = frozenset((
@@ -110,13 +112,19 @@ CRIT_HIDDEN_EXTENSIONS = frozenset((
     ".woff", ".woff2", ".ttf", ".otf", ".eot",
     ".pyc", ".class", ".o", ".a",
 ))
+# 空の木（中身のないディレクトリ）。名前だけが公開され、画面にも一覧にも出ない。cc-crit は SHA-1 のリポジトリを
+# 前提にしている（SHA の正規表現）。
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 COPY_FAILED = "the commits could not be copied with verified hashes"
 LISTING_MESSAGE = "cc-crit: push review listing (not pushed)"
 LISTING_IDENTITY = ("-c", "user.name=cc-crit", "-c", "user.email=cc-crit@localhost")
 # 見えない文字として一覧に挙げるもの: Unicode の Cf・Cc（改行とタブを除く）・Zs（U+0020 を除く）・Zl・Zp と、
 # 分類では見える文字でも、表示では空白になるか何も出ない文字（ハングルの埋め字、点字の空白、異体字セレクタなど）。
-INVISIBLE_RANGES = ((0x034F, 0x034F), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F), (0x2800, 0x2800),
-                    (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFFA0, 0xFFA0), (0xE0100, 0xE01EF))
+# 既定で無視される範囲（Default_Ignorable_Code_Point）の未割り当ての文字（U+2065、U+FFF0〜FFF8、U+E0000〜E0FFF）も、
+# 描画で何も出ないので挙げる。
+INVISIBLE_RANGES = ((0x034F, 0x034F), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F), (0x2065, 0x2065),
+                    (0x2800, 0x2800), (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8),
+                    (0xE0000, 0xE0FFF))
 BACKSLASH = chr(92)
 # crit が Finish のときに単独の行で出す承認の判定（2026-11-30 に range モードでも確かめた）。終了コードは、
 # コメントが残っていても 0 なので、判定に使えない。
@@ -287,6 +295,9 @@ def parse_push(value: Any, pr_module: Any) -> dict[str, Any]:
             pr = pr_module.pr_draft(pr)
         except pr_module.Denied as e:
             raise Denied(e.reason)
+        # 一覧は、読めないバイトを x と 16 進 2 桁で書く。JSON の対になっていないサロゲートと取り違えさせない。
+        if any(unicodedata.category(ch) == "Cs" for key in ("title", "body") for ch in pr[key]):
+            raise Denied("pr title and body must not contain unpaired surrogates")
     return {"since": since, "pr": pr}
 
 
@@ -487,6 +498,9 @@ def crit_env(crit_home: Path) -> dict[str, str]:
         "TMPDIR": f"{private_tmp(crit_home)}/",
         "CRIT_NO_UPDATE_CHECK": "1",
         "CRIT_NO_INTEGRATION_CHECK": "1",
+        # crit は各ファイルの差分を git diff … -- <パス> で取る。パス名を glob や「:」の magic として読ませない
+        # （「*.md」という名前で、ほかのファイルの差分が混ざる）。
+        "GIT_LITERAL_PATHSPECS": "1",
         # ユーザーとシステムの git の設定を読ませない。リポジトリの .gitattributes から、
         # そこにあるドライバー（git-lfs のフィルターなど）を使わせないため。
         "GIT_CONFIG_GLOBAL": "/dev/null",
@@ -704,18 +718,23 @@ def check_range(copy: Path, base: str, head: str, home_real: Path, crit_home: Pa
         profile_git(home_real, crit_home, copy, "merge-base", "--is-ancestor", base, head)
     except Denied:
         raise Denied("since must be an ancestor of HEAD")
-    # マージのコミットも、それぞれの親との差分を見る（-m）。パスは -z で区切る。
-    raw = profile_git(home_real, crit_home, copy, "log", "--format=", "--raw", "-r", "-m", "-z", "--no-abbrev",
+    # マージのコミットも、それぞれの親との差分を見る（-m）。パスは -z で区切る。-t でディレクトリの項目も出す
+    # （空の木は、ディレクトリの項目としてしか出ない）。
+    raw = profile_git(home_real, crit_home, copy, "log", "--format=", "--raw", "-r", "-t", "-m", "-z", "--no-abbrev",
                       "--no-renames", f"{base}..{head}")
-    for _, new_mode, _, _, name in raw_entries(raw):
+    for _, new_mode, _, new_sha, name in raw_entries(raw):
         if new_mode == "160000":
             raise Denied("submodule changes cannot be pushed from Claude; push them from a terminal")
-        if name == LISTING_DIR or name.startswith(LISTING_DIR + "/"):
+        if reserved_path(name):
             raise Denied(f"{LISTING_DIR} is reserved for the push review listing")
+        if new_mode == "040000" and new_sha == EMPTY_TREE:
+            raise Denied("empty directories (empty trees) cannot be pushed from Claude; push them from a terminal")
         if unshowable_name(name):
             raise Denied("file names crit cannot show (not UTF-8, not NFC, control characters or a leading ':')"
                          " cannot be pushed from Claude; push them from a terminal")
-    if profile_git(home_real, crit_home, copy, "ls-tree", "--name-only", head, "--", LISTING_DIR).strip():
+    # base から変わらずに残る名前は範囲の差分に出ないが、一覧のコミットの木で本物の一覧と並ぶ。
+    root = profile_git(home_real, crit_home, copy, "ls-tree", "-z", "--name-only", head).split(b"\0")
+    if any(reserved_path(name.decode("utf-8", "surrogateescape")) for name in root if name):
         raise Denied(f"{LISTING_DIR} is reserved for the push review listing")
     # crit は拡張子だけで画面からファイルを外す（--no-ignore でも外れない）。累積で足すか変えるファイルにあれば拒否する。
     cumulative = profile_git(home_real, crit_home, copy, "diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-abbrev",
@@ -730,6 +749,17 @@ def check_range(copy: Path, base: str, head: str, home_real: Path, crit_home: Pa
     blobs = new_blobs(copy, base, head, home_real, crit_home)
     if blobs and any(b"\0" in content for content in batch_blobs(copy, blobs, home_real, crit_home)):
         raise Denied("binary files cannot be pushed from Claude; push them from a terminal")
+
+
+def reserved_path(path: str) -> bool:
+    """パスの先頭の階層（リポジトリの直下の名前）が、一覧のディレクトリと同じとみなせるか。
+
+    似た名前のファイルを、本物の一覧と並べて見せさせない。NFKC（全角など）と casefold の後に、英数字以外
+    （記号、空白、ゼロ幅の文字、別のハイフンなど）を除いて比べる。見た目の似た別の文字（キリル文字など）は止めない。
+    """
+    first = path.split("/", 1)[0]
+    folded = unicodedata.normalize("NFKC", unicodedata.normalize("NFKC", first).casefold())
+    return re.sub(r"[^0-9a-z]", "", folded) == LISTING_KEY
 
 
 def unshowable_name(path: str) -> bool:
@@ -806,6 +836,10 @@ def is_invisible(ch: str) -> bool:
 
 def escape_char(ch: str) -> str:
     code = ord(ch)
+    # surrogateescape で読んだ、UTF-8 として読めないバイト（U+DC80〜U+DCFF）は、元のバイトを x と 16 進 2 桁で書く。
+    # PR の文面（JSON）の対になっていないサロゲートは、parse_push で拒否している。
+    if 0xDC80 <= code <= 0xDCFF:
+        return BACKSLASH + "x%02x" % (code - 0xDC00)
     return BACKSLASH + ("u%04x" % code if code <= 0xFFFF else "U%08x" % code)
 
 
@@ -827,13 +861,27 @@ def invisible_chars(text: str) -> list[tuple[int, int, str]]:
     return result
 
 
-def escape_invisible(text: str) -> str:
-    return "".join(escape_char(ch) if is_invisible(ch) and not crlf(text, i) else ch for i, ch in enumerate(text))
+def escape(text: str, line: bool = False) -> str:
+    """一覧に出す表記。見えない文字と読めないバイトを escape_char の形に書き換える。
 
-
-def escape_line(text: str) -> str:
-    """1 行に出す値（パス、symlink の先、タイトルなど）。改行とタブも書き換え、行を差し込ませない。"""
-    return "".join(escape_char(ch) if is_invisible(ch) or ch in "\n\t" else ch for ch in text)
+    line は 1 行に出す値（パス、symlink の先、タイトルなど）で、改行とタブも書き換え、行を差し込ませない。
+    CR は CRLF の一部でも書き換える（描画で LF と CRLF を取り違えないため）。
+    表記を一通りに読めるように、バックスラッシュは、表記で直後に u・U・x・バックスラッシュが続くときだけ 2 つ重ねる
+    （plan の D2）。読み方は、2 つ重ねたものは 1 つのバックスラッシュ、u・U・x が続くものは表記の始まり、
+    ほかのバックスラッシュはそのまま。
+    """
+    out: list[str] = []
+    # 後ろから組み立て、バックスラッシュの直後に出る表記を見て決める。
+    for i in range(len(text) - 1, -1, -1):
+        ch = text[i]
+        if ch == BACKSLASH:
+            follows = out[-1][:1] if out else ""
+            out.append(BACKSLASH * 2 if follows in ("u", "U", "x", BACKSLASH) else BACKSLASH)
+        elif (line and ch in "\n\t") or is_invisible(ch):
+            out.append(escape_char(ch))
+        else:
+            out.append(ch)
+    return "".join(reversed(out))
 
 
 def code_span(text: str) -> str:
@@ -848,14 +896,20 @@ def code_span(text: str) -> str:
 
 def inline(text: str) -> str:
     """一覧に 1 行で出す、外から入る値（パス、symlink の先、ブランチ、タイトル、場所など）。"""
-    return code_span(escape_line(text))
+    return code_span(escape(text, line=True))
 
 
-def fenced(text: str, info: str = "text") -> list[str]:
+def fenced(text: str, info: str = "text", count_newlines: bool = False) -> list[str]:
+    """複数行の中身の囲み。囲みは末尾の改行を見せないので、count_newlines ならその数を後ろに書く。
+
+    text は escape() の後の表記。CR は表記になっているので、数えるのは LF だけ。
+    """
+    body = text.rstrip("\n")
+    newlines = len(text) - len(body)
     # 中身のバッククォートより長い囲みにする。中身で囲みを閉じさせない。
-    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    longest = max((len(run) for run in re.findall(r"`+", body)), default=0)
     fence = "`" * max(3, longest + 1)
-    return [fence + info, text.rstrip("\n"), fence]
+    return [fence + info, body, fence, *(["", f"末尾の LF: {newlines} 個"] if count_newlines else [])]
 
 
 def raw_entries(raw: bytes) -> list[tuple[str, str, str, str, str]]:
@@ -874,18 +928,76 @@ def raw_entries(raw: bytes) -> list[tuple[str, str, str, str, str]]:
     return result
 
 
+def name_status(raw: bytes) -> list[tuple[str, str, str]]:
+    """git の --name-status -z の出力を（状態の 1 文字, 前のパス, パス）にする。前のパスは名前の変更とコピーだけ。"""
+    tokens = raw.split(b"\0")
+    if tokens.pop() != b"":
+        raise Denied("unexpected git output")
+    result, i = [], 0
+    while i < len(tokens):
+        status = tokens[i].decode("ascii", "replace")
+        count = 2 if status[:1] in ("R", "C") else 1
+        # 名前の変更とコピーは 3 桁の似た度が付き、ほかは付かない（-B を渡していないので）。
+        if not re.fullmatch(r"[RC](?:0[0-9]{2}|100)|[ADMTUX]", status) or i + count >= len(tokens) \
+                or not all(tokens[i + 1:i + 1 + count]):
+            raise Denied("unexpected git output")
+        paths = [token.decode("utf-8", "surrogateescape") for token in tokens[i + 1:i + 1 + count]]
+        result.append((status[0], paths[0] if count == 2 else "", paths[-1]))
+        i += 1 + count
+    return result
+
+
+def screen_changes(copy: Path, base: str, tip: str, home_real: Path, crit_home: Path) -> list[tuple[str, str, str]]:
+    """crit 0.24.0 の range モードがファイルの一覧を作るのと同じコマンド（internal/vcs/git.go の
+    ChangedFilesBetweenSHAs）の結果。"""
+    return name_status(profile_git(home_real, crit_home, copy, "diff", "--name-status", "-z", "-M", f"{base}..{tip}"))
+
+
+def check_screen_files(copy: Path, base: str, head: str, listing: str, home_real: Path, crit_home: Path) -> None:
+    """一覧のコミットを足しても、crit の画面のファイルが、一覧に書いたものと一覧のファイルだけであることを確かめる。
+
+    一覧のファイルも名前の変更の判定に加わるので、範囲で消したファイルと組まれたり、名前の変更を探す上限を
+    超えたりすると、画面の件数と組み合わせが一覧と変わる。
+    """
+    expected = sorted([*screen_changes(copy, base, head, home_real, crit_home), ("A", "", LISTING_PATH)])
+    if sorted(screen_changes(copy, base, listing, home_real, crit_home)) != expected:
+        raise Denied("adding the listing changes how crit pairs renames in this range; push it from a terminal")
+
+
 def listing_text(copy: Path, base: str, head: str, decision: Any, push: dict[str, Any],
                  home_real: Path, crit_home: Path) -> str:
     """push で公開されるもののうち、crit の range モードの画面に出ないものを、すべて書いた Markdown。"""
     def git(*args: str) -> bytes:
-        return profile_git(home_real, crit_home, copy, "--literal-pathspecs", *args)
+        # パッチの見出しのパスを git の 8 進数で引用させない（一覧の表記の規則だけで読めるように）。
+        return profile_git(home_real, crit_home, copy, "-c", "core.quotePath=false", "--literal-pathspecs", *args)
+
+    def text_behind_binary(old_mode: str, old_sha: str, new_mode: str, new_sha: str) -> str | None:
+        """git の差分がバイナリの印だけになり、新しい版のテキストが出ないときの、そのテキスト。
+
+        git は、どちらかの版の先頭 8000 バイトに NUL があると、差分をバイナリとして出す。新しい版が出なくなるのは、
+        同じ種類（通常のファイルどうし、symlink どうし）の変更で、古い版がバイナリのときだけ（種類が変わると、
+        追加の区画に新しい版が出る）。NUL を含む新しい blob は、check_range が拒否するか、base から届く。
+        """
+        regular = ("100644", "100755")
+        if not ((old_mode in regular and new_mode in regular) or old_mode == new_mode == "120000"):
+            return None
+        if b"\0" not in git("cat-file", "blob", old_sha)[:8000]:
+            return None
+        content = git("cat-file", "blob", new_sha)
+        return None if b"\0" in content else content.decode("utf-8", "surrogateescape")
 
     commits = git("rev-list", "--reverse", f"{base}..{head}").decode("ascii").split()
     cumulative = raw_entries(git("diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-abbrev", base, head))
     final = {path: (new_mode, new_sha) for _, new_mode, _, new_sha, path in cumulative}
     scan: list[tuple[str, str]] = [("ブランチ名", decision.branch)]
+    b = BACKSLASH
     out = ["# 公開されるもの一覧（push のレビュー）", "",
            "このファイルは、画面に出ないものを見せるために cc-crit が作った。push されない。", "",
+           f"書き方: 見えない文字（CR を含む）は `{b}uXXXX`（4 桁を超えるものは `{b}UXXXXXXXX`）、UTF-8 として読めない"
+           f"バイトは `{b}xNN` と書く。1 行の値（パスなど）では、改行とタブも同じように書く。バックスラッシュは、表記で"
+           f"直後に u・U・x・バックスラッシュが続くときに `{b}{b}` と 2 つ重ねる。読み方: `{b}{b}` は 1 つのバックスラッシュ、"
+           f"`{b}u`・`{b}U`・`{b}x` で始まるものは表記、ほかのバックスラッシュはそのまま。「見えない文字」の節には、"
+           "CRLF の CR は挙げない（表記では書き換える）。", "",
            "## 送り先", "", f"- リポジトリ: {inline(decision.slug)}", f"- ブランチ: {inline(decision.branch)}",
            f"- 範囲: {base}..{head}（コミット {len(commits)} 個）", "", "## PR", ""]
     pr = push.get("pr")
@@ -895,37 +1007,70 @@ def listing_text(copy: Path, base: str, head: str, decision: Any, push: dict[str
         pr_base = inline(pr["base"]) if "base" in pr else "（リポジトリの既定のブランチ）"
         out += [f"- タイトル: {inline(pr['title'])}", f"- base: {pr_base}",
                 f"- draft: {'true' if pr.get('draft') else 'false'}", "", "本文:", "",
-                *fenced(escape_invisible(pr["body"])), ""]
+                *fenced(escape(pr["body"]), count_newlines=True), ""]
         scan += [("PR のタイトル", pr["title"]), ("PR の本文", pr["body"])]
-    status = {"000000": "削除"}
-    changed = [f"- {'追加' if old_mode == '000000' else status.get(new_mode, '変更')}: {inline(path)}"
-               for old_mode, new_mode, _, _, path in cumulative]
-    out += [f"## 変わるファイル（{len(changed)} 件）", "",
-            "base..HEAD で変わるファイルのすべて。画面のファイルの数と見比べる。", "", *(changed or ["なし。"]), ""]
+    files = screen_changes(copy, base, head, home_real, crit_home)
+    # 名前の変更なしの累積の差分と、パスがそろっていること（件数の元が欠けても重なってもいないこと）を確かめる。
+    if sorted(p for status, old, new in files for p in ((old, new) if status == "R" else (new,))) != \
+            sorted(path for *_, path in cumulative):
+        raise Denied("unexpected git output")
+    labels = {"A": "追加", "C": "追加", "D": "削除", "R": "名前の変更"}
+    changed, shown = [], 1  # 画面には、この一覧のファイルも出る
+    # 名前の変更は 1 件、コピーは追加。画面に出すのは、そこから拡張子で外したもの（crit の filterBinary）。
+    for status, old, path in files:
+        hidden_by_crit = crit_extension(path) in CRIT_HIDDEN_EXTENSIONS
+        if not hidden_by_crit:
+            shown += 1
+        names = f"{inline(old)} -> {inline(path)}" if status == "R" else inline(path)
+        changed.append(f"- {labels.get(status, '変更')}{'（画面に出ない）' if hidden_by_crit else ''}: {names}")
+    out += [f"## 変わるファイル（{len(changed)} 件。画面に出るのは、この一覧を含めて {shown} 件）", "",
+            "base..HEAD で変わるファイルのすべて。名前の変更は、crit の画面と同じく 1 件に数える。"
+            "画面のファイルの数を、見出しの「画面に出る」件数と見比べる。", "", *(changed or ["なし。"]), ""]
     out += ["## コミット", ""]
     hidden: list[str] = []
     for sha in commits:
-        # UTF-8 として読めないバイトは \xNN と書き、中身のバイトを見せる（� に置き換えない）。
-        raw = git("cat-file", "commit", sha).decode("utf-8", "backslashreplace")
-        out += [f"### {sha}", "", *fenced(escape_invisible(raw)), ""]
+        # UTF-8 として読めないバイトは surrogateescape で読み、表記で元のバイトを見せる（置き換え文字にしない）。
+        raw = git("cat-file", "commit", sha).decode("utf-8", "surrogateescape")
+        out += [f"### {sha}", "", *fenced(escape(raw), count_newlines=True), ""]
         scan.append((f"コミット {sha[:12]}", raw))
         parents = git("rev-list", "--parents", "-n", "1", sha).decode("ascii").split()[1:]
         # 根のコミットは空の木と比べる。マージは最初の親と比べる（ほかの親のコミットも範囲に入る）。
         changes = git("diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-abbrev", "--root",
                       *(parents[:1] or []), sha)
-        for old_mode, new_mode, _, new_sha, path in raw_entries(changes):
+        for old_mode, new_mode, old_sha, new_sha, path in raw_entries(changes):
             scan.append((f"パス（{sha[:12]}）", path))
-            if new_mode == "000000" or final.get(path) == (new_mode, new_sha):
+            if final.get(path) == (new_mode, new_sha):
+                continue
+            if new_mode == "000000":
+                # 消した中身は最初の親の版で、base にあるか、この一覧か画面に出ている。パッチは出さない。
+                hidden += [f"### {sha[:12]} {inline(path)}", "", "このコミットで削除した。消した中身は最初の親の版。", ""]
                 continue
             if parents:
                 patch = git("diff", "--no-color", "--no-ext-diff", "--no-textconv", parents[0], sha, "--", path)
             else:
                 patch = git("show", "--no-color", "--no-ext-diff", "--no-textconv", "--format=", sha, "--", path)
-            text = patch.decode("utf-8", "backslashreplace")
-            hidden += [f"### {sha[:12]} {inline(path)}", "", *fenced(escape_invisible(text), "diff"), ""]
+            text = patch.decode("utf-8", "surrogateescape")
+            hidden += [f"### {sha[:12]} {inline(path)}", "", *fenced(escape(text), "diff"), ""]
             scan.append((f"途中の変更 {sha[:12]} {path}", text))
-    out += ["## 累積の差分に出ない変更", ""]
+            behind = text_behind_binary(old_mode, old_sha, new_mode, new_sha)
+            if behind is not None:
+                hidden += ["新しい版の中身（git は差分をバイナリとして出した）:", "",
+                           *fenced(escape(behind), count_newlines=True), ""]
+                scan.append((f"途中の版 {sha[:12]} {path}", behind))
+    out += ["## 累積の差分に出ない変更", "",
+            "範囲のコミットごとに最初の親と比べた変更のうち、画面（累積の差分）に出る HEAD の版と同じものを除いたもの"
+            "（HEAD で変わらないパスでは、元に戻す変更も出る）。マージのほかの親の側のコミットも、base から届かなければ"
+            "範囲に入り、ここに出る。ほかの親との差分は出さない（マージの版は、ここに出るか、HEAD の版として画面に出るか、"
+            "最初の親の版と同じなので、新しい中身はない）。", ""]
     out += hidden or ["なし（途中のコミットにだけある変更はない）。", ""]
+    behind_final: list[str] = []
+    for old_mode, new_mode, old_sha, new_sha, path in cumulative:
+        behind = text_behind_binary(old_mode, old_sha, new_mode, new_sha)
+        if behind is not None:
+            behind_final += [f"### {inline(path)}", "", *fenced(escape(behind), count_newlines=True), ""]
+    out += ["## 画面の差分に出ない最終版の中身", "",
+            "base の版がバイナリで、HEAD の版がテキストのファイル。画面の差分はバイナリの印だけになる。", "",
+            *(behind_final or ["なし。", ""])]
     modes: list[str] = []
     for path, (new_mode, new_sha) in final.items():
         if new_mode == "120000":
@@ -1028,6 +1173,7 @@ def run_push_review(push: dict[str, Any], top: Path, home_real: Path, crit_home:
         check_range(copy, base, d.sha, home_real, crit_home)
         text = listing_text(copy, base, d.sha, d, push, home_real, crit_home)
         listing = add_listing_commit(copy, d.sha, text, home_real, crit_home)
+        check_screen_files(copy, base, d.sha, listing, home_real, crit_home)
         start_lock = acquire_lock(crit_home.parent)
         try:
             write_config(crit_home, copy, pwd.getpwuid(os.getuid()).pw_name)

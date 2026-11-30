@@ -1,0 +1,76 @@
+---
+status: in-progress
+created: 2026-11-30
+---
+
+# KAD-75 試験記録
+
+<a name="related"></a>
+
+## 関連
+
+- [plan](plan.md)
+- 前の作業: [KAD-59 の試験記録](../20261130_KAD-59_crit-push-approval/test-report.md)
+- Linear: KAD-75（直す前の穴の詳細は Linear にだけ書く）
+
+<a name="checks"></a>
+
+## 1. 検証
+
+`/review` の修正の後の作業ツリーで実行した。
+
+| 確認 | コマンド | 結果 |
+| --- | --- | --- |
+| cc-crit | `/usr/bin/python3 -B claude/hooks/tests/test-cc-crit.py`（作業ディレクトリは `$TMPDIR`） | 178 件 OK（main の 153 件に 25 件を足した） |
+| リポジトリの検査 | `python3 -B .github/scripts/check-repo.py` | 21 件 PASS |
+| 検査のテスト | `python3 -B .github/scripts/test-check-repo.py` | OK |
+| shellcheck・actionlint・zizmor | 計画の 5 章のとおり | どれも指摘なし |
+| スキルの棚卸し | `/usr/bin/python3 -B claude/scripts/skills-check.py check` | 終了コード 0 |
+| 一覧の見た目 | `listing_text()` を一時リポジトリで実行（`profile_git` を素の git に差し替え） | 読み方の規則、見出しの画面の件数、途中の削除、名前の変更の 1 件、バックスラッシュの表記が計画どおり |
+| profile のテスト | `mise run crit:profile-test`（sandbox の外、人間） | 未実行 |
+| E2E | ブランチの `cc-crit` を入れて、この PR の push のレビューを開く（人間） | 未実行 |
+
+<a name="review"></a>
+
+## 2. `/review`（gstack）
+
+- 専門レビュワー: testing（4 件）、maintainability（2 件）、security（1 件）、performance（1 件）、simplification（指摘なし）。Red Team（3 件）。Claude の敵対的レビュー（6 件）。gstack の Codex のパスは `codex_reviews` が無効なので動かしていない（Codex は 3 章のとおり別に実行した）。
+- 探索的 QA: 一覧の生成と範囲の検査のスモーク、計画の確認コマンド。修正の後に同じコマンドで取り直し、判定は pass。
+- ゲートの走査: 7 件を挙げ、4 件を読み、指摘なし。修正の途中でテストに足した `# noqa` が RH-13 として出たので、プラグマのない書き方に直した。
+- 記録: completed、converged ではない（修正 1 回）。未解決の指摘は 0 件。リポジトリの規則（指摘への対応が決まったら終える）に従い、gstack の再レビューは繰り返していない。
+
+<a name="codex"></a>
+
+## 3. Codex
+
+### 3.1 1 回目（full。`/review` と並行）
+
+`/codex-handoff` の `full`（review と challenge）。このブランチの回数は 2/5。review の判定は「patch is incorrect」（P2 が 2 件、P3 が 3 件）。challenge は、後退と、前からある穴を挙げた。要点は次のとおり。
+
+- 後退: 末尾の LF と CRLF で一覧が同じになる。途中のパッチの最終行の CR が消える。PR の文面の孤立サロゲートが、読めないバイトと同じ表記になる。末尾の改行の数え方が二次時間。
+- 前からある穴: 途中のパッチが「Binary files … differ」だけになると、新しいテキストがどこにも出ない（計画の 2 章の根拠の前提が欠けていた）。
+- 件数: 一覧のファイル自体が名前の変更の相手に組まれると、画面の件数がずれる。名前の変更を探す上限の境目でもずれる。
+- そのほか: テストの git が標準入力を受け継ぐ。base から残る予約の名前の別表記を見ていない。profile のテストを確認の対象から外していた。空の木の誤検知。`name_status()` の検査が甘い。
+
+<a name="rulings"></a>
+
+## 4. 指摘の採否
+
+ユーザーの判断（2026-11-30）で、次の 4 つは推奨の案を採った。
+
+| # | 内容 | 出どころ | 対応 |
+| --- | --- | --- | --- |
+| D1 | 予約のパスを、NFKC と casefold の後に英数字だけで比べる。HEAD の直下の名前も調べる | security、Red Team、敵対的、Codex | 直した |
+| D2 | CR をどこでも表記にし、末尾の改行は LF だけを数える。冒頭に読み方の規則を書く。PR の文面の孤立サロゲートを拒否する | Codex、maintainability、敵対的、performance | 直した。1 行の値の前後の空白の表記は採らなかった（残るリスク） |
+| D3 | 一覧のコミットを足した後、crit と同じコマンドで画面のファイルが変わらないことを確かめる。見出しに画面の件数を書く。`name_status()` を厳しくし、累積の差分とパスを照らし合わせる。テストを足す | Red Team、敵対的、Codex、testing | 直した |
+| D4 | 途中のパッチがバイナリの印だけのとき、新しい版が NUL のないテキストなら中身を出す | Codex | 直した。計画の 2 章の根拠に前提を書き足した |
+
+確認なしで直したもの: テストの git の標準入力を切り離した（Codex）。`reserved_path()` の docstring を判定に合わせた（maintainability）。profile のテストを計画の確認に戻した（Codex）。
+
+直さなかったもの（計画の 6 章の残るリスクに書いた）: 予約のパスの見た目の似た別の文字、空の木の誤検知と削除の扱い、crit の画面の最終版の末尾の LF と CRLF、1 行の値の前後の空白の数、読めないバイトが多いときの「見えない文字」の行の多さ。
+
+<a name="e2e"></a>
+
+## 5. E2E（この PR 自体）
+
+未実行。ブランチの `cc-crit` を `sudo install` して `cmp` で照らし合わせた後、この PR の push のレビューで、新しい一覧（読み方の規則、見出しの画面の件数、末尾の改行）を確かめる。
