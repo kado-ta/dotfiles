@@ -248,8 +248,13 @@ class ProfileTests(unittest.TestCase):
 
     def test_write_approvals_denied(self):
         # push のレビューの承認の記録は cc-crit が書く。crit からは書けない。
-        p = self.home_real / ".cc-crit" / "approvals" / "cc-crit-profile-probe.json"
-        self.assertDenied(f"attempt(lambda: (open({str(p)!r}, 'w').close(), os.remove({str(p)!r})))")
+        # 承認を一度も書いていなければ、記録の置き場所がまだないので、置き場所を作れないことを確かめる。
+        adir = self.home_real / ".cc-crit" / "approvals"
+        if adir.is_dir():
+            p = adir / "cc-crit-profile-probe.json"
+            self.assertDenied(f"attempt(lambda: (open({str(p)!r}, 'w').close(), os.remove({str(p)!r})))")
+        else:
+            self.assertDenied(f"attempt(lambda: (os.mkdir({str(adir)!r}), os.rmdir({str(adir)!r})))")
 
     def test_write_config_denied(self):
         self.assertDenied(f"attempt(lambda: open({str(self.config)!r}, 'a').close())")
