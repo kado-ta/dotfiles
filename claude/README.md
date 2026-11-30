@@ -408,6 +408,7 @@ Claude Code から `git push` するためのラッパー。`settings.json` で 
 | 許可リストのリポジトリの、保護されていないブランチで、Crit の push のレビューで承認された HEAD                 | 確認なしで push する                         |
 | 許可リストにないリポジトリ                                                                                    | 拒否する。人間が自分のターミナルで push する |
 | `main`, `master`, `staging`（大文字・小文字を区別しない）                                                     | 拒否する                                     |
+| 許可リストの項目の `protectedBranches` に当たるブランチ（大文字・小文字を区別しない）                         | 拒否する                                     |
 | push のレビューの承認がない、承認の後に HEAD が変わった、承認の記録がリンクや他人の所有のファイル              | 拒否する。push のレビューを開き直す          |
 | レビューの範囲の起点（base）が、GitHub のどのブランチからも届かない                                           | 拒否する。fetch してから開き直す             |
 | 判定できない場合（detached HEAD、origin が `git@github.com:OWNER/REPO.git` の形でない、許可リストの異常など） | 拒否する                                     |
@@ -470,6 +471,8 @@ Claude は実行ユーザーの権限で動くので、root 所有にすると�
 // - gitCommonDir: 許可対象リポジトリクローン内 .git ディレクトリの **絶対パス** を指定する。
 //     - 絶対パス取得コマンド: git rev-parse --path-format=absolute --git-common-dir
 // - github: 許可対象 GitHub のリポジトリを owner/repo 形式で指定する。
+// - protectedBranches: 省略できる。push を拒否するブランチのパターンを配列で指定する（ワイルドカードは * だけ）。
+//     - main・master・staging は、書かなくても拒否する。
 //
 // ※ 行全体のコメントだけを書ける。行末のコメントと /* */ は書けず、すべての push が拒否される。
 // ※ JSON と同じく、最後の要素のあとにカンマは書けない。
@@ -479,18 +482,26 @@ Claude は実行ユーザーの権限で動くので、root 所有にすると�
     // リポジトリの説明、確認なしプッシュを許可する理由など
     {
       "gitCommonDir": "/Users/<user>/src/example/.git",
-      "github": "<owner>/<repo>"
+      "github": "<owner>/<repo>",
+      "protectedBranches": ["develop*", "release/*"]
     }
   ]
 }
 ```
 
-| キー           | 値                                                                                                       | 調べ方                                                  |
-| -------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| `gitCommonDir` | クローンの `.git` の絶対パス。worktree からでも同じ値になる                                              | `git rev-parse --path-format=absolute --git-common-dir` |
-| `github`       | `OWNER/REPO` だけを、origin と大文字・小文字まで同じに書く。URL 全体を書くと、すべての push が拒否される | `git remote get-url origin` の `OWNER/REPO` の部分      |
+| キー                  | 値                                                                                                       | 調べ方                                                  |
+| --------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `gitCommonDir`        | クローンの `.git` の絶対パス。worktree からでも同じ値になる                                              | `git rev-parse --path-format=absolute --git-common-dir` |
+| `github`              | `OWNER/REPO` だけを、origin と大文字・小文字まで同じに書く。URL 全体を書くと、すべての push が拒否される | `git remote get-url origin` の `OWNER/REPO` の部分      |
+| `protectedBranches`   | 省略できる。そのリポジトリで push を拒否するブランチのパターンの配列。書き方は表の下を参照               | `git ls-remote --heads origin` の統合ブランチ           |
 
-コメントは行全体の `//` だけを書ける。行末のコメント、`/* */`、末尾のカンマを書くと、すべての push が拒否される。
+`protectedBranches` には、そのリポジトリの統合ブランチ（`develop` など、PR を通して入れるブランチ）のパターンを書く。`git ls-remote --heads origin` の出力から写すときは、`refs/heads/` を除いた名前にする。使える文字は英数字と `._/-` で、ワイルドカードは `*` だけ。`*` は `/` にも当たるので、`develop*` は `develop/x` も拒否する。先頭は英数字か `*` にする。大文字と小文字は区別しない。固定の `main`・`master`・`staging` は、書かなくても拒否する。同じ GitHub のリポジトリを複数のクローンで登録したときは、どれかの項目に書いたパターンが、すべてのクローンからの push に効く。まとめるのは `github` の名前（大文字・小文字は区別しない）が同じ項目だけなので、改名・移管の前後の名前で登録したときは、どちらの項目にも同じパターンを書く（GitHub は旧名への push も同じリポジトリに転送する）。
+
+統合ブランチへの変更は、機能ブランチから PR を作って入れる。パターンに巻き込まれた機能ブランチ（`develop*` に当たる `developer/x` など）は、名前を変えるか、人間が自分のターミナルで push する。
+
+コメントは行全体の `//` だけを書ける。行末のコメント、`/* */`、末尾のカンマ、同じオブジェクトの中の重複したキーを書くと、すべての push が拒否される。`protectedBranches` が空の配列・文字列のとき、使えない文字（`?`・`[]`・空白など）を含むとき、ブランチ名に当たりえない形（末尾の `/`・`.`・`.lock`、`//`・`..`・`/.` を含む、`refs/` で始まる）のとき、キーの名前を間違えたときも、すべての push が拒否される。
+
+`protectedBranches` を読めない古い cc-safe-push は、このキーがあるだけで、すべての push を拒否する。[入れ直して](#cc-safe-push-update)から書き足す。
 
 <a name="cc-safe-push-update"></a>
 
