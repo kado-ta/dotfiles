@@ -505,7 +505,8 @@
         "~/Dev/workbook_intake",
         "~/.cache/uv",
         "~/.local/share/uv",
-        "~/Library/Caches/codex-handoff"
+        "~/Library/Caches/codex-handoff",
+        "~/.cc-crit"
       ],
       "denyRead": [
         "~/.aws/credentials",
