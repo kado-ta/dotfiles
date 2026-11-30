@@ -1015,7 +1015,7 @@ class ListingTests(CopyBase):
         self.git("commit", "-q", "-m", "not executable")
         head = self.git("rev-parse", "HEAD")
         _, text = self.listing(head=head)
-        self.assertIn("link -> README.md", text)
+        self.assertIn("` link ` -> ` README.md `", text)
         self.assertIn("100755", text)
 
     def test_invisible_characters_in_paths_messages_and_pr_are_listed(self):
@@ -1054,13 +1054,19 @@ class ListingTests(CopyBase):
         _, text = self.listing(head=self.git("rev-parse", "HEAD"))
         section = text.split("## 変わるファイル", 1)[1].split("\n## ", 1)[0]
         self.assertIn("（2 件）", section.splitlines()[0])
-        for line in ("- 変更: README.md", "- 追加: .crit/notes.txt"):
+        for line in ("- 変更: ` README.md `", "- 追加: ` .crit/notes.txt `"):
             self.assertIn(line, section)
         self.assertNotIn("a.txt", section)  # base..HEAD で足して消したので、累積では変わらない
 
-    def test_listing_is_plain_text(self):
-        # Markdown として描画させない（HTML のコメントやリンクで文字を隠させない）。
-        self.assertEqual(wrapper.LISTING_PATH, ".cc-crit-push/PUSH.txt")
+    def test_listing_is_markdown_with_values_in_code_spans(self):
+        # 一覧は Markdown。外から入る 1 行の値はコードスパンに入れ、描画しても HTML のコメントやリンクで隠させない。
+        self.assertEqual(wrapper.LISTING_PATH, ".cc-crit-push/PUSH.md")
+        self.assertEqual(wrapper.code_span("x"), "` x `")
+        self.assertEqual(wrapper.code_span("a`b``c"), "``` a`b``c ```")
+        title = "feat: x <!-- hidden --> [a](http://e) `b`"
+        _, text = self.listing(pr=dict(self.pr, title=title))
+        self.assertIn("- タイトル: `` " + title + " ``", text)
+        self.assertIn("- ブランチ: ` feature/demo `", text)
 
     def test_newline_in_symlink_target_stays_on_one_line(self):
         os.symlink("README.md\n## 見えない文字\nなし。", self.repo / "link")
@@ -1087,7 +1093,7 @@ class ListingTests(CopyBase):
         self.git("add", "latin.txt")
         self.git("commit", "-q", "-m", "latin")
         _, text = self.listing(head=self.git("rev-parse", "HEAD"))
-        self.assertIn("ファイル latin.txt: 1 行 4 列 " + escaped(0xDCE9), text)
+        self.assertIn("` ファイル latin.txt `: 1 行 4 列 " + escaped(0xDCE9), text)
 
     def test_invalid_utf8_in_a_commit_message_is_shown_as_bytes(self):
         tree = self.git("rev-parse", f"{self.head}^{{tree}}")

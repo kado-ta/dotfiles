@@ -95,8 +95,9 @@ PUSH_NOT_APPROVED = ("NOTE: this was a push review. Do not reply with cc-crit re
                      "commit, write the push request again and open a new push review.")
 # 公開されるもの一覧のファイル。表示のためのコミットにだけ置き、範囲の中では使わせない。
 LISTING_DIR = ".cc-crit-push"
-# Markdown として描画させない（HTML のコメントやリンクで文字を隠させない）ので、プレーンテキストにする。
-LISTING_NAME = "PUSH.txt"
+# Markdown。外から入る 1 行の値はコードスパンに、複数行の中身は囲みに入れ、描画しても HTML のコメントや
+# リンクで文字を隠させない。
+LISTING_NAME = "PUSH.md"
 LISTING_PATH = f"{LISTING_DIR}/{LISTING_NAME}"
 # crit 0.24.0 が拡張子だけで画面から外すもの（internal/session/session.go の isBinaryExtension）。
 # crit を更新したら、この一覧と合っているかを確かめる。
@@ -835,6 +836,21 @@ def escape_line(text: str) -> str:
     return "".join(escape_char(ch) if is_invisible(ch) or ch in "\n\t" else ch for ch in text)
 
 
+def code_span(text: str) -> str:
+    """Markdown のコードスパン。中の HTML・リンク・強調は描画されない。
+
+    中身のバッククォートより長い区切りにし、前後に空白を 1 つずつ置く（描画のときに 1 つずつ取られる）。
+    """
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    fence = "`" * (longest + 1)
+    return f"{fence} {text} {fence}"
+
+
+def inline(text: str) -> str:
+    """一覧に 1 行で出す、外から入る値（パス、symlink の先、ブランチ、タイトル、場所など）。"""
+    return code_span(escape_line(text))
+
+
 def fenced(text: str, info: str = "text") -> list[str]:
     # 中身のバッククォートより長い囲みにする。中身で囲みを閉じさせない。
     longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
@@ -870,18 +886,19 @@ def listing_text(copy: Path, base: str, head: str, decision: Any, push: dict[str
     scan: list[tuple[str, str]] = [("ブランチ名", decision.branch)]
     out = ["# 公開されるもの一覧（push のレビュー）", "",
            "このファイルは、画面に出ないものを見せるために cc-crit が作った。push されない。", "",
-           "## 送り先", "", f"- リポジトリ: {decision.slug}", f"- ブランチ: {escape_line(decision.branch)}",
+           "## 送り先", "", f"- リポジトリ: {inline(decision.slug)}", f"- ブランチ: {inline(decision.branch)}",
            f"- 範囲: {base}..{head}（コミット {len(commits)} 個）", "", "## PR", ""]
     pr = push.get("pr")
     if pr is None:
         out += ["PR の文面はない（push だけを承認する）。この承認では PR を作れない。", ""]
     else:
-        out += [f"- タイトル: {escape_line(pr['title'])}", f"- base: {pr.get('base', '（リポジトリの既定のブランチ）')}",
+        pr_base = inline(pr["base"]) if "base" in pr else "（リポジトリの既定のブランチ）"
+        out += [f"- タイトル: {inline(pr['title'])}", f"- base: {pr_base}",
                 f"- draft: {'true' if pr.get('draft') else 'false'}", "", "本文:", "",
                 *fenced(escape_invisible(pr["body"])), ""]
         scan += [("PR のタイトル", pr["title"]), ("PR の本文", pr["body"])]
     status = {"000000": "削除"}
-    changed = [f"- {'追加' if old_mode == '000000' else status.get(new_mode, '変更')}: {escape_line(path)}"
+    changed = [f"- {'追加' if old_mode == '000000' else status.get(new_mode, '変更')}: {inline(path)}"
                for old_mode, new_mode, _, _, path in cumulative]
     out += [f"## 変わるファイル（{len(changed)} 件）", "",
             "base..HEAD で変わるファイルのすべて。画面のファイルの数と見比べる。", "", *(changed or ["なし。"]), ""]
@@ -905,7 +922,7 @@ def listing_text(copy: Path, base: str, head: str, decision: Any, push: dict[str
             else:
                 patch = git("show", "--no-color", "--no-ext-diff", "--no-textconv", "--format=", sha, "--", path)
             text = patch.decode("utf-8", "backslashreplace")
-            hidden += [f"### {sha[:12]} {escape_line(path)}", "", *fenced(escape_invisible(text), "diff"), ""]
+            hidden += [f"### {sha[:12]} {inline(path)}", "", *fenced(escape_invisible(text), "diff"), ""]
             scan.append((f"途中の変更 {sha[:12]} {path}", text))
     out += ["## 累積の差分に出ない変更", ""]
     out += hidden or ["なし（途中のコミットにだけある変更はない）。", ""]
@@ -913,7 +930,7 @@ def listing_text(copy: Path, base: str, head: str, decision: Any, push: dict[str
     for path, (new_mode, new_sha) in final.items():
         if new_mode == "120000":
             target = git("cat-file", "blob", new_sha).decode("utf-8", "surrogateescape")
-            modes.append(f"- symlink: {escape_line(path)} -> {escape_line(target)}")
+            modes.append(f"- symlink: {inline(path)} -> {inline(target)}")
             scan.append((f"symlink の先 {path}", target))
         elif new_mode in ("100644", "100755"):
             content = git("cat-file", "blob", new_sha)
@@ -923,12 +940,12 @@ def listing_text(copy: Path, base: str, head: str, decision: Any, push: dict[str
                 scan.append((f"ファイル {path}", content.decode("utf-8", "surrogateescape")))
     for old_mode, new_mode, _, _, path in cumulative:
         if old_mode != "000000" and new_mode != "000000" and old_mode != new_mode:
-            modes.append(f"- mode: {escape_line(path)}: {old_mode} -> {new_mode}")
+            modes.append(f"- mode: {inline(path)}: {old_mode} -> {new_mode}")
         elif old_mode == "000000" and new_mode == "100755":
             # 新しいファイルの実行の属性も、画面には出ない。
-            modes.append(f"- mode: {escape_line(path)}: (new) -> {new_mode}")
+            modes.append(f"- mode: {inline(path)}: (new) -> {new_mode}")
     out += ["## mode の変化と symlink の先", "", *(modes or ["なし。"]), ""]
-    found = [f"- {escape_line(where)}: {line} 行 {column} 列 {code}"
+    found = [f"- {inline(where)}: {line} 行 {column} 列 {code}"
              for where, text in scan for line, column, code in invisible_chars(text)]
     out += ["## 見えない文字", "", *(found or ["なし。"]), ""]
     return "\n".join(out)
