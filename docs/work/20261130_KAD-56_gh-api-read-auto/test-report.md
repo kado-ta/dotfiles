@@ -16,22 +16,21 @@ created: 2026-11-30
 
 どれも sandbox の中で実行した。フックのテストは、ここに書いた場所から実行した（`<<<` に書き込める作業ディレクトリが要るため）。
 
-| コマンド | 結果 |
-| --- | --- |
-2 回目の `/review` の修正の後の結果（最終）。
+3 回目の `/review` と Codex の 1 回目のレビューの修正の後の結果（最終）。
 
 | コマンド | 結果 |
 | --- | --- |
-| `cd "$TMPDIR" && /usr/bin/python3 -B ~/dotfiles/claude/hooks/tests/test-judge-gh-api.py` | 30 件 OK |
+| `cd "$TMPDIR" && /usr/bin/python3 -B ~/dotfiles/claude/hooks/tests/test-judge-gh-api.py` | 38 件 OK |
 | `cd "$TMPDIR" && bash ~/dotfiles/claude/hooks/tests/test-ask-gh-pr-write.sh` | `pass=87 fail=0` |
 | ルートの CLAUDE.md の「規約」にあるフックのテスト 8 本（`$TMPDIR` から） | すべて `fail=0`。`test-check-vault-note.sh` の Seatbelt の 1 件は、sandbox の中なのでスキップ |
-| `python3 -B .github/scripts/test-check-repo.py` | 185 件 OK |
+| `python3 -B .github/scripts/test-check-repo.py` | 188 件 OK |
 | `python3 -B .github/scripts/check-repo.py` | 21 項目すべて PASS（下の注を参照） |
 | `git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' \| xargs -0 shellcheck -S warning` | 終了コード 0 |
 | `actionlint` | 終了コード 0 |
 | `zizmor --offline .` | 終了コード 0、指摘なし（1 回目の修正の前に実行。ワークフローは変えていない） |
 
 - 引用符の多い 135 KB のコマンドの前に `gh api` の GET を置いても、フックは 0.24 秒で終わった（目標は 3 秒未満。単純な形に当たらないので承認に回る）。
+- `gh api` を含まない約 1 MB と約 2 MB のコマンドでは、フックは 2.38 秒と 9.00 秒かかった（3 回目の修正の後に `/usr/bin/time -p` で測定）。照合する文を 2 つ作るので、timeout の 30 秒に届くのは約 3.6 MB から。
 - `check-repo.py` の `local-paths` は、作業の途中まで、ユーザーの未コミットの `claude/settings.json`（この作業の外の変更）が原因で FAIL だった。その変更がユーザーの側で変わった後は PASS。
 
 <a name="red"></a>
@@ -117,6 +116,34 @@ gstack の `/review` で、専門のレビュワー 5 つ（Testing・Maintainab
 - Monitor ツールで動かすコマンドにこのフックが効くか（matcher は `Bash` だけ）。Linear の KAD-62 で扱う。
 - `gh` の後ろの語が波括弧やグロブでできている形、ask にない gh の書き込みのサブコマンド、ユーザーの zsh のグローバルエイリアスと `extended_glob` の影響。どれも `Bash(gh *)` の allow に関わるので、Linear の KAD-61 で扱う。関門は、大文字 1〜2 文字の語を含む形を自動にしない。
 - 読み取り専用のトークンという前提は、gh の設定ファイルに平文のトークンがないことに依る。この Mac ではないことを確かめた（ほかの Mac は確かめていない）。
+
+3 回目の `/review`（専門の 5 つ・Red Team・敵対的レビュー）と、Codex の 1 回目のレビュー（[下の表](#codex)）の指摘を、ユーザーが決めて直した（[実装計画](plan.md#decisions)の D14・D15）。失敗するテストを先に書いて、今の実装で 22 件が失敗することを確かめてから直した。
+
+- gh が埋めるプレースホルダーの位置を限る（D14）
+- `check-repo.py` の `gh-write-hook` は、登録のキーを 4 つに限り、`disableAllHooks` を拒む。timeout の 19 秒と 20 秒の境目も試す
+- 承認画面: `--hostname` がないときの送り先を言い切らない、`--hostname` の注記を直す、GraphQL のクエリを確かめられないときも送り先と送るファイルを出す、知らないオプションがあるときは POST と言い切らない
+- 説明の件数と並べ方を、説明の文ではなく判定の結果の値で決める
+- テストを足す: 大文字 1〜2 文字の語の守り、判定の処理の時間制限とフックの timeout の関係。どちらも、守りを外した写しに当てると失敗することを確かめた
+- 閉じない `${` が多い文で遅くなる正規表現を、線形の時間で終わる形にした
+- 文書: 余計な表の見出し、古いコメントと docstring、フックのコメントの数値、パイプの先は Claude Code の通常の評価に任せること（D15）
+
+3 回目でも修正したので、`/review` は修正の回数の上限（3 回）までに収束しなかった。修正は `/security-review` と Codex の 2 回目で確かめる（ユーザーが決めた）。
+
+3 回目で直していないもの:
+
+- フックの入り口の照合が拾わない形が、この変更の前から残っている。main の版のフックも同じ照合で、前の ask の規則でも承認に回らないことを、無害なコマンドで確かめた。詳細は Linear の KAD-61 に書く。
+- グローバルエイリアスの名前の前提を検査で守ること、PATH の上の gh。Linear の KAD-61 に足す。今の Bash ツールの zsh には、ユーザーのエイリアスとオプションが読み込まれていない（`zsh/*.zsh` を遅れて読むため）。
+- フックが動かない設定のプロジェクト。Linear の KAD-62 で扱う。
+- Monitor ツール: 公式文書に、Bash の matcher の PreToolUse は Monitor のコマンドにも効く（v2.1.314 以上。この Mac は 2.1.332）とある。ask は効き、allow と updatedInput は効かない。実機ではまだ確かめていない。
+- 呼び出しを数える正規表現と、フックの jq の正規化の遅さ。どちらも、時間制限で承認か止まる側に倒れる。
+
+<a name="codex"></a>
+
+### Codex のレビュー
+
+| 回 | 日付・対象 | 結果 |
+| --- | --- | --- |
+| 1 | 2026-11-30、`623e731`（`codex review --base origin/main`） | 指摘 5 件（P2 が 4 件、P3 が 1 件）。全体の判定は patch is incorrect。中身: プレースホルダーを埋めた後の送り先、`gh-write-hook` の検査の範囲、承認画面の送り先と操作の表示（3 件）。5 件とも採用して直した（D14・D15） |
 
 <a name="findings"></a>
 

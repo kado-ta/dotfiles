@@ -40,6 +40,8 @@ created: 2026-11-30
 | D11 | 実装では、`shlex` ではなく、引用符を区別する分割を判定の処理に書いた（Task 1）。`shlex` は分けた後の語から引用符の有無が分からず、引用符の中と外の `{a,b}`・`[`・`;` を区別できないため。下の「コマンドの分け方」の `shlex` は、この分割に読み替える |
 | D12 | `/review` の指摘を受けて、承認に回す形を広げた（2026-11-30）。引用符の外の括弧、`$'…'`、タブと改行以外の制御文字、知らない演算子の並び、gh の前の代入、決まった場所以外の gh、シェルの状態を変えるコマンド、`--jq` の `env`、graphql と完全に一致しない GraphQL のエンドポイント。判定の処理に時間制限（10 秒）を、GraphQL のフラグメントの展開に上限を設けた。詳細は [試験記録](test-report.md#review) |
 | D13 | 2 回目の `/review` で、解析をすり抜ける形がさらに見つかったので、自動の判定を「危ない形を止める」方式から「安全と分かる形だけ通す」方式に変えた（2026-11-30 にユーザーが決めた）。自動にするのは、コマンド全体が単純な形（任意の `cd <パス> && `、gh api 1 つ、任意の ` 2>&1` か ` 2>/dev/null`、jq・head・tail・wc・sort・uniq・grep・cut・tr・cat へのパイプ）に完全に一致し、そのうえで解析でも [自動の条件](#auto-spec) を満たすときだけ。語は、英数字と `./_=:,@+-` だけの語、`-` で始まるオプション、単一引用符、`$`・`` ` ``・`\`・`!` のない二重引用符に限り、大文字 1〜2 文字の語（zsh のグローバルエイリアスになりうる）は通さない。1 行に複数のコマンドを並べた形、ファイルへのリダイレクト、引用符のない `?`、行継続は承認になる。check-repo の timeout の下限は 20 秒にした |
+| D14 | 3 回目の `/review` と Codex の 1 回目のレビューを受けて（2026-11-30 にユーザーが決めた）、gh が埋めるプレースホルダーの位置を限る。gh 2.106.0 は、`{owner}`・`{repo}` などを埋めた後の文字列で送り先を決める（`http.go` で、`graphql` と一致すれば GraphQL、`://` を含めば URL）。最初の区切りが固定の文字で、2 番目以降の区切りに単独で置いた `{owner}`・`{repo}`（`:owner`・`:repo`）だけを自動にし、ほかの場所と `{branch}` などは承認に回す。記録の `gh api` の呼び出し 859 件のうち、プレースホルダーを使った 26 件は、すべて自動のまま残る形だった |
+| D15 | 同じ回の修正（ユーザーが決めた）。`check-repo.py` の `gh-write-hook` は、登録のキーを `type`・`command`・`timeout`・`onFailure` の 4 つに限り（`async`・`asyncRewake`・`if` などを拒む）、`claude/settings.json` の `disableAllHooks` を拒む。承認画面では、`--hostname` がないときの送り先を「gh の既定のホスト（通常は github.com）」と書き、知らないオプションがあるときは暗黙の POST と言い切らない。関門が許すパイプの先のコマンド（jq・sort など）とその引数は、このフックでは判定せず、Claude Code の通常の権限の評価に任せる（フックが判定するのは `gh api` の部分だけ） |
 
 ## 全体の制約
 
@@ -96,9 +98,9 @@ REST:
 
 | コマンド | 説明 |
 | --- | --- |
-| `gh api repos/o/r/pulls/1 -X PATCH -f title=x` | `gh api（書き込み: PATCH）／送り先: github.com／エンドポイント: 「repos/o/r/pulls/1」／送るフィールド: title` |
-| `gh api repos/o/r/issues -f title=x` | `gh api（書き込み: POST。--method がなく -f/-F があるため）／送り先: github.com／エンドポイント: 「repos/o/r/issues」／送るフィールド: title` |
-| `gh api repos/o/r/git/refs/heads/x -X DELETE` | `gh api（書き込み: DELETE）／送り先: github.com／エンドポイント: 「repos/o/r/git/refs/heads/x」／目安: 削除の操作（メソッドからの目安）` |
+| `gh api repos/o/r/pulls/1 -X PATCH -f title=x` | `gh api（書き込み: PATCH）／送り先: gh の既定のホスト（通常は github.com）／エンドポイント: 「repos/o/r/pulls/1」／送るフィールド: title` |
+| `gh api repos/o/r/issues -f title=x` | `gh api（書き込み: POST。--method がなく -f/-F があるため）／送り先: gh の既定のホスト（通常は github.com）／エンドポイント: 「repos/o/r/issues」／送るフィールド: title` |
+| `gh api repos/o/r/git/refs/heads/x -X DELETE` | `gh api（書き込み: DELETE）／送り先: gh の既定のホスト（通常は github.com）／エンドポイント: 「repos/o/r/git/refs/heads/x」／目安: 削除の操作（メソッドからの目安）` |
 | `gh api markdown -F text=@a.md` | `…／手元のファイルを送る: 「a.md」`（`--input` も同じ） |
 | `gh api --hostname h.example user` | `…／送り先: 「h.example」`（`://` を含むエンドポイントは「送り先: URL「…」」） |
 | `gh api "repos/$R/pulls"` | `gh api（判定できない: エンドポイントに変数がある。送り先が決まらない）／エンドポイント: 「repos/$R/pulls」` |
@@ -111,11 +113,12 @@ graphql:
 
 | コマンド | 説明 |
 | --- | --- |
-| `gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: $id}) { clientMutationId } }' -f id=PR_x` | `gh api graphql（書き込み: mutation）／送り先: github.com の GraphQL API／操作: mergePullRequest(input: {pullRequestId: $id})／変数: id=「PR_x」／目安: merge で始まる名前。元に戻しにくい操作の見込み（名前からの目安）／ID が指すものは確かめていない` |
-| `gh api graphql -f query='{ viewer { login } }'` | `gh api graphql（読み取り: query）／送り先: github.com の GraphQL API／操作: viewer` |
-| `gh api graphql -F query=@q.graphql` | `gh api graphql（中身を確かめられない: クエリを「q.graphql」から読む）／書き込みの可能性がある` |
-| `gh api graphql -f query="$Q"`、`--input` | `gh api graphql（中身を確かめられない: クエリが変数か入力ファイルにある）／書き込みの可能性がある` |
-| 解析できないクエリ | `gh api graphql（中身を確かめられない: クエリを解析できない）／書き込みの可能性がある` |
+| `gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: $id}) { clientMutationId } }' -f id=PR_x` | `gh api graphql（書き込み: mutation）／送り先: gh の既定のホスト（通常は github.com）の GraphQL API／操作: mergePullRequest(input: {pullRequestId: $id})／変数: id=「PR_x」／目安: merge で始まる名前。元に戻しにくい操作の見込み（名前からの目安）／ID が指すものは確かめていない` |
+| `gh api graphql -f query='{ viewer { login } }'` | `gh api graphql（読み取り: query）／送り先: gh の既定のホスト（通常は github.com）の GraphQL API／操作: viewer` |
+| `gh api graphql -F query=@q.graphql` | `gh api graphql（中身を確かめられない: クエリがファイルにある）／書き込みの可能性がある／送り先: …の GraphQL API／手元のファイルを送る: 「q.graphql」` |
+| `gh api graphql -f query="$Q"` | `gh api graphql（中身を確かめられない: クエリが変数にある）／書き込みの可能性がある／送り先: …の GraphQL API` |
+| `gh api graphql --input body.json` | `gh api graphql（中身を確かめられない: クエリが入力ファイルにある）／書き込みの可能性がある／送り先: …の GraphQL API／手元のファイルを送る: 「body.json」` |
+| 解析できないクエリ | `gh api graphql（中身を確かめられない: クエリを解析できない）／書き込みの可能性がある／送り先: …の GraphQL API` |
 
 - 操作は、一番上のフィールドの本当の名前を出す（別名は出さない）。一番上のフラグメント（`...F` と `... on Mutation { }`）は展開し、循環は打ち切る。
 - 操作が複数あれば `；` で区切ってすべて出す。`operationName` があれば、選ばれた操作に「（operationName で選択）」を付ける。`subscription` は「中身を確かめられない」にする。
@@ -489,3 +492,6 @@ graphql:
 - 判定の誤りで書き込みが自動になること: sandbox の中では、読み取り専用のトークンなので 403 で止まる。自動にする形だけを列挙し、それ以外は承認に回すことで抑える。
 - 既知の誤検知（承認が増える）: 引用符の中のコマンド置換、`bash -c` の中の `gh api`、変数を含むエンドポイント、`grep "gh api"` のように文字列に含むだけのもの。
 - 読み取りによるプロンプトインジェクション: 読める範囲は今の `gh pr view` などと同じで、この変更で経路は増えない。Bash の外に残る経路は KAD-59 などで扱う。
+- プレースホルダーを埋めた値が、同じホストの別の REST のパスを指す余地（[D14](#decisions)）: 読み取りだけで、送り先のホストと GraphQL には届かない。
+- フックの入り口の照合が拾わない形が、この変更の前から残っている。main の版のフックと、前の `Bash(gh api *)` の ask の規則も拾っていなかった。`Bash(gh *)` の allow とあわせて Linear の KAD-61 で扱う。
+- フックが動かない設定のプロジェクトでは、`gh api` の書き込みも承認なしで動く。ほかの守りのフックもすべて止まるので、`gh api` だけの予備の ask の規則では足りない。Linear の KAD-62 で扱う。
