@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-11-30
 ---
 
@@ -136,3 +136,43 @@ created: 2026-11-30
 | 回 | 内容 | 結果 |
 | --- | --- | --- |
 | 1 | 最初の push のレビュー（HEAD `c010016`、範囲 `412d6d3..c010016`、PR の文面つき） | crit は起動の行を出して開き、コメント 1 件で Finish された（`approved: false`）。承認の記録は書かれず、push もしていない。出力に「reply を使わず開き直す」の案内が出た。コメントは「一覧を Markdown ファイルとして作成してほしい」。一覧を `PUSH.md` に戻し、外から入る値をコードスパンに入れた |
+| 2 | 直した後の push のレビュー（HEAD `36ec2d3`、範囲 `412d6d3..36ec2d3`、PR の文面つき。cc-crit だけ入れ直し、4 つのファイルを `cmp` で照合） | コメントなしで Finish され、`approved: true` と `APPROVED FOR PUSH: kado-ta/dotfiles fix/KAD-59-crit-push-approval 36ec2d38bd67` が出た |
+| 3 | `cc-safe-push`（引数なし、単独） | `PUSHED: kado-ta/dotfiles, 36ec2d38bd67 -> refs/heads/fix/KAD-59-crit-push-approval`。GitHub の base の確かめと push で、1Password の承認は 1 回 |
+| 4 | `cc-safe-pr create`（依頼は承認と同じ文面） | `CREATED: https://github.com/kado-ta/dotfiles/pull/190` |
+| 5 | `gh pr checks 190` | `Detect hook test changes`・`Repository checks`・`Hook regression tests` のすべてが pass |
+| 6 | 追加の push（この記録のコミット `ac6c1a8`。`since` に `36ec2d3` の 40 桁、PR の文面なし） | push のレビューは、変えた 4 ファイルと一覧の 5 件を見せ、コメントなしで承認された（`APPROVED FOR PUSH: … ac6c1a8f244b`）。`cc-safe-push` も通った。ただし PR #190 はその前にマージされていた（`51ecfbb`、2026-11-30T12:22:09Z）ので、`ac6c1a8` は main に入らなかった。後始末のブランチ `docs/KAD-59-close-out` に cherry-pick した |
+
+<a name="after-merge"></a>
+
+## 6. マージの後
+
+| 確認 | 方法 | 結果 |
+| --- | --- | --- |
+| インストール済みのファイル | main の `claude/bin` が、`cmp` で照合した `36ec2d3` の `claude/bin` と同じかを `git diff --quiet 36ec2d3 51ecfbb -- claude/bin` で確かめる | 同じ（このマシンのラッパーは main の版） |
+| スキルの棚卸し | main で `/usr/bin/python3 -B claude/scripts/skills-check.py check` | 終了コード 0 |
+| リポジトリの検査 | main で `python3 -B .github/scripts/check-repo.py` | 全件 PASS |
+
+ほかの Mac は、pull の後に 4 つのファイルを入れ直す（README の cc-safe-push・cc-safe-pr・cc-crit の節）。入れ直すまで、その Mac では push のレビューを開けない。
+
+<a name="rulings"></a>
+
+## 7. 実装中に決めたこと
+
+計画（plan）に書いていなかったことで、実装の途中で決めたこと。外れたときの影響も書く。
+
+- 写しは、作業リポジトリからの fetch ではなく、ブランチの ref の bundle から作る（crit の profile は `git-upload-pack` を動かせないため）。写しの先端が判定の SHA と違えば拒否する。外れたとき: ref を動かされると拒否になる（止まる側）。
+- crit の range モードは累積の差分しか見せないので、mode・symlink の先・途中の変更・見えない文字は、いつも一覧に書く。
+- 承認は、crit の出力の `approved: true` の行で判定する（コメントが残っても終了コードは 0 のため）。push のレビューは毎回新しい写しで開くので、前のコメントは引き継がない。残った daemon は、写しの中で `crit stop` で止める。
+- SSH は ControlMaster（`ControlPersist=30`）で、base の確かめと push を 1 本にまとめ、最後に `ssh -O exit` で閉じる。外れたとき: 1Password の承認が 2 回になる。
+- base の確かめは、リモートの全ブランチのコミットだけを取り、その中に base があるかで判定する（取得は 1 回、ブランチがない場合の扱いが要らない）。取得元は名前付きの promisor にする（URL のままでは、ローカルのパスでの取得が失敗するため）。外れたとき: ブランチの多いリポジトリで取得が大きくなる。
+- cc-safe-pr のテストの `run_op` は、既定で依頼と同じ文面の承認を書く（今までのテストが同じことを試し続けるため）。承認のテストでは外す。
+- `.cc-crit-push/` は、ディレクトリごと一覧のために空けておく。外れたとき: その名前を使うリポジトリでは push のレビューを使えない。
+- raw の出力は、見出しとパスを組で読む（パスを見出しと読み違えたため）。
+- 見えない文字には、行区切り・段落区切りと、異体字セレクタなどの見えない記号も含める。CRLF の CR は改行の一部とみなす。累積の差分のファイルは、足した行だけでなくファイル全体を調べる（行番号が正しく出る代わりに、元からある文字も出る）。
+- 途中の変更は、各コミットを最初の親と比べる（根のコミットは `show`）。
+- `run_push_review` は、写しを作るあいだは起動のロックを外し、crit を起動する直前に取り直す（大きなリポジトリで、ほかの cc-crit が 30 秒で時間切れにならないように）。
+- 既定の base は `refs/remotes/origin/<pr.base>` か `origin/HEAD` の指すブランチから取り、写しの中で merge-base を求める。ない場合は、fetch するか `since` を書くよう案内して拒否する。
+- `cc-crit reply` は、push のレビューのセッションへの返信も拒否しない（承認には影響しない）。
+- 文書の更新の前に、main の同じ文書の変更（KAD-68）を、ユーザーがターミナルでマージした（`59597b2`）。`settings.json` は、この作業の 1 行だけを `git apply --cached` でステージした。
+- SKILL_ROUTING の「複雑」の行も push のレビューに合わせた。Codex の行（「ブランチの差分を /crit-review で開くときは、その前」）は、ブランチの差分のレビューにも当てはまるので、そのままにした。
+
