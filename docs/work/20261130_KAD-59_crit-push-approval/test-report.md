@@ -73,6 +73,18 @@ created: 2026-11-30
 - 直し方（ユーザーの判断: 除外を外し、拡張子は拒否）: crit を `--no-ignore` で開く。crit が拡張子で外すファイルを足すか変える範囲は拒否する。一覧に、累積で変わるファイルをすべて書く。テストは `test_crit_gets_the_range_and_runs_in_the_copy`（`--no-ignore`）、`test_path_with_an_extension_crit_hides_is_denied`、`test_extension_only_in_base_or_deleted_is_allowed`、`test_listing_has_every_changed_path`（RED→GREEN）。
 - 未確認: crit を range モードで実際に動かして、画面にファイルが出ることは、E2E で確かめる。
 
+<a name="codex-4"></a>
+
+### 3.4 Codex の 4 回目（challenge、`/security-review` の直しの後）
+
+- 対象: コミット `3c669a8`（Codex の 3 回目の後の直しと、`/security-review` の直し）。終了コード 0、このブランチの 4 回目（5 回まで）。
+- `crit_extension()` と crit 0.24.0 の拡張子の判定の食い違いは見つからなかった。`--no-ignore` が range モードで効く経路も、ソースで確かめられた。
+- 指摘の分類（採否は [4 章](#open) とユーザーの判断で決める）:
+  - crit の画面で中身が出ないファイル名（UTF-8 でない名前、git の pathspec として読まれる名前、macOS の Unicode の正規化、改行を含む名前）。
+  - 画面の操作と表示（コミットを絞った画面での Finish、空白を無視する表示、差分の取得の失敗）。
+  - 拡張子の拒否が止める正当な変更、途中の履歴とマージの表示、一覧と画面のファイルの数の差。
+  - `new_blobs()` の範囲（base の祖先の blob を数える）、`--batch-check` の出力の照合、base を確かめた後のリモートの変化、承認の記録の扱い。
+
 <a name="open"></a>
 
 ## 4. 残りの指摘の扱い
@@ -91,9 +103,19 @@ created: 2026-11-30
 | 前の承認を消せないときに traceback で落ちる | 拒否（終了コード 2）にする | `test_record_that_cannot_be_removed_is_a_policy_error` |
 | 文書の食い違い（`crit-review`・`commit-staged-pr`・README・`CLAUDE_CONFIG.md`・design） | 実装に合わせて直した | なし（文書） |
 
+<a name="codex-4-adopted"></a>
+
+### 4.2 Codex の 4 回目で直したもの（ユーザーの判断: 名前を拒否し、案内を足す）
+
+| 指摘 | 直し方 | テスト |
+| --- | --- | --- |
+| crit の画面で名前は出ても中身を取り損ねるパス（UTF-8 でない、NFC でない、制御文字を含む、「:」で始まる） | 範囲のどのコミットにあっても拒否する | `test_file_name_crit_cannot_show_is_denied`、`test_path_that_looks_like_a_raw_header_is_a_path`（拒否に変えた） |
+| `--batch-check` の出力の件数と OID を照合していない | 入力と同じ件数・順・OID でなければ拒否する | `test_unexpected_batch_check_output_is_denied` |
+| コミットを絞った画面や、空白を無視する表示で Finish できる | `/crit-review` の案内で、絞り込まず、空白を無視せずに見るよう頼む | なし（文書） |
+
 <a name="declined"></a>
 
-### 4.2 直さなかったもの
+### 4.3 直さなかったもの
 
 詳細は Linear の KAD-59。要点と理由:
 
@@ -102,4 +124,5 @@ created: 2026-11-30
 - レビューの画面が開かなかったときも前の承認が消える、起動の行のない出力は承認にしない: 送らずに止まる側に倒している。
 - 写しのコスト（全履歴、SSH の接続の時間、作業リポジトリの設定、shallow・partial clone）: D1 で受け入れた。どれも送らずに止まる。design の 7 章。
 - 一覧の表示の穴（途中の削除、マージの 2 つ目以降の親、末尾の改行、エスケープと同じ文字列）、まとめて読むときのメモリ: design の 7 章。
+- Codex の 4 回目の残り（差分の取得の失敗、base を確かめた後のリモートの変化、一覧と画面のファイルの数の差、base の祖先の blob で拒否すること、拡張子で正当な変更も止まること）: design の 7 章。拡張子の拒否は D7 で受け入れた。
 - `/review` の 1 回目の残り（性能 3、テストの抜け 5、状態の組み合わせ 4 など 18 件）: 追加のテストと性能の改善。Linear の KAD-59 に記録し、別の Issue に分けるかを決める。

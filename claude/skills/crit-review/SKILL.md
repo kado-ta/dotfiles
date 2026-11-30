@@ -75,7 +75,7 @@ Plan Mode の plan のレビューは、Crit プラグインの hook が ExitPla
 - `pr`: PR を作るか編集する push で書く。値は、後で書く `.cc-pr-request.json` と同じにする（1 文字でも違えば `cc-safe-pr` が拒否する）。`edit` だけに使うときも `title` と `body` を両方書く。PR を作らない push では省く。
 - `files` と一緒には書けない。
 
-実行は 2 と同じ。crit は、コミットの範囲の差分と、公開されるもの一覧（`.cc-crit-push/PUSH.txt`。プレーンテキスト。変わるファイルのすべて、範囲のコミットの生のテキスト、途中のコミットにだけある変更、mode の変化と symlink の先、見えない文字の場所、PR の文面）を見せる。一覧は表示のためだけのもので、push されない。
+実行は 2 と同じ。crit は、コミットの範囲の差分と、公開されるもの一覧（`.cc-crit-push/PUSH.txt`。プレーンテキスト。変わるファイルのすべて、範囲のコミットの生のテキスト、途中のコミットにだけある変更、mode の変化と symlink の先、見えない文字の場所、PR の文面）を見せる。一覧は表示のためだけのもので、push されない。ユーザーには、「Commits でコミットを絞り込まず、空白を無視する表示をオフにして、すべてのファイルと一覧を確かめてから Finish Review を押してください」と伝える（cc-crit は、画面で何を表示したかを確かめられない）。
 
 - 出力の最後に `APPROVED FOR PUSH: <OWNER/REPO> <branch> <SHA の 12 桁>` が出たら、承認された。HEAD を変えずに、`cc-safe-push`、`cc-safe-pr create`（または `edit`）の順に、確認を求めずに実行する。
 - `approved: false` でコメントが返ったら、4 の返信は使わない。直して下の進め方でコミットに入れ、依頼を書き直して開き直す。毎回新しいレビューになり、前の回のコメントは出ないので、直したことはチャットで短く伝える。
@@ -103,6 +103,7 @@ Plan Mode の plan のレビューは、Crit プラグインの hook が ExitPla
   - `since must be an ancestor of HEAD`: `since` が HEAD の祖先でない。
   - `cannot find the base branch in origin`: origin の既定のブランチ（または `pr.base`）の remote-tracking ref がない。`git fetch` するか、`since` を書く。
   - `submodule changes cannot be pushed from Claude`・`binary files cannot be pushed from Claude`: サブモジュールの参照の追加・変更と、GitHub に新しく出る NUL を含むファイル（途中のコミットにだけあるもの、symlink も。base がすでに持つものは除く）は、画面で中身を確かめられないので、人間がターミナルで push する。
+  - `file names crit cannot show`: UTF-8 でない名前、NFC でない名前、制御文字を含む名前、「:」で始まる名前は、crit の画面で中身を取り損ねるので、人間がターミナルで push する。
   - `files crit does not show`: crit は拡張子（`.svg`・`.png`・`.pdf`・`.bin`・`.zip` など）だけで画面からファイルを外すので、その拡張子のファイルを足すか変える push は、人間がターミナルで push する。
   - `the previous Crit approval could not be removed`: 前の承認の記録を消せなかった。`~/.cc-crit/approvals` の状態を人間に確かめてもらう。
   - `.cc-crit-push is reserved`: その名前のディレクトリは、push のレビューの一覧のために空けておく。
