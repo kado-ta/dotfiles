@@ -1312,8 +1312,9 @@ class CheckRepoTests(unittest.TestCase):
         self.assert_fails("FAIL gh-write-hook", GH_WRITE_HOOK_ERROR)
 
     def test_gh_write_hook_short_or_missing_timeout_fails(self):
-        # timeout が短いと、判定の途中でフックが打ち切られる。判定の処理の時間制限（10 秒）より長くなければならない。
-        for timeout in (5, 15, None):
+        # timeout が短いと、判定の途中でフックが打ち切られる。下限は GH_WRITE_MIN_TIMEOUT（20 秒）で、
+        # 判定の処理の時間制限（10 秒）に、jq・grep・python の起動の余裕を足したもの。
+        for timeout in (5, 15, 19, None):
             with self.subTest(timeout=timeout):
                 data = settings()
                 hook = self.gh_write_group(data)["hooks"][0]
@@ -1323,6 +1324,29 @@ class CheckRepoTests(unittest.TestCase):
                     hook["timeout"] = timeout
                 self.write_settings(data)
                 self.assert_fails("FAIL gh-write-hook", GH_WRITE_HOOK_ERROR)
+
+    def test_gh_write_hook_minimum_timeout_passes(self):
+        data = settings()
+        self.gh_write_group(data)["hooks"][0]["timeout"] = 20
+        self.write_settings(data)
+        self.assert_passes()
+
+    def test_gh_write_hook_extra_keys_or_other_type_fail(self):
+        # async・asyncRewake のフックは、判断を返す前にツールが動く。if で絞ると gh api のときに動かないことがある。
+        for key, value in (("async", True), ("asyncRewake", True), ("if", "Bash(gh pr *)"), ("once", True),
+                           ("type", "http")):
+            with self.subTest(key=key):
+                data = settings()
+                self.gh_write_group(data)["hooks"][0][key] = value
+                self.write_settings(data)
+                self.assert_fails("FAIL gh-write-hook", GH_WRITE_HOOK_ERROR)
+
+    def test_disable_all_hooks_fails(self):
+        # disableAllHooks は、このフックも止める。gh api の書き込みを承認に回すものがなくなる。
+        data = settings()
+        data["disableAllHooks"] = True
+        self.write_settings(data)
+        self.assert_fails("FAIL gh-write-hook", "disableAllHooks must not be set")
 
     def test_missing_playwright_deny_fails(self):
         # Playwright MCP は sandbox の外で動く。run_code_unsafe は任意のコード、file_upload はプロジェクトのファイルを渡せる。

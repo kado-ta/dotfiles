@@ -217,6 +217,7 @@ GH_WRITE_HOOK = "hooks/ask-gh-pr-write.sh"
 GH_WRITE_MATCHER = "Bash"
 GH_WRITE_COMMAND = "/bin/bash ~/.claude/hooks/ask-gh-pr-write.sh"
 GH_WRITE_MIN_TIMEOUT = 20
+GH_WRITE_KEYS = {"type", "command", "timeout", "onFailure"}
 # Obsidian の Vault。.obsidian/plugins のコードは、次に Obsidian が起動したとき sandbox の外で動き、その設定（data.json など）
 # には認証情報がある。.obsidian の中の symlink はリンク自体を差し替えられるので、.obsidian ごと書かせない。Vault を
 # 動かしても外れないよう、場所を問わず名前で判定する。Vault の .gitignore で .obsidian を外すと、sandbox の外の
@@ -632,18 +633,25 @@ def bash_rule_matches(rule, command):
 
 
 def gh_write_hook(hook):
+    # ほかのキーは付けさせない。async・asyncRewake は判断を返す前にツールを動かし、if は gh api のときに
+    # フックを動かさないことがある。
     timeout = hook.get("timeout")
-    return (hook.get("command") == GH_WRITE_COMMAND and hook.get("onFailure") == "block"
-            and isinstance(timeout, int) and not isinstance(timeout, bool) and timeout >= GH_WRITE_MIN_TIMEOUT)
+    return (set(hook) == GH_WRITE_KEYS and hook.get("type") == "command" and hook.get("command") == GH_WRITE_COMMAND
+            and hook.get("onFailure") == "block" and isinstance(timeout, int) and not isinstance(timeout, bool)
+            and timeout >= GH_WRITE_MIN_TIMEOUT)
 
 
 def check_gh_write_hook(root):
     settings = load_settings(root)
-    if any(group.get("matcher") == GH_WRITE_MATCHER and any(gh_write_hook(hook) for hook in group.get("hooks", []))
-           for group in settings.get("hooks", {}).get("PreToolUse", [])):
-        return []
-    return [f"{SETTINGS}: hooks.PreToolUse lacks {GH_WRITE_HOOK} for {GH_WRITE_MATCHER} with onFailure block "
-            f"(command {GH_WRITE_COMMAND}, timeout >= {GH_WRITE_MIN_TIMEOUT})"]
+    errors = []
+    if settings.get("disableAllHooks", False) is not False:
+        errors.append(f"{SETTINGS}: disableAllHooks must not be set (it turns off {GH_WRITE_HOOK})")
+    if not any(group.get("matcher") == GH_WRITE_MATCHER and any(gh_write_hook(hook) for hook in group.get("hooks", []))
+               for group in settings.get("hooks", {}).get("PreToolUse", [])):
+        errors.append(f"{SETTINGS}: hooks.PreToolUse lacks {GH_WRITE_HOOK} for {GH_WRITE_MATCHER} with onFailure block "
+                      f"(command {GH_WRITE_COMMAND}, timeout >= {GH_WRITE_MIN_TIMEOUT}, "
+                      f"keys {', '.join(sorted(GH_WRITE_KEYS))} only)")
+    return errors
 
 
 def check_codex_handoff(root):
