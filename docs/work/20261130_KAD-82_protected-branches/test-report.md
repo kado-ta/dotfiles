@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-11-30
 ---
 
@@ -82,3 +82,14 @@ No vulnerabilities found。確かめた主な点は次のとおり。
 見えない文字の確認: Edit ツールが、テストの `"\u202e"` のエスケープを実物の U+202E（双方向の上書き）に変えていたので、`chr(0x202E)` で作る形に直した。変更したファイルに Cf の文字がないことを確かめた。
 
 Codex の 3 回目は使わない。2 回目の後の修正は、誤って全拒否にしていた有効なパターン（`release.LOCK` など）を受け付けるものと、README の注意だけで、パターンに当たるブランチの拒否は変わらないため。
+
+<a name="after-merge"></a>
+
+## マージの後
+
+- PR #192 は 2026-11-30 15:47 UTC にマージされた（マージコミット `2615313`）。CI（Detect hook test changes・Hook regression tests・Repository checks）はすべて pass。Linear の KAD-82 は Done になった。
+- この Mac で、cc-safe-push・cc-safe-pr・cc-crit・cc-crit.sb を入れ直した（2026-12-01、ユーザーが通常のターミナルで実行）。入れたファイルは、マージした版と SHA-256 が一致し、root 所有で、権限は 0755（cc-crit.sb は 0644）。
+- plan の Task 4 Step 2: `~/dotfiles` の `main` で cc-safe-push を実行し、`DENIED: protected destination branch: main` を確かめた（新しい版で許可リストを読めた）。
+- この記録の PR は、入れ直した cc-safe-push と cc-safe-pr で push と作成をした（`protectedBranches` のない許可リストで、今までどおり通ることの確認を兼ねる。plan の V4）。
+- ほかの Mac は、まだ入れ直していない。入れ直したら、同じく Step 2 を実行する。
+- plan の Task 4 の Step 3・4（仕事のリポジトリを許可リストに足す）は、D12 により行わない。
