@@ -460,6 +460,29 @@ class RepositoryPolicyTests(Base):
         local_git(self.repo, "switch", "-c", "main")
         self.assert_denied_without_requests(self.create_request(head="main", base="develop"))
 
+    def protect(self, patterns):
+        self.set_allowlist([{"gitCommonDir": str(self.repo / ".git"), "github": "Example/Safe",
+                             "protectedBranches": patterns}])
+
+    def test_listed_protected_branch_is_denied(self):
+        self.protect(["develop*"])
+        local_git(self.repo, "switch", "-c", "develop_next")
+        self.assert_denied_without_requests(self.create_request(head="develop_next"))
+        self.assertIn("protected destination branch", self.err)
+
+    def test_branch_outside_the_grammar_is_denied_and_logged(self):
+        # UTF-8 でないブランチ名が拒否の理由に入ると、監査ログに書けずに落ちる。
+        self.protect(["*"])
+        (self.repo / ".git/HEAD").write_bytes(b"ref: refs/heads/develop\xff\n")
+        self.assert_denied_without_requests(self.create_request())
+        last = self.log_records()[-1]
+        self.assertEqual((last["phase"], last["outcome"]), ("decision", "deny"))
+
+    def test_listed_patterns_keep_other_branches_creatable(self):
+        self.protect(["develop*"])
+        self.stock_create()
+        self.assertEqual(self.run_op("create", self.create_request()), 0, self.err)
+
     def test_changed_origin_is_denied(self):
         local_git(self.repo, "remote", "set-url", "origin", "git@github.com:Other/Repo.git")
         self.assert_denied_without_requests(self.create_request())
