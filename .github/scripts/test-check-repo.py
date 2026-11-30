@@ -1312,8 +1312,8 @@ class CheckRepoTests(unittest.TestCase):
         self.assert_fails("FAIL gh-write-hook", GH_WRITE_HOOK_ERROR)
 
     def test_gh_write_hook_short_or_missing_timeout_fails(self):
-        # timeout が短いと、判定の途中でフックが打ち切られる。
-        for timeout in (5, None):
+        # timeout が短いと、判定の途中でフックが打ち切られる。判定の処理の時間制限（10 秒）より長くなければならない。
+        for timeout in (5, 15, None):
             with self.subTest(timeout=timeout):
                 data = settings()
                 hook = self.gh_write_group(data)["hooks"][0]

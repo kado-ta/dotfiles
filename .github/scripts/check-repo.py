@@ -211,11 +211,12 @@ PLAYWRIGHT_MATCHER = "mcp__playwright__.*"
 # gh の PR の書き込みと、読み取りと判定できない gh api を承認に回すフック。Bash(gh *) が allow なので、外れると
 # gh api の書き込みも承認なしで動く（sandbox の中では読み取り専用のトークンなので 403 になる）。
 # command は完全一致で比べる（末尾だけでは exit 0; … のような、フックが動かない書き方も通る）。timeout が短いと、
-# 判定の途中で打ち切られる。
+# 判定の途中で打ち切られる。判定の処理（hooks/judge-gh-api.py）の TIME_LIMIT（10 秒）に、jq と grep の時間を足した
+# 余裕が要るので、下限は 20 秒にする。TIME_LIMIT を変えたら、ここも見直す。
 GH_WRITE_HOOK = "hooks/ask-gh-pr-write.sh"
 GH_WRITE_MATCHER = "Bash"
 GH_WRITE_COMMAND = "/bin/bash ~/.claude/hooks/ask-gh-pr-write.sh"
-GH_WRITE_MIN_TIMEOUT = 10
+GH_WRITE_MIN_TIMEOUT = 20
 # Obsidian の Vault。.obsidian/plugins のコードは、次に Obsidian が起動したとき sandbox の外で動き、その設定（data.json など）
 # には認証情報がある。.obsidian の中の symlink はリンク自体を差し替えられるので、.obsidian ごと書かせない。Vault を
 # 動かしても外れないよう、場所を問わず名前で判定する。Vault の .gitignore で .obsidian を外すと、sandbox の外の
