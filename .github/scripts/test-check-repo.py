@@ -1304,6 +1304,26 @@ class CheckRepoTests(unittest.TestCase):
         self.write_settings(data)
         self.assert_fails("FAIL gh-write-hook", GH_WRITE_HOOK_ERROR)
 
+    def test_gh_write_hook_prefixed_command_fails(self):
+        # 末尾だけを比べると、フックが動かない書き方（exit 0; …）でも通ってしまう。
+        data = settings()
+        self.gh_write_group(data)["hooks"][0]["command"] = "exit 0; /bin/bash ~/.claude/hooks/ask-gh-pr-write.sh"
+        self.write_settings(data)
+        self.assert_fails("FAIL gh-write-hook", GH_WRITE_HOOK_ERROR)
+
+    def test_gh_write_hook_short_or_missing_timeout_fails(self):
+        # timeout が短いと、判定の途中でフックが打ち切られる。
+        for timeout in (5, None):
+            with self.subTest(timeout=timeout):
+                data = settings()
+                hook = self.gh_write_group(data)["hooks"][0]
+                if timeout is None:
+                    del hook["timeout"]
+                else:
+                    hook["timeout"] = timeout
+                self.write_settings(data)
+                self.assert_fails("FAIL gh-write-hook", GH_WRITE_HOOK_ERROR)
+
     def test_missing_playwright_deny_fails(self):
         # Playwright MCP は sandbox の外で動く。run_code_unsafe は任意のコード、file_upload はプロジェクトのファイルを渡せる。
         for rule in PLAYWRIGHT_DENY:

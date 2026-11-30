@@ -210,8 +210,12 @@ PLAYWRIGHT_HOOK = "hooks/guard-playwright-mcp.sh"
 PLAYWRIGHT_MATCHER = "mcp__playwright__.*"
 # gh の PR の書き込みと、読み取りと判定できない gh api を承認に回すフック。Bash(gh *) が allow なので、外れると
 # gh api の書き込みも承認なしで動く（sandbox の中では読み取り専用のトークンなので 403 になる）。
+# command は完全一致で比べる（末尾だけでは exit 0; … のような、フックが動かない書き方も通る）。timeout が短いと、
+# 判定の途中で打ち切られる。
 GH_WRITE_HOOK = "hooks/ask-gh-pr-write.sh"
 GH_WRITE_MATCHER = "Bash"
+GH_WRITE_COMMAND = "/bin/bash ~/.claude/hooks/ask-gh-pr-write.sh"
+GH_WRITE_MIN_TIMEOUT = 10
 # Obsidian の Vault。.obsidian/plugins のコードは、次に Obsidian が起動したとき sandbox の外で動き、その設定（data.json など）
 # には認証情報がある。.obsidian の中の symlink はリンク自体を差し替えられるので、.obsidian ごと書かせない。Vault を
 # 動かしても外れないよう、場所を問わず名前で判定する。Vault の .gitignore で .obsidian を外すと、sandbox の外の
@@ -626,12 +630,19 @@ def bash_rule_matches(rule, command):
     return re.fullmatch(regex, command, re.S) is not None
 
 
+def gh_write_hook(hook):
+    timeout = hook.get("timeout")
+    return (hook.get("command") == GH_WRITE_COMMAND and hook.get("onFailure") == "block"
+            and isinstance(timeout, int) and not isinstance(timeout, bool) and timeout >= GH_WRITE_MIN_TIMEOUT)
+
+
 def check_gh_write_hook(root):
     settings = load_settings(root)
-    if any(group.get("matcher") == GH_WRITE_MATCHER and blocking_hook(group, GH_WRITE_HOOK)
+    if any(group.get("matcher") == GH_WRITE_MATCHER and any(gh_write_hook(hook) for hook in group.get("hooks", []))
            for group in settings.get("hooks", {}).get("PreToolUse", [])):
         return []
-    return [f"{SETTINGS}: hooks.PreToolUse lacks {GH_WRITE_HOOK} for {GH_WRITE_MATCHER} with onFailure block"]
+    return [f"{SETTINGS}: hooks.PreToolUse lacks {GH_WRITE_HOOK} for {GH_WRITE_MATCHER} with onFailure block "
+            f"(command {GH_WRITE_COMMAND}, timeout >= {GH_WRITE_MIN_TIMEOUT})"]
 
 
 def check_codex_handoff(root):
