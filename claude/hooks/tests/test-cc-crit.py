@@ -130,6 +130,76 @@ class ParseReviewTests(Base):
         self.assertDenied(self.parse, reply_request())
 
 
+class ParsePushTests(Base):
+    """push のレビューの依頼（{"push": {"since": …, "pr": {…}}}）。"""
+
+    def setUp(self):
+        super().setUp()
+        self.pr_module, _ = wrapper.load_push_wrappers(BIN)
+
+    def parse(self, data):
+        return wrapper.parse_request(json.dumps(data).encode("utf-8"), "review", self.pr_module)
+
+    def pr(self, **changes):
+        return {"title": "feat: demo", "body": "body", "base": "main", "draft": False, **changes}
+
+    def test_push_without_pr_is_accepted(self):
+        self.assertEqual(self.parse({"push": {}}), {"push": {"since": None, "pr": None}})
+        since = "a" * 40
+        self.assertEqual(self.parse({"push": {"since": since, "pr": self.pr()}}),
+                         {"push": {"since": since, "pr": self.pr()}})
+
+    def test_push_with_files_is_denied(self):
+        self.assertDenied(self.parse, {"files": [], "push": {}})
+
+    def test_unknown_push_key_is_denied(self):
+        for push in ({"base": "x" * 40}, [], "push"):
+            with self.subTest(push=push):
+                self.assertDenied(self.parse, {"push": push})
+
+    def test_malformed_since_is_denied(self):
+        for since in ("A" * 40, "a" * 39, 1234, "a" * 40 + "\n", "-" + "a" * 39):
+            with self.subTest(since=since):
+                self.assertDenied(self.parse, {"push": {"since": since}})
+
+    def test_pr_is_checked_like_cc_safe_pr(self):
+        for pr in (self.pr(title="bad\x07title"), self.pr(title="t" * 257), self.pr(draft="yes"),
+                   {"title": "feat: demo"}, self.pr(head="feature/x"), self.pr(base="-main")):
+            with self.subTest(pr=pr):
+                self.assertDenied(self.parse, {"push": {"pr": pr}})
+
+    def test_files_review_is_unchanged(self):
+        self.assertEqual(self.parse({"files": ["docs/plan.md"]}), {"files": ["docs/plan.md"]})
+        self.assertEqual(self.parse({}), {"files": []})
+        self.assertEqual(wrapper.parse_request(b"{}", "review"), {"files": []})
+
+
+class PushWrapperLoadTests(Base):
+    def test_loads_both_wrappers_from_a_directory(self):
+        pr_module, push_module = wrapper.load_push_wrappers(BIN)
+        self.assertTrue(callable(pr_module.pr_draft))
+        self.assertTrue(callable(push_module.write_approval))
+
+    def test_production_directory_must_be_root_owned(self):
+        # リポジトリの claude/bin を本番の置き場所に見せる。ファイルは自分の所有なので拒否する。
+        with mock.patch.object(wrapper, "PUSH_DIR", BIN):
+            self.assertDenied(wrapper.load_push_wrappers, BIN)
+            real_lstat = os.lstat
+
+            def as_root(path):
+                st = real_lstat(path)
+                return os.stat_result((st.st_mode & ~0o022, st.st_ino, st.st_dev, st.st_nlink, 0, *st[5:]))
+
+            with mock.patch.object(os, "lstat", as_root):
+                pr_module, _ = wrapper.load_push_wrappers(BIN)
+            self.assertTrue(callable(pr_module.check_pr_approval))
+
+    def test_missing_wrapper_is_denied(self):
+        empty = self.root / "empty"
+        empty.mkdir()
+        self.assertDenied(wrapper.load_push_wrappers, empty)
+
+
 class ParseReplyTests(Base):
     def parse(self, data):
         return wrapper.parse_request(json.dumps(data).encode("utf-8"), "reply")
