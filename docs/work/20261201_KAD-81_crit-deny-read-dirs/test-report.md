@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-01
 ---
 
@@ -93,9 +93,18 @@ created: 2026-12-01
 - 4 章の D5 のもの（Linear の KAD-81 のコメント）。
 - Claude Code が `Read(...)` の中かっこを展開するか、`~` だけの形をホームとして読むかは確かめていない（どちらでも覆えない項目にした）。
 
+<a name="merge"></a>
+
+## 6. PR とマージ
+
+- push のレビュー: この Mac に入れた cc-crit（一覧あり）で開き、承認された（`APPROVED FOR PUSH: kado-ta/dotfiles fix/KAD-81-crit-deny-read-dirs 8c488ee98721`）。写しを作る git と crit が、一覧の拒否を足した profile で動き、dotfiles でも今までどおり動いた。
+- PR #199（HEAD `8c488ee`）: CI は Detect hook test changes・Hook regression tests・Repository checks の 3 つとも pass。
+- マージ: 2026-11-30T22:52Z（UTC）に `69d399a` でマージされた。マージの commit の `claude/bin/cc-crit` と `claude/bin/cc-crit.sb` は、この Mac に入れたものと `cmp` で一致した。main への push の CI も success。
+- Linear の KAD-81 は、マージで Done になった。
+
 <a name="pending"></a>
 
-## 6. まだ行っていないこと
+## 7. まだ行っていないこと
 
-- push のレビュー、push、PR、CI（ブランチの差分は Crit で承認済み）。
-- マージの後: ほかの Mac での入れ直しと、必要な Mac での設定ファイルの作成（KAD-70 とまとめる）。
+- ほかの Mac での入れ直しと、要る Mac での設定ファイルの作成（KAD-70 とまとめる）。
+- 後続: KAD-83（古い profile のままの daemon）、KAD-85（照合する設定の読み込み元）。
