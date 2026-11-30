@@ -55,6 +55,9 @@ FIELDS = {
     "create": ({"version", "op", "head", "title", "body"}, {"base", "draft"}),
     "edit": ({"version", "op", "head", "number"}, {"title", "body"}),
 }
+# Crit の push のレビューで承認する PR の文面（cc-crit の依頼の pr）。
+PR_FIELDS = ({"title", "body"}, {"base", "draft"})
+PR_TEXT_DIFFERS = "the pull request text differs from the approved push review; open it again"
 LOG_UNAVAILABLE = "the audit log cannot be opened; run this command alone so that it runs outside the sandbox"
 FAILURE_HINTS = {
     401: "the GitHub token was rejected",
@@ -239,6 +242,44 @@ def parse_request(raw: bytes, op: str) -> dict[str, Any]:
         if "title" not in obj and "body" not in obj:
             raise Denied("edit needs a title or a body")
     return obj
+
+
+def pr_draft(obj: Any) -> dict[str, Any]:
+    """push のレビューの依頼の pr を、create の依頼と同じ規則で確かめる。cc-crit が使う。"""
+    required, optional = PR_FIELDS
+    if not isinstance(obj, dict) or not required <= set(obj) <= required | optional:
+        raise Denied("pr must have title and body, and may have base and draft")
+    if not valid_title(obj["title"]):
+        raise Denied("invalid title")
+    if not valid_body(obj["body"]):
+        raise Denied("invalid body")
+    if "base" in obj and not valid_branch(obj["base"]):
+        raise Denied("invalid base branch")
+    if "draft" in obj and type(obj["draft"]) is not bool:
+        raise Denied("draft must be true or false")
+    return dict(obj)
+
+
+def check_pr_approval(op: str, request: dict[str, Any], record: dict[str, Any]) -> None:
+    approved = record.get("pr")
+    if not isinstance(approved, dict):
+        raise Denied("the push review approved no pull request text; open it again with the pr text")
+    if op == "create":
+        # 省いたキーは、承認でも省かれていること（base を省くと既定のブランチになる）。
+        keys = ("title", "body", "base", "draft")
+        if {k: request[k] for k in keys if k in request} != {k: approved[k] for k in keys if k in approved}:
+            raise Denied(PR_TEXT_DIFFERS)
+    elif any(key not in approved or request[key] != approved[key] for key in ("title", "body") if key in request):
+        raise Denied(PR_TEXT_DIFFERS)
+
+
+def approved_record(policy: Any, d: Any) -> dict[str, Any]:
+    try:
+        record = policy.load_approval(policy.user_home(), d)
+        policy.check_approval(record, d)
+    except policy.PolicyError as e:
+        raise Denied(str(e))
+    return record
 
 
 def github_token() -> str:
@@ -466,6 +507,8 @@ def execute(op: str, policy: Any) -> int:
     try:
         decision = allowed_repository(policy, audit)
         request = load_request(op, decision, audit)
+        # Crit の push のレビューで承認された HEAD と文面だけを送る。GitHub には問い合わせる前に確かめる。
+        check_pr_approval(op, request, approved_record(policy, decision))
         token = github_token()
         action = create_pull if op == "create" else edit_pull
         url = action(token, decision, request, audit)
