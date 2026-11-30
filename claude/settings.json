@@ -154,6 +154,8 @@
       "Bash(yarn *modern-web-guidance*)",
       "Bash(npm *modern-web-guidance*)",
       "Bash(deno *modern-web-guidance*)",
+      "Read(**/EmailLog_*.csv)",
+      "Read(~/**/EmailLog_*.csv)",
       "Read(**/.env*)",
       "Read(~/**/.env*)",
       "Read(**/id_rsa*)",
