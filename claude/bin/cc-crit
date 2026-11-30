@@ -9,7 +9,8 @@ crit は同じディレクトリの cc-crit.sb（Crit 専用の Seatbelt profile
 git は、crit と同じ profile の中で動かす。index を読む git は core.fsmonitor を起動し、core.hooksPath では
 止まらないため。例外は push のレビューで呼ぶ cc-safe-push の evaluate() で、cc-safe-push と同じく、
 index を読まない git だけを profile の外で動かす。
-設計: docs/work/20261111_crit-sandbox/design.md、docs/work/20261130_KAD-59_crit-push-approval/design.md
+設計: docs/work/20261111_crit-sandbox/design.md、docs/work/20261130_KAD-59_crit-push-approval/design.md、
+docs/work/20261201_KAD-81_crit-deny-read-dirs/design.md
 """
 from __future__ import annotations
 
@@ -34,7 +35,7 @@ import unicodedata
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 sys.dont_write_bytecode = True
 
@@ -64,6 +65,18 @@ COVERED_DENY_READ = frozenset({
 })
 # Claude Code の sandbox から専用 HOME を読ませないための項目。crit 自身は読むので、profile では覆わない。
 OWN_DENY_READ = frozenset({"~/.cc-crit"})
+# crit に読ませないディレクトリ（別のリポジトリなど）の一覧。手元のパスを公開のリポジトリに書かないように、
+# リポジトリの外に root 所有で置く。一覧の下を指す項目は覆われたとみなし、同じ一覧を profile の拒否に足す。
+DENY_READ_CONFIG = Path("/usr/local/etc/claude-crit/deny-read-dirs")
+# 設定ファイルと親のディレクトリの所有者と、親を確かめる上端。テストで差し替える。
+DENY_READ_CONFIG_OWNER = 0
+DENY_READ_CONFIG_TOP = Path("/")
+MAX_DENY_READ_CONFIG = 64 * 1024
+# 一覧の件数の上限。件数だけ拒否の規則と -D が増えるので、引数の長さの上限（E2BIG）に届く前に止める。
+MAX_DENY_READ_DIRS = 256
+DENY_READ_HELP = "claude/README.md#cc-crit-deny-read-dirs"
+# Claude Code のパスの書き方で特別な意味を持ちうる文字。一覧のディレクトリには書かせない。
+GLOB_CHARS = re.compile(r"[*?\[\]{}\\]")
 STARTED = re.compile(r"Started crit daemon at http://localhost:(\d+) \(session [0-9a-f]{12}, PID (\d+)\)")
 CONNECTED = re.compile(r"Connected to crit daemon at http://localhost:(\d+) \(session [0-9a-f]{12}\)")
 REQUEST = ".cc-crit-request.json"
@@ -533,11 +546,208 @@ def read_settings(path: Path) -> bytes | None:
         os.close(fd)
 
 
-def check_deny_read(home_real: Path, top: Path) -> None:
-    """Claude Code の denyRead の項目を、cc-crit.sb がすべて覆っていることを確かめる。"""
-    for path in (home_real / ".claude" / "settings.json",
-                 top / ".claude" / "settings.json",
-                 top / ".claude" / "settings.local.json"):
+class DenyDir(NamedTuple):
+    """一覧のディレクトリ。written は ~ を広げた書かれた形、resolved は symlink を解決した形（profile に渡す）。"""
+    written: str
+    resolved: str
+
+
+# execute が一覧を 1 回だけ読んで入れる。照合と sandbox_argv が同じものを使う。ほかでは書き換えない。
+DENY_DIRS: tuple[DenyDir, ...] = ()
+
+
+def read_deny_read_config() -> list[str]:
+    """一覧の設定ファイルの有効な行を、末尾の / を外した ~/… の形で返す。ファイルがなければ空。
+
+    Claude が書き換えられないこと（root 所有で、グループとほかのユーザーが書けない。親も同じ）を確かめる。
+    親は、ファイルがあるときだけ確かめる。ファイルを消されても一覧が空になるだけで、覆えない項目は拒否される。
+    """
+    config = DENY_READ_CONFIG
+    try:
+        fd = os.open(config, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return []
+    except OSError:
+        raise Denied(f"cannot open {config}; it must be a regular file, not a link")
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != DENY_READ_CONFIG_OWNER or st.st_mode & 0o022:
+            raise Denied(f"{config} must be a root-owned file that only root can write")
+        for ancestor in config.parents:
+            try:
+                st = os.lstat(ancestor)
+            except OSError:
+                raise Denied(f"cannot check the directory {ancestor} of {config}")
+            if not stat.S_ISDIR(st.st_mode) or st.st_uid != DENY_READ_CONFIG_OWNER or st.st_mode & 0o022:
+                raise Denied(f"unsafe directory for {config}: {ancestor}")
+            if ancestor == DENY_READ_CONFIG_TOP:
+                break
+        raw = os.read(fd, MAX_DENY_READ_CONFIG + 1)
+    finally:
+        os.close(fd)
+    if len(raw) > MAX_DENY_READ_CONFIG:
+        raise Denied(f"{config} is larger than {MAX_DENY_READ_CONFIG} bytes")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise Denied(f"{config} is not UTF-8")
+    lines = []
+    for line in text.split("\n"):
+        if not line or line.startswith("#"):
+            continue
+        rest = line[2:].removesuffix("/")
+        if (not line.startswith("~/") or line != line.strip() or CONTROL_ANY.search(line) or GLOB_CHARS.search(line)
+                or ".." in rest or any(part in ("", ".") for part in rest.split("/"))):
+            raise Denied(f"invalid line in {config}: {line!r}; write one ~/ path per line, without globs, . or ..")
+        lines.append("~/" + rest)
+    if len(lines) > MAX_DENY_READ_DIRS:
+        raise Denied(f"{config} lists more than {MAX_DENY_READ_DIRS} directories")
+    return lines
+
+
+def under(path: str, base: str) -> bool:
+    return path == base or path.startswith(base + "/")
+
+
+def overlaps(a: str, b: str) -> bool:
+    return under(a, b) or under(b, a)
+
+
+def exact_case(path: str) -> bool:
+    """path の各部分が、ディスクの上の名前と大文字・小文字まで同じかを返す（APFS は区別しないが、規則は区別する）。"""
+    current = "/"
+    for part in path.strip("/").split("/"):
+        if part not in os.listdir(current):
+            return False
+        current = os.path.join(current, part)
+    return True
+
+
+def check_deny_read_dirs(lines: list[str], home_real: Path, top: Path) -> tuple[DenyDir, ...]:
+    """一覧の行を確かめ、書かれた形と解決した形の組にする。"""
+    repo = os.path.realpath(top)
+    private = os.path.realpath(home_real / ".cc-crit")
+    tools = [os.path.realpath(p) for p in (CRIT, GIT, str(PROFILE))]
+    result = []
+    for line in lines:
+        written = f"{home_real}/{line[2:]}"
+        resolved = os.path.realpath(written)
+        where = f"{line} in {DENY_READ_CONFIG}"
+        # 照合は解決した形でも行う。symlink の先の名前にグロブの文字があると、照合の前提が崩れる。
+        if any(CONTROL_ANY.search(form) or GLOB_CHARS.search(form) for form in (written, resolved)):
+            raise Denied(f"{where} resolves to a path with glob or control characters")
+        try:
+            if not os.path.isdir(resolved):
+                raise Denied(f"{where} is not an existing directory")
+            if not exact_case(resolved):
+                raise Denied(f"{where} must match the case of the names on disk")
+        except OSError:
+            raise Denied(f"cannot check {where}")
+        # 拒否すると crit がリポジトリを読めない。その回だけ外すと、cwd の選び方で守りが外れる。
+        if overlaps(resolved, repo):
+            raise Denied(f"Crit cannot be used in or around {where}")
+        if overlaps(resolved, private):
+            raise Denied(f"{where} overlaps ~/.cc-crit")
+        if any(under(tool, resolved) for tool in tools):
+            raise Denied(f"{where} contains crit, git or the Crit profile")
+        result.append(DenyDir(written, resolved))
+    return tuple(result)
+
+
+def has_dotdot(path: str) -> bool:
+    # 部分の境目だけで見ると、{..,x} のような中かっこの中の .. を見落とす。名前の中の .. も含めて扱う。
+    return ".." in path
+
+
+def expand_home(entry: str, home_real: Path) -> str:
+    return f"{home_real}/{entry[2:]}" if entry.startswith("~/") else entry
+
+
+def static_prefix(path: str) -> str:
+    """グロブの文字がなければ path そのもの、あれば最初のグロブの文字より前の、最後の / より前の部分を返す。"""
+    glob = GLOB_CHARS.search(path)
+    return path if glob is None else path[:glob.start()].rsplit("/", 1)[0] or "/"
+
+
+def real_under(path: str, base: str) -> bool:
+    """path の固定部分の実体が base の下にあるか。途中の symlink が外を指していれば False。"""
+    return under(os.path.realpath(static_prefix(path)), base)
+
+
+def read_rule_entries(data: dict[str, Any], path: Path, home_real: Path, top: Path) -> list[tuple[str, str]]:
+    """プロジェクトの permissions.deny の Read(...) から、照合する項目を（書かれた形, 照合する形）の組で返す。
+
+    Claude Code は Read(...) の拒否を sandbox の読み取りの拒否に足す。リポジトリの中を指す項目は照合しない
+    （crit はリポジトリを読めないとレビューできない）。外を指しうるのに形を読めない項目は、照合する形を元のままにして、
+    覆えない項目にする。
+    """
+    permissions = data.get("permissions", {})
+    deny = permissions.get("deny", []) if isinstance(permissions, dict) else None
+    if not isinstance(deny, list) or not all(isinstance(rule, str) for rule in deny):
+        raise Denied(f"permissions.deny in {path} must be a list of strings")
+    repo = os.path.realpath(top)
+    result = []
+    for rule in deny:
+        if not (rule.startswith("Read(") and rule.endswith(")")):
+            continue
+        inner = rule[5:-1]
+        if inner != inner.strip():
+            result.append((rule, rule))
+        elif inner.startswith(("//", "~/")):
+            # denyRead の形にそろえる（Claude Code と同じく、// を / にし、末尾の /** を外す）。
+            entry = inner[1:] if inner.startswith("//") else inner
+            entry = entry[:-3] if entry.endswith("/**") else entry
+            path = expand_home(entry, home_real)
+            if has_dotdot(entry):
+                result.append((rule, rule))
+            elif not (any(under(path, base) for base in (repo, str(top))) and real_under(path, repo)):
+                # リポジトリの中に見えても、実体が外なら照合する。
+                result.append((rule, entry))
+        elif has_dotdot(inner) or inner.startswith("~"):
+            # ~ だけの形と ~user の形は、Claude Code がホームとして読むかを確かめていないので、覆えない項目にする。
+            result.append((rule, rule))
+    return result
+
+
+def is_covered(entry: Any, home_real: Path, dirs: tuple[DenyDir, ...]) -> bool:
+    if not isinstance(entry, str):
+        return False
+    if entry in COVERED_DENY_READ | OWN_DENY_READ:
+        return True
+    if not entry.startswith(("~/", "/")) or has_dotdot(entry):
+        return False
+    # 一覧のディレクトリはグロブの文字を含まないので、D + "/" で始まる項目のグロブは、すべて D より後ろにある。
+    # profile が拒否するのは D の実体の下だけなので、項目の固定部分の実体も D の実体の下にあることを確かめる。
+    path = expand_home(entry, home_real)
+    return any((under(path, d.written) or under(path, d.resolved)) and real_under(path, d.resolved) for d in dirs)
+
+
+def deny_read_candidates(entries: list[Any], home_real: Path, top: Path) -> list[str]:
+    """覆えない項目から、一覧に足せば覆えるディレクトリの候補を ~/ の形で返す。"""
+    home = str(home_real)
+    blocked = (os.path.realpath(top), str(top), os.path.realpath(home_real / ".cc-crit"))
+    found = set()
+    for entry in entries:
+        if not isinstance(entry, str) or not entry.startswith(("~/", "/")) or has_dotdot(entry):
+            continue
+        path = expand_home(entry, home_real).rstrip("/")
+        if GLOB_CHARS.search(path):
+            candidate = static_prefix(path)
+        else:
+            # Read(…/**) は末尾を外した形なので、ディレクトリがあればそれ自体を候補にする。
+            candidate = path if os.path.isdir(path) else path.rsplit("/", 1)[0]
+        # 一覧の確かめ（check_deny_read_dirs）と同じく、実体でも重なりを見る。重なる候補は足しても DENIED になる。
+        real = os.path.realpath(candidate)
+        if (under(candidate, home) and candidate != home
+                and not any(overlaps(candidate, b) or overlaps(real, b) for b in blocked)):
+            found.add("~" + candidate[len(home):])
+    return sorted(c for c in found if not any(c != o and under(c, o) for o in found))
+
+
+def check_deny_read(home_real: Path, top: Path, dirs: tuple[DenyDir, ...] = ()) -> None:
+    """Claude Code の denyRead と、プロジェクトの Read(...) の拒否を、cc-crit.sb か一覧のディレクトリが覆っていることを確かめる。"""
+    project = (top / ".claude" / "settings.json", top / ".claude" / "settings.local.json")
+    for path in (home_real / ".claude" / "settings.json", *project):
         raw = read_settings(path)
         if raw is None:
             continue
@@ -548,9 +758,17 @@ def check_deny_read(home_real: Path, top: Path) -> None:
             raise Denied(f"cannot read the sandbox settings in {path}")
         if not isinstance(entries, list):
             raise Denied(f"sandbox.filesystem.denyRead in {path} must be a list")
-        missing = [e for e in entries if e not in COVERED_DENY_READ | OWN_DENY_READ]
+        pairs = [(e, e) for e in entries]
+        if path in project:
+            pairs += read_rule_entries(data, path, home_real, top)
+        missing = [(shown, e) for shown, e in pairs if not is_covered(e, home_real, dirs)]
         if missing:
-            raise Denied(f"cc-crit.sb does not cover these denyRead entries in {path}: {missing}")
+            reason = (f"cc-crit.sb does not cover these denyRead or Read entries in {path}: {[s for s, _ in missing]}; "
+                      f"directories listed in {DENY_READ_CONFIG} cover the entries under them (see {DENY_READ_HELP})")
+            candidates = deny_read_candidates([e for _, e in missing], home_real, top)
+            if candidates:
+                reason += f"; candidates: {candidates}"
+            raise Denied(reason)
 
 
 def pid_alive(pid: int) -> bool:
@@ -652,12 +870,24 @@ def maybe_open(line: str, registry: Path) -> bool:
     return False
 
 
+def profile_text(count: int) -> str:
+    """cc-crit.sb の後ろに、一覧のディレクトリの読み取りの拒否を count 件足した profile を返す。
+
+    cc-crit.sb の (allow file-read*) より後ろなので、拒否が優先する。パスは SBPL に埋め込まず、-D で渡す。
+    """
+    rules = "".join(f'(deny file-read* (subpath (param "DENY_READ_DIR_{i}")))\n' for i in range(count))
+    return PROFILE.read_text(encoding="utf-8") + f"\n; deny-read-dirs: {DENY_READ_CONFIG} の一覧（cc-crit が足す）\n" + rules
+
+
 def sandbox_argv(home_real: Path, crit_home: Path, argv: list[str]) -> list[str]:
-    return [SANDBOX_EXEC, "-f", str(PROFILE),
-            "-D", f"HOME_REAL={home_real}",
-            "-D", f"CRIT_HOME={crit_home}",
-            "-D", f"PRIVATE_TMP={private_tmp(crit_home)}",
-            *argv]
+    params = ["-D", f"HOME_REAL={home_real}",
+              "-D", f"CRIT_HOME={crit_home}",
+              "-D", f"PRIVATE_TMP={private_tmp(crit_home)}"]
+    if not DENY_DIRS:
+        return [SANDBOX_EXEC, "-f", str(PROFILE), *params, *argv]
+    for i, d in enumerate(DENY_DIRS):
+        params += ["-D", f"DENY_READ_DIR_{i}={d.resolved}"]
+    return [SANDBOX_EXEC, "-p", profile_text(len(DENY_DIRS)), *params, *argv]
 
 
 def profile_git(home_real: Path, crit_home: Path, cwd: Path, *args: str, stdin: bytes | None = None) -> bytes:
@@ -1258,11 +1488,15 @@ def run_reply(request: dict[str, Any], top: Path, home_real: Path, crit_home: Pa
 
 
 def execute(op: str) -> int:
+    global DENY_DIRS
     request = parse_request(claim_request(), op)
     cwd = Path(os.getcwd())
     top = find_toplevel(cwd)
     home_real = real_home()
-    check_deny_read(home_real, top)
+    # 一覧は 1 回だけ読み、照合と profile の拒否に同じものを使う。
+    dirs = check_deny_read_dirs(read_deny_read_config(), home_real, top)
+    check_deny_read(home_real, top, dirs)
+    DENY_DIRS = dirs
     crit_home = prepare_home(home_real)
     # 信頼の設定の書き直しから、crit が待ち受けるまでを、同時に動くほかの cc-crit と分ける。
     lock = acquire_lock(crit_home.parent)
