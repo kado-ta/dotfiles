@@ -246,6 +246,11 @@ class ProfileTests(unittest.TestCase):
         p = self.home_real / "cc-crit-profile-probe"
         self.assertDenied(f"attempt(lambda: (open({str(p)!r}, 'w').close(), os.remove({str(p)!r})))")
 
+    def test_write_approvals_denied(self):
+        # push のレビューの承認の記録は cc-crit が書く。crit からは書けない。
+        p = self.home_real / ".cc-crit" / "approvals" / "cc-crit-profile-probe.json"
+        self.assertDenied(f"attempt(lambda: (open({str(p)!r}, 'w').close(), os.remove({str(p)!r})))")
+
     def test_write_config_denied(self):
         self.assertDenied(f"attempt(lambda: open({str(self.config)!r}, 'a').close())")
 

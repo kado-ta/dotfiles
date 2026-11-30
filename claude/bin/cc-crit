@@ -30,6 +30,7 @@ import sys
 import time
 import unicodedata
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -96,6 +97,13 @@ LISTING_IDENTITY = ("-c", "user.name=cc-crit", "-c", "user.email=cc-crit@localho
 INVISIBLE_RANGES = ((0x034F, 0x034F), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F), (0x2800, 0x2800),
                     (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFFA0, 0xFFA0), (0xE0100, 0xE01EF))
 BACKSLASH = chr(92)
+# crit が Finish のときに単独の行で出す承認の判定（2026-11-30 に range モードでも確かめた）。終了コードは、
+# コメントが残っていても 0 なので、判定に使えない。
+APPROVED_LINE = "approved: true"
+NOT_APPROVED_LINE = "approved: false"
+SESSION_IN_LINE = re.compile(r"\(session ([0-9a-f]{12})")
+ORIGIN_REF = re.compile(r"refs/remotes/origin/[A-Za-z0-9][A-Za-z0-9._/-]*\Z")
+NO_BASE = "cannot find the base branch in origin; fetch it, or write since in the request"
 REPLY_FIELDS = {"reply_to", "body"}
 # Finish の後に crit が出す案内文（crit の Go のテンプレート）。既定の案内は crit comment で返信し、
 # crit --session で次のラウンドへ進むよう書くが、Claude Code からは crit を直接実行できない。
@@ -832,14 +840,97 @@ def add_listing_commit(copy: Path, head: str, text: str, home_real: Path, crit_h
     return git("commit-tree", root, "-p", head, "-m", LISTING_MESSAGE)
 
 
-def run_review(files: list[str], top: Path, home_real: Path, crit_home: Path, lock: StartLock) -> int:
+def approved(lines: list[str], code: int) -> bool:
+    """crit が承認を返したか。crit 自身が単独の行で出す判定だけを数え、ほかの行の中の文字列は数えない。"""
+    verdicts = [line.rstrip("\n") for line in lines if line.rstrip("\n") in (APPROVED_LINE, NOT_APPROVED_LINE)]
+    return code == 0 and verdicts == [APPROVED_LINE]
+
+
+def default_base_ref(top: Path, push: dict[str, Any], home_real: Path, crit_home: Path) -> str:
+    """since がないときの範囲の起点のブランチ（PR の base、なければ origin の既定のブランチ）の ref。
+
+    作業リポジトリの remote-tracking ref は sandbox から書けるので、ここで決めるのは候補だけ。
+    範囲の外のコミットを送らせないことは、cc-safe-push が push のときにリモートで確かめる。
+    """
+    pr = push.get("pr") or {}
+    try:
+        if "base" in pr:
+            ref = f"refs/remotes/origin/{pr['base']}"
+        else:
+            ref = profile_git(home_real, crit_home, top, "symbolic-ref", "--quiet",
+                              "refs/remotes/origin/HEAD").decode("ascii").strip()
+        if not ORIGIN_REF.match(ref):
+            raise Denied(NO_BASE)
+        profile_git(home_real, crit_home, top, "rev-parse", "--verify", "--quiet", ref + "^{commit}")
+    except (Denied, UnicodeDecodeError):
+        raise Denied(NO_BASE)
+    return ref
+
+
+def stop_daemon(copy: Path, home_real: Path, crit_home: Path) -> None:
+    # コメントが残ったとき、daemon は写しのディレクトリで動き続ける。写しを消す前に止める。
+    with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+        subprocess.run(sandbox_argv(home_real, crit_home, [CRIT, "stop"]), cwd=copy, env=crit_env(crit_home),
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+
+
+def run_push_review(push: dict[str, Any], top: Path, home_real: Path, crit_home: Path, lock: StartLock) -> int:
+    """push のレビュー。承認されたら、cc-safe-push と cc-safe-pr が照らし合わせる記録を書く。"""
+    _, policy = load_push_wrappers()
+    d = policy.evaluate(top)
+    if d.kind != "allow":
+        raise Denied(d.reason)
+    # 写しを作るあいだ（大きなリポジトリでは時間がかかる）は、ほかの cc-crit の起動を待たせない。
+    lock.release()
+    since = push.get("since")
+    copy = make_copy(top, d.branch, d.sha, home_real, crit_home,
+                     () if since else (default_base_ref(top, push, home_real, crit_home),))
+    try:
+        if since:
+            base = since
+        else:
+            try:
+                base = profile_git(home_real, crit_home, copy, "merge-base", d.sha, "refs/copy/1").decode("ascii").strip()
+            except Denied:
+                raise Denied("the branch has no common history with the base branch")
+        check_range(copy, base, d.sha, home_real, crit_home)
+        text = listing_text(copy, base, d.sha, d, push, home_real, crit_home)
+        listing = add_listing_commit(copy, d.sha, text, home_real, crit_home)
+        start_lock = acquire_lock(crit_home.parent)
+        try:
+            write_config(crit_home, copy, pwd.getpwuid(os.getuid()).pw_name)
+            lines: list[str] = []
+            try:
+                code = run_review([], copy, home_real, crit_home, start_lock, ("--range", f"{base}..{listing}"), lines)
+            finally:
+                stop_daemon(copy, home_real, crit_home)
+        finally:
+            start_lock.release()
+        if not approved(lines, code):
+            return code
+        # 記録の head は、画面に出したコミット。Finish の時点の HEAD は読み直さない。
+        record = {"version": 1, "git_common_dir": d.common, "github": d.slug, "branch": d.branch, "head": d.sha,
+                  "base": base, "pr": push.get("pr"), "approved_at": datetime.now(timezone.utc).isoformat(),
+                  "crit_session": next((m.group(1) for m in map(SESSION_IN_LINE.search, lines) if m), "")}
+        try:
+            policy.write_approval(home_real, record)
+        except policy.PolicyError as e:
+            raise Failed(str(e))
+        print(f"APPROVED FOR PUSH: {d.slug} {d.branch} {d.sha[:12]}", flush=True)
+        return code
+    finally:
+        remove_copy(copy, crit_home)
+
+
+def run_review(files: list[str], top: Path, home_real: Path, crit_home: Path, lock: StartLock,
+               extra: tuple[str, ...] = (), captured: list[str] | None = None) -> int:
     registry = crit_home / ".crit" / "sessions"
     free = check_ports(registry)
     # 空きがなくても、同じ session の daemon が生きていれば、crit は -p を使わずにつなぐ。
     # 生きていなければ、範囲内の使用中のポートで待ち受けに失敗して終わる。
     port = PORTS[0] if free is None else free
     argv = sandbox_argv(home_real, crit_home,
-                        [CRIT, "--no-open", "-p", str(port), "-o", str(crit_home / ".crit"), *files])
+                        [CRIT, "--no-open", "-p", str(port), "-o", str(crit_home / ".crit"), *extra, *files])
     child = subprocess.Popen(argv, cwd=top, env=crit_env(crit_home), stdin=subprocess.DEVNULL,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     opened = False
@@ -848,6 +939,8 @@ def run_review(files: list[str], top: Path, home_real: Path, crit_home: Path, lo
         for line in child.stdout:
             sys.stdout.write(line)
             sys.stdout.flush()
+            if captured is not None:
+                captured.append(line)
             if STARTED.search(line) or CONNECTED.search(line):
                 # daemon がポートで待ち受けたか、既存の daemon につないだ。ほかの cc-crit を通す。
                 started = True
@@ -895,7 +988,7 @@ def execute(op: str) -> int:
         # crit は toplevel で動かす。どのサブディレクトリから呼んでも、同じレビューと信頼の判定になる。
         write_config(crit_home, top, pwd.getpwuid(os.getuid()).pw_name)
         if "push" in request:
-            raise Denied("the push review is not implemented yet")
+            return run_push_review(request["push"], top, home_real, crit_home, lock)
         if op == "review":
             return run_review(resolve_files(request["files"], cwd, top), top, home_real, crit_home, lock)
         lock.release()

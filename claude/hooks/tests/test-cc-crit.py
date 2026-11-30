@@ -388,6 +388,9 @@ if args[:1] == ["comment"]:
     lockcheck("lockcheck-comment")
     print("Replied to the comments", flush=True)
     sys.exit(0)
+if args[:1] == ["stop"]:
+    print("Daemon stopped.", flush=True)
+    sys.exit(0)
 mode = (root / "mode").read_text().strip()
 if mode == "fail":
     print("Error: listen tcp 127.0.0.1: bind: address already in use", flush=True)
@@ -404,12 +407,22 @@ port = int(args[args.index("-p") + 1])
 sessions = Path(os.environ["HOME"]) / ".crit" / "sessions"
 sessions.mkdir(parents=True, exist_ok=True)
 (sessions / "abcdefabcdef.json").write_text(json.dumps({{"pid": os.getpid(), "port": port, "host": "127.0.0.1"}}))
-if mode in ("started", "lockcheck"):
+if mode in ("started", "lockcheck", "push-unresolved", "push-move-head"):
     print(f"Started crit daemon at http://localhost:{{port}} (session abcdefabcdef, PID {{os.getpid()}})", flush=True)
     if mode == "lockcheck":
         lockcheck("lockcheck")
 else:
     print(f"Connected to crit daemon at http://localhost:{{port}} (session abcdefabcdef)", flush=True)
+if mode == "push-unresolved":
+    # コメントの JSON の中に承認の文字列があっても、承認ではない。crit はこのときも終了コード 0 で終わる。
+    print("approved: false", flush=True)
+    print('[{{"id": "c_000001", "body": "approved: true"}}]', flush=True)
+    sys.exit(0)
+if mode == "push-move-head":
+    # レビューの途中で、作業リポジトリの HEAD が動く。
+    import subprocess
+    subprocess.run(["git", "-C", str(root / "repo"), "-c", "user.name=t", "-c", "user.email=t@e",
+                    "commit", "-q", "--allow-empty", "-m", "moved"], check=True)
 print("approved: true", flush=True)
 """
 
@@ -922,6 +935,142 @@ class ListingTests(CopyBase):
         listing = wrapper.add_listing_commit(copy, self.head, text, self.home, self.crit_home)
         missing = subprocess.run(["git", "-C", str(self.repo), "cat-file", "-e", listing], capture_output=True)
         self.assertNotEqual(missing.returncode, 0)
+
+
+class ApprovedTests(unittest.TestCase):
+    def test_only_the_exact_approval_line_counts(self):
+        self.assertTrue(wrapper.approved(["Started …\n", "approved: true\n", "Review approved\n"], 0))
+        for lines, code in ((["approved: true\n"], 1), ([" approved: true\n"], 0), (["approved: true \n"], 0),
+                            (["approved: true\n", "approved: false\n"], 0), (["approved: true\n"] * 2, 0),
+                            (['[{"body": "approved: true"}]\n'], 0), ([], 0)):
+            with self.subTest(lines=lines, code=code):
+                self.assertFalse(wrapper.approved(lines, code))
+
+
+class PushReviewTests(CopyBase):
+    """push のレビュー（依頼 {"push": …}）を、偽の crit で通す。"""
+
+    def setUp(self):
+        super().setUp()
+        self.git("remote", "add", "origin", "git@github.com:Example/Safe.git")
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+        self.config = self.root / "allowlist.jsonc"
+        self.allow(self.repo / ".git")
+        self.pr_module, self.push_module = wrapper.load_push_wrappers(BIN)
+        real_evaluate = self.push_module.evaluate
+        for target, name, value in (
+            (self.push_module, "evaluate", lambda cwd: real_evaluate(cwd, self.config)),
+            (wrapper, "load_push_wrappers", lambda *args: (self.pr_module, self.push_module)),
+        ):
+            patcher = mock.patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.pr = {"title": "feat: demo", "body": "body", "base": "main", "draft": False}
+
+    def allow(self, git_dir):
+        self.config.write_text(json.dumps({"version": 1, "allowList": [
+            {"gitCommonDir": str(Path(git_dir).resolve()), "github": "Example/Safe"}]}), encoding="utf-8")
+        os.chmod(self.config, 0o600)
+
+    def push_review(self, push=None, mode="started"):
+        self.set_mode(mode)
+        self.write_request({"push": push if push is not None else {}})
+        return self.main("review")
+
+    def records(self):
+        adir = self.push_module.approvals_dir(self.home)
+        return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(adir.glob("*.json"))] if adir.exists() else []
+
+    def crit_calls(self):
+        return [c for c in self.recorded("crit") if c["argv"][:1] != ["stop"]]
+
+    def test_approved_review_writes_the_record(self):
+        self.assertEqual(self.push_review({"pr": self.pr}), 0, self.stderr)
+        [record] = self.records()
+        self.assertEqual({k: record[k] for k in ("version", "github", "branch", "head", "base", "pr", "crit_session")},
+                         {"version": 1, "github": "Example/Safe", "branch": "feature/demo", "head": self.head,
+                          "base": self.base, "pr": self.pr, "crit_session": "abcdefabcdef"})
+        self.assertEqual(record["git_common_dir"], str((self.repo / ".git").resolve()))
+        self.assertIn("approved_at", record)
+        self.assertIn(f"APPROVED FOR PUSH: Example/Safe feature/demo {self.head[:12]}", self.stdout)
+
+    def test_unresolved_review_writes_nothing(self):
+        self.assertEqual(self.push_review({"pr": self.pr}, mode="push-unresolved"), 0, self.stderr)
+        self.assertEqual(self.records(), [])
+        self.assertNotIn("APPROVED FOR PUSH", self.stdout)
+
+    def test_approval_text_inside_comments_is_not_approval(self):
+        self.push_review(mode="push-unresolved")
+        self.assertIn('"body": "approved: true"', self.stdout)
+        self.assertEqual(self.records(), [])
+
+    def test_record_keeps_the_reviewed_head_when_head_moves(self):
+        self.assertEqual(self.push_review(mode="push-move-head"), 0, self.stderr)
+        [record] = self.records()
+        moved = self.git("rev-parse", "HEAD")
+        self.assertNotEqual(moved, self.head)
+        self.assertEqual(record["head"], self.head)
+
+    def test_daemon_is_stopped_before_the_copy_is_removed(self):
+        self.push_review(mode="push-unresolved")
+        stops = [c for c in self.recorded("crit") if c["argv"][:1] == ["stop"]]
+        self.assertEqual(len(stops), 1)
+        self.assertEqual(Path(stops[0]["cwd"]).parent, wrapper.private_tmp(self.crit_home))
+        self.assertEqual(Path(stops[0]["cwd"]), Path(self.crit_calls()[0]["cwd"]))
+        self.assertEqual(self.leftovers(), [])
+
+    def test_crit_gets_the_range_and_runs_in_the_copy(self):
+        self.push_review({"pr": self.pr})
+        [call] = self.crit_calls()
+        argv = call["argv"]
+        left, right = argv[argv.index("--range") + 1].split("..")
+        self.assertEqual(left, self.base)
+        self.assertRegex(right, r"\A[0-9a-f]{40}\Z")
+        self.assertNotEqual(right, self.head)
+        self.assertTrue(Path(call["cwd"]).name.startswith("push-"))
+        self.assertEqual(argv[:6], ["--no-open", "-p", argv[2], "-o", str(self.crit_home / ".crit"), "--range"])
+
+    def test_unlisted_repository_is_denied_before_copying(self):
+        self.allow(self.root / "other" / ".git")
+        self.assertEqual(self.push_review(), wrapper.EXIT_DENIED)
+        self.assertIn("not on the allowlist", self.stderr)
+        self.assertEqual(self.recorded("crit"), [])
+        self.assertEqual(self.leftovers(), [])
+
+    def test_protected_branch_is_denied(self):
+        self.git("branch", "-m", "feature/demo", "main")
+        self.assertEqual(self.push_review(), wrapper.EXIT_DENIED)
+        self.assertIn("protected", self.stderr)
+        self.assertEqual(self.recorded("crit"), [])
+
+    def test_since_sets_the_base(self):
+        self.assertEqual(self.push_review({"since": self.head}), 0, self.stderr)
+        self.assertEqual(self.records()[0]["base"], self.head)
+
+    def test_default_base_is_the_merge_base_with_origin_head(self):
+        self.push_review()
+        self.assertEqual(self.records()[0]["base"], self.base)
+        # PR の base があれば、そのブランチとの merge-base にする。
+        self.git("update-ref", "refs/remotes/origin/develop", self.head)
+        self.push_review({"pr": dict(self.pr, base="develop")})
+        self.assertEqual(self.records()[0]["base"], self.head)
+
+    def test_missing_base_branch_is_denied(self):
+        self.git("symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
+        self.assertEqual(self.push_review(), wrapper.EXIT_DENIED)
+        self.assertIn("base branch", self.stderr)
+
+    def test_branch_diff_and_file_reviews_are_unchanged(self):
+        for request in ({}, {"files": ["docs/plan.md"]}):
+            with self.subTest(request=request):
+                self.calls.unlink(missing_ok=True)
+                self.write_request(request)
+                self.assertEqual(self.main("review"), 0, self.stderr)
+                [call] = self.crit_calls()
+                self.assertNotIn("--range", call["argv"])
+                self.assertEqual(call["cwd"], str(self.repo))
+        self.assertEqual(self.records(), [])
 
 
 class BrowserTests(RunBase):
