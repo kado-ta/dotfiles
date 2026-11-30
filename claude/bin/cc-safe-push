@@ -44,7 +44,9 @@ REMOTE = re.compile(r"git@github\.com:([A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 # Crit の push のレビューの承認の記録。cc-crit が書き、cc-safe-push と cc-safe-pr が読む。
 APPROVAL_VERSION = 1
-MAX_APPROVAL = 512 * 1024
+# PR の本文は 65536 文字まで。絵文字などは json.dumps の ASCII のエスケープで 1 文字 12 バイトになる。
+MAX_APPROVAL = 2 * 1024 * 1024
+COPY_FAILED = "the commits could not be copied with verified hashes"
 NO_APPROVAL = "no Crit push-review approval for this branch; open the push review"
 FAILURE_HINTS = (
     ("fetch first", "the remote branch has new commits"),
@@ -291,6 +293,25 @@ def load_approval(home: Path, d: Decision) -> dict:
     return record
 
 
+def discard_approval(home: Path, d: Decision) -> None:
+    """このブランチの承認を消す。cc-crit が push のレビューを始めるときに呼ぶ。
+
+    コメントが付いて見送られたレビューの後に、前の承認で push や PR の作成が通らないように。
+    """
+    adir = approvals_dir(home)
+    try:
+        private_dir(adir.parent)
+        private_dir(adir)
+    except FileNotFoundError:
+        return
+    try:
+        os.unlink(adir / f"{approval_key(d.common, d.branch)}.json")
+    except FileNotFoundError:
+        pass
+    except OSError:
+        raise PolicyError("the previous Crit approval could not be removed")
+
+
 def check_approval(record: dict, d: Decision) -> None:
     expected = {"git_common_dir": d.common, "github": d.slug, "branch": d.branch, "head": d.sha}
     base = record.get("base")
@@ -357,8 +378,39 @@ def close_control(control: Path) -> None:
                            env={"PATH": "/usr/bin:/bin"}, stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
 
 
+class CopyError(Exception):
+    pass
+
+
+def copy_verified(d: Decision, work: Path) -> None:
+    """d.sha から届くオブジェクトを、作業リポジトリから pack にして work に取り込む。
+
+    作業リポジトリのオブジェクトは sandbox から書き換えられ、git は読むときにハッシュを確かめない。
+    index-pack は中身からハッシュを計算し直すので、差し替えたオブジェクトは別の名前で入り、
+    push に要るオブジェクトが欠ける。欠けていれば送らない。alternates で借りて送ると、承認の後に
+    差し替えた中身を、参照されないオブジェクトとして送れてしまう。
+    """
+    pack = work / "verified.pack"
+    env = clean_env(user_home())
+    try:
+        with open(pack, "wb") as out:
+            cp = subprocess.run([GIT, "-C", d.common, "-c", "core.hooksPath=/dev/null", "pack-objects", "--revs",
+                                 "--stdout", "--quiet"], input=f"{d.sha}\n".encode("ascii"), stdout=out,
+                                stderr=subprocess.DEVNULL, env=env, check=False, timeout=PUSH_TIMEOUT)
+        if cp.returncode:
+            raise CopyError()
+        with open(pack, "rb") as src:
+            cp = subprocess.run([GIT, "-C", str(work), "-c", "core.hooksPath=/dev/null", "index-pack", "--stdin"],
+                                stdin=src, capture_output=True, env=env, check=False, timeout=PUSH_TIMEOUT)
+        if cp.returncode or run(work, "rev-list", "--objects", "--quiet", d.sha, timeout=PUSH_TIMEOUT).returncode:
+            raise CopyError()
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(pack)
+
+
 def push(d: Decision, control: Path | None = None) -> int:
-    """オブジェクトだけを借りる空のリポジトリから push する。
+    """ハッシュを確かめたオブジェクトだけを持つ空のリポジトリから push する。
 
     この push は作業リポジトリの設定とフックを読まないので、実行中でも送り先を変えられない。
     作業リポジトリには書き込まない。設定や ref が別の場所へのリンクの可能性があるため。
@@ -372,10 +424,12 @@ def push(d: Decision, control: Path | None = None) -> int:
         return EXIT_FAILED
     try:
         git(work, "init", "--quiet", "--bare", "--template=", ".")
-        (work / "objects/info").mkdir(parents=True, exist_ok=True)
-        (work / "objects/info/alternates").write_text(d.objects + "\n", encoding="utf-8")
+        copy_verified(d, work)
         cp = run(work, "push", "--no-verify", "--",
                  remote_url(d.slug), f"{d.sha}:{HEADS}{d.branch}", timeout=PUSH_TIMEOUT, control=control)
+    except CopyError:
+        print(f"PUSH FAILED: {COPY_FAILED}", file=sys.stderr)
+        return EXIT_FAILED
     except (PolicyError, OSError, ValueError, subprocess.TimeoutExpired):
         print("PUSH FAILED: git could not be run", file=sys.stderr)
         return EXIT_FAILED

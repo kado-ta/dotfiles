@@ -384,6 +384,7 @@ class ApprovalTests(Base):
                 self.approve(self.pr_of(self.create_request()))
                 self.assert_denied_without_sending("create", self.create_request(**{key: value}))
                 self.assertIn("differs from the approved push review", self.err)
+                self.assertIn("open the push review", self.err)
 
     def test_omitted_base_must_be_omitted_in_the_approval(self):
         self.stock_create()
@@ -416,6 +417,7 @@ class ApprovalTests(Base):
         self.stock_edit()
         self.approve(None)
         self.assert_denied_without_sending("create", self.create_request())
+        self.assertIn("open the push review", self.err)
         self.assert_denied_without_sending("edit", self.edit_request())
 
     def test_body_with_crlf_and_zwj_matches_exactly(self):

@@ -57,7 +57,7 @@ FIELDS = {
 }
 # Crit の push のレビューで承認する PR の文面（cc-crit の依頼の pr）。
 PR_FIELDS = ({"title", "body"}, {"base", "draft"})
-PR_TEXT_DIFFERS = "the pull request text differs from the approved push review; open it again"
+PR_TEXT_DIFFERS = "the pull request text differs from the approved push review; open the push review again"
 LOG_UNAVAILABLE = "the audit log cannot be opened; run this command alone so that it runs outside the sandbox"
 FAILURE_HINTS = {
     401: "the GitHub token was rejected",
@@ -263,7 +263,7 @@ def pr_draft(obj: Any) -> dict[str, Any]:
 def check_pr_approval(op: str, request: dict[str, Any], record: dict[str, Any]) -> None:
     approved = record.get("pr")
     if not isinstance(approved, dict):
-        raise Denied("the push review approved no pull request text; open it again with the pr text")
+        raise Denied("the push review approved no pull request text; open the push review again with the pr text")
     if op == "create":
         # 省いたキーは、承認でも省かれていること（base を省くと既定のブランチになる）。
         keys = ("title", "body", "base", "draft")

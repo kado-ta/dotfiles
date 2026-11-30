@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -389,6 +390,29 @@ class PushBase(Base):
 
 
 class RealPushTests(PushBase):
+    def test_tampered_object_is_not_pushed(self):
+        # 判定の後に作業リポジトリの blob の中身を差し替えても、送る前のハッシュの検証で止まり、何も送らない。
+        (self.repo / "secret.txt").write_text("real\n", encoding="utf-8")
+        local_git(self.repo, "add", "secret.txt")
+        local_git(self.repo, "commit", "-q", "-m", "add secret")
+        d = self.evaluate()
+        blob = local_git(self.repo, "rev-parse", "HEAD:secret.txt")
+        scratch = self.root / "scratch"
+        subprocess.run(["git", "init", "-q", str(scratch)], check=True)
+        fake = subprocess.run(["git", "-C", str(scratch), "hash-object", "-w", "--stdin"], input="TAMPERED\n",
+                              capture_output=True, text=True, check=True).stdout.strip()
+        target = self.repo / ".git" / "objects" / blob[:2] / blob[2:]
+        os.chmod(target, 0o644)
+        shutil.copyfile(scratch / ".git" / "objects" / fake[:2] / fake[2:], target)
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            rc = policy.push(d)
+        self.assertEqual(rc, policy.EXIT_FAILED)
+        self.assertIn("verified hashes", err.getvalue())
+        self.assertFalse(has_ref(self.dest, "refs/heads/feature/demo"))
+        self.assertNotEqual(subprocess.run(["git", "-C", str(self.dest), "cat-file", "-e", fake]).returncode, 0)
+        self.assertEqual(list(self.caches.iterdir()), [])
+
     def test_pushes_only_the_current_branch(self):
         local_git(self.repo, "tag", "-a", "v1", "-m", "v1")
         local_git(self.repo, "branch", "feature/other")
@@ -616,6 +640,16 @@ class ApprovalTests(Base):
         with self.assertRaises(policy.PolicyError):
             policy.check_approval(policy.load_approval(self.home, d), d)
 
+    def test_record_that_cannot_be_removed_is_a_policy_error(self):
+        # traceback で落ちずに拒否にする。記録の場所がディレクトリなど。
+        d = self.evaluate()
+        path = self.plant(d, {})
+        os.unlink(path)
+        path.mkdir()
+        with self.assertRaises(policy.PolicyError):
+            policy.discard_approval(self.home, d)
+        policy.discard_approval(self.root / "nohome", d)
+
     def test_written_record_is_read_back(self):
         d = self.evaluate()
         self.assertEqual(d.common, str((self.repo / ".git").resolve()))
@@ -715,6 +749,9 @@ class ApprovalTests(Base):
         d = self.evaluate()
         adir = policy.approvals_dir(self.home)
         adir.mkdir(parents=True)
+        # umask が 002 でも、グループが書けるディレクトリとして拒否されないように。
+        os.chmod(adir.parent, 0o700)
+        os.chmod(adir, 0o700)
         victim = self.root / "victim.txt"
         victim.write_text("keep\n", encoding="utf-8")
         (adir / (policy.approval_key(d.common, d.branch) + ".json")).symlink_to(victim)
