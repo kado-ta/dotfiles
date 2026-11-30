@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-11-30
 ---
 
@@ -27,7 +27,7 @@ created: 2026-11-30
 | CLAUDE.md の実効行数 | plan の 3.4 のコマンド | 79 |
 | Markdown | 変えた 6 ファイルのアンカーの重複・参照先のない文書内リンク・見えない文字 | なし |
 | スナップショットの digest | `skills-check.py` の `skill_entry` で worktree の codex-handoff/SKILL.md から計算し、`claude/skills-snapshot.json` と比べる | 全項目一致（`sha256:56d449f3ab7b59ac`） |
-| スキルの棚卸し | `/usr/bin/python3 -B claude/scripts/skills-check.py check` | `skill changed: codex-handoff description` の 1 件だけ（終了コード 1）。マージ前は `~/.claude/skills` が main の版を指すため。マージ後に違いなしになるかは未確認 |
+| スキルの棚卸し | `/usr/bin/python3 -B claude/scripts/skills-check.py check` | `skill changed: codex-handoff description` の 1 件だけ（終了コード 1）。マージ前は `~/.claude/skills` が main の版を指すため。マージ後は違いなし（[8 章](#after-merge)） |
 
 <a name="flow"></a>
 
@@ -169,4 +169,14 @@ overall: patch is incorrect（confidence 0.97）。
 
 - 採用 1〜12 は推奨どおり。D1・D2 は A。
 - 最終の敵対的レビューは、推奨どおり F-1〜F-6・F-8 を直し、F-7 は見送る。これ以上の Codex のレビューは不要。
-- 見送った C-7・C-9・C-12・C-27・C-28 を後続の Issue にまとめるかは、未定。
+- 見送った C-7・C-9・C-12・C-27・C-28 は、後続の Issue にする（マージ後に決めた。8 章）。
+
+<a name="after-merge"></a>
+
+## 8. マージ後の確認（2026-11-30）
+
+- PR #187 は 2026-11-30T07:37Z にマージされた（`b33b6ee`）。Linear の KAD-68 は自動で Done になった。
+- ユーザーが通常のターミナルで `mise run claude:skills-check` を実行し、`RESULT: no differences` だった。手で書き換えたスナップショットの digest が、マージ後の description と一致した。
+- 見送った Codex の指摘を起票した。
+  - C-7・C-12 は、新しい KAD-69 にした。
+  - C-27・C-9・C-28 は、同じ原因の項目がある KAD-47 に節を足した。KAD-47 の C27・U14・U28 と同じ原因で、C-28 は新しい論点。
