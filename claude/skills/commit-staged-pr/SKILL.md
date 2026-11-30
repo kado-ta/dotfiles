@@ -50,7 +50,7 @@ description: Use when the user asks to commit only the currently staged git chan
 
      | 差分の内容 | 提案するスキル |
      |---|---|
-     | 認証・権限・シークレットの扱い・インフラ・依存の追加 | `/cso --diff` |
+     | 認証・権限・シークレットの扱い・インフラ・依存の追加 | `/security-review` |
      | 画面（コンポーネント・CSS・テンプレート） | `/qa`、`/design-review` |
      | 性能に効く変更（クエリ・バンドル・画像） | `/benchmark --diff` |
 
@@ -59,8 +59,6 @@ description: Use when the user asks to commit only the currently staged git chan
        Sandbox の中で確認スキルが動かない:
        - /qa・/design-review・/benchmark のブラウザ（gstack の browse）は localhost で待ち受けますが、
          sandbox では許可されておらず、除外コマンドにも入っていません。Aside も入っていません。
-       - /cso は保存先に書けるようになりましたが、.env.example など sandbox が読めないファイルを追跡している
-         リポジトリでは start が失敗します（回避の手順は claude/SKILL_INVENTORY.md の cso-sandbox の節）。
        - グローバル CLAUDE.md で使うと決めている /qa（とその中の browse）にも同じ影響があります。
      -->
 
@@ -68,7 +66,7 @@ description: Use when the user asks to commit only the currently staged git chan
      - `/qa` と `/design-review` は、作業ツリーがクリーンでないと止まり、全部コミットするか stash するかを聞いてくる。提案の前と実行の直前に `git status --porcelain` を確かめ、空でなければ提案も実行もせず、未コミットの変更が残っているので使えないと伝える。
      - スキルが修正をコミットしたら、そのコミットも今回のコミットとして扱う。
      - スキルがコミットせずに作業ツリーに残した変更があれば、内容を伝え、コミットするかを確認する。コミットするときは、ステージはユーザーに任せ、ステージし直したと連絡を受けてから手順 2 の確認をして手順 4 でコミットする。
-     - スキルが最後まで動かなかったとき（blocked・not assessed など）と、直さずに残した指摘があるときは、先に進まずに伝え、どうするかを確認する。`/cso --diff` は未ステージ・未追跡のファイルも検査するので、そのファイルへの指摘は PR に含まれないことも添える。進めると言われたら Codex の項目に進む。直すときは、直した後のステージはユーザーに任せ、ステージし直したと連絡を受けてから手順 2 の確認をして手順 4 でコミットし、Codex の項目に進む。
+     - スキルが最後まで動かなかったとき（blocked・not assessed など）と、直さずに残した指摘があるときは、先に進まずに伝え、どうするかを確認する。指摘が未ステージ・未追跡のファイルに当たるときは、そのファイルは PR に含まれないことも添える。進めると言われたら Codex の項目に進む。直すときは、直した後のステージはユーザーに任せ、ステージし直したと連絡を受けてから手順 2 の確認をして手順 4 でコミットし、Codex の項目に進む。
    - **Codex**: この作業でまだ提案しておらず、ブランチの差分がグローバルの CLAUDE.md の Cross-model review (Codex) の条件に当たるときは、確認スキルの後、Crit の前に、`/codex-handoff` の手順で先にコマンドを作り（`review`。設計判断かセキュリティの境界を含むなら `full`）、それを示して実施するかを聞く。確認スキルとは並行しない（確認スキルが修正をコミットすると、Codex の読む範囲が変わるため）。実施するなら、その回（challenge も含む）の結果がそろうか、ユーザーが残りを見送るまで Crit に進まない。渡すコマンドは、default branch を取り直してから `--base` で読ませる形になる（ローカルの base が古いと、マージ済みの変更まで読むため）。PR の base が default branch でないときは、`/codex-handoff` の「base が default branch でないとき」の手順で渡す。`prepare` の `scope:` が `--base origin/<PR の base>` でないとき（手元に base の ref がなく `--uncommitted` になった、など）も、同じ手順に切り替える。既存の PR に足すときは、`gh pr view <番号> --json baseRefName -q .baseRefName` で PR の base を確かめてから照合する。手順 4 でコミットしているので、ほかにコミットしない（未追跡のファイルは PR に入らない。それに触れた指摘が出たら、PR に含まれないと添える）。`--base` は merge-base から作業ツリーまでを読むので、追跡しているファイルにコミットしていない変更（ステージ済みも）があるときは、コマンドを渡さずに伝え、ユーザーが片付けるか、Codex を見送るかを選んでもらう（PR に入らない変更も Codex に送られ、Claude の denyRead も効かない）。指摘の採否を整理して直すときは、影響する検証をやり直し、確認スキルと同じく、ステージはユーザーに任せ、ステージし直したと連絡を受けてから手順 2 の確認をして手順 4 でコミットし、Crit に進む。当てはまらないとき、断られたとき、直すものがないときは、そのまま Crit に進む。fetch や codex が失敗したときと、結果を読めないときは、先に進まずに伝え、どうするかを確認する（再実行は新しい提案に数えない）。
    - **Crit**: PR の base・タイトル・本文の案を作り（`.github/pull_request_template.md` などのテンプレートがあれば従う）、`/crit-review` の 6 節の push のレビュー（依頼ファイル `{"push": {"pr": {…}}}`）を開く。`APPROVED FOR PUSH:` の行が出るまで手順 6 に進まない。`cc-safe-push` と `cc-safe-pr` は、承認された HEAD と PR の文面しか通さない。
      - 許可リストにないリポジトリでは、push のレビューも `cc-safe-push` も拒否する。サブモジュールの変更か NUL を含むファイルがあるときも、push のレビューが拒否する。どちらのときも、ブランチの差分（依頼ファイル `{}`）を開いて `approved: true` を得てから、手順 6 の人間への依頼に進む（push も PR の作成も人間が行う）。
