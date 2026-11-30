@@ -16,12 +16,12 @@ created: 2026-11-30
 
 どれも sandbox の中で実行した。フックのテストは、ここに書いた場所から実行した（`<<<` に書き込める作業ディレクトリが要るため）。
 
-Codex の 2 回目のレビューの修正の後の結果（最終）。
+Codex の 2 回目のレビューの修正と、Monitor の matcher の修正（D17）の後の結果（最終）。
 
 | コマンド | 結果 |
 | --- | --- |
 | `cd "$TMPDIR" && /usr/bin/python3 -B ~/dotfiles/claude/hooks/tests/test-judge-gh-api.py` | 42 件 OK |
-| `cd "$TMPDIR" && bash ~/dotfiles/claude/hooks/tests/test-ask-gh-pr-write.sh` | `pass=87 fail=0` |
+| `cd "$TMPDIR" && bash ~/dotfiles/claude/hooks/tests/test-ask-gh-pr-write.sh` | `pass=94 fail=0` |
 | ルートの CLAUDE.md の「規約」にあるフックのテスト 8 本（`$TMPDIR` から） | すべて `fail=0`。`test-check-vault-note.sh` の Seatbelt の 1 件は、sandbox の中なのでスキップ |
 | `python3 -B .github/scripts/test-check-repo.py` | 188 件 OK |
 | `python3 -B .github/scripts/check-repo.py` | 21 項目すべて PASS（下の注を参照） |
@@ -61,6 +61,7 @@ Codex の 2 回目のレビューの修正の後の結果（最終）。
 | V4 | 呼び出しが 3 つのコマンド（DELETE 2 つと graphql の mutation） | 長い説明の出方を記録する | 427 文字の説明が、1 つの段落として折り返して末尾まで出た |
 
 - 承認画面には、説明の後に出どころのラベル `[settings]` が付き、その下に「settings.json to update hooks」と出る。
+- V5（2026-11-30、Monitor ツール）: `echo 'gh api -X DELETE repos/o/r/git/refs/heads/kad56-v5-monitor-check'` を、matcher が `Bash` のまま Monitor で動かすと、承認画面が出ずにそのまま動いた（`echo` なので何も送っていない）。同じ文字列を Bash ツールで動かそうとすると、このフックが承認に回した（「Hook PreToolUse:Bash requires confirmation for this command」。ユーザーが拒否した）。公式文書の「Bash の matcher は Monitor のコマンドにも効く」と食い違う。ユーザーが決めて、matcher を `Bash|Monitor` にした（[実装計画](plan.md#decisions)の D17）。変えた後に同じ `echo` を Monitor で動かすと、「Hook PreToolUse:Monitor requires confirmation for this command」の承認画面に、判定できないことの説明が出た（ユーザーが承認し、`echo` だけが動いた）。設定の変更は、再起動しなくても効いた。
 - V4 で、[1] と [2] のエンドポイントが、60 文字で末尾を切られて同じに見えた（違いのある `-a`・`-b` が消えた）。ユーザーが決めて、エンドポイントとファイルのパスは真ん中を省く形に直した。直した後の説明は、単体テストと同じコマンドでの再現で確かめた。承認画面では確かめ直していない。
 
 <a name="review"></a>
@@ -134,7 +135,7 @@ gstack の `/review` で、専門のレビュワー 5 つ（Testing・Maintainab
 - フックの入り口の照合が拾わない形が、この変更の前から残っている。main の版のフックも同じ照合で、前の ask の規則でも承認に回らないことを、無害なコマンドで確かめた。詳細は Linear の KAD-61 に書く。
 - グローバルエイリアスの名前の前提を検査で守ること、PATH の上の gh。Linear の KAD-61 に足す。今の Bash ツールの zsh には、ユーザーのエイリアスとオプションが読み込まれていない（`zsh/*.zsh` を遅れて読むため）。
 - フックが動かない設定のプロジェクト。Linear の KAD-62 で扱う。
-- Monitor ツール: 公式文書に、Bash の matcher の PreToolUse は Monitor のコマンドにも効く（v2.1.314 以上。この Mac は 2.1.332）とある。ask は効き、allow と updatedInput は効かない。実機ではまだ確かめていない。
+- Monitor ツール: 公式文書に、Bash の matcher の PreToolUse は Monitor のコマンドにも効く（v2.1.314 以上。この Mac は 2.1.332）とある。この時点では実機で確かめていなかった。後の V5 で、文書と食い違うことが分かった（[実機の確認](#manual)）。
 - 呼び出しを数える正規表現と、フックの jq の正規化の遅さ。どちらも、時間制限で承認か止まる側に倒れる。
 
 <a name="codex"></a>
