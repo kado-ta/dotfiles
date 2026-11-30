@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-11-30
 ---
 
@@ -158,3 +158,22 @@ Codex の 2 回目の修正では、失敗するテストを先に書き、今�
 - Write ツールが、Python の文字列の `\u` のエスケープを、目に見えない実際の文字（文の向きを変える制御文字・BOM）に変えた。判定の処理とテストを、`chr()` で組み立てる形に直し、ファイルに見えない文字が残っていないことを確かめた。
 - `shlex` は分けた後の語から引用符の有無が分からず、引用符の中の `{a,b}`・`[`・`;` と外のものを区別できない。そのままでは、引用符の中の jq の式（`'[.[] | .x]'` など）を承認に回し、引用符の外の `{x,-XDELETE}` を見落とす。そのため、引用符を区別する分割を判定の処理に書いた（[実装計画](plan.md)からの変更）。
 - リダイレクトの後ろの語も引数に数える（実装計画では「引数を終える」としていた）。そうしないと `gh api x > f -X DELETE` を見落とすため。
+
+<a name="merge"></a>
+
+## マージ
+
+PR #185 を、ユーザーが 2026-11-30 13:04（日本時間）にマージした（マージコミット `3ea8b32`、head `8f76a3f`）。ブランチの差分は、PR を作る前に Crit で承認された（コメントなし）。
+
+| CI の実行 | ジョブ | 結果 |
+| --- | --- | --- |
+| PR #185 | Detect hook test changes | pass（10 秒） |
+| PR #185 | Hook regression tests（macOS） | pass（1 分 27 秒） |
+| PR #185 | Repository checks | pass（2 分 30 秒） |
+| main への push（`3ea8b32`） | Detect hook test changes | success |
+| main への push（`3ea8b32`） | Repository checks | success |
+| main への push（`3ea8b32`） | Hook regression tests | skipped（push では動かさない。KAD-52） |
+
+マージの後の main の状態を確かめた `gh api` の GET（Actions の実行の一覧）は、承認画面が出ずに動いた。
+
+残るもの: この変更の前からある問題（フックの入り口の照合など）は Linear の KAD-61、ほかの Bash のフックの Monitor への対応と `disableAllHooks` は KAD-62、`cc-safe-push`・`cc-safe-pr` の Crit の確認は KAD-59 で扱う。
