@@ -122,6 +122,104 @@ class PolicyTests(Base):
         d = self.evaluate()
         self.assertEqual((d.kind, d.branch), ("deny", "main"))
 
+    def protect(self, patterns):
+        self.set_allowlist([{"gitCommonDir": str(self.repo / ".git"), "github": "Example/Safe",
+                             "protectedBranches": patterns}])
+
+    def evaluate_on(self, branch):
+        # develop と develop/sub は同時に作れないので、確かめるたびに消す。
+        local_git(self.repo, "switch", "-c", branch)
+        try:
+            return self.evaluate()
+        finally:
+            local_git(self.repo, "switch", "feature/demo")
+            local_git(self.repo, "branch", "-D", branch)
+
+    def test_listed_protected_branches_are_denied(self):
+        self.protect(["develop*", "Release/*"])
+        for branch in ("develop", "develop_next", "DEVELOP-x", "develop/sub", "release/1.0", "main"):
+            d = self.evaluate_on(branch)
+            self.assertEqual((d.kind, d.branch), ("deny", branch))
+            self.assertIn("protected destination branch", d.reason, branch)
+
+    def test_branches_outside_the_patterns_are_allowed(self):
+        self.protect(["develop*", "Release/*"])
+        self.assertEqual(self.evaluate().kind, "allow")
+        for branch in ("pre-develop", "prerelease/1.0", "release"):
+            self.assertEqual(self.evaluate_on(branch).kind, "allow", branch)
+
+    def test_patterns_apply_only_to_their_repository(self):
+        self.set_allowlist([
+            {"gitCommonDir": str(self.repo / ".git"), "github": "Example/Safe"},
+            {"gitCommonDir": str(self.root / "gone/.git"), "github": "Example/Gone", "protectedBranches": ["*"]},
+        ])
+        self.assertEqual(self.evaluate().kind, "allow")
+        self.protect(["*"])
+        self.assertEqual(self.evaluate().kind, "deny")
+
+    def test_invalid_protected_branches_deny_every_push(self):
+        for value in ("develop*", [], None, [""], [1], ["dev?"], ["dev[a]"], ["dev elop"], ["develop* "],
+                      ["-x"], [".x"], ["/x"], ["dev\\x"],
+                      # 正しいパターンの後の誤りも見落とさない。
+                      ["develop*", "develop "], ["develop*", ""], ["develop*", 1], ["develop*", "dev?"],
+                      # 文字は正しくても、git のブランチ名に当たりえない形は書き間違いとみなす。
+                      ["release/"], ["develop."], ["release//*"], ["release/.x*"], ["develop..*"],
+                      ["develop.lock"], ["*/"], ["refs/heads/develop"], ["Refs/heads/*"]):
+            self.set_allowlist([
+                {"gitCommonDir": str(self.repo / ".git"), "github": "Example/Safe"},
+                {"gitCommonDir": str(self.root / "gone/.git"), "github": "Example/Gone", "protectedBranches": value},
+            ])
+            d = self.evaluate()
+            self.assertEqual(d.kind, "deny", value)
+            self.assertIn("invalid protectedBranches", d.reason, value)
+
+    def test_dot_lock_follows_the_case_rule_of_git(self):
+        # git が禁じるのは小文字の .lock だけで、release.LOCK は有効なブランチ名。
+        self.protect(["release.LOCK"])
+        self.assertEqual(self.evaluate().kind, "allow")
+        d = self.evaluate_on("release.LOCK")
+        self.assertEqual(d.kind, "deny")
+        self.assertIn("protected destination branch", d.reason)
+
+    def test_duplicate_keys_deny_every_push(self):
+        # json.loads は後の値を残すので、先に書いたパターンが黙って消える。
+        entry = json.dumps(str(self.repo / ".git"))
+        self.write_allowlist(['{"version": 1, "allowList": [',
+                              '  {"gitCommonDir": ' + entry + ', "github": "Example/Safe",',
+                              '   "protectedBranches": ["develop*"], "protectedBranches": ["release/*"]}',
+                              "]}"])
+        d = self.evaluate_on("develop")
+        self.assertEqual(d.kind, "deny")
+        self.assertIn("duplicate key", d.reason)
+
+    def test_patterns_follow_the_github_repository(self):
+        # 別のクローンの項目に書いたパターンも、同じリポジトリ（大文字・小文字は問わない）への push に効く。
+        self.set_allowlist([
+            {"gitCommonDir": str(self.repo / ".git"), "github": "Example/Safe"},
+            {"gitCommonDir": str(self.root / "gone/.git"), "github": "example/safe", "protectedBranches": ["develop*"]},
+        ])
+        self.assertEqual(self.evaluate().kind, "allow")
+        d = self.evaluate_on("develop_next")
+        self.assertEqual(d.kind, "deny")
+        self.assertIn("protected destination branch", d.reason)
+
+    def test_branch_outside_the_grammar_is_denied_without_its_name(self):
+        # 文法の確認を保護の照合より先にする。UTF-8 でない名前や表示を偽装する文字を、理由に出さない。
+        self.protect(["*"])
+        # U+202E（双方向の上書き）は、ソースに実物を置かないよう chr で作る。
+        for name in (b"develop\xff", ("develop" + chr(0x202E) + "x").encode("utf-8")):
+            (self.repo / ".git/HEAD").write_bytes(b"ref: refs/heads/" + name + b"\n")
+            d = self.evaluate()
+            self.assertEqual((d.kind, d.reason, d.branch), ("deny", "branch name outside restricted safe grammar", ""), name)
+
+    def test_unknown_entry_keys_are_still_denied(self):
+        # キーの書き間違いで、保護が黙って外れないように。
+        self.set_allowlist([{"gitCommonDir": str(self.repo / ".git"), "github": "Example/Safe",
+                             "protectedBranch": ["develop*"]}])
+        d = self.evaluate()
+        self.assertEqual(d.kind, "deny")
+        self.assertIn("invalid allowList repository entry", d.reason)
+
     def test_branch_with_same_named_tag_keeps_its_name(self):
         local_git(self.repo, "tag", "feature/demo")
         self.assertEqual(self.evaluate().branch, "feature/demo")

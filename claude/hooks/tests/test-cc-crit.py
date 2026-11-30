@@ -1147,9 +1147,11 @@ class PushReviewTests(CopyBase):
             self.addCleanup(patcher.stop)
         self.pr = {"title": "feat: demo", "body": "body", "base": "main", "draft": False}
 
-    def allow(self, git_dir):
-        self.config.write_text(json.dumps({"version": 1, "allowList": [
-            {"gitCommonDir": str(Path(git_dir).resolve()), "github": "Example/Safe"}]}), encoding="utf-8")
+    def allow(self, git_dir, protected=None):
+        entry = {"gitCommonDir": str(Path(git_dir).resolve()), "github": "Example/Safe"}
+        if protected is not None:
+            entry["protectedBranches"] = protected
+        self.config.write_text(json.dumps({"version": 1, "allowList": [entry]}), encoding="utf-8")
         os.chmod(self.config, 0o600)
 
     def push_review(self, push=None, mode="started"):
@@ -1232,6 +1234,17 @@ class PushReviewTests(CopyBase):
         self.assertEqual(self.push_review(), wrapper.EXIT_DENIED)
         self.assertIn("protected", self.stderr)
         self.assertEqual(self.recorded("crit"), [])
+
+    def test_listed_protected_branch_is_denied(self):
+        self.allow(self.repo / ".git", ["develop*"])
+        self.git("branch", "-m", "feature/demo", "develop_next")
+        self.assertEqual(self.push_review(), wrapper.EXIT_DENIED)
+        self.assertIn("protected destination branch", self.stderr)
+        self.assertEqual(self.recorded("crit"), [])
+
+    def test_listed_patterns_keep_other_branches_reviewable(self):
+        self.allow(self.repo / ".git", ["develop*"])
+        self.assertEqual(self.push_review(), 0, self.stderr)
 
     def test_since_sets_the_base(self):
         self.assertEqual(self.push_review({"since": self.head}), 0, self.stderr)
