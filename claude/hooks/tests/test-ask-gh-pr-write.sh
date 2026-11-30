@@ -125,6 +125,13 @@ check_reason 'gh の PR 書き込みは人間の承認が必要です' \
 check_reason '書き込み: DELETE' \
   'gh pr merge 1 && gh api -X DELETE repos/o/r/git/refs/heads/x' 'pull request write and gh api together: api text'
 
+# The entry check also sees gh api spelled with backslashes or hidden behind a comment that ends in a backslash
+# (zsh and bash do not continue a comment with a trailing backslash)
+check_reason '書き込み: DELETE' 'gh a\pi -X DELETE y' 'backslash inside api'
+check_reason '書き込み: DELETE' $'gh api user # x\\\ngh api -X DELETE y' 'comment ending in a backslash, then a write'
+check_reason '書き込み: DELETE' $'# x\\\ngh api -X DELETE y' 'only a comment ending in a backslash, then a write'
+check ask 'gh pr mer\ge 1' 'backslash inside a pull request verb'
+
 # When judge-gh-api.py fails, is missing or misbehaves, the call is asked, never let through
 for case in exit1 missing noisy; do
   mkdir -p "$T/helper-$case"

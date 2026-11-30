@@ -6,12 +6,16 @@ set -euo pipefail
 # 途中の失敗は exit 2 にそろえ、onFailure の設定に依存せずブロックする。
 trap 'exit 2' ERR
 INPUT=$(cat)
-# 行継続と引用符を除き、`gh pr \<改行> merge` や `"gh" pr merge` を同じ形にそろえる。
+# 引用符とバックスラッシュを除き、`"gh" pr merge` や `gh a\pi` を同じ形にそろえる。照合する文は 2 つをつなげる。
+# 1 つ目は行継続をつないだ文（`gh pr \<改行> merge`）。2 つ目は改行をつながない文で、行末が \ のコメント
+# （zsh と bash はコメントを \ で続けない）の次の行に置いた呼び出しも見える。
 # bash の ${var//…} は引用符が多いと極端に遅く、jq の gsub も一致の数と入力の長さの積で遅くなる。
 # 長いコマンドがタイムアウトでブロックされないように、jq の split と join で除く。
 # join も長さの 2 乗で伸びるが、30 s に届くのは約 4 MB からで、約 1 MB なら 2 s で終わる。
 COMMAND=$(printf '%s' "$INPUT" | jq -er '.tool_input.command | strings
-  | split("\\\n") | join("") | split("\"") | join("") | split([39] | implode) | join("")') || {
+  | split("\"") | join("") | split([39] | implode) | join("") | . as $unquoted
+  | ($unquoted | split("\\\n") | join("") | split("\\") | join("")) + "\n"
+    + ($unquoted | split("\\") | join(""))') || {
   echo "Blocked: jq failed, so this command cannot be checked." >&2
   exit 2
 }

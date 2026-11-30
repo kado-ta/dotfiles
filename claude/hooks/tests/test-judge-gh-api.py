@@ -124,7 +124,7 @@ class ReasonTest(unittest.TestCase):
             ("gh api https://example.com/x", "送り先: URL「https://example.com/x」"),
             ('gh api "repos/$R/pulls"', "判定できない: エンドポイントに変数がある。送り先が決まらない"),
             ('echo "$(gh api user)"', "判定できない: コマンド置換や別のシェルの中にある"),
-            ("bash -c 'gh api user'", "判定できない: コマンド置換や別のシェルの中にある"),
+            ("bash -c 'gh api user'", "呼び出しを確かめられない"),
             ("gh api --verbose user", "読み取り: GET。承認に回す理由: --verbose はリクエストのヘッダーを出す"),
             ("gh api -XPOST repos/o/r/issues", "知らないオプション「-XPOST」がある"),
             ("gh api repos/o/r -H 'X-HTTP-Method-Override: DELETE'", "許していないヘッダー「X-HTTP-Method-Override」を送る"),
@@ -170,11 +170,15 @@ class ReasonTest(unittest.TestCase):
 
     def test_sanitized(self):
         # コマンドの中の値に制御文字やエスケープシーケンスがあっても、説明には残さない。
+        # タブと改行以外の制御文字（ESC など）を含むコマンドは、分け方を確かめられないので、まるごと承認に回す。
+        text = reason("gh api graphql -f query='{ viewer { login } }' -f note='a\x1b[2Jb'")
+        self.assertNotIn("\x1b", text)
+        self.assertIn("制御文字がある", text)
         rlo = chr(0x202E)  # 文の向きを右から左に変える制御文字。ソースに実物を置かない。
-        text = reason("gh api graphql -f query='{ viewer { login } }' -f note='a\x1b[2Jb\nc\td" + rlo + "e'")
-        for bad in ("\x1b", "\n", "\t", rlo):
+        text = reason("gh api graphql -f query='{ viewer { login } }' -f note='a\nb\tc" + rlo + "d'")
+        for bad in ("\n", "\t", rlo):
             self.assertNotIn(bad, text)
-        self.assertIn("note=「a [2Jb c d e」", text)
+        self.assertIn("note=「a b c d」", text)
         long_value = "v" * 70
         self.assertIn("「" + "v" * 60 + "…」", reason(f"gh api graphql -f query='{{ viewer {{ login }} }}' -f x={long_value}"))
         many = " && ".join(f"gh api -X DELETE repos/o/r/git/refs/heads/branch-{i}" for i in range(20))
@@ -193,6 +197,143 @@ class ReasonTest(unittest.TestCase):
         text = reason("gh api -X DELETE a && gh api -X DELETE b")
         self.assertIn("[1] gh api（書き込み: DELETE）", text)
         self.assertIn("[2] gh api（書き込み: DELETE）", text)
+
+
+class ReviewFixTest(unittest.TestCase):
+    """/review の指摘（承認なしで通りうる形と、説明の誤り）の回帰テスト。"""
+
+    def test_graphql_endpoint_variants_ask(self):
+        # gh は graphql と完全に一致するときだけ graphql として扱い、ほかは GraphQL のエンドポイントへの GET になる。
+        for cmd in ("gh api /graphql", "gh api graphql/", "gh api 'graphql?query=x'", "gh api GRAPHQL"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(judge(cmd)[0], "ask")
+
+    def test_hidden_call_count_cannot_be_balanced(self):
+        # 隠れた呼び出しを、見える GET やバックスラッシュのおとりで相殺させない。
+        for cmd in (
+            "echo '-X DELETE x' | xargs gh api\ngh api user",
+            "echo '-X DELETE x' | xargs gh api;gh api user",
+            "g\\h api user; bash -c 'gh api -X DELETE x'",
+            "gh \\api user; echo y | xargs gh api -X DELETE x",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(judge(cmd)[0], "ask")
+
+    def test_control_characters_ask(self):
+        # zsh と bash は \r などで語を区切らない。区切ると -q の値の後ろの -XDELETE を見落とす。
+        for cmd in ("gh api -q\r -XDELETE repos/x", "gh api repos/o/r\r", "gh api -q\x0b -XDELETE x",
+                    "gh api -q\x0c -XDELETE x"):
+            with self.subTest(cmd=repr(cmd)):
+                self.assertEqual(judge(cmd)[0], "ask")
+
+    def test_ansi_c_quoting_asks(self):
+        for cmd in ("gh api $'user'", "echo $'a'; gh api user"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(judge(cmd)[0], "ask")
+
+    def test_unquoted_parentheses_ask(self):
+        # zsh では、語の後ろや引数の位置の括弧がグロブの構文になり、引数を足したりコードを実行したりする。
+        for cmd in (
+            "gh api repos/o/r(P:-XDELETE:)",
+            "gh api user -q .(e:'true':)",
+            "gh api x (-XDELETE|y)",
+            "gh api user <(echo x)",
+            "(cd sub && gh api user)",
+            "echo $(gh api user)",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(judge(cmd)[0], "ask")
+
+    def test_line_continuation(self):
+        # 行継続は引用符の外と二重引用符の中だけ。コメントは行末の \ で続かない。
+        self.assertEqual(judge("gh api user # x\\\ngh api -X DELETE y")[0], "ask")
+        self.assertEqual(judge("gh api \\\nuser"), ("auto", ""))
+        self.assertEqual(judge('gh api "rep\\\nos/o/r"'), ("auto", ""))
+
+    def test_unknown_operator_runs_ask(self):
+        for cmd in ("gh api user;>/dev/null gh api -X DELETE x", "gh api user;;", "gh api user;>x"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(judge(cmd)[0], "ask")
+        self.assertEqual(judge("gh api user >| out 2>&1"), ("auto", ""))
+
+    def test_fragment_fan_out_is_bounded(self):
+        # 各フラグメントが次を 2 回展開する鎖。上限がないと指数的に伸びて、フックの timeout を超える。
+        import time
+        depth = 25
+        query = "query{...F0} " + " ".join(f"fragment F{i} on Query{{...F{i + 1} ...F{i + 1}}}"
+                                            for i in range(depth)) + f" fragment F{depth} on Query{{a}}"
+        start = time.monotonic()
+        self.assertEqual(judge("gh api graphql -f query='" + query + "'")[0], "ask")
+        self.assertLess(time.monotonic() - start, 2)
+        empty = "query{...F0} " + " ".join(f"fragment F{i} on Query{{...F{i + 1} ...F{i + 1}}}"
+                                            for i in range(depth)) + f" fragment F{depth} on Query{{}}"
+        start = time.monotonic()
+        judge("gh api graphql -f query='" + empty + "'")
+        self.assertLess(time.monotonic() - start, 2)
+
+    def test_time_limit_ends_the_helper(self):
+        # 判定が止まらなくても、内部の時間制限で 0・3 以外で終わる（フックは「判定できなかった」で承認に回す）。
+        import subprocess
+        code = ("import importlib.machinery, importlib.util, sys, time\n"
+                "loader = importlib.machinery.SourceFileLoader('j', sys.argv[1])\n"
+                "spec = importlib.util.spec_from_loader('j', loader)\n"
+                "m = importlib.util.module_from_spec(spec)\n"
+                "loader.exec_module(m)\n"
+                "m.TIME_LIMIT = 1\n"
+                "m.judge = lambda command: (time.sleep(5), ('auto', ''))[1]\n"
+                "sys.exit(m.main())\n")
+        result = subprocess.run([sys.executable, "-I", "-B", "-c", code, str(HOOKS / "judge-gh-api.py")],
+                                input='{"tool_input": {"command": "gh api user"}}', capture_output=True,
+                                text=True, timeout=10)
+        self.assertNotIn(result.returncode, (0, 3))
+
+    def test_environment_and_executable_changes_ask(self):
+        for cmd in (
+            "PATH=/tmp:$PATH gh api user",
+            "FOO=1 gh api user",
+            "X=1; gh api user",
+            "./gh api user",
+            "$TMPDIR/gh api user",
+            "set -a; read GH_HOST; gh api user",
+            ": ${GH_HOST:=h.example}; gh api user",
+            "alias gh=x; gh api user",
+            "printf -v GH_HOST x; gh api user",
+            "builtin export GH_HOST=x; gh api user",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(judge(cmd)[0], "ask")
+        for cmd in ("/usr/local/bin/gh api user", "/opt/homebrew/bin/gh api user", "cd sub && gh api user"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(judge(cmd), ("auto", ""))
+
+    def test_jq_reading_environment_asks(self):
+        for cmd in ("gh api user --jq 'env.GH_TOKEN'", "gh api user -q '$ENV.GH_TOKEN'"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(judge(cmd)[0], "ask")
+        self.assertEqual(judge("gh api user --jq '.environment'"), ("auto", ""))
+
+    def test_explanations_after_review(self):
+        # gh は --method がなく --input があるときも POST にする（pkg/cmd/api/api.go の RequestInputFile）。
+        text = reason("gh api --input body.json repos/o/r/issues")
+        self.assertIn("書き込み: POST。--method がなく --input があるため", text)
+        self.assertNotIn("write-method", reason("gh api graphql -X POST -f query='{ viewer { login } }'"))
+        self.assertIn("「h.example」", reason('gh api --hostname h.example "repos/$R/pulls"'))
+        self.assertIn("URL「https://$H/x」", reason('gh api "https://$H/x"'))
+        text = reason("gh api -XPOST repos/o/r/issues")
+        self.assertIn("判定できない", text)
+        self.assertNotIn("読み取り: GET", text)
+        text = reason("gh api -iX DELETE repos/x")
+        self.assertIn("判定できない", text)
+        self.assertNotIn("読み取り: GET", text)
+        text = reason("gh api user && gh api -X DELETE b")
+        self.assertLess(text.index("書き込み: DELETE"), text.index("読み取り: GET"))
+        self.assertNotIn("／読み取り: GET", reason("gh api -X PATCH x -f 'a／読み取り: GET=1'"))
+        text = reason("gh api graphql -f query='{ viewer { login } }' -f note='x」／偽の段'")
+        self.assertNotIn("」／偽の段", text)
+        self.assertNotIn(chr(0x2028), reason("gh api graphql -f query='{ viewer { login } }' -f n='a" + chr(0x2028) + "b'"))
+        text = reason('grep -rn "gh api" claude/')
+        self.assertNotIn("コマンド置換や別のシェルの中にある", text)
+        self.assertIn("呼び出しを確かめられない", text)
 
 
 if __name__ == "__main__":

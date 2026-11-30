@@ -2,24 +2,43 @@
 
 ask-gh-pr-write.sh が、gh api を含むコマンドのときだけ /usr/bin/python3 -I -B で呼ぶ。標準入力はフックの JSON。
 終了コードは 0: 自動（何も出さない）、3: 承認に回す（承認画面の説明を 1 行出す）、2: 入力を読めない。
+TIME_LIMIT 秒を超えると SIGALRM で終わり、フックは「判定できなかった」として承認に回す。
 自動にするのは、自動の条件をすべて満たすと分かったときだけ。判定できないものは承認に回す。
 """
 import json
 import re
+import signal
 import sys
 
 AUTO, ASK = "auto", "ask"
+TIME_LIMIT = 10
+MAX_COMMAND = 500_000
 OPS = set(";&|()<>")
-BLANKS = " \t\r"
-# フックの grep と同じ意味の正規表現。引用符と行継続を除いた文に当てて、gh api の数を数える。
-DETECT = re.compile(r"(?:^|[^0-9A-Za-z_.-])gh(?:\s+-\S+(?:\s+[^-\s]\S*)?)*\s+api(?:[^0-9A-Za-z-]|$)")
-ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-GH_ENV = re.compile(r"^(?:GH|GITHUB)_[A-Za-z0-9_]*(?:=|$)")
-DECLARE = {"export", "declare", "typeset", "local", "readonly"}
+BLANKS = " \t"
+# 区切りとリダイレクトとして読む演算子。括弧と、ほかの並び（;> や ;; など）は承認に回す。
+SEPARATORS = {";", "&", "&&", "|", "||", "|&"}
+REDIRECTS = {">", ">>", "<", ">&", "&>", "&>>", "<&", ">|", "<>"}
+# タブと改行以外の制御文字。zsh と bash はこれらで語を区切らないので、分け方がずれる。
+CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f]")
+# フックの grep と同じ意味の正規表現。引用符とバックスラッシュを除いた文（改行はつながない）に当てて、gh api の数を数える。
+# 境目は先読みと後読みで見て、続けて書いた呼び出しも数え落とさない。
+DETECT = re.compile(r"(?<![0-9A-Za-z_.-])gh(?:\s+-\S+(?:\s+[^-\s]\S*)?)*\s+api(?![0-9A-Za-z-])")
+ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")
+GH_ENV = re.compile(r"^(?:GH|GITHUB)_[A-Za-z0-9_]*(?:\+?=|$)")
+# ${NAME:=value} のような、展開のときに変数へ代入する形。
+ASSIGNING_EXPANSION = re.compile(r"\$\{[^}]*=")
+# シェルの状態（環境変数・エイリアス・関数・オプション）を変えうるコマンド。gh api と同じコマンドの行にあれば承認に回す。
+SHELL_STATE = {"export", "declare", "typeset", "local", "readonly", "integer", "float", "set", "setopt", "unsetopt",
+               "read", "vared", "builtin", "alias", "unalias", "unset", "eval", "source", ".", "hash", "function",
+               "emulate", "enable", "disable", "autoload", "zmodload", "trap", "exec", "command", "noglob"}
+# 自動にしてよい gh の実行ファイル。ほかの場所（./gh、$TMPDIR/gh など）は、何が動くか分からないので承認に回す。
+TRUSTED_GH = {"gh", "/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"}
 # 引用符の外の波括弧の展開（{a,b}・{1..3}）。引用符の中の文字は x に置き換えてから当てる。
 BRACE = re.compile(r"\{[^{}]*(?:,|\.\.)[^{}]*\}")
 # 語の先頭にあると、- で始まるファイル名にも展開されうる文字（グロブ、zsh の ^・~・=）。
 GLOB_START = set("*?[^~=!")
+# gojq の env と $ENV は環境変数を読み、読み取り用のトークン（GH_TOKEN）を出力できる。
+JQ_ENV = re.compile(r"\benv\b|\$ENV")
 
 NO_VALUE = {"--paginate", "--slurp", "-i", "--include", "--silent"}
 WITH_VALUE = {"-q", "--jq", "-t", "--template", "-p", "--preview", "--cache"}
@@ -29,28 +48,37 @@ HEADERS = {"-H", "--header"}
 SAFE_HEADERS = {"accept", "x-github-api-version"}
 
 # 承認画面の説明に、ターミナルの表示を崩したり文の向きを変えたりする文字を残さない。
-# 見えない文字は、ソースに実物を置かないよう chr() で組み立てる（幅のない空白、文の向きの制御、BOM）。
-INVISIBLE = ((0x200B, 0x200F), (0x202A, 0x202E), (0x2066, 0x2069), (0xFEFF, 0xFEFF))
+# 見えない文字は、ソースに実物を置かないよう chr() で組み立てる（幅のない空白、行と段落の区切り、文の向きの制御、BOM など）。
+INVISIBLE = ((0x061C, 0x061C), (0x180E, 0x180E), (0x200B, 0x200F), (0x2028, 0x202E), (0x2060, 0x2064),
+             (0x2066, 0x206F), (0xFEFF, 0xFEFF))
 UNSAFE_CHARS = re.compile("[\x00-\x1f\x7f-\x9f" + "".join(chr(a) + "-" + chr(b) for a, b in INVISIBLE) + "]")
+# 説明の区切り（／）と引用の括弧（「」）は、コマンドの中の値に現れたら別の文字にして、偽の段や引用の終わりを作らせない。
+LOOKALIKES = str.maketrans({"／": "/", "「": chr(0xFF62), "」": chr(0xFF63)})
 VALUE_LIMIT, REASON_LIMIT = 60, 600
+MAX_FIELDS, MAX_VISITS = 50, 1000
 RISKY_PREFIXES = ("delete", "remove", "merge", "close", "archive", "transfer", "revoke", "dismiss", "disable",
                   "cancel", "abort")
 NOTES = {
     "hostname": "送り先が github.com ではない",
     "url": "送り先が URL で指定されている",
     "input": "手元のファイルを送る",
-    "file-field": "手元のファイルを送る",
     "variable": "値に変数がある（送る中身が決まらない）",
     "expansion": "シェルの展開（波括弧・グロブ）がある",
     "missing-value": "オプションの値がない",
     "--verbose": "--verbose はリクエストのヘッダーを出す",
     "--allow-escape-sequences": "--allow-escape-sequences はターミナルの制御文字を出す",
     "no-endpoint": "エンドポイントがない",
+    "graphql-path": "GraphQL のエンドポイントに送る形で、中身を確かめられない",
+    "jq-env": "--jq が環境変数を読む（トークンが出うる）",
+    "write-method": "メソッドが GET ではない",
 }
+# これがあると、メソッドや送り先が説明のとおりだと言えない。説明の種類を「判定できない」にする。
+UNCERTAIN = {"unknown-option", "extra-positional", "expansion", "missing-value", "no-endpoint", "variable", "header",
+             "graphql-path"}
 
 
 class Unparsable(Exception):
-    """コマンドを分けられない（引用符が閉じていない、ヒアドキュメント、引用符の中のコマンド置換など）。"""
+    """コマンドを分けられない（引用符が閉じていない、ヒアドキュメント、括弧、コマンド置換など）。"""
 
 
 class Word:
@@ -62,7 +90,7 @@ class Word:
 
 
 def sanitize(text):
-    return UNSAFE_CHARS.sub(" ", text)
+    return UNSAFE_CHARS.sub(" ", text).translate(LOOKALIKES)
 
 
 def clip(text, limit=VALUE_LIMIT):
@@ -106,6 +134,9 @@ def read_word(text, i):
                 if c == '"':
                     i += 1
                     break
+                if text.startswith("\\\n", i):
+                    i += 2  # 二重引用符の中の行継続
+                    continue
                 if c == "\\" and i + 1 < n and text[i + 1] in '$`"\\':
                     value.append(text[i + 1])
                     skeleton.append("x")
@@ -119,6 +150,9 @@ def read_word(text, i):
                 skeleton.append("x")
                 i += 1
         elif c == "\\":
+            if text.startswith("\\\n", i):
+                i += 2  # 引用符の外の行継続
+                continue
             if i + 1 < n:
                 value.append(text[i + 1])
                 skeleton.append("x")
@@ -127,6 +161,8 @@ def read_word(text, i):
             raise Unparsable("コマンド置換や別のシェルの中にある")
         else:
             if c == "$":
+                if text.startswith("$'", i):
+                    raise Unparsable("$'…' の引用符がある")
                 dynamic = True
             value.append(c)
             skeleton.append(c)
@@ -143,6 +179,8 @@ def tokenize(text):
         c = text[i]
         if c in BLANKS:
             i += 1
+        elif text.startswith("\\\n", i):
+            i += 2  # 語のあいだの行継続
         elif c == "\n":
             tokens.append(("op", "\n", i))
             i += 1
@@ -150,10 +188,17 @@ def tokenize(text):
             j = i
             while j < n and text[j] in OPS:
                 j += 1
-            tokens.append(("op", text[i:j], i))
+            op = text[i:j]
+            if "<<" in op:
+                raise Unparsable("ヒアドキュメントがある")
+            if "(" in op or ")" in op:
+                raise Unparsable("引用符の外に括弧がある（サブシェル、コマンド置換、zsh のグロブなど）")
+            if op not in SEPARATORS and op not in REDIRECTS:
+                raise Unparsable(f"演算子の並び{quote(op)}を確かめられない")
+            tokens.append(("op", op, i))
             i = j
         elif c == "#":
-            # 語の先頭の # から行末まではコメント。
+            # 語の先頭の # から行末まではコメント。コメントは行末の \ で続かない。
             while i < n and text[i] != "\n":
                 i += 1
         else:
@@ -163,7 +208,7 @@ def tokenize(text):
 
 
 def split_commands(text):
-    """語を、区切り（; & | ( ) 改行）ごとのコマンドに分ける。リダイレクトとその先は除く。"""
+    """語を、区切り（; & | 改行など）ごとのコマンドに分ける。リダイレクトとその先は除く。"""
     commands, skip_target = [[]], False
     for kind, item, pos in tokenize(text):
         if kind == "word":
@@ -172,9 +217,7 @@ def split_commands(text):
             else:
                 commands[-1].append(item)
             continue
-        if "<<" in item:
-            raise Unparsable("ヒアドキュメントがある")
-        if "<" in item or ">" in item:
+        if item in REDIRECTS:
             # 2>&1 の 2 のように、演算子にくっついた数字はファイル記述子なので、引数に数えない。
             last = commands[-1][-1] if commands[-1] else None
             if last is not None and last.end == pos and last.value.isdigit():
@@ -184,10 +227,6 @@ def split_commands(text):
         skip_target = False
         commands.append([])
     return [command for command in commands if command]
-
-
-def is_gh(word):
-    return word.value == "gh" or word.value.endswith("/gh")
 
 
 def parse_call(args):
@@ -208,8 +247,6 @@ def parse_call(args):
         v = word.value
         check(word)
         name, eq, inline = v.partition("=") if v.startswith("--") else (v, "", "")
-        if not eq:
-            name = v
 
         def value():
             nonlocal i
@@ -225,7 +262,9 @@ def parse_call(args):
         if name in NO_VALUE and not eq:
             pass
         elif name in WITH_VALUE:
-            value()
+            val = value()[0]
+            if name in ("-q", "--jq") and val is not None and JQ_ENV.search(val):
+                problems.append(("jq-env", ""))
         elif name in METHOD:
             info["method"] = value()[0]
         elif name in FIELDS:
@@ -258,13 +297,20 @@ def parse_call(args):
         problems.append(("no-endpoint", ""))
     elif endpoint.value == "graphql":
         problems.append(("graphql", ""))
-    elif "://" in endpoint.value:
-        problems.append(("url", endpoint.value))
+    else:
+        # gh が graphql として扱うのは完全に一致するときだけ。/graphql や graphql?… は、GraphQL のエンドポイントへの GET になる。
+        if endpoint.value.lstrip("/").split("?", 1)[0].rstrip("/").lower() == "graphql":
+            problems.append(("graphql-path", endpoint.value))
+        if "://" in endpoint.value:
+            problems.append(("url", endpoint.value))
     method = info["method"]
     if method is not None and method.upper() != "GET":
         problems.append(("write-method", method))
-    if info["fields"] and method is None:
-        problems.append(("implicit-post", ""))
+    # gh は --method がなく、-f/-F か --input があると POST にする。
+    if method is None and info["fields"]:
+        problems.append(("implicit-post", "-f/-F"))
+    elif method is None and info["inputs"]:
+        problems.append(("implicit-post", "--input"))
     for flag, field, _ in info["fields"]:
         if flag in ("-F", "--field") and field.partition("=")[2].startswith("@"):
             problems.append(("file-field", field.partition("=")[2][1:]))
@@ -282,51 +328,53 @@ def note(code, detail):
         return f"位置引数が 2 つ以上ある（{quote(detail)}）"
     if code == "header":
         return f"許していないヘッダー{quote(detail)}を送る"
-    return NOTES.get(code, code)
+    return NOTES.get(code, "確かめられない指定がある")
 
 
 def unique(items):
-    seen, out = set(), []
-    for item in items:
-        if item not in seen:
-            seen.add(item)
-            out.append(item)
-    return out
+    return list(dict.fromkeys(items))
 
 
 def sent_files(info):
     files = [path for path in info["inputs"] if path is not None]
     files += [detail for code, detail in info["problems"] if code == "file-field"]
-    return [f"手元のファイルを送る: {quote_path(path)}" for path in files]
+    return [f"{NOTES['input']}: {quote_path(path)}" for path in files]
 
 
 def explain_rest(info):
     endpoint, method = info["endpoint"], (info["method"] or "").upper()
-    codes = {code for code, _ in info["problems"]}
+    problems = info["problems"]
+    codes = {code for code, _ in problems}
+    dynamic_endpoint = endpoint is not None and endpoint.dynamic
+    is_url = "url" in codes
     shown = {"write-method", "implicit-post", "hostname", "url", "input", "file-field"}
-    if endpoint is not None and endpoint.dynamic:
+    if dynamic_endpoint:
         shown.add("variable")
-    notes = unique(note(code, detail) for code, detail in info["problems"] if code not in shown)
-    segments = []
+    notes = unique(note(code, detail) for code, detail in problems if code not in shown)
+    uncertain = unique(note(code, detail) for code, detail in problems if code in UNCERTAIN and code not in shown)
     if "write-method" in codes:
         kind = f"書き込み: {clip(method, 20)}"
     elif "implicit-post" in codes:
-        kind = "書き込み: POST。--method がなく -f/-F があるため"
-    elif endpoint is not None and endpoint.dynamic:
+        source = next(detail for code, detail in problems if code == "implicit-post")
+        kind = f"書き込み: POST。--method がなく {source} があるため"
+    elif dynamic_endpoint:
         kind = "判定できない: エンドポイントに変数がある。送り先が決まらない"
+    elif uncertain:
+        kind = "判定できない: " + "、".join(uncertain)
+        notes = [text for text in notes if text not in uncertain]
     else:
-        reasons = unique([note(code, detail) for code, detail in info["problems"] if code in ("hostname", "url")]
-                         + (["手元のファイルを送る"] if codes & {"input", "file-field"} else []) + notes)
+        reasons = unique([note(code, detail) for code, detail in problems if code in ("hostname", "url")]
+                         + ([NOTES["input"]] if codes & {"input", "file-field"} else []) + notes)
         kind = "読み取り: GET" + (f"。承認に回す理由: {'、'.join(reasons)}" if reasons else "")
         notes = []
-    if not (endpoint is not None and endpoint.dynamic):
-        if info["hostname"] is not None:
-            segments.append(f"送り先: {quote(info['hostname'])}")
-        elif "url" in codes:
-            segments.append(f"送り先: URL{quote_path(endpoint.value)}")
-        else:
-            segments.append("送り先: github.com")
-    if endpoint is not None and "url" not in codes:
+    segments = []
+    if info["hostname"] is not None:
+        segments.append(f"送り先: {quote(info['hostname'])}")
+    elif is_url:
+        segments.append(f"送り先: URL{quote_path(endpoint.value)}")
+    elif not dynamic_endpoint:
+        segments.append("送り先: github.com")
+    if endpoint is not None and not is_url:
         segments.append(f"エンドポイント: {quote_path(endpoint.value)}")
     if info["fields"]:
         keys = unique(clip(field.partition("=")[0], 30) for _, field, _ in info["fields"])
@@ -454,26 +502,34 @@ class GraphQLParser:
         return operations, fragments
 
 
-def expand(items, fragments, seen):
-    fields = []
-    for item in items:
-        if item[0] == "field":
-            fields.append((item[1], item[1] + clip(item[2])))
-        elif item[0] == "spread":
-            if item[1] in seen:
-                continue
-            if item[1] not in fragments:
-                raise ValueError("unknown fragment")
-            fields += expand(fragments[item[1]], fragments, seen | {item[1]})
-        else:
-            fields += expand(item[1], fragments, seen)
+def expand(items, fragments):
+    """一番上のフィールドを、フラグメントを展開して並べる。数が上限を超えたら ValueError（解析できない扱い）。"""
+    fields, visits = [], [0]
+
+    def walk(items, seen):
+        for item in items:
+            visits[0] += 1
+            if visits[0] > MAX_VISITS or len(fields) > MAX_FIELDS:
+                raise ValueError("too many selections")
+            if item[0] == "field":
+                fields.append((item[1], item[1] + clip(item[2])))
+            elif item[0] == "spread":
+                if item[1] in seen:
+                    continue
+                if item[1] not in fragments:
+                    raise ValueError("unknown fragment")
+                walk(fragments[item[1]], seen | {item[1]})
+            else:
+                walk(item[1], seen)
+
+    walk(items, frozenset())
     return fields
 
 
 def parse_graphql(query, operation_name=None):
     """操作ごとに (種類, [(フィールド名, 引数を含む文)], operationName で選ばれたか) を返す。"""
     operations, fragments = GraphQLParser(query).document()
-    return [(kind, expand(items, fragments, set()), operation_name is not None and op_name == operation_name)
+    return [(kind, expand(items, fragments), operation_name is not None and op_name == operation_name)
             for kind, op_name, items in operations]
 
 
@@ -523,7 +579,7 @@ def explain_graphql(info):
         if prefixes:
             segments.append(f"目安: {'・'.join(prefixes)} で始まる名前。元に戻しにくい操作の見込み（名前からの目安）")
         segments.append("ID が指すものは確かめていない")
-    ignored = {"graphql", "implicit-post", "variable", "file-field", "input", "hostname"}
+    ignored = {"graphql", "implicit-post", "write-method", "variable", "file-field", "input", "hostname"}
     segments += unique(note(code, detail) for code, detail in info["problems"] if code not in ignored)
     kind = "書き込み: mutation" if mutation else "読み取り: query"
     return "gh api graphql（" + kind + "）" + "".join("／" + segment for segment in segments)
@@ -541,62 +597,101 @@ def undecidable(why):
 
 
 def find_calls(commands):
-    """各コマンドのうち gh api の呼び出しを (種類, 後ろの語) で返す。種類は call か options-before-api。"""
+    """各コマンドのうち gh api の呼び出しを (種類, 後ろの語, gh の語) で返す。
+
+    種類は call（自動にできうる）、options-before-api、assignment-before-gh、untrusted-gh。
+    """
     calls = []
     for command in commands:
         j = 0
         while j < len(command) and ASSIGN.match(command[j].value):
             j += 1
-        if j + 1 >= len(command) or not is_gh(command[j]):
+        if j + 1 >= len(command):
+            continue
+        gh = command[j]
+        if not (gh.value == "gh" or gh.value.endswith("/gh")):
             continue
         rest = command[j + 1:]
-        if rest[0].value == "api":
-            calls.append(("call", rest[1:]))
-        elif rest[0].value.startswith("-") and any(word.value == "api" for word in rest):
-            calls.append(("options-before-api", rest))
+        is_api = rest[0].value == "api"
+        if not is_api and not (rest[0].value.startswith("-") and any(word.value == "api" for word in rest)):
+            continue
+        if j > 0:
+            kind = "assignment-before-gh"
+        elif gh.dynamic or gh.value not in TRUSTED_GH:
+            kind = "untrusted-gh"
+        elif not is_api:
+            kind = "options-before-api"
+        else:
+            kind = "call"
+        calls.append((kind, rest[1:] if is_api else rest, gh))
     return calls
 
 
-def sets_gh_env(commands):
+def kind_note(kind, gh):
+    if kind == "assignment-before-gh":
+        return "gh の前に環境変数の代入がある（送り先や動く実行ファイルが変わりうる）"
+    if kind == "untrusted-gh":
+        return f"gh の実行ファイルの場所{quote_path(gh.value)}を確かめられない"
+    return "gh と api の間にオプションがある"
+
+
+def shell_state_change(commands, text):
+    """シェルの状態（環境変数・エイリアス・関数・オプション）を変えうる形があれば、その説明を返す。"""
+    if ASSIGNING_EXPANSION.search(text):
+        return "展開のときに変数へ代入する形（${NAME:=…} など）がある"
     for command in commands:
         if any(GH_ENV.match(word.value) and "=" in word.value for word in command):
-            return True
-        if command[0].value in DECLARE and any(GH_ENV.match(word.value) for word in command[1:]):
-            return True
-    return False
+            return "GH_・GITHUB_ の環境変数を設定している。送り先や認証が変わりうる"
+        first = command[0].value
+        if first in SHELL_STATE:
+            if any(GH_ENV.match(word.value) for word in command[1:]):
+                return "GH_・GITHUB_ の環境変数を設定している。送り先や認証が変わりうる"
+            return f"シェルの状態を変えるコマンド{quote(first)}がある"
+        if first == "printf" and any(word.value.startswith("-v") for word in command[1:]):
+            return "printf -v で変数に代入している"
+        if all(ASSIGN.match(word.value) for word in command):
+            return "環境変数を代入するコマンドがある"
+    return None
 
 
 def judge(command):
     """コマンドを判定し、("auto", "") か ("ask", 承認画面の説明) を返す。"""
-    text = command.replace("\\\n", "")
-    hits = len(DETECT.findall(text.replace('"', "").replace("'", "")))
+    if len(command) > MAX_COMMAND:
+        return ASK, undecidable("コマンドが長すぎて確かめられない")
+    if CONTROL.search(command):
+        return ASK, undecidable("タブと改行以外の制御文字がある")
+    hits = len(DETECT.findall(command.replace('"', "").replace("'", "").replace("\\", "")))
     try:
-        commands = split_commands(text)
+        commands = split_commands(command)
     except Unparsable as e:
         return ASK, undecidable(str(e))
     calls = find_calls(commands)
-    if len(calls) < hits:
-        return ASK, undecidable("コマンド置換や別のシェルの中にある")
-    if sets_gh_env(commands):
-        return ASK, undecidable("GH_・GITHUB_ の環境変数を設定している。送り先や認証が変わりうる")
-    explanations, automatic = [], True
-    for kind, args in calls:
+    if len(calls) != hits:
+        return ASK, undecidable("gh api が引数の文字列や、別のシェル・コマンド置換の中にあり、呼び出しを確かめられない")
+    state = shell_state_change(commands, command)
+    if state:
+        return ASK, undecidable(state)
+    results = []
+    for n, (kind, args, gh) in enumerate(calls, 1):
         if kind != "call":
-            explanations.append("gh api（判定できない: gh と api の間にオプションがある）")
-            automatic = False
+            results.append((False, n, f"gh api（判定できない: {kind_note(kind, gh)}）"))
             continue
         info = parse_call(args)
-        automatic = automatic and not info["problems"]
-        explanations.append(explain(info))
-    if automatic:
+        results.append((not info["problems"], n, explain(info)))
+    if all(automatic for automatic, _, _ in results):
         return AUTO, ""
-    if len(explanations) > 1:
-        explanations = [f"[{n}] {text}" for n, text in enumerate(explanations, 1)]
-    reason = " ".join(explanations)
+    # 承認に回す呼び出しの説明を先に並べ、長くて切れても書き込みの説明が残るようにする。
+    ordered = sorted(results, key=lambda result: result[0])
+    if len(ordered) > 1:
+        texts = [f"[{n}] {text}" for _, n, text in ordered]
+    else:
+        texts = [ordered[0][2]]
+    reason = " ".join(texts)
     return ASK, reason if len(reason) <= REASON_LIMIT else reason[:REASON_LIMIT - 1] + "…"
 
 
 def main():
+    signal.alarm(TIME_LIMIT)
     try:
         data = json.load(sys.stdin)
         command = data["tool_input"]["command"]
