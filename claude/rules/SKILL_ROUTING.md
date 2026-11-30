@@ -28,7 +28,7 @@
 ## Overlapping skills
 
 - TDD・デバッグ・実装計画は superpowers を使う。
-- 何を作るか自体の判断は `/office-hours`、機能の要件整理と設計は `brainstorming` を使う。同じ要件に両方は使わない。
+- 機能の要件整理と設計は `brainstorming` を使う。何を作るか自体から決めたいときは、`/office-hours` を提案する（下の表）。同じ要件に両方は使わない。
 - 今のブランチの差分のレビューは `/review` だけ（ほかの PR は CLAUDE.md の Tools 節）。同じ差分に `/code-review` や `requesting-code-review` を重ねない。
 - セキュリティのレビューは `/security-review` を使う。
 - コードの理解は、まず通常の読解（広く探すなら Explore）を使う。understand-anything のグラフ（`.ua/`）が既にあるリポジトリで、全体にまたがる質問なら `understand-chat` を使ってよい。グラフを作る `understand` は、自分では起動せず提案する（下の表）。
@@ -49,6 +49,7 @@
 | `/pstack:blast-radius` | 高リスクの差分で、差分の外への影響を確かめたいとき |
 | `/pstack:interrogate` | `/review` の後に、実行で確かめられる不変条件が残るとき |
 | `/careful`・`/freeze <dir>` | 本番に近い環境を調べる前（危険なコマンドの警告と、編集範囲の制限） |
+| `/office-hours` | 何を作るか自体を、対話で詰めたいとき（設計文書を書く） |
 
 ## Exit criteria
 
