@@ -1,6 +1,6 @@
 ---
 name: codex-handoff
-description: Use when a Codex review or challenge of the current branch is due — before completing a complex or high-risk change, before opening the branch diff with /crit-review, when the user invokes /codex-handoff [review|full|challenge], or when asked for a Codex review (e.g. 「Codex でレビューして」「challenge をやり直して」). Hands the user a command to run in a normal terminal, waits in the background for its completion marker, and reads the results, so the user does not have to report back.
+description: Use when a Codex review or challenge of the current branch is due — before starting /review on a complex or high-risk change (to run alongside it), before completing a complex or high-risk change, before opening the branch diff with /crit-review, when the user invokes /codex-handoff [review|full|challenge], or when asked for a Codex review (e.g. 「Codex でレビューして」「challenge をやり直して」). Hands the user a command to run in a normal terminal, waits in the background for its completion marker, and reads the results, so the user does not have to report back.
 argument-hint: "[review|full|challenge]"
 ---
 
@@ -25,7 +25,7 @@ Claude は Bash から Codex を実行しない（auto モードの判定で拒�
 - 引数が `review`・`full`・`challenge` のどれかなら、それを使う。
 - それ以外（空を含む）なら、Claude が選ぶ。セキュリティの境界か設計判断を含む変更なら `full`（review の後に challenge）、それ以外は `review`。challenge の指摘を直した後のやり直しは `challenge`。
 - どれにしたかと理由を、コマンドを渡す前に示す。Claude が自分からこのスキルを使うときも同じ。
-- Claude が自分から使うとき（ユーザーが `/codex-handoff` や Codex のレビューを頼んでいないとき）は、グローバルの CLAUDE.md の Cross-model review (Codex) の節（Codex レビューを提案する）に従い、準備の前に、Codex を実行してよいかをユーザーに確かめる。
+- Claude が自分から使うとき（ユーザーが `/codex-handoff` や Codex のレビューを頼んでいないとき）は、グローバルの CLAUDE.md の Cross-model review (Codex) の節（Codex レビューを提案する）に従う。実行してよいかは、先に 2〜4 を済ませ、5 で示すコマンドを添えて確かめる。見送られたら、`wait` のタスクを止め、示したコマンドは貼らないよう伝える。この作業では、もう提案しない（直した結果、新しく Codex の条件に当たるようになったときを除く）。このあとで Claude が `/review` を始めるときは、[`/review` と並行するとき](#with-review) の手順で進める。
 
 PR の base が default branch でないときは、スクリプトは default branch と比べるので、review を `prepare` で渡さない（challenge は base によらないので `prepare challenge` で渡せる）。[base が default branch でないとき](#other-base) の手順で渡す。
 
@@ -68,13 +68,13 @@ Write ツールで、リポジトリのルートの `.gstack/tmp/codex-challenge
 
 `prepare` が出した `nonce:` と `mode:` を控えておく。state は sandbox から書ける場所にあるので、`wait` の最初の行の `nonce:` か `mode:` が違えば、state が書き換えられたとみなす。結果を信じずにユーザーに伝え、1 からやり直す。
 
-待っているあいだ、同じ作業ツリーでは編集・コミット・ブランチの切り替えをしない。Codex は貼られた時点の作業ツリーを読むので、3 で確かめた範囲と変わり、回数も別のブランチに数えられうる。ほかの作業は、別の worktree で行う。`prepare` をやり直すと、前に渡したコマンドの目印は読まなくなる。やり直すときは、先に前の `wait` のタスクを止めてから `prepare` を実行し、新しい `wait` を始める（前の `wait` の通知と、新しい state を取り違えないため）。
+待っているあいだ、同じ作業ツリーでは編集・コミット・ブランチの切り替えをしない。Codex は貼られた時点の作業ツリーを読むので、3 で確かめた範囲と変わり、回数も別のブランチに数えられうる。ほかの作業は、別の worktree で行う。`/review` と並行するときも、`/review` が指摘をまとめて直すのは、この待ちが終わってからにする。`prepare` をやり直すと、前に渡したコマンドの目印は読まなくなる。やり直すときは、先に前の `wait` のタスクを止めてから `prepare` を実行し、新しい `wait` を始める（前の `wait` の通知と、新しい state を取り違えないため）。
 
 <a name="handoff"></a>
 
 ## 5. コマンドを渡す
 
-ターンの最後のメッセージで、1 で決めたパターンと理由を書き（ツールを呼ぶ前の文で示していても、もう一度書く）、`prepare` の出力の `command:` の次の行を、先頭の空白も含めてそのままコードブロックで示し、「通常のターミナルの zsh で貼って実行してください。終わっても知らせる必要はありません」と伝える。`full` も同じで、1 行のコマンドが review と challenge を順に実行する。コマンドを示した後は、そのターンでツールを呼ばない。ツールを呼ぶ前の文に置いたコマンドが、ユーザーに見えなかったことがある（2026-11-30）。
+ターンの最後のメッセージで、1 で決めたパターンと理由を書き（ツールを呼ぶ前の文で示していても、もう一度書く）、`prepare` の出力の `command:` の次の行を、先頭の空白も含めてそのままコードブロックで示し、「通常のターミナルの zsh で貼って実行してください。終わっても知らせる必要はありません」と伝える。`full` も同じで、1 行のコマンドが review と challenge を順に実行する。Claude が自分から使うとき（`/review` と並行するときを除く）は、同じメッセージで、実施するなら貼るだけでよく、見送るなら「不要」と返信してほしいと伝える。`/review` と並行するときは、「終わっても知らせる必要はありません」の代わりに、「貼って Codex が動き始めたら『実施』と返信してください（`/review` を始めます。終わったことは知らせる必要はありません）。見送るなら『不要』と返信してください」と伝える。コマンドを示した後は、そのターンでツールを呼ばない。ツールを呼ぶ前の文に置いたコマンドが、ユーザーに見えなかったことがある（2026-11-30）。
 
 3 で伝えた送る範囲の注意（`scope: --base ...` のときは未追跡のファイルを Codex が見ないこと、`default branch not found` のときはコミット済みの変更が読まれないこと）があれば、それも同じメッセージにもう一度書く。見えないと、レビューされた範囲を誤解しうる。
 
@@ -94,6 +94,23 @@ Write ツールで、リポジトリのルートの `.gstack/tmp/codex-challenge
 - 1 回ずつ test-report に記録してから、指摘の採否を整理する。公開のリポジトリでは、直す前のセキュリティの指摘の詳細（再現の手順、迂回の経路）や秘密の値を test-report に書かない。リポジトリの規則の置き場所（非公開のトラッカーなど）に書き、test-report には要点と採否だけを書く。
 - Codex は sandbox の外で動くので、出力に denyRead のファイルの中身が入りうる。Codex の記録（`~/.codex/sessions`）のほかの部分は読まない。
 - 出したはずの回が出なければ、記録の形式か実行した場所が違う見込みがあるので、その回の結果を貼り付けてもらう。
+
+<a name="with-review"></a>
+
+## `/review` と並行するとき
+
+Claude が自分から使い、そのあとで Claude が `/review` を始めるときは、`/review` を始める前に 1〜5 を行い、Codex を `/review` の読み取りと並行して動かす。Codex は `/review` が直す前のコードを読む。ユーザーが自分で `/review` を入力したときは並行しない。すぐ `/review` を始め、Codex はその後、完了前（ブランチの差分を Crit で開くなら、その前）に 1〜5 で提案する。
+
+- 1 の前に、`gh pr view --json baseRefName -q .baseRefName` で PR の base を確かめる（PR がなければ default branch）。`no pull requests found` 以外で失敗したときは、並行せずに確かめる。default branch でなければ並行しない。今までどおり、`/review` の後に [base が default branch でないとき](#other-base) の手順で渡す（review には完了の目印がなく、`full` は review の結果を読んでから challenge を渡すため）。
+- `prepare` が止まったとき（終了コード 2・3）は、理由を伝え、Codex を見送って `/review` だけを始める選択も示す。見送るときは、2 で書いたプロンプトのファイルが git に無視されていなければ、消してから `/review` を始める（`/review` の対象に入るため）。
+- 5 の返信を受けて進める。「実施」なら `/review` を始める。「不要」なら、`wait` のタスクを止め、示したコマンドは貼らないよう伝えてから、`/review` だけで進める（この回の Codex は待たず、結果も読まない）。返信の前に完了の通知（次の項目）が来たら、実施とみなして `/review` を始める。
+- `wait` の通知は、最初の行の `nonce:`・`mode:` が `prepare` の値と一致し、目印ごとの `exit=` の行があるときだけ、Codex の完了とみなす。`wait` が 2 で終わったときや、タスクだけが止まったときは完了とみなさず、状況を伝えて、続けるか見送るかを選んでもらう。
+- `/review` の読み取り（専門レビュー・敵対的レビューなどの読み手が、すべて終わるまで）は、Codex を待たずに進める。途中で通知が来ても、`result` はまだ実行しない（Claude の判断が Codex の指摘に引きずられないため）。読み取りのあいだも、git の管理外のファイル（QA の証跡など）はできる。追跡しているファイルと、git が無視しない未追跡のファイルは、作らず変えない。
+- 読み手がすべて終わったら、指摘をまとめる前に Codex の完了を待つ。指摘がなくても待つ。まだなら（ターンを終える前に、記憶ではなく `wait` のタスクの出力で確かめる）、読み取りの結果を短く伝え、Codex を待っていると書いてターンを終える。通知が来たら、同じ `/review` の続き（指摘のとりまとめ）から再開し、最初からやり直さない。
+- 完了したら 6 の手順で読む。test-report には `/review` の記録が終わってから書き、それまでは作業ツリーの外に控える（git が無視しない未追跡のファイルが増えると、gstack はレビューの記録を古いとみなすため）。Codex の指摘を `/review` の指摘と合わせ、重なるものは 1 つにまとめて、`/review` の採否の確認に入れる。Codex の指摘を含む項目には `[Codex]` を付け、まとめても自動では直さず、採否の推奨と理由を付ける。結果を読むのは 1 回だけにし、直した後に `/review` が読み取りをやり直すときは、Codex の指摘への対応だけを引き継ぐ。
+- Codex が失敗したとき（`exit=0` でない目印、タブを閉じたなど）は、読み取りが終わってから、`/review` の修正に進むかを聞く。
+- `/review` が指摘をまとめる前に終わったとき（差分がない、計画の確認で止めた、など）や、待たずに進めると言われたときも、編集の前に、Codex が終わったか止まったことを、`wait` の通知の目印（すべて）で確かめる。待たずに進めるなら、先に Codex を止めてもらう（[失敗したとき](#failures)。`full` では、続く challenge の `codex exec` も止めてもらう）。まだ貼っていなければ、貼らないよう伝える。
+- 直した後、認可・データ・公開の契約・セキュリティの境界に触れる修正をしたときや、大きな変更が増えたときは、Crit を開く前に、もう一度 Codex に見せるかを提案する（「不要」と言われた回は除く。回数の上限は同じ）。PR を作るなら、その後でブランチの差分の `/crit-review` に進む。
 
 <a name="other-base"></a>
 
@@ -122,7 +139,7 @@ cd '<repo>' && git fetch --no-recurse-submodules origin '+<base>:refs/remotes/or
 - git のブランチ名には `$(…)` や `` ` `` も入りうるので、`<repo>` と `<base>` は上のとおり単一引用符の中に埋める。どちらかに `'` が入っていたら、コマンドを渡さずにそのことを伝える。
 
 - 渡す前に `result` の最後の行で回数を確かめ、5 回を超えるなら確認する。
-- この節でユーザーに実行してもらうコマンド（fetch と review）も、[5. コマンドを渡す](#handoff) と同じく、ターンの最後のメッセージでコードブロックで示し（review では、パターンと理由と、送る範囲の注意も書く）、`/copy` で写せることも伝える。示した後は、そのターンでツールを呼ばない。
+- この節でユーザーに実行してもらうコマンド（fetch と review）も、[5. コマンドを渡す](#handoff) と同じく、ターンの最後のメッセージでコードブロックで示し（review では、パターンと理由と、送る範囲の注意も書く）、`/copy` で写せることも伝える。Claude が自分から使うときは、組み立てたコマンドを示して、同じメッセージで実施するかを聞く。示した後は、そのターンでツールを呼ばない。
 - 終わったと知らされたら `result` で読む。3 の送る範囲の確かめ方と、6 の読み方は同じ。
 
 <a name="failures"></a>

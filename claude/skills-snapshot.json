@@ -171,7 +171,7 @@
       "user_invocable": true
     },
     "codex-handoff": {
-      "description": "sha256:3985698d0e47957e",
+      "description": "sha256:56d449f3ab7b59ac",
       "dmi": false,
       "hooks": null,
       "override": "on",
