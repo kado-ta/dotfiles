@@ -7,6 +7,7 @@ import io
 import json
 import os
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -17,6 +18,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 BIN = Path(__file__).resolve().parents[2] / "bin"
@@ -128,6 +130,84 @@ class ParseReviewTests(Base):
 
     def test_reply_fields_are_denied_for_review(self):
         self.assertDenied(self.parse, reply_request())
+
+
+class ParsePushTests(Base):
+    """push のレビューの依頼（{"push": {"since": …, "pr": {…}}}）。"""
+
+    def setUp(self):
+        super().setUp()
+        self.pr_module, _ = wrapper.load_push_wrappers(BIN)
+
+    def parse(self, data):
+        return wrapper.parse_request(json.dumps(data).encode("utf-8"), "review", self.pr_module)
+
+    def pr(self, **changes):
+        return {"title": "feat: demo", "body": "body", "base": "main", "draft": False, **changes}
+
+    def test_push_without_pr_is_accepted(self):
+        self.assertEqual(self.parse({"push": {}}), {"push": {"since": None, "pr": None}})
+        since = "a" * 40
+        self.assertEqual(self.parse({"push": {"since": since, "pr": self.pr()}}),
+                         {"push": {"since": since, "pr": self.pr()}})
+
+    def test_push_with_files_is_denied(self):
+        self.assertDenied(self.parse, {"files": [], "push": {}})
+
+    def test_unknown_push_key_is_denied(self):
+        for push in ({"base": "x" * 40}, [], "push"):
+            with self.subTest(push=push):
+                self.assertDenied(self.parse, {"push": push})
+
+    def test_malformed_since_is_denied(self):
+        for since in ("A" * 40, "a" * 39, 1234, "a" * 40 + "\n", "-" + "a" * 39):
+            with self.subTest(since=since):
+                self.assertDenied(self.parse, {"push": {"since": since}})
+
+    def test_pr_is_checked_like_cc_safe_pr(self):
+        for pr in (self.pr(title="bad\x07title"), self.pr(title="t" * 257), self.pr(draft="yes"),
+                   {"title": "feat: demo"}, self.pr(head="feature/x"), self.pr(base="-main")):
+            with self.subTest(pr=pr):
+                self.assertDenied(self.parse, {"push": {"pr": pr}})
+
+    def test_files_review_is_unchanged(self):
+        self.assertEqual(self.parse({"files": ["docs/plan.md"]}), {"files": ["docs/plan.md"]})
+        self.assertEqual(self.parse({}), {"files": []})
+        self.assertEqual(wrapper.parse_request(b"{}", "review"), {"files": []})
+
+
+class PushWrapperLoadTests(Base):
+    def test_loads_both_wrappers_from_a_directory(self):
+        pr_module, push_module = wrapper.load_push_wrappers(BIN)
+        self.assertTrue(callable(pr_module.pr_draft))
+        self.assertTrue(callable(push_module.write_approval))
+
+    def test_production_directory_must_be_root_owned(self):
+        # リポジトリの claude/bin を本番の置き場所に見せる。ファイルは自分の所有なので拒否する。
+        with mock.patch.object(wrapper, "PUSH_DIR", BIN):
+            self.assertDenied(wrapper.load_push_wrappers, BIN)
+            real_lstat = os.lstat
+
+            def as_root(path):
+                st = real_lstat(path)
+                return os.stat_result((st.st_mode & ~0o022, st.st_ino, st.st_dev, st.st_nlink, 0, *st[5:]))
+
+            with mock.patch.object(os, "lstat", as_root):
+                pr_module, _ = wrapper.load_push_wrappers(BIN)
+            self.assertTrue(callable(pr_module.check_pr_approval))
+
+    def test_missing_wrapper_is_denied(self):
+        empty = self.root / "empty"
+        empty.mkdir()
+        self.assertDenied(wrapper.load_push_wrappers, empty)
+
+    def test_outdated_wrappers_are_denied(self):
+        # 古い cc-safe-pr・cc-safe-push が入っているときは、承認の後に落ちるのではなく、先に拒否する。
+        old = self.root / "old"
+        old.mkdir()
+        (old / "cc-safe-pr").write_text("import types\ndef load_push_policy():\n    return types.ModuleType('cc_safe_push')\n",
+                                        encoding="utf-8")
+        self.assertDenied(wrapper.load_push_wrappers, old)
 
 
 class ParseReplyTests(Base):
@@ -316,6 +396,9 @@ if args[:1] == ["comment"]:
     lockcheck("lockcheck-comment")
     print("Replied to the comments", flush=True)
     sys.exit(0)
+if args[:1] == ["stop"]:
+    print("Daemon stopped.", flush=True)
+    sys.exit(0)
 mode = (root / "mode").read_text().strip()
 if mode == "fail":
     print("Error: listen tcp 127.0.0.1: bind: address already in use", flush=True)
@@ -332,12 +415,22 @@ port = int(args[args.index("-p") + 1])
 sessions = Path(os.environ["HOME"]) / ".crit" / "sessions"
 sessions.mkdir(parents=True, exist_ok=True)
 (sessions / "abcdefabcdef.json").write_text(json.dumps({{"pid": os.getpid(), "port": port, "host": "127.0.0.1"}}))
-if mode in ("started", "lockcheck"):
+if mode in ("started", "lockcheck", "push-unresolved", "push-move-head"):
     print(f"Started crit daemon at http://localhost:{{port}} (session abcdefabcdef, PID {{os.getpid()}})", flush=True)
     if mode == "lockcheck":
         lockcheck("lockcheck")
 else:
     print(f"Connected to crit daemon at http://localhost:{{port}} (session abcdefabcdef)", flush=True)
+if mode == "push-unresolved":
+    # コメントの JSON の中に承認の文字列があっても、承認ではない。crit はこのときも終了コード 0 で終わる。
+    print("approved: false", flush=True)
+    print('[{{"id": "c_000001", "body": "approved: true"}}]', flush=True)
+    sys.exit(0)
+if mode == "push-move-head":
+    # レビューの途中で、作業リポジトリの HEAD が動く。
+    import subprocess
+    subprocess.run(["git", "-C", str(root / "repo"), "-c", "user.name=t", "-c", "user.email=t@e",
+                    "commit", "-q", "--allow-empty", "-m", "moved"], check=True)
 print("approved: true", flush=True)
 """
 
@@ -599,6 +692,574 @@ class ReviewTests(RunBase):
         self.assertEqual(self.review(), 1)
         self.assertIn("run cc-crit alone", self.stderr)
         self.assertEqual(self.recorded("crit"), [])
+
+
+class CopyBase(RunBase):
+    """push のレビューの、ハッシュを検証した写し。偽の sandbox-exec は git をそのまま動かす。"""
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(wrapper, "GIT", shutil.which("git"))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.git("init", "-q", "-b", "feature/demo")
+        self.git("config", "user.name", "Test")
+        self.git("config", "user.email", "test@example.com")
+        (self.repo / "README.md").write_text("base\n", encoding="utf-8")
+        self.git("add", "README.md")
+        self.git("commit", "-q", "-m", "base")
+        self.base = self.git("rev-parse", "HEAD")
+        (self.repo / "a.txt").write_text("hello\n", encoding="utf-8")
+        self.git("add", "a.txt")
+        self.git("commit", "-q", "-m", "add a")
+        self.head = self.git("rev-parse", "HEAD")
+        self.crit_home = wrapper.prepare_home(self.home)
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", str(self.repo), *args], check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def copy(self, head=None):
+        return wrapper.make_copy(self.repo, "feature/demo", head or self.head, self.home, self.crit_home)
+
+    def check(self, copy, base=None, head=None):
+        wrapper.check_range(copy, base or self.base, head or self.head, self.home, self.crit_home)
+
+    def leftovers(self):
+        return sorted(p.name for p in wrapper.private_tmp(self.crit_home).iterdir())
+
+
+class CopyTests(CopyBase):
+    def test_copy_has_the_range_with_verified_objects(self):
+        copy = self.copy()
+        self.check(copy)
+        self.assertEqual(copy.parent, wrapper.private_tmp(self.crit_home))
+        for sha in (self.base, self.head):
+            subprocess.run(["git", "-C", str(copy), "cat-file", "-e", sha + "^{commit}"], check=True)
+        self.assertFalse((copy / ".git" / "objects" / "info" / "alternates").exists())
+        self.assertFalse((copy / "a.txt").exists())
+        self.assertEqual(self.leftovers(), [copy.name])
+
+    def test_tampered_object_is_denied(self):
+        # a.txt の blob のファイルを、別の中身の正しい形式の loose object に差し替える。
+        blob = self.git("rev-parse", f"{self.head}:a.txt")
+        scratch = self.root / "scratch"
+        subprocess.run(["git", "init", "-q", str(scratch)], check=True)
+        fake = subprocess.run(["git", "-C", str(scratch), "hash-object", "-w", "--stdin"], input="harmless\n",
+                              capture_output=True, text=True, check=True).stdout.strip()
+        target = self.repo / ".git" / "objects" / blob[:2] / blob[2:]
+        os.chmod(target, 0o644)
+        shutil.copyfile(scratch / ".git" / "objects" / fake[:2] / fake[2:], target)
+        self.assertEqual(self.git("show", f"{self.head}:a.txt"), "harmless")
+        self.assertDenied(self.copy)
+        self.assertEqual(self.leftovers(), [])
+
+    def test_moved_branch_is_denied(self):
+        self.assertDenied(self.copy, self.base)
+        self.assertEqual(self.leftovers(), [])
+
+    def test_since_not_an_ancestor_is_denied(self):
+        self.git("checkout", "-q", "-b", "side", self.base)
+        self.git("commit", "-q", "--allow-empty", "-m", "side")
+        side = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "feature/demo")
+        copy = self.copy()
+        with self.assertRaises(wrapper.Denied) as raised:
+            self.check(copy, base=side)
+        self.assertIn("ancestor", raised.exception.reason)
+
+    def test_gitlink_in_the_range_is_denied(self):
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{self.base},vendor/sub")
+        self.git("commit", "-q", "-m", "add a submodule")
+        head = self.git("rev-parse", "HEAD")
+        copy = self.copy(head)
+        with self.assertRaises(wrapper.Denied) as raised:
+            self.check(copy, head=head)
+        self.assertIn("submodule", raised.exception.reason)
+
+    def test_listing_path_in_the_range_is_denied(self):
+        (self.repo / ".cc-crit-push").mkdir()
+        (self.repo / ".cc-crit-push" / "PUSH.md").write_text("planted\n", encoding="utf-8")
+        self.git("add", ".cc-crit-push/PUSH.md")
+        self.git("commit", "-q", "-m", "plant")
+        self.git("rm", "-q", "-r", ".cc-crit-push")
+        self.git("commit", "-q", "-m", "remove")
+        head = self.git("rev-parse", "HEAD")
+        self.assertDenied(self.check, self.copy(head), self.base, head)
+
+    def test_binary_blob_in_the_range_is_denied(self):
+        # 中身が画面に出ないので、NUL を含む blob は、途中のコミットにだけあっても、後ろの方に 1 つだけでも拒否する。
+        for name, content in (("start.bin", b"\x00\x01binary"), ("late.txt", b"x" * 9000 + b"\x00")):
+            with self.subTest(name=name):
+                (self.repo / name).write_bytes(content)
+                self.git("add", name)
+                self.git("commit", "-q", "-m", "add " + name)
+                self.git("rm", "-q", name)
+                self.git("commit", "-q", "-m", "remove " + name)
+                head = self.git("rev-parse", "HEAD")
+                with self.assertRaises(wrapper.Denied) as raised:
+                    self.check(self.copy(head), head=head)
+                self.assertIn("binary", raised.exception.reason)
+
+    def test_binary_already_in_base_through_a_merge_is_allowed(self):
+        # base（GitHub にあるコミット）がすでに持つバイナリは、マージで取り込んでも新しく公開されないので通す。
+        self.git("checkout", "-q", "-b", "main", self.base)
+        (self.repo / "logo.png").write_bytes(b"\x89PNG\x00\x01")
+        self.git("add", "logo.png")
+        self.git("commit", "-q", "-m", "logo on main")
+        main = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "feature/demo")
+        self.git("merge", "-q", "--no-edit", "main")
+        head = self.git("rev-parse", "HEAD")
+        self.check(self.copy(head), base=main, head=head)
+
+    def test_symlink_blob_with_nul_is_denied(self):
+        blob = subprocess.run(["git", "-C", str(self.repo), "hash-object", "-w", "--stdin"], input=b"a\x00b",
+                              capture_output=True, check=True).stdout.decode().strip()
+        self.git("update-index", "--add", "--cacheinfo", f"120000,{blob},link")
+        self.git("commit", "-q", "-m", "odd link")
+        head = self.git("rev-parse", "HEAD")
+        with self.assertRaises(wrapper.Denied) as raised:
+            self.check(self.copy(head), head=head)
+        self.assertIn("binary", raised.exception.reason)
+
+    def test_path_with_an_extension_crit_hides_is_denied(self):
+        # crit は拡張子だけで画面からファイルを外す（中身が NUL のないテキストでも）。Go の strings.ToLower と同じく、
+        # İ（U+0130）は i になる。
+        for name in ("notes.svg", "dir/DATA.BIN", ".pdf", "x.b" + chr(0x130) + "n"):
+            with self.subTest(name=name):
+                path = self.repo / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("plain text\n", encoding="utf-8")
+                self.git("add", "--", name)
+                self.git("commit", "-q", "-m", "add")
+                head = self.git("rev-parse", "HEAD")
+                with self.assertRaises(wrapper.Denied) as raised:
+                    self.check(self.copy(head), head=head)
+                self.assertIn("crit does not show", raised.exception.reason)
+                self.git("rm", "-q", "--", name)
+                self.git("commit", "-q", "-m", "remove")
+
+    def test_file_name_crit_cannot_show_is_denied(self):
+        # crit の画面で中身を取り損ねる名前。途中のコミットにだけあっても拒否する。ファイルシステムを通さずに木に入れる。
+        blob = self.git("hash-object", "-w", "--stdin", "--path", "x")
+        names = (b":(literal)notes.txt", b"note-\xff.txt", "café.txt".encode(), b"line\nbreak.txt")
+        for name in names:
+            with self.subTest(name=name):
+                subprocess.run(["git", "-C", str(self.repo), "update-index", "-z", "--index-info"],
+                               input=b"100644 " + blob.encode() + b"\t" + name + b"\0", check=True)
+                self.git("commit", "-q", "-m", "add")
+                subprocess.run(["git", "-C", str(self.repo), "update-index", "-z", "--index-info"],
+                               input=b"0 " + ("0" * 40).encode() + b"\t" + name + b"\0", check=True)
+                self.git("commit", "-q", "-m", "remove")
+                head = self.git("rev-parse", "HEAD")
+                with self.assertRaises(wrapper.Denied) as raised:
+                    self.check(self.copy(head), head=head)
+                self.assertIn("file names", raised.exception.reason)
+
+    def test_unexpected_batch_check_output_is_denied(self):
+        sha = "a" * 40
+        for out in (b"", f"{'b' * 40} blob\n".encode(), f"{sha} blob\n{sha} blob\n".encode()):
+            with self.subTest(out=out), \
+                    mock.patch.object(wrapper, "profile_git", side_effect=[f"{sha}\n".encode(), out]):
+                self.assertDenied(wrapper.new_blobs, self.repo, self.base, self.head, self.home, self.crit_home)
+
+    def test_extension_only_in_base_or_deleted_is_allowed(self):
+        # base がすでに持つものと、消すだけのものは、新しく公開されないので通す。
+        (self.repo / "old.svg").write_text("<svg/>\n", encoding="utf-8")
+        self.git("add", "old.svg")
+        self.git("commit", "-q", "-m", "svg in base")
+        base = self.git("rev-parse", "HEAD")
+        self.git("rm", "-q", "old.svg")
+        (self.repo / "svg.txt").write_text("not hidden\n", encoding="utf-8")
+        self.git("add", "svg.txt")
+        self.git("commit", "-q", "-m", "remove svg")
+        head = self.git("rev-parse", "HEAD")
+        self.check(self.copy(head), base=base, head=head)
+
+    def test_unexpected_cat_file_output_is_denied(self):
+        sha = "a" * 40
+        bad = (f"{'b' * 40} blob 3\nabc\n", f"{sha} blob 4\nabc\n", f"{sha} blob x\nabc\n", f"{sha} blob 3abc",
+               f"{sha} missing\n", f"{sha} blob -1\nabc\n")
+        for out in bad:
+            with self.subTest(out=out), mock.patch.object(wrapper, "profile_git", return_value=out.encode()):
+                self.assertDenied(wrapper.batch_blobs, self.repo, [sha], self.home, self.crit_home)
+        with mock.patch.object(wrapper, "profile_git", return_value=f"{sha} blob 3\nabc\n".encode()):
+            self.assertEqual(wrapper.batch_blobs(self.repo, [sha], self.home, self.crit_home), [b"abc"])
+
+    def test_path_that_looks_like_a_raw_header_is_a_path(self):
+        name = ":000000 160000 x"
+        (self.repo / name).write_text("odd name\n", encoding="utf-8")
+        self.git("--literal-pathspecs", "add", "--", name)
+        self.git("commit", "-q", "-m", "odd name")
+        head = self.git("rev-parse", "HEAD")
+        # 見出し（gitlink の追加）とは読まず、パスとして読む。そのうえで「:」で始まる名前として拒否する。
+        with self.assertRaises(wrapper.Denied) as raised:
+            self.check(self.copy(head), head=head)
+        self.assertIn("file names", raised.exception.reason)
+        raw = self.git("log", "--format=", "--raw", "-z", "--no-abbrev", "-1", head)
+        self.assertEqual([entry[4] for entry in wrapper.raw_entries(raw.encode())], [name])
+
+    def test_git_runs_in_the_profile(self):
+        self.check(self.copy())
+        calls = self.recorded("sandbox-exec")
+        self.assertGreaterEqual(len(calls), 4)
+        for call in calls:
+            self.assertEqual(call["argv"][:2], ["-f", str(self.profile)])
+            self.assertEqual(call["argv"][8], wrapper.GIT)
+            self.assertEqual(call["env"]["HOME"], str(self.crit_home))
+
+    def test_remove_copy_only_removes_copies(self):
+        copy = self.copy()
+        outside = self.root / "push-outside"
+        outside.mkdir()
+        self.assertDenied(wrapper.remove_copy, outside, self.crit_home)
+        self.assertTrue(outside.exists())
+        wrapper.remove_copy(copy, self.crit_home)
+        self.assertEqual(self.leftovers(), [])
+
+
+def escaped(cp):
+    # バックスラッシュと u と 16 進 4 桁（一覧での見えない文字の書き方）。
+    return chr(92) + "u%04x" % cp
+
+
+class InvisibleTests(Base):
+    def test_zero_width_space_is_found(self):
+        self.assertEqual(wrapper.invisible_chars("a" + chr(0x200B) + "b"), [(1, 2, escaped(0x200B))])
+
+    def test_bidi_override_is_found(self):
+        self.assertEqual(wrapper.invisible_chars("x\nab" + chr(0x202E) + "c"), [(2, 3, escaped(0x202E))])
+
+    def test_zwj_is_listed_but_not_denied(self):
+        family = chr(0x1F468) + chr(0x200D) + chr(0x1F469)
+        self.assertEqual(wrapper.invisible_chars(family), [(1, 2, escaped(0x200D))])
+        pr_module, _ = wrapper.load_push_wrappers(BIN)
+        pr = {"title": "feat: family", "body": family}
+        self.assertEqual(wrapper.parse_push({"pr": pr}, pr_module), {"since": None, "pr": pr})
+        self.assertEqual(wrapper.escape_invisible(family), chr(0x1F468) + escaped(0x200D) + chr(0x1F469))
+
+    def test_tab_and_newline_are_not_listed(self):
+        # CRLF の CR は改行の一部とみなす。単独の CR は挙げる。
+        self.assertEqual(wrapper.invisible_chars("a\tb\nc d\r\ne"), [])
+        self.assertEqual(wrapper.invisible_chars("a\rb"), [(1, 2, escaped(0x000D))])
+
+    def test_hangul_filler_and_nbsp_are_found(self):
+        self.assertEqual([c for _, _, c in wrapper.invisible_chars(chr(0x3164) + chr(0x00A0) + " ")],
+                         [escaped(0x3164), escaped(0x00A0)])
+
+
+class ListingTests(CopyBase):
+    """公開されるもの一覧と、表示のためだけのコミット。"""
+
+    def setUp(self):
+        super().setUp()
+        self.decision = SimpleNamespace(slug="Example/Safe", branch="feature/demo")
+        self.pr = {"title": "feat: demo", "body": "PR body line", "base": "main", "draft": False}
+
+    def listing(self, head=None, pr=None, base=None):
+        head = head or self.head
+        copy = self.copy(head)
+        self.addCleanup(wrapper.remove_copy, copy, self.crit_home)
+        text = wrapper.listing_text(copy, base or self.base, head, self.decision, {"since": None, "pr": pr},
+                                    self.home, self.crit_home)
+        return copy, text
+
+    def commit_file(self, name, content, message):
+        path = self.repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+        self.git("--literal-pathspecs", "add", "--", name)
+        self.git("commit", "-q", "-m", message)
+        return self.git("rev-parse", "HEAD")
+
+    def test_lists_destination_range_and_pr_text(self):
+        _, text = self.listing(pr=self.pr)
+        for expected in ("Example/Safe", "feature/demo", f"{self.base}..{self.head}", "feat: demo", "PR body line",
+                         "add a", "push されない"):
+            self.assertIn(expected, text)
+        _, text = self.listing(pr=None)
+        self.assertIn("PR の文面はない", text)
+
+    def test_raw_commit_headers_are_listed(self):
+        tree = self.git("rev-parse", f"{self.head}^{{tree}}")
+        raw = (f"tree {tree}\nparent {self.head}\nauthor T <t@e> 0 +0000\ncommitter Other <o@e> 0 +0000\n"
+               f"encoding ISO-8859-1\nx-extra hidden-header-value\n\nodd commit\n")
+        sha = subprocess.run(["git", "-C", str(self.repo), "hash-object", "--literally", "-t", "commit", "-w", "--stdin"],
+                             input=raw, capture_output=True, text=True, check=True).stdout.strip()
+        self.git("update-ref", "refs/heads/feature/demo", sha)
+        _, text = self.listing(head=sha)
+        for expected in ("x-extra hidden-header-value", "encoding ISO-8859-1", "committer Other <o@e> 0 +0000"):
+            self.assertIn(expected, text)
+
+    def test_change_hidden_by_a_later_commit_is_listed(self):
+        first = self.commit_file("tmp-note.txt", "TEMP-ONLY-LINE\n", "add note")
+        self.commit_file("a.txt", "hello\nline-only-in-the-middle\n", "middle version")
+        self.git("rm", "-q", "tmp-note.txt")
+        self.commit_file("a.txt", "hello\nfinal\n", "final version")
+        head = self.git("rev-parse", "HEAD")
+        _, text = self.listing(head=head)
+        hidden = text.split("## 累積の差分に出ない変更", 1)[1]
+        self.assertIn("TEMP-ONLY-LINE", hidden)
+        self.assertIn("line-only-in-the-middle", hidden)
+        self.assertIn(first[:12], hidden)
+        self.assertNotIn("+final", hidden)
+
+    def test_mode_change_and_symlink_target_are_listed(self):
+        (self.repo / "run.sh").write_text("echo hi\n", encoding="utf-8")
+        os.chmod(self.repo / "run.sh", 0o755)
+        os.symlink("README.md", self.repo / "link")
+        self.git("add", "run.sh", "link")
+        self.git("commit", "-q", "-m", "script and link")
+        self.git("update-index", "--chmod=-x", "run.sh")
+        self.git("commit", "-q", "-m", "not executable")
+        head = self.git("rev-parse", "HEAD")
+        _, text = self.listing(head=head)
+        self.assertIn("` link ` -> ` README.md `", text)
+        self.assertIn("100755", text)
+
+    def test_invisible_characters_in_paths_messages_and_pr_are_listed(self):
+        head = self.commit_file("a" + chr(0x200B) + ".txt", "see" + chr(0x2060) + "this\n",
+                                "docs: zero" + chr(0x200B) + "width")
+        pr = dict(self.pr, body="right" + chr(0x202E) + "left")
+        _, text = self.listing(head=head, pr=pr)
+        section = text.split("## 見えない文字", 1)[1]
+        for cp in (0x200B, 0x2060, 0x202E):
+            self.assertIn(escaped(cp), section)
+        # 一覧の本文にも、見えない文字そのものは残さない。
+        self.assertEqual(wrapper.invisible_chars(text), [])
+
+    def test_listing_commit_adds_only_the_listing_file(self):
+        copy, text = self.listing(pr=self.pr)
+        listing = wrapper.add_listing_commit(copy, self.head, text, self.home, self.crit_home)
+
+        def in_copy(*args):
+            return subprocess.run(["git", "-C", str(copy), *args], check=True, capture_output=True,
+                                  text=True).stdout.strip()
+
+        self.assertEqual(in_copy("rev-parse", f"{listing}^"), self.head)
+        self.assertEqual(in_copy("diff-tree", "-r", "--name-only", "--no-commit-id", self.head, listing),
+                         wrapper.LISTING_PATH)
+        self.assertEqual(in_copy("show", f"{listing}:{wrapper.LISTING_PATH}"), text.rstrip("\n"))
+        self.assertIn("not pushed", in_copy("log", "-1", "--format=%s", listing))
+
+    def test_listing_has_every_changed_path(self):
+        # 画面のファイルの数と見比べられるように、累積で変わるパスをすべて状態つきで書く。
+        (self.repo / "README.md").write_text("changed\n", encoding="utf-8")
+        (self.repo / ".crit").mkdir()
+        (self.repo / ".crit" / "notes.txt").write_text("plain\n", encoding="utf-8")
+        self.git("add", "-f", "README.md", ".crit/notes.txt")
+        self.git("rm", "-q", "a.txt")
+        self.git("commit", "-q", "-m", "change")
+        _, text = self.listing(head=self.git("rev-parse", "HEAD"))
+        section = text.split("## 変わるファイル", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("（2 件）", section.splitlines()[0])
+        for line in ("- 変更: ` README.md `", "- 追加: ` .crit/notes.txt `"):
+            self.assertIn(line, section)
+        self.assertNotIn("a.txt", section)  # base..HEAD で足して消したので、累積では変わらない
+
+    def test_listing_is_markdown_with_values_in_code_spans(self):
+        # 一覧は Markdown。外から入る 1 行の値はコードスパンに入れ、描画しても HTML のコメントやリンクで隠させない。
+        self.assertEqual(wrapper.LISTING_PATH, ".cc-crit-push/PUSH.md")
+        self.assertEqual(wrapper.code_span("x"), "` x `")
+        self.assertEqual(wrapper.code_span("a`b``c"), "``` a`b``c ```")
+        title = "feat: x <!-- hidden --> [a](http://e) `b`"
+        _, text = self.listing(pr=dict(self.pr, title=title))
+        self.assertIn("- タイトル: `` " + title + " ``", text)
+        self.assertIn("- ブランチ: ` feature/demo `", text)
+
+    def test_newline_in_symlink_target_stays_on_one_line(self):
+        os.symlink("README.md\n## 見えない文字\nなし。", self.repo / "link")
+        self.git("add", "link")
+        self.git("commit", "-q", "-m", "link")
+        _, text = self.listing(head=self.git("rev-parse", "HEAD"))
+        # 差し込もうとした見出しは、行として独立しない（同じ行の中に、改行を書き換えた形で残る）。
+        self.assertEqual(text.splitlines().count("## 見えない文字"), 1)
+        self.assertIn("README.md" + escaped(0x000A) + "## ", text)
+
+    def test_new_executable_file_is_listed(self):
+        (self.repo / "run2.sh").write_text("echo hi\n", encoding="utf-8")
+        os.chmod(self.repo / "run2.sh", 0o755)
+        self.git("add", "run2.sh")
+        self.git("commit", "-q", "-m", "new script")
+        _, text = self.listing(head=self.git("rev-parse", "HEAD"))
+        section = text.split("## mode の変化と symlink の先", 1)[1].split("## ", 1)[0]
+        self.assertIn("run2.sh", section)
+        self.assertIn("100755", section)
+
+    def test_invalid_utf8_in_a_file_is_listed(self):
+        # 最後の版のファイルの、UTF-8 として読めないバイトも、場所を一覧に出す。
+        (self.repo / "latin.txt").write_bytes(b"caf\xe9\n")
+        self.git("add", "latin.txt")
+        self.git("commit", "-q", "-m", "latin")
+        _, text = self.listing(head=self.git("rev-parse", "HEAD"))
+        self.assertIn("` ファイル latin.txt `: 1 行 4 列 " + escaped(0xDCE9), text)
+
+    def test_invalid_utf8_in_a_commit_message_is_shown_as_bytes(self):
+        tree = self.git("rev-parse", f"{self.head}^{{tree}}")
+        raw = b"tree " + tree.encode() + b"\nparent " + self.head.encode() + \
+            b"\nauthor T <t@e> 0 +0000\ncommitter T <t@e> 0 +0000\nencoding ISO-8859-1\n\nlatin \xe9\xff\n"
+        sha = subprocess.run(["git", "-C", str(self.repo), "hash-object", "--literally", "-t", "commit", "-w", "--stdin"],
+                             input=raw, capture_output=True, check=True).stdout.decode().strip()
+        self.git("update-ref", "refs/heads/feature/demo", sha)
+        _, text = self.listing(head=sha)
+        self.assertIn("latin " + chr(92) + "xe9" + chr(92) + "xff", text)
+
+    def test_listing_commit_is_not_in_the_working_repository(self):
+        copy, text = self.listing()
+        listing = wrapper.add_listing_commit(copy, self.head, text, self.home, self.crit_home)
+        missing = subprocess.run(["git", "-C", str(self.repo), "cat-file", "-e", listing], capture_output=True)
+        self.assertNotEqual(missing.returncode, 0)
+
+
+class ApprovedTests(unittest.TestCase):
+    def test_only_the_exact_approval_line_counts(self):
+        started = "Started crit daemon at http://localhost:47810 (session abcdefabcdef, PID 1)\n"
+        self.assertTrue(wrapper.approved([started, "approved: true\n", "Review approved\n"], 0))
+        # crit の起動（session）の行がなければ、承認の行だけでは承認とみなさない。
+        self.assertFalse(wrapper.approved(["approved: true\n", "Review approved\n"], 0))
+        self.assertFalse(wrapper.approved(["approved: true\n", started], 0))
+        for lines, code in ((["approved: true\n"], 1), ([" approved: true\n"], 0), (["approved: true \n"], 0),
+                            (["approved: true\n", "approved: false\n"], 0), (["approved: true\n"] * 2, 0),
+                            (['[{"body": "approved: true"}]\n'], 0), ([], 0)):
+            with self.subTest(lines=lines, code=code):
+                self.assertFalse(wrapper.approved(lines, code))
+
+
+class PushReviewTests(CopyBase):
+    """push のレビュー（依頼 {"push": …}）を、偽の crit で通す。"""
+
+    def setUp(self):
+        super().setUp()
+        self.git("remote", "add", "origin", "git@github.com:Example/Safe.git")
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+        self.config = self.root / "allowlist.jsonc"
+        self.allow(self.repo / ".git")
+        self.pr_module, self.push_module = wrapper.load_push_wrappers(BIN)
+        real_evaluate = self.push_module.evaluate
+        for target, name, value in (
+            (self.push_module, "evaluate", lambda cwd: real_evaluate(cwd, self.config)),
+            (wrapper, "load_push_wrappers", lambda *args: (self.pr_module, self.push_module)),
+        ):
+            patcher = mock.patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.pr = {"title": "feat: demo", "body": "body", "base": "main", "draft": False}
+
+    def allow(self, git_dir):
+        self.config.write_text(json.dumps({"version": 1, "allowList": [
+            {"gitCommonDir": str(Path(git_dir).resolve()), "github": "Example/Safe"}]}), encoding="utf-8")
+        os.chmod(self.config, 0o600)
+
+    def push_review(self, push=None, mode="started"):
+        self.set_mode(mode)
+        self.write_request({"push": push if push is not None else {}})
+        return self.main("review")
+
+    def records(self):
+        adir = self.push_module.approvals_dir(self.home)
+        return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(adir.glob("*.json"))] if adir.exists() else []
+
+    def crit_calls(self):
+        return [c for c in self.recorded("crit") if c["argv"][:1] != ["stop"]]
+
+    def test_approved_review_writes_the_record(self):
+        self.assertEqual(self.push_review({"pr": self.pr}), 0, self.stderr)
+        [record] = self.records()
+        self.assertEqual({k: record[k] for k in ("version", "github", "branch", "head", "base", "pr", "crit_session")},
+                         {"version": 1, "github": "Example/Safe", "branch": "feature/demo", "head": self.head,
+                          "base": self.base, "pr": self.pr, "crit_session": "abcdefabcdef"})
+        self.assertEqual(record["git_common_dir"], str((self.repo / ".git").resolve()))
+        self.assertIn("approved_at", record)
+        self.assertIn(f"APPROVED FOR PUSH: Example/Safe feature/demo {self.head[:12]}", self.stdout)
+
+    def test_unresolved_review_writes_nothing(self):
+        self.assertEqual(self.push_review({"pr": self.pr}, mode="push-unresolved"), 0, self.stderr)
+        self.assertEqual(self.records(), [])
+        self.assertNotIn("APPROVED FOR PUSH", self.stdout)
+
+    def test_new_push_review_discards_the_old_approval(self):
+        # コメントが付いた再レビューの後に、前の承認が残らない。
+        self.assertEqual(self.push_review({"pr": self.pr}), 0, self.stderr)
+        self.assertEqual(len(self.records()), 1)
+        self.push_review({"pr": self.pr}, mode="push-unresolved")
+        self.assertEqual(self.records(), [])
+        self.assertIn("Do not reply with cc-crit reply", self.stdout)
+
+    def test_approval_text_inside_comments_is_not_approval(self):
+        self.push_review(mode="push-unresolved")
+        self.assertIn('"body": "approved: true"', self.stdout)
+        self.assertEqual(self.records(), [])
+
+    def test_record_keeps_the_reviewed_head_when_head_moves(self):
+        self.assertEqual(self.push_review(mode="push-move-head"), 0, self.stderr)
+        [record] = self.records()
+        moved = self.git("rev-parse", "HEAD")
+        self.assertNotEqual(moved, self.head)
+        self.assertEqual(record["head"], self.head)
+
+    def test_daemon_is_stopped_before_the_copy_is_removed(self):
+        self.push_review(mode="push-unresolved")
+        stops = [c for c in self.recorded("crit") if c["argv"][:1] == ["stop"]]
+        self.assertEqual(len(stops), 1)
+        self.assertEqual(Path(stops[0]["cwd"]).parent, wrapper.private_tmp(self.crit_home))
+        self.assertEqual(Path(stops[0]["cwd"]), Path(self.crit_calls()[0]["cwd"]))
+        self.assertEqual(self.leftovers(), [])
+
+    def test_crit_gets_the_range_and_runs_in_the_copy(self):
+        self.push_review({"pr": self.pr})
+        [call] = self.crit_calls()
+        argv = call["argv"]
+        left, right = argv[argv.index("--range") + 1].split("..")
+        self.assertEqual(left, self.base)
+        self.assertRegex(right, r"\A[0-9a-f]{40}\Z")
+        self.assertNotEqual(right, self.head)
+        self.assertTrue(Path(call["cwd"]).name.startswith("push-"))
+        self.assertEqual(argv[:6], ["--no-open", "-p", argv[2], "-o", str(self.crit_home / ".crit"), "--range"])
+        # crit の既定の ignore_patterns（.crit/）で、画面からファイルを外させない。
+        self.assertEqual(argv[7], "--no-ignore")
+
+    def test_unlisted_repository_is_denied_before_copying(self):
+        self.allow(self.root / "other" / ".git")
+        self.assertEqual(self.push_review(), wrapper.EXIT_DENIED)
+        self.assertIn("not on the allowlist", self.stderr)
+        self.assertEqual(self.recorded("crit"), [])
+        self.assertEqual(self.leftovers(), [])
+
+    def test_protected_branch_is_denied(self):
+        self.git("branch", "-m", "feature/demo", "main")
+        self.assertEqual(self.push_review(), wrapper.EXIT_DENIED)
+        self.assertIn("protected", self.stderr)
+        self.assertEqual(self.recorded("crit"), [])
+
+    def test_since_sets_the_base(self):
+        self.assertEqual(self.push_review({"since": self.head}), 0, self.stderr)
+        self.assertEqual(self.records()[0]["base"], self.head)
+
+    def test_default_base_is_the_merge_base_with_origin_head(self):
+        self.push_review()
+        self.assertEqual(self.records()[0]["base"], self.base)
+        # PR の base があれば、そのブランチとの merge-base にする。
+        self.git("update-ref", "refs/remotes/origin/develop", self.head)
+        self.push_review({"pr": dict(self.pr, base="develop")})
+        self.assertEqual(self.records()[0]["base"], self.head)
+
+    def test_missing_base_branch_is_denied(self):
+        self.git("symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
+        self.assertEqual(self.push_review(), wrapper.EXIT_DENIED)
+        self.assertIn("base branch", self.stderr)
+
+    def test_branch_diff_and_file_reviews_are_unchanged(self):
+        for request in ({}, {"files": ["docs/plan.md"]}):
+            with self.subTest(request=request):
+                self.calls.unlink(missing_ok=True)
+                self.write_request(request)
+                self.assertEqual(self.main("review"), 0, self.stderr)
+                [call] = self.crit_calls()
+                self.assertNotIn("--range", call["argv"])
+                self.assertEqual(call["cwd"], str(self.repo))
+        self.assertEqual(self.records(), [])
 
 
 class BrowserTests(RunBase):

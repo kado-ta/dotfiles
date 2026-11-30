@@ -32,7 +32,7 @@ dotfiles で起動したときだけ必要な設定（`denyWrite`、`claudeMdExc
 
 ### git push
 
-Claude からの push は、`claude/bin/cc-safe-push` を root 所有でインストールしたラッパーだけで行う。`settings.json` は、引数なしの完全一致だけを `permissions.allow` と `sandbox.excludedCommands` に入れ、`git push` を deny にしている。判定はすべてラッパーで行い、フックには依存しない。
+Claude からの push は、`claude/bin/cc-safe-push` を root 所有でインストールしたラッパーだけで行う。`settings.json` は、引数なしの完全一致だけを `permissions.allow` と `sandbox.excludedCommands` に入れ、`git push` を deny にしている。判定はすべてラッパーで行い、フックには依存しない。ラッパーは、Crit の push のレビューで承認された HEAD だけを送る（承認の記録は cc-crit が `~/.cc-crit/approvals` に書く。`cc-safe-pr` も同じ記録で PR の文面を照らし合わせる）。
 
 push は、元のリポジトリの設定とフックを読まないように、macOS のユーザー専用の一時ディレクトリに作った空のリポジトリから行う（作業ディレクトリと `$TMPDIR` は sandbox から書けるので使わない）。元のリポジトリには書き込まないので、upstream は設定されない。
 

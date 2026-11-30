@@ -15,7 +15,7 @@ paths:
 
 Claude からの PR の作成・編集は、`claude/bin/cc-safe-pr` を root 所有でインストールしたラッパーで行う。`settings.json` は、`create` / `edit` の完全一致だけを `permissions.allow` と `sandbox.excludedCommands` に入れている。許可リストは `cc-safe-push` と共通で、リポジトリの判定には `cc-safe-push` の `evaluate()` をそのまま使う。
 
-許可リストにないリポジトリでは拒否するので、人間が自分のターミナルで `gh pr create` を実行する。sandbox 内の `gh` は読み取り専用トークンで動くので、`permissions.ask` と `hooks/ask-gh-pr-write.sh` の承認画面で承認しても書き込めない（403）。
+PR の作成・編集は、Crit の push のレビューで承認された HEAD と PR の文面に一致するときだけ通す（[Crit のレビュー](#cc-crit)）。許可リストにないリポジトリでは拒否するので、人間が自分のターミナルで `gh pr create` を実行する。sandbox 内の `gh` は読み取り専用トークンで動くので、`permissions.ask` と `hooks/ask-gh-pr-write.sh` の承認画面で承認しても書き込めない（403）。
 
 `gh api` は、`hooks/ask-gh-pr-write.sh` が隣の `judge-gh-api.py` で GET と判定したものだけ、承認なしで動かす（`permissions.ask` に `Bash(gh api *)` を置かない）。読める範囲は `Bash(gh *)` の allow で動く `gh pr view` などと同じで、書き込みは 403 になるため。それ以外の `gh api` は承認に回し、承認画面に送り先と操作の説明を出す。このフックが外れると `gh api` の書き込みも承認なしで動くので、`check-repo.py` の `gh-write-hook` が登録（ほかのキーのない同期のコマンドフックであること）と、`disableAllHooks` がないことを確かめる。フックが判定するのは `gh api` の部分だけで、パイプの先のコマンドは Claude Code の通常の権限の評価に任せる。matcher は `Bash|Monitor` にする。Monitor のコマンドにも `Bash(gh *)` の allow が当たるが、matcher が `Bash` だけでは、このフックは Monitor のコマンドに効かなかった（Claude Code 2.1.332 で確かめた。公式文書の「Bash の matcher は Monitor のコマンドにも効く」とは食い違う）。
 
@@ -28,6 +28,8 @@ sandbox 内からは Keychain を読めない（`sandbox.filesystem.denyRead`）
 ## Crit のレビュー（cc-crit）
 
 Claude から Crit の対話レビューを開くときは、`claude/bin/cc-crit` を root 所有でインストールしたラッパーを使う（個人スキル `/crit-review`）。`settings.json` は、`review` / `reply` の完全一致だけを `permissions.allow` と `sandbox.excludedCommands` に入れている。ラッパーは、crit を Crit 専用の Seatbelt profile（`claude/bin/cc-crit.sb`）と専用の HOME（`~/.cc-crit/crit-home`）の中で動かす。
+
+push のレビュー（依頼 `{"push": …}`）では、cc-crit が承認の記録を `~/.cc-crit/approvals/` に書き、`cc-safe-push` と `cc-safe-pr` がそれと照らし合わせる。記録は、sandbox・Edit と Write のツール・crit のどれからも書かせない。`~/.cc-crit` は `denyRead` と `denyWrite`（`~` で起動したセッションでは allowWrite の `.` に入るため）と、`Read`・`Edit` の deny で守り、crit の profile が書けるのは専用 HOME の `.crit` と `~/.cc-crit/tmp` だけ。`check-repo.py` の `push-permissions` が denyWrite を確かめる。crit に見せる中身は、bundle で取り込んだ、ハッシュを検証した写しから作る（git は読むときにオブジェクトのハッシュを確かめないため）。cc-safe-push が送るオブジェクトも、同じ理由で、作業リポジトリから pack にして空の一時リポジトリに取り込み直したものだけにする（この pack を作る git は、作業リポジトリの設定と属性ファイルを sandbox の外で読む。index は読まない）。一覧は Markdown（`.cc-crit-push/PUSH.md`）で、外から入る 1 行の値は改行と制御文字を書き換えてコードスパンに、複数行の中身は囲みに入れる（描画しても HTML のコメントやリンクで隠させない）。画面で中身を確かめられないもの（サブモジュールの参照の追加・変更、base から届かない、NUL を含む blob（symlink の blob も）、crit が拡張子だけで画面から外すファイルの追加・変更、crit の画面で中身を取り損ねる名前）があれば、push のレビューが拒否する。crit は `--no-ignore` で開き、既定の除外（`.crit/`）を効かせない。一覧には、変わるファイルをすべて書く。push のレビューは cc-safe-push の `evaluate()` を呼ぶので、そこでだけ、index を読まない git を Crit の profile の外で動かす。範囲の起点は、push のときに GitHub から取ったコミットで確かめる（remote-tracking ref は sandbox から書けるため）。経緯は [docs/work/20261130_KAD-59_crit-push-approval/design.md](../../docs/work/20261130_KAD-59_crit-push-approval/design.md)、残るリスクは Linear の KAD-59 にある。
 
 `sandbox.filesystem.allowWrite` に `~/.crit` 配下を入れない。sandbox の外で動く crit（Crit プラグインの plan-hook と、人間がターミナルで実行する crit）は `~/.crit` の hooks・prompts・session・レビューを信頼するので、sandbox から書けると sandbox を抜ける経路になり、承認も偽造できる。`allowLocalBinding` も使わない（全インターフェースでの待ち受けと、localhost の全ポートへの接続を、sandbox 内のすべてのコマンドに許すことになる）。経緯は [docs/work/20261111_crit-sandbox/design.md](../../docs/work/20261111_crit-sandbox/design.md) を参照する。インストール手順は [claude/README.md](../../claude/README.md#cc-crit-install) を参照する。
 

@@ -119,9 +119,14 @@ class Base(unittest.TestCase):
         self.log = self.root / "logs" / "audit.jsonl"
         self.log.parent.mkdir()
         self.github = FakeGitHub()
+        self.home = self.root / "home"
+        self.home.mkdir()
+        # 既定では、run_op に渡した依頼の文面を、その時点の HEAD について承認した記録を書く。
+        self.auto_approve = True
         real_evaluate = policy.evaluate
         for target, name, value in (
             (policy, "evaluate", lambda cwd: real_evaluate(cwd, self.config)),
+            (policy, "user_home", lambda: self.home),
             (wrapper, "log_path", lambda home: self.log),
             (wrapper, "github_token", lambda: TOKEN),
             (http.client, "HTTPSConnection", self.github.connection),
@@ -171,7 +176,20 @@ class Base(unittest.TestCase):
     def write_request(self, data=None, raw=None):
         Path(REQUEST).write_bytes(raw if raw is not None else json.dumps(data).encode("utf-8"))
 
+    @staticmethod
+    def pr_of(request):
+        return {k: request[k] for k in ("title", "body", "base", "draft") if k in request}
+
+    def approve(self, pr, head=None):
+        d = policy.evaluate(Path.cwd())
+        if d.kind != "allow":
+            return
+        policy.write_approval(self.home, {"version": 1, "git_common_dir": d.common, "github": d.slug,
+                                          "branch": d.branch, "head": head or d.sha, "base": "b" * 40, "pr": pr})
+
     def run_op(self, op, request=None, raw=None):
+        if self.auto_approve and isinstance(request, dict):
+            self.approve(self.pr_of(request))
         if request is not None or raw is not None:
             self.write_request(request, raw)
         out, err = io.StringIO(), io.StringIO()
@@ -335,6 +353,86 @@ class EditTests(Base):
                 self.stock_edit()
                 self.github.set("PATCH", f"{REPO}/pulls/7", data=self.pull(**changes))
                 self.assertEqual(self.run_op("edit", self.edit_request()), wrapper.EXIT_UNKNOWN, name)
+
+
+class ApprovalTests(Base):
+    """PR の文面を、Crit の push のレビューで承認された記録と照らし合わせる。"""
+
+    def setUp(self):
+        super().setUp()
+        self.auto_approve = False
+
+    def assert_denied_without_sending(self, op, request):
+        self.github.requests.clear()
+        self.assertEqual(self.run_op(op, request), wrapper.EXIT_DENIED, self.err)
+        self.assertEqual(self.github.requests, [])
+
+    def test_create_without_approval_sends_nothing(self):
+        self.stock_create()
+        self.assert_denied_without_sending("create", self.create_request())
+        self.assertIn("open the push review", self.err)
+
+    def test_create_for_another_head_sends_nothing(self):
+        self.stock_create()
+        self.approve(self.pr_of(self.create_request()), head="c" * 40)
+        self.assert_denied_without_sending("create", self.create_request())
+
+    def test_create_with_different_title_body_base_or_draft_is_denied(self):
+        self.stock_create()
+        for key, value in (("title", "feat: other"), ("body", "other body"), ("base", "develop"), ("draft", True)):
+            with self.subTest(key=key):
+                self.approve(self.pr_of(self.create_request()))
+                self.assert_denied_without_sending("create", self.create_request(**{key: value}))
+                self.assertIn("differs from the approved push review", self.err)
+                self.assertIn("open the push review", self.err)
+
+    def test_omitted_base_must_be_omitted_in_the_approval(self):
+        self.stock_create()
+        self.approve(self.pr_of(self.create_request()))
+        self.assert_denied_without_sending("create", without(self.create_request(), "base"))
+        self.approve(self.pr_of(without(self.create_request(), "base")))
+        self.assert_denied_without_sending("create", self.create_request())
+
+    def test_create_with_the_approved_text_is_sent(self):
+        self.stock_create()
+        self.approve(self.pr_of(self.create_request()))
+        self.assertEqual(self.run_op("create", self.create_request()), 0, self.err)
+        self.assertEqual([(r.method, r.path) for r in self.github.writes()], [("POST", f"{REPO}/pulls")])
+
+    def test_edit_with_the_approved_body_is_sent(self):
+        self.stock_edit()
+        self.approve({"title": "new title", "body": "new body"})
+        self.assertEqual(self.run_op("edit", self.edit_request()), 0, self.err)
+        self.assertEqual(self.run_op("edit", without(self.edit_request(), "title")), 0, self.err)
+        self.assertEqual([r.body for r in self.github.writes()],
+                         [{"title": "new title", "body": "new body"}, {"body": "new body"}])
+
+    def test_edit_with_a_different_body_is_denied(self):
+        self.stock_edit()
+        self.approve({"title": "new title", "body": "approved body"})
+        self.assert_denied_without_sending("edit", self.edit_request())
+
+    def test_approval_without_pr_text_denies_create_and_edit(self):
+        self.stock_create()
+        self.stock_edit()
+        self.approve(None)
+        self.assert_denied_without_sending("create", self.create_request())
+        self.assertIn("open the push review", self.err)
+        self.assert_denied_without_sending("edit", self.edit_request())
+
+    def test_body_with_crlf_and_zwj_matches_exactly(self):
+        # ZWJ を含む絵文字（男性・ZWJ・女性）と CRLF。記録を経ても 1 文字も変わらない。
+        body = "line 1\r\nfamily " + chr(0x1F468) + chr(0x200D) + chr(0x1F469) + "\r\n"
+        self.stock_create()
+        self.approve(self.pr_of(self.create_request(body=body)))
+        self.assertEqual(self.run_op("create", self.create_request(body=body)), 0, self.err)
+        self.assertEqual(self.github.writes()[0].body["body"], body)
+
+    def test_denial_keeps_the_audit_log(self):
+        self.stock_create()
+        self.run_op("create", self.create_request())
+        last = self.log_records()[-1]
+        self.assertEqual((last["phase"], last["outcome"]), ("decision", "deny"))
 
 
 class RepositoryPolicyTests(Base):
@@ -623,6 +721,7 @@ class GitHubFailureTests(Base):
         self.stock_create()
         self.github.set("GET", REPO, before=lambda: wrapper.on_sigterm(signal.SIGTERM, None),
                         data={"full_name": "Example/Safe", "archived": False, "default_branch": "main"})
+        self.approve(self.pr_of(self.create_request()))
         self.write_request(self.create_request())
         with self.assertRaises(SystemExit) as raised:
             self.run_op("create")
@@ -632,6 +731,7 @@ class GitHubFailureTests(Base):
         self.stock_create()
         self.github.set("POST", f"{REPO}/pulls", status=201, data=self.pull(),
                         before=lambda: wrapper.on_sigterm(signal.SIGTERM, None))
+        self.approve(self.pr_of(self.create_request()))
         self.write_request(self.create_request())
         with self.assertRaises(SystemExit) as raised:
             self.run_op("create")

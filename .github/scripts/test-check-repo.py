@@ -37,6 +37,7 @@ CODEX_HANDOFF_EDIT_DENY = f"Edit({CODEX_HANDOFF_MARKERS}/**)"
 DENY_PUSH = ["Bash(git push)", "Bash(git push *)", "Bash(git -C * push *)", "Bash(git -c * push *)"]
 CRIT_DENY = ["Read(~/.cc-crit/**)", "Edit(~/.crit/**)", "Edit(~/.crit.config.json)", "Edit(~/.cc-crit/**)"]
 CRIT_DENY_READ = ["~/.cc-crit"]
+CRIT_DENY_WRITE = ["~/.cc-crit"]
 LIMA_DENY = ["Read(~/.colima/_lima/_config/**)", "Read(~/.lima/_config/**)"]
 LIMA_DENY_READ = ["~/.colima/_lima/_config", "~/.lima/_config"]
 EDIT_DENY = ["Edit(**/.git/**/hooks/**)"]
@@ -190,7 +191,7 @@ def settings():
                 "allowWrite": ["~/.gstack/projects"],
                 "denyRead": CRIT_DENY_READ + LIMA_DENY_READ + PLAYWRIGHT_DENY_READ + OBSIDIAN_DENY_READ,
                 "denyWrite": list(MISE_DENY_WRITE) + PLAYWRIGHT_DENY_WRITE + OBSIDIAN_DENY_WRITE
-                             + [CODEX_HANDOFF_MARKERS],
+                             + [CODEX_HANDOFF_MARKERS] + CRIT_DENY_WRITE,
             },
         },
         "hooks": {
@@ -996,6 +997,13 @@ class CheckRepoTests(unittest.TestCase):
         data["sandbox"]["filesystem"]["denyRead"].remove("~/.cc-crit")
         self.write_settings(data)
         self.assert_fails("FAIL push-permissions", "~/.cc-crit")
+
+    def test_push_permissions_require_cc_crit_deny_write(self):
+        # push のレビューの承認の記録（~/.cc-crit/approvals）を、~ で起動したセッションの sandbox から書かせない。
+        data = settings()
+        data["sandbox"]["filesystem"]["denyWrite"].remove("~/.cc-crit")
+        self.write_settings(data)
+        self.assert_fails("FAIL push-permissions", "sandbox.filesystem.denyWrite lacks ~/.cc-crit")
 
     def test_missing_cc_crit_read_deny_fails(self):
         data = settings()

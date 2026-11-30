@@ -170,6 +170,25 @@ class ProfileTests(unittest.TestCase):
         cp = self.run_in_profile([GIT, "status", "--short"])
         self.assertEqual(cp.returncode, 0, cp.stderr)
 
+    def test_verified_copy_runs_in_the_profile(self):
+        # cc-crit の make_copy と同じ手順: 作業リポジトリで bundle を作り、PRIVATE_TMP の空のリポジトリに取り込む。
+        work = self.root / "push-work"
+        env = {**self.env(), "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@e",
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@e"}
+        subprocess.run([GIT, "init", "-q", "-b", "feature/probe", str(work)], check=True, env=env)
+        (work / "a.txt").write_text("probe\n")
+        subprocess.run([GIT, "-C", str(work), "add", "a.txt"], check=True, env=env)
+        subprocess.run([GIT, "-C", str(work), "commit", "-q", "-m", "probe"], check=True, env=env)
+        head = subprocess.run([GIT, "-C", str(work), "rev-parse", "HEAD"], check=True, env=env,
+                              capture_output=True, text=True).stdout.strip()
+        bundle, copy = self.private_tmp / "push-probe.bundle", self.private_tmp / "push-probe"
+        for argv in ([GIT, "-C", str(work), "bundle", "create", "--quiet", str(bundle), "refs/heads/feature/probe"],
+                     [GIT, "init", "--quiet", str(copy)],
+                     [GIT, "-C", str(copy), "fetch", "--quiet", "--no-tags", str(bundle), "+refs/heads/feature/probe:refs/copy/0"],
+                     [GIT, "-C", str(copy), "cat-file", "-e", head + "^{commit}"]):
+            cp = self.run_in_profile(argv)
+            self.assertEqual(cp.returncode, 0, (argv, cp.stderr))
+
     def test_crit_review_answers_health(self):
         port = free_port(PORTS)
         proc = subprocess.Popen(
@@ -226,6 +245,16 @@ class ProfileTests(unittest.TestCase):
     def test_write_home_denied(self):
         p = self.home_real / "cc-crit-profile-probe"
         self.assertDenied(f"attempt(lambda: (open({str(p)!r}, 'w').close(), os.remove({str(p)!r})))")
+
+    def test_write_approvals_denied(self):
+        # push のレビューの承認の記録は cc-crit が書く。crit からは書けない。
+        # 承認を一度も書いていなければ、記録の置き場所がまだないので、置き場所を作れないことを確かめる。
+        adir = self.home_real / ".cc-crit" / "approvals"
+        if adir.is_dir():
+            p = adir / "cc-crit-profile-probe.json"
+            self.assertDenied(f"attempt(lambda: (open({str(p)!r}, 'w').close(), os.remove({str(p)!r})))")
+        else:
+            self.assertDenied(f"attempt(lambda: (os.mkdir({str(adir)!r}), os.rmdir({str(adir)!r})))")
 
     def test_write_config_denied(self):
         self.assertDenied(f"attempt(lambda: open({str(self.config)!r}, 'a').close())")

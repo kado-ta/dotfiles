@@ -71,9 +71,9 @@ https://x.com/ai_database/status/2114184481951330365?s=12
 ## Git / GitHub
 
 - main / master / staging に直接コミットしない。コミット前に現在のブランチを確認し、必要なら作業ブランチを切る。`git switch -c` と `git commit` は別の Bash 呼び出しにする（protect-main-branch フックは実行前のブランチで判定するため）。
-- push は、対象リポジトリに移動してから `/usr/local/libexec/claude-push/cc-safe-push` を引数なし・単独で実行する（現在のブランチを origin に送る）。`git push` は deny ルールで実行できない。
-- `cc-safe-push` が拒否（終了コード 2）や失敗（1）を返したら、理由と、実行すべき `git push` のコマンドをユーザーに伝え、別の方法で push しない。
-- PR の作成・編集は、カレントディレクトリに `.cc-pr-request.json` を書き、そのディレクトリで `/usr/local/libexec/claude-push/cc-safe-pr create`（または `edit`）を単独で実行する。形式は `claude/README.md` の cc-safe-pr の節を参照する。
+- push は、対象リポジトリに移動してから `/usr/local/libexec/claude-push/cc-safe-push` を引数なし・単独で実行する（現在のブランチを origin に送る）。`git push` は deny ルールで実行できない。`cc-safe-push` は、`/crit-review` の push のレビューで承認された HEAD だけを送る。
+- `cc-safe-push` が `open the push review` を含む理由で拒否したら、push のレビューを開き直す。それ以外の拒否（終了コード 2）や失敗（1）を返したら、理由と、実行すべき `git push` のコマンドをユーザーに伝え、別の方法で push しない。
+- PR の作成・編集は、カレントディレクトリに `.cc-pr-request.json` を書き、そのディレクトリで `/usr/local/libexec/claude-push/cc-safe-pr create`（または `edit`）を単独で実行する。形式は `claude/README.md` の cc-safe-pr の節を参照する。タイトル・本文・base・draft は、push のレビューで承認したものと同じにする。
 - `cc-safe-pr` が拒否（2）や失敗（1）を返したら、理由を伝える。依頼ファイルは実行のたびに消えるので、再実行するときは書き直す。許可リストにないリポジトリでは、`gh pr create --head <branch>` のコマンドを示して、人間に自分のターミナルで実行してもらう（upstream は設定されないので `--head` が必要）。
 - sandbox 内の `gh` は読み取り専用トークンで動く。PR の作成・編集・マージ、Issue の作成などの書き込みは 403 になるので試さない。許可リストのリポジトリの PR は `cc-safe-pr` を使い、それ以外は人間に依頼する。
 - `cc-safe-pr` が要確認（3）を返したら再実行せず、`create` は `gh pr list`、`edit` は `gh pr view <番号>` で状態を確認して伝える。PR のマージとクローズはしない。
@@ -112,7 +112,7 @@ https://x.com/ai_database/status/2114184481951330365?s=12
 - 今のブランチ以外の PR のレビュー依頼には、作者を問わず、チェックアウトせずに `/code-review medium <PR の URL>` を使う（番号だけなら `gh pr view` で URL にする。URL なら、読めないときにほかの差分をレビューせずに止まる）。`--comment`・`--fix` は付けない。高リスクでも、今のブランチを見るレビュー（`/security-review`・Codex・`interrogate`）は重ねない。`/review <番号>` で今のブランチ以外の PR を頼まれたら、始める前に止めてこちらを提案する。レビューのために PR を手元に取り込まない（PR の hooks などが sandbox の外で動きうる）。`ultra` は、Claude のアカウントに GitHub をつなぐ必要があるので提案しない。
 - Crit での人間のレビューは `/crit-review` で開く。
   - 作業文書の design / plan を書き終えて承認を求めるときは、チャットで頼む代わりに `/crit-review <file>` で開く。`approved: true` が返ったら承認とみなす。
-  - PR を作るときは毎回、push と PR 作成の前に `/crit-review` でブランチの差分を開き、`approved: true` が返るまでどちらもしない。AI のレビュー（`/review`・Codex など）をするときは、その指摘の採否を決め、採用したものを直した後に開く。
+  - push のたびに（PR を作るときと、PR の後の追加の push も）、`/crit-review` の push のレビュー（6 節）を開き、`APPROVED FOR PUSH:` が出るまで push も PR の作成・編集もしない。中身のやり取りは、先にブランチの差分のレビューで行ってよい。AI のレビュー（`/review`・Codex など）をするときは、その指摘の採否を決め、採用したものを直した後に開く。
 
 <!--
 gstack の CLAUDE.md へのルーティング規則の追記案内は routing_declined で止めている。

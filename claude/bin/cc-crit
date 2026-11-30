@@ -6,8 +6,10 @@
 Claude Code が sandbox の外で動かすのは review / reply の完全一致だけなので、
 判定はフックや permission ルールではなく、すべてここで行う。
 crit は同じディレクトリの cc-crit.sb（Crit 専用の Seatbelt profile）と専用の HOME の中で動かす。
-ここでは git を実行しない。index を読む git は core.fsmonitor を起動し、core.hooksPath では止まらないため。
-設計: docs/work/20261111_crit-sandbox/design.md
+git は、crit と同じ profile の中で動かす。index を読む git は core.fsmonitor を起動し、core.hooksPath では
+止まらないため。例外は push のレビューで呼ぶ cc-safe-push の evaluate() で、cc-safe-push と同じく、
+index を読まない git だけを profile の外で動かす。
+設計: docs/work/20261111_crit-sandbox/design.md、docs/work/20261130_KAD-59_crit-push-approval/design.md
 """
 from __future__ import annotations
 
@@ -15,17 +17,22 @@ import contextlib
 import fcntl
 import hashlib
 import http.client
+import importlib.machinery
+import importlib.util
 import json
 import os
 import pwd
 import re
+import shutil
 import signal
 import socket
 import stat
 import subprocess
 import sys
 import time
+import unicodedata
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +40,9 @@ sys.dont_write_bytecode = True
 
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 CRIT = "/opt/homebrew/bin/crit"
+# cc-crit.sb が実行を許す git。push のレビューの写しは、この git を profile の中で動かして作る。
+GIT = "/opt/homebrew/bin/git"
+GIT_TIMEOUT = 300
 OPEN = "/usr/bin/open"
 PROFILE = Path(__file__).resolve().with_name("cc-crit.sb")
 # cc-crit.sb のネットワークの規則と同じ範囲。
@@ -72,7 +82,49 @@ COMMENT_ID = re.compile(r"[cr]_[0-9a-f]{6,16}\Z")
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 # ファイル名では、改行とタブも含めて制御文字を拒否する。
 CONTROL_ANY = re.compile(r"[\x00-\x1f\x7f]")
-FIELDS = {"review": {"files"}, "reply": {"session", "replies"}}
+FIELDS = {"review": {"files", "push"}, "reply": {"session", "replies"}}
+# push のレビュー。承認の記録と、リポジトリ・ブランチ・HEAD の判定は、root 所有の cc-safe-push と cc-safe-pr に任せる。
+PUSH_DIR = Path("/usr/local/libexec/claude-push")
+PUSH_FIELDS = {"since", "pr"}
+SHA = re.compile(r"[0-9a-f]{40}\Z")
+PUSH_WRAPPERS_MISSING = "cc-safe-push and cc-safe-pr must be installed for the push review"
+# push のレビューが使う cc-safe-pr と cc-safe-push の関数とクラス。
+PR_API = ("pr_draft", "Denied")
+PUSH_API = ("evaluate", "write_approval", "discard_approval", "PolicyError")
+PUSH_NOT_APPROVED = ("NOTE: this was a push review. Do not reply with cc-crit reply. Fix the code or the text, "
+                     "commit, write the push request again and open a new push review.")
+# 公開されるもの一覧のファイル。表示のためのコミットにだけ置き、範囲の中では使わせない。
+LISTING_DIR = ".cc-crit-push"
+# Markdown。外から入る 1 行の値はコードスパンに、複数行の中身は囲みに入れ、描画しても HTML のコメントや
+# リンクで文字を隠させない。
+LISTING_NAME = "PUSH.md"
+LISTING_PATH = f"{LISTING_DIR}/{LISTING_NAME}"
+# crit 0.24.0 が拡張子だけで画面から外すもの（internal/session/session.go の isBinaryExtension）。
+# crit を更新したら、この一覧と合っているかを確かめる。
+CRIT_HIDDEN_EXTENSIONS = frozenset((
+    ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".webp", ".svg",
+    ".mp3", ".mp4", ".wav", ".avi", ".mov", ".mkv",
+    ".zip", ".tar", ".gz", ".bz2", ".xz", ".7z", ".rar",
+    ".exe", ".dll", ".so", ".dylib", ".bin",
+    ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
+    ".woff", ".woff2", ".ttf", ".otf", ".eot",
+    ".pyc", ".class", ".o", ".a",
+))
+COPY_FAILED = "the commits could not be copied with verified hashes"
+LISTING_MESSAGE = "cc-crit: push review listing (not pushed)"
+LISTING_IDENTITY = ("-c", "user.name=cc-crit", "-c", "user.email=cc-crit@localhost")
+# 見えない文字として一覧に挙げるもの: Unicode の Cf・Cc（改行とタブを除く）・Zs（U+0020 を除く）・Zl・Zp と、
+# 分類では見える文字でも、表示では空白になるか何も出ない文字（ハングルの埋め字、点字の空白、異体字セレクタなど）。
+INVISIBLE_RANGES = ((0x034F, 0x034F), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F), (0x2800, 0x2800),
+                    (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFFA0, 0xFFA0), (0xE0100, 0xE01EF))
+BACKSLASH = chr(92)
+# crit が Finish のときに単独の行で出す承認の判定（2026-11-30 に range モードでも確かめた）。終了コードは、
+# コメントが残っていても 0 なので、判定に使えない。
+APPROVED_LINE = "approved: true"
+NOT_APPROVED_LINE = "approved: false"
+SESSION_IN_LINE = re.compile(r"\(session ([0-9a-f]{12})")
+ORIGIN_REF = re.compile(r"refs/remotes/origin/[A-Za-z0-9][A-Za-z0-9._/-]*\Z")
+NO_BASE = "cannot find the base branch in origin; fetch it, or write since in the request"
 REPLY_FIELDS = {"reply_to", "body"}
 # Finish の後に crit が出す案内文（crit の Go のテンプレート）。既定の案内は crit comment で返信し、
 # crit --session で次のラウンドへ進むよう書くが、Claude Code からは crit を直接実行できない。
@@ -186,7 +238,59 @@ def parse_replies(obj: dict[str, Any]) -> dict[str, Any]:
     return {"session": session, "replies": result}
 
 
-def parse_request(raw: bytes, op: str) -> dict[str, Any]:
+def load_module(name: str, path: Path) -> Any:
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    loader.exec_module(module)
+    return module
+
+
+def load_push_wrappers(directory: Path = PUSH_DIR) -> tuple[Any, Any]:
+    """cc-safe-pr と、それが同じディレクトリから読み込む cc-safe-push を返す。
+
+    本番の置き場所では、Claude が書き換えられないこと（root 所有で、グループとほかのユーザーが書けない）を確かめる。
+    """
+    try:
+        if directory == PUSH_DIR:
+            for path in (directory / "cc-safe-pr", directory / "cc-safe-push"):
+                st = os.lstat(path)
+                if not stat.S_ISREG(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o022:
+                    raise Denied(f"{path} must be a root-owned file that only root can write")
+            for ancestor in (directory, *directory.parents):
+                st = os.lstat(ancestor)
+                if not stat.S_ISDIR(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o022:
+                    raise Denied(f"unsafe directory for the push wrappers: {ancestor}")
+        pr_module = load_module("cc_safe_pr", directory / "cc-safe-pr")
+        push_module = pr_module.load_push_policy()
+    except Denied:
+        raise
+    except Exception:
+        raise Denied(PUSH_WRAPPERS_MISSING)
+    # 古い版が入っていると、人間が承認した後で落ちる。先に確かめる。
+    if not all(hasattr(pr_module, name) for name in PR_API) or not all(hasattr(push_module, name) for name in PUSH_API):
+        raise Denied("cc-safe-push and cc-safe-pr are outdated; reinstall cc-crit, cc-safe-push and cc-safe-pr together")
+    return pr_module, push_module
+
+
+def parse_push(value: Any, pr_module: Any) -> dict[str, Any]:
+    if not isinstance(value, dict) or not set(value) <= PUSH_FIELDS:
+        raise Denied("push may have only since and pr")
+    since = value.get("since")
+    if since is not None and (not isinstance(since, str) or not SHA.match(since)):
+        raise Denied("since must be a 40-character lowercase commit SHA")
+    pr = value.get("pr")
+    if pr is not None:
+        # create の依頼と同じ規則（cc-safe-pr の pr_draft）で確かめる。
+        try:
+            pr = pr_module.pr_draft(pr)
+        except pr_module.Denied as e:
+            raise Denied(e.reason)
+    return {"since": since, "pr": pr}
+
+
+def parse_request(raw: bytes, op: str, pr_module: Any = None) -> dict[str, Any]:
     # エラーメッセージに内容を含めない。リンク先のファイルの内容が出ることがある。
     try:
         obj = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_keys, parse_constant=reject_constant)
@@ -197,6 +301,10 @@ def parse_request(raw: bytes, op: str) -> dict[str, Any]:
     if op == "review":
         if not set(obj) <= FIELDS["review"]:
             raise Denied("request has unknown fields")
+        if "push" in obj:
+            if "files" in obj:
+                raise Denied("a push review cannot have files")
+            return {"push": parse_push(obj["push"], pr_module or load_push_wrappers()[0])}
         return {"files": parse_files(obj.get("files", []))}
     if set(obj) != FIELDS["reply"]:
         raise Denied("request has missing or unknown fields")
@@ -538,14 +646,427 @@ def sandbox_argv(home_real: Path, crit_home: Path, argv: list[str]) -> list[str]
             *argv]
 
 
-def run_review(files: list[str], top: Path, home_real: Path, crit_home: Path, lock: StartLock) -> int:
+def profile_git(home_real: Path, crit_home: Path, cwd: Path, *args: str, stdin: bytes | None = None) -> bytes:
+    """git を crit と同じ profile と環境変数で動かす。sandbox の外では git を動かさない。"""
+    try:
+        cp = subprocess.run(sandbox_argv(home_real, crit_home, [GIT, *args]), cwd=cwd, env=crit_env(crit_home),
+                            input=stdin, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=GIT_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired):
+        raise Denied("git failed in the Crit profile")
+    # stderr は出さない。リポジトリの中のファイルの内容が出ることがある。
+    if cp.returncode:
+        raise Denied("git failed in the Crit profile")
+    return cp.stdout
+
+
+def remove_copy(path: Path, crit_home: Path) -> None:
+    if path.parent != private_tmp(crit_home) or not path.name.startswith("push-") or path.is_symlink():
+        raise Denied(f"refusing to remove {path}")
+    shutil.rmtree(path, ignore_errors=True)
+
+
+def make_copy(top: Path, branch: str, head: str, home_real: Path, crit_home: Path,
+              extra_refs: tuple[str, ...] = ()) -> Path:
+    """push のレビューで crit に見せる写しを、~/.cc-crit/tmp の下に作る。
+
+    作業リポジトリのオブジェクトは sandbox から書き換えられ、git は読むときにハッシュを確かめない。
+    bundle を作って取り込むと、index-pack が中身からハッシュを計算し直すので、差し替えたオブジェクトでは失敗する。
+    fetch で作業リポジトリから直接取り込む方法は、git-upload-pack をシェル経由で起動するので profile が止める。
+    """
+    tmp = private_tmp(crit_home)
+    name = f"push-{uuid.uuid4().hex}"
+    copy, bundle = tmp / name, tmp / f"{name}.bundle"
+    refs = (f"refs/heads/{branch}", *extra_refs)
+    try:
+        try:
+            # bundle は SHA だけでは作れないので、ref で作り、取り込んだ先端を確かめる。
+            profile_git(home_real, crit_home, top, "bundle", "create", "--quiet", str(bundle), *refs)
+            profile_git(home_real, crit_home, tmp, "init", "--quiet", str(copy))
+            profile_git(home_real, crit_home, copy, "fetch", "--quiet", "--no-tags", str(bundle),
+                        *(f"+{ref}:refs/copy/{i}" for i, ref in enumerate(refs)))
+            tip = profile_git(home_real, crit_home, copy, "rev-parse", "--verify", "refs/copy/0^{commit}")
+        except Denied:
+            raise Denied(COPY_FAILED)
+        if tip.decode("ascii", "replace").strip() != head:
+            raise Denied("the branch moved after it was checked; open the push review again")
+    except BaseException:
+        remove_copy(copy, crit_home)
+        raise
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(bundle)
+    return copy
+
+
+def check_range(copy: Path, base: str, head: str, home_real: Path, crit_home: Path) -> None:
+    """範囲が push のレビューで見せられる形であることを確かめる。"""
+    try:
+        profile_git(home_real, crit_home, copy, "merge-base", "--is-ancestor", base, head)
+    except Denied:
+        raise Denied("since must be an ancestor of HEAD")
+    # マージのコミットも、それぞれの親との差分を見る（-m）。パスは -z で区切る。
+    raw = profile_git(home_real, crit_home, copy, "log", "--format=", "--raw", "-r", "-m", "-z", "--no-abbrev",
+                      "--no-renames", f"{base}..{head}")
+    for _, new_mode, _, _, name in raw_entries(raw):
+        if new_mode == "160000":
+            raise Denied("submodule changes cannot be pushed from Claude; push them from a terminal")
+        if name == LISTING_DIR or name.startswith(LISTING_DIR + "/"):
+            raise Denied(f"{LISTING_DIR} is reserved for the push review listing")
+        if unshowable_name(name):
+            raise Denied("file names crit cannot show (not UTF-8, not NFC, control characters or a leading ':')"
+                         " cannot be pushed from Claude; push them from a terminal")
+    if profile_git(home_real, crit_home, copy, "ls-tree", "--name-only", head, "--", LISTING_DIR).strip():
+        raise Denied(f"{LISTING_DIR} is reserved for the push review listing")
+    # crit は拡張子だけで画面からファイルを外す（--no-ignore でも外れない）。累積で足すか変えるファイルにあれば拒否する。
+    cumulative = profile_git(home_real, crit_home, copy, "diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-abbrev",
+                             base, head)
+    for _, new_mode, _, _, name in raw_entries(cumulative):
+        if new_mode != "000000" and crit_extension(name) in CRIT_HIDDEN_EXTENSIONS:
+            raise Denied(f"files crit does not show ({crit_extension(name)}) cannot be pushed from Claude;"
+                         " push them from a terminal")
+    # crit の画面はバイナリの中身を出さない。base から届かない（GitHub に新しく出る）blob に NUL があれば、
+    # 途中のコミットにだけあっても、git がテキストとみなす位置（先頭の 8000 バイトより後ろ）にあっても、
+    # symlink の blob でも拒否する。base がすでに持つもの（マージで取り込んだものなど）は数えない。
+    blobs = new_blobs(copy, base, head, home_real, crit_home)
+    if blobs and any(b"\0" in content for content in batch_blobs(copy, blobs, home_real, crit_home)):
+        raise Denied("binary files cannot be pushed from Claude; push them from a terminal")
+
+
+def unshowable_name(path: str) -> bool:
+    """crit の画面で、名前は出ても中身を取り損ねるパス。
+
+    UTF-8 でない名前は crit の JSON で � に変わる。NFC でない名前は macOS の git が引数を合成形に変える。
+    制御文字は crit が組み立てるパッチの見出しを崩す。「:」で始まる名前は、crit が渡す git の pathspec の
+    magic として読まれる。どれも、別の差分か空の差分が出る。
+    """
+    if path.startswith(":") or any(unicodedata.category(ch) in ("Cs", "Cc") for ch in path):
+        return True
+    return not unicodedata.is_normalized("NFC", path)
+
+
+def crit_extension(path: str) -> str:
+    """crit が画面から外すかを決める拡張子。Go の filepath.Ext と strings.ToLower に合わせる。"""
+    name = path.rsplit("/", 1)[-1]
+    dot = name.rfind(".")
+    # Go の ToLower は 1 文字を 1 文字にする（İ は i）。Python の lower() は 2 文字にすることがあるので、先頭を取る。
+    return "".join(ch.lower()[0] for ch in name[dot:]) if dot >= 0 else ""
+
+
+def new_blobs(copy: Path, base: str, head: str, home_real: Path, crit_home: Path) -> list[str]:
+    """head から届き、base から届かない blob。"""
+    objects = profile_git(home_real, crit_home, copy, "rev-list", "--objects", "--no-object-names", f"{base}..{head}")
+    if not objects.strip():
+        return []
+    typed = profile_git(home_real, crit_home, copy, "cat-file", "--batch-check=%(objectname) %(objecttype)",
+                        stdin=objects)
+    wanted = objects.decode("ascii", "replace").split()
+    lines = typed.decode("ascii", "replace").splitlines()
+    # 出力は入力と同じ順に 1 行ずつ。件数か OID が違えば、検査が抜けないように拒否する。
+    if len(lines) != len(wanted):
+        raise Denied("unexpected git output")
+    blobs = []
+    for sha, line in zip(wanted, lines):
+        fields = line.split(" ")
+        if len(fields) != 2 or fields[0] != sha or fields[1] == "missing":
+            raise Denied("unexpected git output")
+        if fields[1] == "blob":
+            blobs.append(fields[0])
+    return blobs
+
+
+def batch_blobs(copy: Path, shas: list[str], home_real: Path, crit_home: Path) -> list[bytes]:
+    """cat-file --batch で blob の中身をまとめて読む。出力の形が違えば拒否する。"""
+    out = profile_git(home_real, crit_home, copy, "cat-file", "--batch", stdin=("\n".join(shas) + "\n").encode("ascii"))
+    contents, pos = [], 0
+    for sha in shas:
+        end = out.find(b"\n", pos)
+        header = out[pos:end].split(b" ") if end >= 0 else []
+        if len(header) != 3 or header[0] != sha.encode("ascii") or header[1] != b"blob" \
+                or not header[2].isdigit():
+            raise Denied("unexpected git output")
+        size = int(header[2])
+        if out[end + 1 + size:end + 2 + size] != b"\n":
+            raise Denied("unexpected git output")
+        contents.append(out[end + 1:end + 1 + size])
+        pos = end + 2 + size
+    if pos != len(out):
+        raise Denied("unexpected git output")
+    return contents
+
+
+def is_invisible(ch: str) -> bool:
+    if ch in "\n\t":
+        return False
+    category = unicodedata.category(ch)
+    # Cs は UTF-8 でないパスなど（surrogateescape）の孤立したサロゲート。そのままでは UTF-8 に書けない。
+    if category in ("Cf", "Cc", "Cs", "Zl", "Zp") or (category == "Zs" and ch != " "):
+        return True
+    return any(low <= ord(ch) <= high for low, high in INVISIBLE_RANGES)
+
+
+def escape_char(ch: str) -> str:
+    code = ord(ch)
+    return BACKSLASH + ("u%04x" % code if code <= 0xFFFF else "U%08x" % code)
+
+
+def crlf(text: str, i: int) -> bool:
+    # CRLF の CR は改行の一部とみなす。
+    return text[i] == "\r" and text[i + 1:i + 2] == "\n"
+
+
+def invisible_chars(text: str) -> list[tuple[int, int, str]]:
+    """見えない文字の（行, 列, 表記）。行と列は 1 から数え、列は Unicode の文字単位。"""
+    result, line, column = [], 1, 0
+    for i, ch in enumerate(text):
+        if ch == "\n":
+            line, column = line + 1, 0
+            continue
+        column += 1
+        if is_invisible(ch) and not crlf(text, i):
+            result.append((line, column, escape_char(ch)))
+    return result
+
+
+def escape_invisible(text: str) -> str:
+    return "".join(escape_char(ch) if is_invisible(ch) and not crlf(text, i) else ch for i, ch in enumerate(text))
+
+
+def escape_line(text: str) -> str:
+    """1 行に出す値（パス、symlink の先、タイトルなど）。改行とタブも書き換え、行を差し込ませない。"""
+    return "".join(escape_char(ch) if is_invisible(ch) or ch in "\n\t" else ch for ch in text)
+
+
+def code_span(text: str) -> str:
+    """Markdown のコードスパン。中の HTML・リンク・強調は描画されない。
+
+    中身のバッククォートより長い区切りにし、前後に空白を 1 つずつ置く（描画のときに 1 つずつ取られる）。
+    """
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    fence = "`" * (longest + 1)
+    return f"{fence} {text} {fence}"
+
+
+def inline(text: str) -> str:
+    """一覧に 1 行で出す、外から入る値（パス、symlink の先、ブランチ、タイトル、場所など）。"""
+    return code_span(escape_line(text))
+
+
+def fenced(text: str, info: str = "text") -> list[str]:
+    # 中身のバッククォートより長い囲みにする。中身で囲みを閉じさせない。
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    fence = "`" * max(3, longest + 1)
+    return [fence + info, text.rstrip("\n"), fence]
+
+
+def raw_entries(raw: bytes) -> list[tuple[str, str, str, str, str]]:
+    """git の --raw -z の出力を（old mode, new mode, old sha, new sha, path）にする。"""
+    tokens, result, i = raw.split(b"\0"), [], 0
+    while i < len(tokens):
+        header = tokens[i].lstrip(b"\n")
+        if not header.startswith(b":"):
+            i += 1
+            continue
+        fields = header[1:].decode("ascii", "replace").split(" ")
+        if len(fields) != 5 or i + 1 >= len(tokens):
+            raise Denied("unexpected git output")
+        result.append((fields[0], fields[1], fields[2], fields[3], tokens[i + 1].decode("utf-8", "surrogateescape")))
+        i += 2
+    return result
+
+
+def listing_text(copy: Path, base: str, head: str, decision: Any, push: dict[str, Any],
+                 home_real: Path, crit_home: Path) -> str:
+    """push で公開されるもののうち、crit の range モードの画面に出ないものを、すべて書いた Markdown。"""
+    def git(*args: str) -> bytes:
+        return profile_git(home_real, crit_home, copy, "--literal-pathspecs", *args)
+
+    commits = git("rev-list", "--reverse", f"{base}..{head}").decode("ascii").split()
+    cumulative = raw_entries(git("diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-abbrev", base, head))
+    final = {path: (new_mode, new_sha) for _, new_mode, _, new_sha, path in cumulative}
+    scan: list[tuple[str, str]] = [("ブランチ名", decision.branch)]
+    out = ["# 公開されるもの一覧（push のレビュー）", "",
+           "このファイルは、画面に出ないものを見せるために cc-crit が作った。push されない。", "",
+           "## 送り先", "", f"- リポジトリ: {inline(decision.slug)}", f"- ブランチ: {inline(decision.branch)}",
+           f"- 範囲: {base}..{head}（コミット {len(commits)} 個）", "", "## PR", ""]
+    pr = push.get("pr")
+    if pr is None:
+        out += ["PR の文面はない（push だけを承認する）。この承認では PR を作れない。", ""]
+    else:
+        pr_base = inline(pr["base"]) if "base" in pr else "（リポジトリの既定のブランチ）"
+        out += [f"- タイトル: {inline(pr['title'])}", f"- base: {pr_base}",
+                f"- draft: {'true' if pr.get('draft') else 'false'}", "", "本文:", "",
+                *fenced(escape_invisible(pr["body"])), ""]
+        scan += [("PR のタイトル", pr["title"]), ("PR の本文", pr["body"])]
+    status = {"000000": "削除"}
+    changed = [f"- {'追加' if old_mode == '000000' else status.get(new_mode, '変更')}: {inline(path)}"
+               for old_mode, new_mode, _, _, path in cumulative]
+    out += [f"## 変わるファイル（{len(changed)} 件）", "",
+            "base..HEAD で変わるファイルのすべて。画面のファイルの数と見比べる。", "", *(changed or ["なし。"]), ""]
+    out += ["## コミット", ""]
+    hidden: list[str] = []
+    for sha in commits:
+        # UTF-8 として読めないバイトは \xNN と書き、中身のバイトを見せる（� に置き換えない）。
+        raw = git("cat-file", "commit", sha).decode("utf-8", "backslashreplace")
+        out += [f"### {sha}", "", *fenced(escape_invisible(raw)), ""]
+        scan.append((f"コミット {sha[:12]}", raw))
+        parents = git("rev-list", "--parents", "-n", "1", sha).decode("ascii").split()[1:]
+        # 根のコミットは空の木と比べる。マージは最初の親と比べる（ほかの親のコミットも範囲に入る）。
+        changes = git("diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-abbrev", "--root",
+                      *(parents[:1] or []), sha)
+        for old_mode, new_mode, _, new_sha, path in raw_entries(changes):
+            scan.append((f"パス（{sha[:12]}）", path))
+            if new_mode == "000000" or final.get(path) == (new_mode, new_sha):
+                continue
+            if parents:
+                patch = git("diff", "--no-color", "--no-ext-diff", "--no-textconv", parents[0], sha, "--", path)
+            else:
+                patch = git("show", "--no-color", "--no-ext-diff", "--no-textconv", "--format=", sha, "--", path)
+            text = patch.decode("utf-8", "backslashreplace")
+            hidden += [f"### {sha[:12]} {inline(path)}", "", *fenced(escape_invisible(text), "diff"), ""]
+            scan.append((f"途中の変更 {sha[:12]} {path}", text))
+    out += ["## 累積の差分に出ない変更", ""]
+    out += hidden or ["なし（途中のコミットにだけある変更はない）。", ""]
+    modes: list[str] = []
+    for path, (new_mode, new_sha) in final.items():
+        if new_mode == "120000":
+            target = git("cat-file", "blob", new_sha).decode("utf-8", "surrogateescape")
+            modes.append(f"- symlink: {inline(path)} -> {inline(target)}")
+            scan.append((f"symlink の先 {path}", target))
+        elif new_mode in ("100644", "100755"):
+            content = git("cat-file", "blob", new_sha)
+            # NUL を含むファイルはバイナリとみなし、見えない文字を数えない（git の判定と同じ）。
+            if b"\0" not in content:
+                # UTF-8 として読めないバイトは孤立したサロゲートになり、見えない文字として場所を出す。
+                scan.append((f"ファイル {path}", content.decode("utf-8", "surrogateescape")))
+    for old_mode, new_mode, _, _, path in cumulative:
+        if old_mode != "000000" and new_mode != "000000" and old_mode != new_mode:
+            modes.append(f"- mode: {inline(path)}: {old_mode} -> {new_mode}")
+        elif old_mode == "000000" and new_mode == "100755":
+            # 新しいファイルの実行の属性も、画面には出ない。
+            modes.append(f"- mode: {inline(path)}: (new) -> {new_mode}")
+    out += ["## mode の変化と symlink の先", "", *(modes or ["なし。"]), ""]
+    found = [f"- {inline(where)}: {line} 行 {column} 列 {code}"
+             for where, text in scan for line, column, code in invisible_chars(text)]
+    out += ["## 見えない文字", "", *(found or ["なし。"]), ""]
+    return "\n".join(out)
+
+
+def add_listing_commit(copy: Path, head: str, text: str, home_real: Path, crit_home: Path) -> str:
+    """head の木に一覧のファイルを足した、表示のためだけのコミットを写しの中に作る。"""
+    def git(*args: str, stdin: bytes | None = None) -> str:
+        return profile_git(home_real, crit_home, copy, *LISTING_IDENTITY, *args, stdin=stdin).decode("ascii").strip()
+
+    blob = git("hash-object", "-w", "--stdin", stdin=(text.rstrip("\n") + "\n").encode("utf-8"))
+    sub = git("mktree", "-z", stdin=f"100644 blob {blob}\t{LISTING_NAME}\0".encode("ascii"))
+    entries = profile_git(home_real, crit_home, copy, "ls-tree", "-z", head)
+    root = git("mktree", "-z", stdin=entries + f"040000 tree {sub}\t{LISTING_DIR}\0".encode("ascii"))
+    return git("commit-tree", root, "-p", head, "-m", LISTING_MESSAGE)
+
+
+def approved(lines: list[str], code: int) -> bool:
+    """crit が承認を返したか。crit 自身が単独の行で出す判定だけを数え、ほかの行の中の文字列は数えない。"""
+    # crit の起動（daemon を起動したか、つないだ）の行の後に出た判定だけを数える。
+    start = next((i for i, line in enumerate(lines) if (STARTED.search(line) or CONNECTED.search(line))), None)
+    if start is None:
+        return False
+    verdicts = [line.rstrip("\n") for line in lines[start + 1:] if line.rstrip("\n") in (APPROVED_LINE, NOT_APPROVED_LINE)]
+    return code == 0 and verdicts == [APPROVED_LINE]
+
+
+def default_base_ref(top: Path, push: dict[str, Any], home_real: Path, crit_home: Path) -> str:
+    """since がないときの範囲の起点のブランチ（PR の base、なければ origin の既定のブランチ）の ref。
+
+    作業リポジトリの remote-tracking ref は sandbox から書けるので、ここで決めるのは候補だけ。
+    範囲の外のコミットを送らせないことは、cc-safe-push が push のときにリモートで確かめる。
+    """
+    pr = push.get("pr") or {}
+    try:
+        if "base" in pr:
+            ref = f"refs/remotes/origin/{pr['base']}"
+        else:
+            ref = profile_git(home_real, crit_home, top, "symbolic-ref", "--quiet",
+                              "refs/remotes/origin/HEAD").decode("ascii").strip()
+        if not ORIGIN_REF.match(ref):
+            raise Denied(NO_BASE)
+        profile_git(home_real, crit_home, top, "rev-parse", "--verify", "--quiet", ref + "^{commit}")
+    except (Denied, UnicodeDecodeError):
+        raise Denied(NO_BASE)
+    return ref
+
+
+def stop_daemon(copy: Path, home_real: Path, crit_home: Path) -> None:
+    # コメントが残ったとき、daemon は写しのディレクトリで動き続ける。写しを消す前に止める。
+    with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+        subprocess.run(sandbox_argv(home_real, crit_home, [CRIT, "stop"]), cwd=copy, env=crit_env(crit_home),
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+
+
+def run_push_review(push: dict[str, Any], top: Path, home_real: Path, crit_home: Path, lock: StartLock) -> int:
+    """push のレビュー。承認されたら、cc-safe-push と cc-safe-pr が照らし合わせる記録を書く。"""
+    _, policy = load_push_wrappers()
+    d = policy.evaluate(top)
+    if d.kind != "allow":
+        raise Denied(d.reason)
+    # 前の承認を先に消す。このレビューが見送られたら、前の承認でも push や PR の作成が通らないように。
+    try:
+        policy.discard_approval(home_real, d)
+    except policy.PolicyError as e:
+        raise Denied(str(e))
+    # 写しを作るあいだ（大きなリポジトリでは時間がかかる）は、ほかの cc-crit の起動を待たせない。
+    lock.release()
+    since = push.get("since")
+    copy = make_copy(top, d.branch, d.sha, home_real, crit_home,
+                     () if since else (default_base_ref(top, push, home_real, crit_home),))
+    try:
+        if since:
+            base = since
+        else:
+            try:
+                base = profile_git(home_real, crit_home, copy, "merge-base", d.sha, "refs/copy/1").decode("ascii").strip()
+            except Denied:
+                raise Denied("the branch has no common history with the base branch")
+        check_range(copy, base, d.sha, home_real, crit_home)
+        text = listing_text(copy, base, d.sha, d, push, home_real, crit_home)
+        listing = add_listing_commit(copy, d.sha, text, home_real, crit_home)
+        start_lock = acquire_lock(crit_home.parent)
+        try:
+            write_config(crit_home, copy, pwd.getpwuid(os.getuid()).pw_name)
+            lines: list[str] = []
+            try:
+                # --no-ignore: crit の既定の ignore_patterns（.crit/）で、画面からファイルを外させない。
+                code = run_review([], copy, home_real, crit_home, start_lock,
+                                  ("--range", f"{base}..{listing}", "--no-ignore"), lines)
+            finally:
+                stop_daemon(copy, home_real, crit_home)
+        finally:
+            start_lock.release()
+        if not approved(lines, code):
+            # crit の案内文（全体の設定で、ほかのレビューと共有）は reply を勧めるが、push のレビューでは使わない。
+            print(PUSH_NOT_APPROVED, flush=True)
+            return code
+        # 記録の head は、画面に出したコミット。Finish の時点の HEAD は読み直さない。
+        record = {"version": 1, "git_common_dir": d.common, "github": d.slug, "branch": d.branch, "head": d.sha,
+                  "base": base, "pr": push.get("pr"), "approved_at": datetime.now(timezone.utc).isoformat(),
+                  "crit_session": next((m.group(1) for m in map(SESSION_IN_LINE.search, lines) if m), "")}
+        try:
+            policy.write_approval(home_real, record)
+        except policy.PolicyError as e:
+            raise Failed(str(e))
+        print(f"APPROVED FOR PUSH: {d.slug} {d.branch} {d.sha[:12]}", flush=True)
+        return code
+    finally:
+        remove_copy(copy, crit_home)
+
+
+def run_review(files: list[str], top: Path, home_real: Path, crit_home: Path, lock: StartLock,
+               extra: tuple[str, ...] = (), captured: list[str] | None = None) -> int:
     registry = crit_home / ".crit" / "sessions"
     free = check_ports(registry)
     # 空きがなくても、同じ session の daemon が生きていれば、crit は -p を使わずにつなぐ。
     # 生きていなければ、範囲内の使用中のポートで待ち受けに失敗して終わる。
     port = PORTS[0] if free is None else free
     argv = sandbox_argv(home_real, crit_home,
-                        [CRIT, "--no-open", "-p", str(port), "-o", str(crit_home / ".crit"), *files])
+                        [CRIT, "--no-open", "-p", str(port), "-o", str(crit_home / ".crit"), *extra, *files])
     child = subprocess.Popen(argv, cwd=top, env=crit_env(crit_home), stdin=subprocess.DEVNULL,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     opened = False
@@ -554,6 +1075,8 @@ def run_review(files: list[str], top: Path, home_real: Path, crit_home: Path, lo
         for line in child.stdout:
             sys.stdout.write(line)
             sys.stdout.flush()
+            if captured is not None:
+                captured.append(line)
             if STARTED.search(line) or CONNECTED.search(line):
                 # daemon がポートで待ち受けたか、既存の daemon につないだ。ほかの cc-crit を通す。
                 started = True
@@ -600,6 +1123,8 @@ def execute(op: str) -> int:
     try:
         # crit は toplevel で動かす。どのサブディレクトリから呼んでも、同じレビューと信頼の判定になる。
         write_config(crit_home, top, pwd.getpwuid(os.getuid()).pw_name)
+        if "push" in request:
+            return run_push_review(request["push"], top, home_real, crit_home, lock)
         if op == "review":
             return run_review(resolve_files(request["files"], cwd, top), top, home_real, crit_home, lock)
         lock.release()

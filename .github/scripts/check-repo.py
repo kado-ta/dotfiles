@@ -96,6 +96,9 @@ CRIT_DENY = (
     "Edit(~/.cc-crit/**)",
 )
 CRIT_DENY_READ = ("~/.cc-crit",)
+# cc-crit は push のレビューの承認の記録を ~/.cc-crit/approvals に書き、cc-safe-push と cc-safe-pr が読む。
+# ~ で起動したセッションでは allowWrite の . に入るので、sandbox から書かせない。
+CRIT_DENY_WRITE = ("~/.cc-crit",)
 # Colima（Lima）の VM に SSH で入る鍵。Colima は $HOME を書き込み可能でマウントするので、VM に入れると sandbox を抜けられる。
 LIMA_DENY = ("Read(~/.colima/_lima/_config/**)", "Read(~/.lima/_config/**)")
 LIMA_DENY_READ = ("~/.colima/_lima/_config", "~/.lima/_config")
@@ -610,6 +613,9 @@ def check_push_permissions(root):
     deny_read = settings.get("sandbox", {}).get("filesystem", {}).get("denyRead", [])
     errors += [f"{SETTINGS}: sandbox.filesystem.denyRead lacks {path}" for path in CRIT_DENY_READ + LIMA_DENY_READ
                if path not in deny_read]
+    deny_write = settings.get("sandbox", {}).get("filesystem", {}).get("denyWrite", [])
+    errors += [f"{SETTINGS}: sandbox.filesystem.denyWrite lacks {path}" for path in CRIT_DENY_WRITE
+               if path not in deny_write]
     network = settings.get("sandbox", {}).get("network", {})
     errors += [f"{SETTINGS}: sandbox.network.{key} must not be set" for key in FORBIDDEN_NETWORK if network.get(key)]
     return errors
