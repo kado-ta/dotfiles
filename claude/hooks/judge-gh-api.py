@@ -41,8 +41,12 @@ CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f]")
 DETECT = re.compile(r"(?<![0-9A-Za-z_.-])gh(?:\s+-\S+(?:\s+[^-\s]\S*)?)*\s+api(?![0-9A-Za-z-])")
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")
 GH_ENV = re.compile(r"^(?:GH|GITHUB)_[A-Za-z0-9_]*(?:\+?=|$)")
-# ${NAME:=value} のような、展開のときに変数へ代入する形。
-ASSIGNING_EXPANSION = re.compile(r"\$\{[^}]*=")
+# ${NAME:=value} のような、展開のときに変数へ代入する形。次の ${ の手前で止めて、閉じない ${ が多い文でも
+# 線形の時間で終わらせる（後ろの ${ から当てても同じ = に届くので、一致するかどうかは変わらない）。
+ASSIGNING_EXPANSION = re.compile(r"\$\{(?:[^}$]|\$(?!\{))*=")
+# gh が今のディレクトリのリポジトリの値で埋めるプレースホルダー（gh 2.106.0 の placeholderRE と同じ。\b は ASCII）。
+PLACEHOLDER = re.compile(r":(?:owner|repo|branch)\b|\{[a-z]+\}", re.ASCII)
+PLACEHOLDER_SEGMENTS = {"{owner}", "{repo}", ":owner", ":repo"}
 # シェルの状態（環境変数・エイリアス・関数・オプション）を変えうるコマンド。gh api と同じコマンドの行にあれば承認に回す。
 SHELL_STATE = {"export", "declare", "typeset", "local", "readonly", "integer", "float", "set", "setopt", "unsetopt",
                "read", "vared", "builtin", "alias", "unalias", "unset", "eval", "source", ".", "hash", "function",
@@ -76,7 +80,7 @@ MAX_FIELDS, MAX_VISITS = 50, 1000
 RISKY_PREFIXES = ("delete", "remove", "merge", "close", "archive", "transfer", "revoke", "dismiss", "disable",
                   "cancel", "abort")
 NOTES = {
-    "hostname": "送り先が github.com ではない",
+    "hostname": "--hostname で送り先を指定している",
     "url": "送り先が URL で指定されている",
     "input": "手元のファイルを送る",
     "variable": "値に変数がある（送る中身が決まらない）",
@@ -88,10 +92,15 @@ NOTES = {
     "graphql-path": "GraphQL のエンドポイントに送る形で、中身を確かめられない",
     "unusual-path": "エンドポイントに #・%・. や .. の区切りがある（送り先のパスが変わりうる）",
     "jq-env": "--jq が環境変数を読む（トークンが出うる）",
+    "placeholder": "プレースホルダー（{owner} など）を埋めた後の送り先を確かめられない",
 }
 # これがあると、メソッドや送り先が説明のとおりだと言えない。説明の種類を「判定できない」にする。
 UNCERTAIN = {"unknown-option", "extra-positional", "expansion", "missing-value", "no-endpoint", "variable", "header",
-             "graphql-path", "unusual-path"}
+             "graphql-path", "unusual-path", "placeholder"}
+# --hostname がないとき、gh は認証の設定や GH_HOST の既定のホストに送る。判定の処理からは確かめられない。
+DEFAULT_HOST = "gh の既定のホスト（通常は github.com）"
+# 説明の重さ。承認画面では重い順に並べ、件数もこの値で数える（説明の文はコマンドの値を含むので読まない）。
+WRITE, UNKNOWN, READ = 0, 1, 2
 COUNT_MESSAGE = "gh api が引数の文字列や、別のシェル・コマンド置換の中にあり、呼び出しを確かめられない"
 GATE_MESSAGE = "（コマンドの形が、自動にする単純な形（cd … && gh api … と jq などへのパイプ）に当たらないので承認に回す） "
 
@@ -255,7 +264,10 @@ def split_commands(text):
 
 
 def parse_call(args):
-    """gh api の後ろの語を読み、判定と説明に使う内容を返す。problems が空なら自動。"""
+    """gh api の後ろの語を読み、判定と説明に使う内容を返す。
+
+    problems が空であることは、自動にする条件の 1 つ。コマンド全体が単純な形（GATE）に一致することも要る（judge）。
+    """
     info = {"endpoint": None, "method": None, "fields": [], "headers": [], "hostname": None,
             "inputs": [], "problems": []}
     problems = info["problems"]
@@ -333,6 +345,12 @@ def parse_call(args):
             problems.append(("graphql-path", value))
         if "://" in value:
             problems.append(("url", value))
+        # gh は {owner} などを埋めた後の文字列で送り先を決める（graphql と一致すれば GraphQL、:// を含めば URL）。
+        # 最初の区切りが固定の文字なら、埋めてもどちらにもならない。2 番目以降の区切りに単独で置いた
+        # {owner}・{repo}（:owner・:repo）だけを許し、ほかの場所や {branch} などは承認に回す（plan.md の D14）。
+        allowed = sum(segment in PLACEHOLDER_SEGMENTS for segment in path.lstrip("/").split("/")[1:])
+        if sum(1 for _ in PLACEHOLDER.finditer(value)) != allowed:
+            problems.append(("placeholder", value))
     method = info["method"]
     if method is not None and method.upper() != "GET":
         problems.append(("write-method", method))
@@ -372,6 +390,7 @@ def sent_files(info):
 
 
 def explain_rest(info):
+    """(重さ, 承認画面の説明) を返す。"""
     endpoint, method = info["endpoint"], (info["method"] or "").upper()
     problems = info["problems"]
     codes = {code for code, _ in problems}
@@ -383,19 +402,20 @@ def explain_rest(info):
     notes = unique(note(code, detail) for code, detail in problems if code not in shown)
     uncertain = unique(note(code, detail) for code, detail in problems if code in UNCERTAIN and code not in shown)
     if "write-method" in codes:
-        kind = f"書き込み: {clip(method, 20)}"
-    elif "implicit-post" in codes:
+        weight, kind = WRITE, f"書き込み: {clip(method, 20)}"
+    elif "implicit-post" in codes and "unknown-option" not in codes:
+        # 知らないオプション（-iX GET など）はメソッドを変えうるので、そのときは POST と言い切らない。
         source = next(detail for code, detail in problems if code == "implicit-post")
-        kind = f"書き込み: POST。--method がなく {source} があるため"
+        weight, kind = WRITE, f"書き込み: POST。--method がなく {source} があるため"
     elif dynamic_endpoint:
-        kind = "判定できない: エンドポイントに変数がある。送り先が決まらない"
+        weight, kind = UNKNOWN, "判定できない: エンドポイントに変数がある。送り先が決まらない"
     elif uncertain:
-        kind = "判定できない: " + "、".join(uncertain)
+        weight, kind = UNKNOWN, "判定できない: " + "、".join(uncertain)
         notes = [text for text in notes if text not in uncertain]
     else:
         reasons = unique([note(code, detail) for code, detail in problems if code in ("hostname", "url")]
                          + ([NOTES["input"]] if codes & {"input", "file-field"} else []) + notes)
-        kind = "読み取り: GET" + (f"。承認に回す理由: {'、'.join(reasons)}" if reasons else "")
+        weight, kind = READ, "読み取り: GET" + (f"。承認に回す理由: {'、'.join(reasons)}" if reasons else "")
         notes = []
     segments = []
     # gh は URL のエンドポイントを --hostname より優先して送る。
@@ -404,7 +424,7 @@ def explain_rest(info):
     elif info["hostname"] is not None:
         segments.append(f"送り先: {quote(info['hostname'])}")
     elif not dynamic_endpoint:
-        segments.append("送り先: github.com")
+        segments.append(f"送り先: {DEFAULT_HOST}")
     if endpoint is not None and not is_url:
         segments.append(f"エンドポイント: {quote_path(endpoint.value)}")
     if info["fields"]:
@@ -414,7 +434,7 @@ def explain_rest(info):
     if method == "DELETE":
         segments.append("目安: 削除の操作（メソッドからの目安）")
     segments += notes
-    return "gh api（" + kind + "）" + "".join("／" + segment for segment in segments)
+    return weight, "gh api（" + kind + "）" + "".join("／" + segment for segment in segments)
 
 
 GQL_TOKEN = re.compile(r'''
@@ -565,7 +585,9 @@ def parse_graphql(query, operation_name=None):
 
 
 def explain_graphql(info):
-    host = quote(info["hostname"]) if info["hostname"] is not None else "github.com"
+    """(重さ, 承認画面の説明) を返す。"""
+    host = quote(info["hostname"]) if info["hostname"] is not None else DEFAULT_HOST
+    destination = f"送り先: {host}の GraphQL API"
     queries, variables, operation_name = [], [], None
     for flag, field, dynamic in info["fields"]:
         key, _, val = field.partition("=")
@@ -577,13 +599,17 @@ def explain_graphql(info):
             variables.append((flag, key, val))
 
     def unknown(why):
-        return f"gh api graphql（中身を確かめられない: {why}）／書き込みの可能性がある"
+        # 中身を確かめられなくても、分かっている送り先と送るファイルは出す（ファイルの中身は読まない）。
+        segments = [destination] + sent_files(info)
+        return UNKNOWN, (f"gh api graphql（中身を確かめられない: {why}）／書き込みの可能性がある"
+                         + "".join("／" + segment for segment in segments))
 
-    if info["inputs"] or any(dynamic for _, _, dynamic in queries):
-        return unknown("クエリが変数か入力ファイルにある")
-    files = [val[1:] for flag, val, _ in queries if flag in ("-F", "--field") and val.startswith("@")]
-    if files:
-        return unknown(f"クエリを{quote_path(files[0])}から読む")
+    if info["inputs"]:
+        return unknown("クエリが入力ファイルにある")
+    if any(dynamic for _, _, dynamic in queries):
+        return unknown("クエリが変数にある")
+    if any(flag in ("-F", "--field") and val.startswith("@") for flag, val, _ in queries):
+        return unknown("クエリがファイルにある")
     if not queries:
         return unknown("クエリがない")
     try:
@@ -596,7 +622,7 @@ def explain_graphql(info):
     mutation = any(kind == "mutation" for kind, _, _ in operations)
     parts = ["、".join(text for _, text in fields) + ("（operationName で選択）" if selected else "")
              for _, fields, selected in operations]
-    segments = [f"送り先: {host} の GraphQL API", "操作: " + "；".join(parts)]
+    segments = [destination, "操作: " + "；".join(parts)]
     if variables:
         shown = []
         for flag, key, val in variables:
@@ -613,8 +639,8 @@ def explain_graphql(info):
         segments.append("ID が指すものは確かめていない")
     ignored = {"graphql", "implicit-post", "write-method", "variable", "file-field", "input", "hostname"}
     segments += unique(note(code, detail) for code, detail in info["problems"] if code not in ignored)
-    kind = "書き込み: mutation" if mutation else "読み取り: query"
-    return "gh api graphql（" + kind + "）" + "".join("／" + segment for segment in segments)
+    weight, kind = (WRITE, "書き込み: mutation") if mutation else (READ, "読み取り: query")
+    return weight, "gh api graphql（" + kind + "）" + "".join("／" + segment for segment in segments)
 
 
 def explain(info):
@@ -704,38 +730,30 @@ def judge(command):
     state = shell_state_change(commands, command)
     if state:
         return ASK, undecidable(state)
-    results = []
+    results = []  # (自動にできる, 重さ, 番号, 説明)
     for n, (kind, args, gh) in enumerate(calls, 1):
         if kind != "call":
-            results.append((False, n, f"gh api（判定できない: {kind_note(kind, gh)}）"))
+            results.append((False, UNKNOWN, n, f"gh api（判定できない: {kind_note(kind, gh)}）"))
             continue
         info = parse_call(args)
-        results.append((not info["problems"], n, explain(info)))
+        weight, text = explain(info)
+        results.append((not info["problems"], weight, n, text))
     prefix = ""
-    if all(automatic for automatic, _, _ in results):
+    if all(result[0] for result in results):
         if is_simple_form(command):
             return AUTO, ""
         prefix = GATE_MESSAGE
     # 重い順（書き込み、判定できない、読み取り）に並べ、長くて切れても書き込みの説明が残るようにする。
-    ordered = sorted(results, key=lambda result: (result[0], weight(result[2])))
+    ordered = sorted(results, key=lambda result: (result[0], result[1]))
     if len(ordered) > 1:
-        weights = [weight(text) for _, _, text in results]
-        summary = (f"呼び出し {len(results)} 件（書き込み {weights.count(0)}・判定できない {weights.count(1)}"
-                   f"・読み取り {weights.count(2)}）: ")
-        body = " ".join(f"[{n}] {text}" for _, n, text in ordered)
+        weights = [result[1] for result in results]
+        summary = (f"呼び出し {len(results)} 件（書き込み {weights.count(WRITE)}・判定できない {weights.count(UNKNOWN)}"
+                   f"・読み取り {weights.count(READ)}）: ")
+        body = " ".join(f"[{n}] {text}" for _, _, n, text in ordered)
     else:
-        summary, body = "", ordered[0][2]
+        summary, body = "", ordered[0][3]
     reason = prefix + summary + body
     return ASK, reason if len(reason) <= REASON_LIMIT else reason[:REASON_LIMIT - 1] + "…"
-
-
-def weight(text):
-    """説明の重さ。0: 書き込み、1: 判定できない、2: 読み取り。"""
-    if "（書き込み" in text:
-        return 0
-    if "判定できない" in text or "中身を確かめられない" in text:
-        return 1
-    return 2
 
 
 def is_simple_form(command):

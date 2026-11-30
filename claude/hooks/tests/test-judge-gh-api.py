@@ -108,15 +108,16 @@ class ReasonTest(unittest.TestCase):
         # 承認画面の説明の表（plan.md）を、そのまま期待値にする。
         self.assertEqual(
             reason("gh api repos/o/r/pulls/1 -X PATCH -f title=x"),
-            "gh api（書き込み: PATCH）／送り先: github.com／エンドポイント: 「repos/o/r/pulls/1」／送るフィールド: title")
+            "gh api（書き込み: PATCH）／送り先: gh の既定のホスト（通常は github.com）／エンドポイント: 「repos/o/r/pulls/1」"
+            "／送るフィールド: title")
         self.assertEqual(
             reason("gh api repos/o/r/issues -f title=x"),
-            "gh api（書き込み: POST。--method がなく -f/-F があるため）／送り先: github.com"
+            "gh api（書き込み: POST。--method がなく -f/-F があるため）／送り先: gh の既定のホスト（通常は github.com）"
             "／エンドポイント: 「repos/o/r/issues」／送るフィールド: title")
         self.assertEqual(
             reason("gh api repos/o/r/git/refs/heads/x -X DELETE"),
-            "gh api（書き込み: DELETE）／送り先: github.com／エンドポイント: 「repos/o/r/git/refs/heads/x」"
-            "／目安: 削除の操作（メソッドからの目安）")
+            "gh api（書き込み: DELETE）／送り先: gh の既定のホスト（通常は github.com）"
+            "／エンドポイント: 「repos/o/r/git/refs/heads/x」／目安: 削除の操作（メソッドからの目安）")
         for cmd, part in (
             ("gh api markdown -F text=@a.md", "手元のファイルを送る: 「a.md」"),
             ("gh api --input body.json repos/o/r/issues", "手元のファイルを送る: 「body.json」"),
@@ -137,17 +138,19 @@ class ReasonTest(unittest.TestCase):
         self.assertEqual(
             reason("gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: $id}) "
                    "{ clientMutationId } }' -f id=PR_x"),
-            "gh api graphql（書き込み: mutation）／送り先: github.com の GraphQL API"
+            "gh api graphql（書き込み: mutation）／送り先: gh の既定のホスト（通常は github.com）の GraphQL API"
             "／操作: mergePullRequest(input: {pullRequestId: $id})／変数: id=「PR_x」"
             "／目安: merge で始まる名前。元に戻しにくい操作の見込み（名前からの目安）／ID が指すものは確かめていない")
         self.assertEqual(
             reason("gh api graphql -f query='{ viewer { login } }'"),
-            "gh api graphql（読み取り: query）／送り先: github.com の GraphQL API／操作: viewer")
+            "gh api graphql（読み取り: query）／送り先: gh の既定のホスト（通常は github.com）の GraphQL API／操作: viewer")
         for cmd, parts, absent in (
             ("gh api graphql -F query=@q.graphql",
-             ("中身を確かめられない: クエリを「q.graphql」から読む", "書き込みの可能性がある"), ()),
-            ('gh api graphql -f query="$Q"', ("中身を確かめられない: クエリが変数か入力ファイルにある",), ()),
-            ("gh api graphql --input body.json", ("中身を確かめられない: クエリが変数か入力ファイルにある",), ()),
+             ("中身を確かめられない: クエリがファイルにある", "書き込みの可能性がある", "手元のファイルを送る: 「q.graphql」"),
+             ()),
+            ('gh api graphql -f query="$Q"', ("中身を確かめられない: クエリが変数にある",), ()),
+            ("gh api graphql --input body.json",
+             ("中身を確かめられない: クエリが入力ファイルにある", "手元のファイルを送る: 「body.json」"), ()),
             ("gh api graphql -f query='mutation {'", ("中身を確かめられない: クエリを解析できない",), ()),
             # 別名で操作を隠せない。
             ("gh api graphql -f query='mutation { safe: deleteRef(input: {refId: $id}) { clientMutationId } }'",
@@ -431,6 +434,67 @@ class ReviewPassTwoTest(unittest.TestCase):
                 with self.assertRaises(judge_gh_api.Unparsable):
                     judge_gh_api.split_commands(text)
         self.assertEqual(len(judge_gh_api.split_commands("gh api x 2>&1")[0]), 3)
+
+
+class ReviewPassThreeTest(unittest.TestCase):
+    """3 回目の /review と、Codex の 1 回目のレビューの指摘の回帰テスト。"""
+
+    def test_placeholders(self):
+        # gh は {owner} などを埋めた後の文字列で送り先を決める（graphql と一致すれば GraphQL、:// を含めば URL）。
+        # 最初の区切りが固定の文字で、2 番目以降の区切りに単独で置いた {owner}・{repo} だけを自動にする（plan.md の D14）。
+        for cmd in ("gh api 'repos/{owner}/{repo}/pulls'", "gh api 'repos/:owner/:repo/branches?per_page=100'",
+                    "gh api '/repos/{owner}/{repo}'"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(judge(cmd), ("auto", ""))
+        for cmd in ("gh api '{owner}'", "gh api '{repo}/x'", "gh api ':owner'", "gh api 'http{owner}//h/x'",
+                    "gh api 'repos/{owner}x/{repo}'", "gh api 'repos/{owner}/{repo}/branches/{branch}'",
+                    "gh api 'repos/o/r?q={owner}'", "gh api 'repos/{foo}/r'", "gh api '//{owner}/x'"):
+            with self.subTest(cmd=cmd):
+                self.assertIn("プレースホルダー", reason(cmd))
+
+    def test_default_host_is_not_asserted(self):
+        # --hostname がないと、gh は認証の設定や GH_HOST の既定のホストに送る。github.com と言い切らない。
+        self.assertIn("送り先: gh の既定のホスト（通常は github.com）", reason("gh api -X DELETE repos/o/r/x"))
+        self.assertIn("--hostname で送り先を指定している", reason("gh api --hostname github.com user"))
+
+    def test_graphql_input_shows_destination_and_file(self):
+        text = reason("gh api graphql --hostname h.example --input q.json")
+        self.assertIn("送り先: 「h.example」の GraphQL API", text)
+        self.assertIn("手元のファイルを送る: 「q.json」", text)
+
+    def test_unknown_option_is_not_called_post(self):
+        # -iX GET のように、知らないオプションがメソッドを変えうるときは、暗黙の POST と言い切らない。
+        text = reason("gh api -iX GET search/issues -f q=x")
+        self.assertNotIn("書き込み: POST", text)
+        self.assertIn("判定できない: 知らないオプション「-iX」がある", text)
+
+    def test_counts_and_order_use_the_verdict(self):
+        # 件数と並べ方は説明の文から読まない。コマンドの値に「（書き込み」があっても、ずれない。
+        text = reason('gh api --verbose user && gh api --verbose "x（書き込み"')
+        self.assertTrue(text.startswith("呼び出し 2 件（書き込み 0・判定できない 0・読み取り 2）"), text[:40])
+        text = reason('gh api --verbose "a（書き込み" && gh api -X DELETE b')
+        self.assertLess(text.index("[2] gh api（書き込み: DELETE）"), text.index("[1]"))
+
+    def test_global_alias_words_ask(self):
+        # 大文字 1〜2 文字の語は、解析では GET でも、関門が承認に回す（zsh のグローバルエイリアスに展開されうる）。
+        for cmd in ("gh api user -q G", "gh api user | grep L", "gh api user | head G"):
+            with self.subTest(cmd=cmd):
+                self.assertIn("自動にする単純な形", reason(cmd))
+
+    def test_assigning_expansion_check_is_fast(self):
+        import time
+        start = time.monotonic()
+        judge("gh api user ${" + "${" * 100000)
+        self.assertLess(time.monotonic() - start, 1)
+
+    def test_time_limit_fits_the_hook_timeout(self):
+        # 判定の処理がフックより先に終わらないと、フックの timeout で止まる。jq・grep・python の起動に 10 秒を残す。
+        data = json.loads((HOOKS.parent / "settings.json").read_text())
+        timeouts = [hook.get("timeout") for group in data["hooks"]["PreToolUse"] for hook in group["hooks"]
+                    if hook.get("command", "").endswith("hooks/ask-gh-pr-write.sh")]
+        self.assertTrue(timeouts)
+        for timeout in timeouts:
+            self.assertLessEqual(judge_gh_api.TIME_LIMIT + 10, timeout)
 
 
 if __name__ == "__main__":

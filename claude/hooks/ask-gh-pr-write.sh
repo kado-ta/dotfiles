@@ -11,7 +11,8 @@ INPUT=$(cat)
 # （zsh と bash はコメントを \ で続けない）の次の行に置いた呼び出しも見える。
 # bash の ${var//…} は引用符が多いと極端に遅く、jq の gsub も一致の数と入力の長さの積で遅くなる。
 # 長いコマンドがタイムアウトでブロックされないように、jq の split と join で除く。
-# join も長さの 2 乗で伸びるが、30 s に届くのは約 4 MB からで、約 1 MB なら 2 s で終わる。
+# join も長さの 2 乗で伸びる。照合する文を 2 つ作るので、約 1 MB で 2.4 s、約 2 MB で 9 s かかり、
+# 30 s に届くのは約 3.6 MB から（2026-11-30 に測定）。
 COMMAND=$(printf '%s' "$INPUT" | jq -er '.tool_input.command | strings
   | split("\"") | join("") | split([39] | implode) | join("") | . as $unquoted
   | ($unquoted | split("\\\n") | join("") | split("\\") | join("")) + "\n"
