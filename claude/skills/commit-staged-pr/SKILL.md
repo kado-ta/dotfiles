@@ -70,9 +70,9 @@ description: Use when the user asks to commit only the currently staged git chan
      - スキルがコミットせずに作業ツリーに残した変更があれば、内容を伝え、コミットするかを確認する。コミットするときは、ステージはユーザーに任せ、ステージし直したと連絡を受けてから手順 2 の確認をして手順 4 でコミットする。
      - スキルが最後まで動かなかったとき（blocked・not assessed など）と、直さずに残した指摘があるときは、先に進まずに伝え、どうするかを確認する。`/cso --diff` は未ステージ・未追跡のファイルも検査するので、そのファイルへの指摘は PR に含まれないことも添える。進めると言われたら Codex の項目に進む。直すときは、直した後のステージはユーザーに任せ、ステージし直したと連絡を受けてから手順 2 の確認をして手順 4 でコミットし、Codex の項目に進む。
    - **Codex**: この作業でまだ提案しておらず、ブランチの差分がグローバルの CLAUDE.md の Cross-model review (Codex) の条件に当たるときは、確認スキルの後、Crit の前に、`/codex-handoff` の手順で先にコマンドを作り（`review`。設計判断かセキュリティの境界を含むなら `full`）、それを示して実施するかを聞く。確認スキルとは並行しない（確認スキルが修正をコミットすると、Codex の読む範囲が変わるため）。実施するなら、その回（challenge も含む）の結果がそろうか、ユーザーが残りを見送るまで Crit に進まない。渡すコマンドは、default branch を取り直してから `--base` で読ませる形になる（ローカルの base が古いと、マージ済みの変更まで読むため）。PR の base が default branch でないときは、`/codex-handoff` の「base が default branch でないとき」の手順で渡す。`prepare` の `scope:` が `--base origin/<PR の base>` でないとき（手元に base の ref がなく `--uncommitted` になった、など）も、同じ手順に切り替える。既存の PR に足すときは、`gh pr view <番号> --json baseRefName -q .baseRefName` で PR の base を確かめてから照合する。手順 4 でコミットしているので、ほかにコミットしない（未追跡のファイルは PR に入らない。それに触れた指摘が出たら、PR に含まれないと添える）。`--base` は merge-base から作業ツリーまでを読むので、追跡しているファイルにコミットしていない変更（ステージ済みも）があるときは、コマンドを渡さずに伝え、ユーザーが片付けるか、Codex を見送るかを選んでもらう（PR に入らない変更も Codex に送られ、Claude の denyRead も効かない）。指摘の採否を整理して直すときは、影響する検証をやり直し、確認スキルと同じく、ステージはユーザーに任せ、ステージし直したと連絡を受けてから手順 2 の確認をして手順 4 でコミットし、Crit に進む。当てはまらないとき、断られたとき、直すものがないときは、そのまま Crit に進む。fetch や codex が失敗したときと、結果を読めないときは、先に進まずに伝え、どうするかを確認する（再実行は新しい提案に数えない）。
-   - **Crit**: `/crit-review` の手順で、ブランチの差分（依頼ファイル `{}`）を開く。`approved: true` が返るまで手順 6 に進まない。承認されたら `git rev-parse HEAD` を控える。
-     - Crit の差分は default branch との merge-base から作業ツリーまでなので、PR に含めない変更も入る。未ステージ・未追跡のファイルがあるときと、PR の base が default branch でないときは、開く前にそのことを伝える。
-     - コメントに沿って修正したら、ステージはユーザーに任せ、ステージし直したと連絡を受けてから手順 2 の確認をして手順 4 でコミットし、Crit を開き直す。修正で Codex の条件に当たるようになったら、開き直す前に Codex の項目を行う。
+   - **Crit**: PR の base・タイトル・本文の案を作り（`.github/pull_request_template.md` などのテンプレートがあれば従う）、`/crit-review` の 6 節の push のレビュー（依頼ファイル `{"push": {"pr": {…}}}`）を開く。`APPROVED FOR PUSH:` の行が出るまで手順 6 に進まない。`cc-safe-push` と `cc-safe-pr` は、承認された HEAD と PR の文面しか通さない。
+     - push のレビューはコミットの範囲だけを見せるので、未ステージ・未追跡のファイルは入らない。PR の base が default branch でないときは、`pr.base` に書く。既存の PR に足す push では、`since` に GitHub のブランチの先端（`gh api 'repos/{owner}/{repo}/git/ref/heads/<branch>' --jq .object.sha`）を書く。
+     - コメントに沿って修正したら、ステージはユーザーに任せ、ステージし直したと連絡を受けてから手順 2 の確認をして手順 4 でコミットし、push のレビューを開き直す。文面だけを直すときは、依頼の `pr` を直して開き直す。修正で Codex の条件に当たるようになったら、開き直す前に Codex の項目を行う。
 
 6. push する。ユーザーが自分で push すると言っているときは、実行せずに下の依頼に進む。対象リポジトリに移動してから、次のコマンドを引数なし・単独で実行する（ほかのコマンドと連結すると sandbox の中で失敗する）。
 
@@ -83,12 +83,13 @@ description: Use when the user asks to commit only the currently staged git chan
    | 結果 | 対応 |
    |---|---|
    | 成功（終了コード 0） | [フェーズ 2](#phase-2) に進む |
-   | 拒否（2）または失敗（1） | 別の方法で push せず、理由を添えて下の依頼に進む |
+   | 拒否（2）で、理由に `open the push review` がある | 承認がないか、承認の後に HEAD が変わった。手順 5 の Crit の項目に戻る |
+   | そのほかの拒否（2）、失敗（1） | 別の方法で push せず、理由を添えて下の依頼に進む |
 
    push を依頼するときは、次を伝えて止まり、push 完了の連絡を待つ。
    - ブランチ名と push コマンド（`git push -u origin <branch>`）。ブランチを切り替えた場合は、元のブランチ名と切り替えた理由
    - コミットと、コミットしなかった未ステージ・未追跡のファイル
-   - PR の base・タイトル・本文の案（`.github/pull_request_template.md` などのテンプレートがあれば従う）
+   - push のレビューで承認した PR の base・タイトル・本文
 
 <a name="phase-2"></a>
 ## フェーズ 2: PR 作成（push の完了後）
@@ -97,7 +98,7 @@ description: Use when the user asks to commit only the currently staged git chan
    - `cc-safe-push` で push した場合は、`PUSHED:` の行の SHA が `git rev-parse --short=12 HEAD` と一致すること
    - ユーザーが push した場合は、`gh api 'repos/{owner}/{repo}/git/ref/heads/<branch>' --jq .object.sha` が `git rev-parse HEAD` と一致すること（`git ls-remote` は sandbox の中で SSH が失敗する）
 2. 同じ head の open な PR があれば、その URL を伝えて終了する。`gh` が失敗して確認できなければ、作成に進まずに確認する。
-3. PR を作る。Crit で承認したときに控えた HEAD が `git rev-parse HEAD` と一致しないとき（フェーズ 2 から始めた場合を含む）は、先に[フェーズ 1](#phase-1) の手順 5 の Codex の項目と Crit の項目を行う（確認スキルは提案しない。フェーズ 2 から始めた場合は、Codex の項目の前に PR の base を確かめる）。コミットを足したときは、Crit の承認の後に手順 6 に進む。ユーザーが push した場合は、フェーズ 1 で示した案を使う。`cc-safe-push` で push した場合は、ここで案を作る（`.github/pull_request_template.md` などのテンプレートがあれば従う）。フェーズ 2 から始めた場合は、案を示して確認してから作る。カレントディレクトリに `.cc-pr-request.json` を書き、そのディレクトリで次のコマンドを単独で実行する（ほかのコマンドと連結すると sandbox の中で失敗する）。
+3. PR を作る。push のレビューの承認（`APPROVED FOR PUSH:` の行の SHA）が `git rev-parse --short=12 HEAD` と一致しないとき（フェーズ 2 から始めた場合を含む）は、先に[フェーズ 1](#phase-1) の手順 5 の Codex の項目と Crit の項目を行う（確認スキルは提案しない。フェーズ 2 から始めた場合は、Codex の項目の前に PR の base を確かめ、文面の案を示してから push のレビューを開く）。コミットを足したときは、承認の後に手順 6 に進む。PR の文面は、push のレビューで承認したものを 1 文字も変えずに使う（違うと `cc-safe-pr` が拒否する）。カレントディレクトリに `.cc-pr-request.json` を書き、そのディレクトリで次のコマンドを単独で実行する（ほかのコマンドと連結すると sandbox の中で失敗する）。
 
    ```json
    { "version": 1, "op": "create", "head": "<branch>", "title": "<title>", "body": "<body>", "base": "<base>" }
@@ -111,6 +112,7 @@ description: Use when the user asks to commit only the currently staged git chan
    |---|---|
    | 成功（終了コード 0） | `CREATED:` の行の URL を使って次に進む |
    | 拒否（2）で、許可リストにないリポジトリ | 本文と `gh pr create --base <base> --head <branch> --title "<title>" --body-file <file>` を示して止まり、人間に自分のターミナルで実行してもらう（sandbox 内の `gh` は書き込めない） |
+   | 拒否（2）で、理由に `push review` がある | HEAD か文面が承認と違う。フェーズ 1 の手順 5 の Crit の項目に戻る |
    | そのほかの拒否（2）、失敗（1） | 理由を伝えて止まる |
    | 要確認（3） | 再実行せず、`gh pr list --head <branch> --state all` で状態を確認して伝える |
 

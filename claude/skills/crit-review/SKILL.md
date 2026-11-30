@@ -17,6 +17,7 @@ Plan Mode の plan のレビューは、Crit プラグインの hook が ExitPla
 
 - ファイルをレビューする: `{"files": ["docs/work/x/plan.md"]}`。リポジトリの中の通常ファイルを 20 件まで。
 - ブランチの差分をレビューする: `{}`。default branch との merge-base から作業ツリーまでの差分なので、未コミットの変更と未追跡のファイルも含まれる。PR に含めない変更があれば、開く前にそのことを伝える。
+- push と PR の作成・編集の前に、承認を得る: [6. push のレビュー](#push-review) の形式で書く。ブランチの差分のレビューの承認では、push も PR の作成もできない。
 
 <a name="review"></a>
 
@@ -60,6 +61,35 @@ Plan Mode の plan のレビューは、Crit プラグインの hook が ExitPla
 
 1 の依頼ファイルを同じ内容で書き直し、2 をもう一度実行する。同じ daemon につながり、次の Finish Review まで待つ。コメントなしで Finish されたら終わり。
 
+<a name="push-review"></a>
+
+## 6. push のレビュー
+
+`cc-safe-push` と `cc-safe-pr create`・`edit` は、push のレビューで承認された HEAD・ブランチ・PR の文面だけを通す。push のたびに開く（PR を作った後の追加の push も）。
+
+```json
+{"push": {"since": "<前に push したコミットの SHA>", "pr": {"title": "fix: …", "body": "…", "base": "main", "draft": false}}}
+```
+
+- `since`: 最初の push では省く。origin の既定のブランチ（`pr.base` があればそのブランチ）との merge-base から範囲を取る。追加の push では、前に push したコミット（`cc-safe-push` の `PUSHED:` の行の SHA）を書く。
+- `pr`: PR を作るか編集する push で書く。値は、後で書く `.cc-pr-request.json` と同じにする（1 文字でも違えば `cc-safe-pr` が拒否する）。`edit` だけに使うときも `title` と `body` を両方書く。PR を作らない push では省く。
+- `files` と一緒には書けない。
+
+実行は 2 と同じ。crit は、コミットの範囲の差分と、公開されるもの一覧（`.cc-crit-push/PUSH.md`。範囲のコミットの生のテキスト、途中のコミットにだけある変更、mode の変化と symlink の先、見えない文字の場所、PR の文面）を見せる。一覧は表示のためだけのもので、push されない。
+
+- 出力の最後に `APPROVED FOR PUSH: <OWNER/REPO> <branch> <SHA の 12 桁>` が出たら、承認された。HEAD を変えずに、`cc-safe-push`、`cc-safe-pr create`（または `edit`）の順に、確認を求めずに実行する。
+- `approved: false` でコメントが返ったら、4 の返信は使わない。直して下の進め方でコミットに入れ、依頼を書き直して開き直す。毎回新しいレビューになり、前の回のコメントは出ないので、直したことはチャットで短く伝える。
+- 承認の後に HEAD が変わったら（ユーザーの amend を含む）、開き直す。
+
+<a name="no-extra-commits"></a>
+
+### コミットを増やさない進め方
+
+- 中身のやり取りは、1〜5 のブランチの差分のレビュー（`{}`）で行う。往復の修正はコミットせず、作業ツリーに置いたまま次のラウンドを開く。
+- 最初の push の前: push のレビューの前に、修正を既存の論理的なコミットに入れる。コミットが 1 つなら、ステージして `git commit --amend` する。複数なら、作業ツリーのファイルを書き戻さない方法でまとめる（`git reset --soft <base>` の後に、まとまりごとにパスを指定してコミットし直す）。dotfiles では rebase を使わない（sandbox が書き込みを止めるファイルで途中で止まる）。1 つのファイルの変更を複数のコミットに分けられないときは、1 つにまとめる。
+- 最初の push の後: `cc-safe-push` は force push しないので、push 済みのコミットはまとめ直さない。修正ごとに新しいコミットを 1 つ（論理的に分かれるならそれぞれ 1 つ）足す。
+- 小さな変更では、ブランチの差分のレビューを省いて、push のレビューだけにしてよい。
+
 <a name="failures"></a>
 
 ## 失敗したとき
@@ -68,3 +98,10 @@ Plan Mode の plan のレビューは、Crit プラグインの hook が ExitPla
 - 終了コード 1（`FAILED`）で `run cc-crit alone` と出た: 連結や前置きがあって sandbox の中で動いた。単独で実行し直す。
 - `cc-crit` がない: インストールは dotfiles の `claude/README.md` の cc-crit の節にあり、人間が `sudo` で行う。
 - 1 ラウンド目の待機を途中で止めた（バックグラウンドのタスクの停止など）: crit が daemon も止める。付いたコメントはレビューのファイルに残るので、1 から実行し直せば開き直せる。2 ラウンド目以降に止めたときは、daemon は残る。
+- push のレビューの拒否（2）:
+  - `since must be an ancestor of HEAD`: `since` が HEAD の祖先でない。
+  - `cannot find the base branch in origin`: origin の既定のブランチ（または `pr.base`）の remote-tracking ref がない。`git fetch` するか、`since` を書く。
+  - `submodule changes cannot be pushed from Claude`: サブモジュールの変更は、人間がターミナルで push する。
+  - `.cc-crit-push is reserved`: その名前のディレクトリは、push のレビューの一覧のために空けておく。
+  - `cc-safe-push and cc-safe-pr must be installed`: 2 つのラッパーが `/usr/local/libexec/claude-push/` に入っていない。
+- `cc-safe-push` の拒否で `open the push review` と出た: 承認がないか、承認の後に HEAD が変わった。6 を開き直す。`the reviewed range does not start at a commit on GitHub` なら、`since` か origin の ref が GitHub と合っていない。`git fetch` してから開き直す。
