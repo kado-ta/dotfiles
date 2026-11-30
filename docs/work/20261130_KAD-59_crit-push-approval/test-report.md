@@ -26,7 +26,9 @@ created: 2026-11-30
 | リポジトリの検査 | `python3 -B .github/scripts/check-repo.py` | 全件 PASS |
 | 検査のテスト | `python3 -B .github/scripts/test-check-repo.py` | OK |
 | スキルの棚卸し | `/usr/bin/python3 -B claude/scripts/skills-check.py check` | 終了コード 0 |
-| profile のテスト | `/usr/bin/python3 -B claude/hooks/tests/test-cc-crit-profile.py`（sandbox の外） | 未実行（インストールの後に人間が実行する） |
+| インストール | ブランチの `cc-safe-push`・`cc-safe-pr`・`cc-crit.sb`・`cc-crit` を `sudo install` し、`cmp` でリポジトリと照らし合わせる（人間） | 4 つとも一致 |
+| profile のテスト | `mise run crit:profile-test`（sandbox の外、人間） | 34 件 OK（1 件は `~/.lima/_config` がないのでスキップ）。1 回目は `test_write_approvals_denied` が、承認の置き場所がまだないことによる ENOENT で失敗した（テストの作り方の問題）。`c57677b` で直し、2 回目で OK |
+| `~/.cc-crit` への書き込み | sandbox の中から書いてみる | 許可の判定で拒否された（`~/.cc-crit` の Read・Edit の deny）。sandbox の設定では `denyRead` にあり、書ける場所に入っていない。`check-repo.py` の `push-permissions` も PASS。sandbox の層で拒否されるところまでは確かめていない |
 | E2E | push のレビュー → `cc-safe-push` → `cc-safe-pr create` → `gh pr checks` | 未実行 |
 
 <a name="review"></a>
