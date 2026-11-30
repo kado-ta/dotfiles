@@ -7,6 +7,7 @@ import io
 import json
 import os
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -669,6 +670,124 @@ class ReviewTests(RunBase):
         self.assertEqual(self.review(), 1)
         self.assertIn("run cc-crit alone", self.stderr)
         self.assertEqual(self.recorded("crit"), [])
+
+
+class CopyTests(RunBase):
+    """push のレビューの、ハッシュを検証した写し。偽の sandbox-exec は git をそのまま動かす。"""
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(wrapper, "GIT", shutil.which("git"))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.git("init", "-q", "-b", "feature/demo")
+        self.git("config", "user.name", "Test")
+        self.git("config", "user.email", "test@example.com")
+        (self.repo / "README.md").write_text("base\n", encoding="utf-8")
+        self.git("add", "README.md")
+        self.git("commit", "-q", "-m", "base")
+        self.base = self.git("rev-parse", "HEAD")
+        (self.repo / "a.txt").write_text("hello\n", encoding="utf-8")
+        self.git("add", "a.txt")
+        self.git("commit", "-q", "-m", "add a")
+        self.head = self.git("rev-parse", "HEAD")
+        self.crit_home = wrapper.prepare_home(self.home)
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", str(self.repo), *args], check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def copy(self, head=None):
+        return wrapper.make_copy(self.repo, "feature/demo", head or self.head, self.home, self.crit_home)
+
+    def check(self, copy, base=None, head=None):
+        wrapper.check_range(copy, base or self.base, head or self.head, self.home, self.crit_home)
+
+    def leftovers(self):
+        return sorted(p.name for p in wrapper.private_tmp(self.crit_home).iterdir())
+
+    def test_copy_has_the_range_with_verified_objects(self):
+        copy = self.copy()
+        self.check(copy)
+        self.assertEqual(copy.parent, wrapper.private_tmp(self.crit_home))
+        for sha in (self.base, self.head):
+            subprocess.run(["git", "-C", str(copy), "cat-file", "-e", sha + "^{commit}"], check=True)
+        self.assertFalse((copy / ".git" / "objects" / "info" / "alternates").exists())
+        self.assertFalse((copy / "a.txt").exists())
+        self.assertEqual(self.leftovers(), [copy.name])
+
+    def test_tampered_object_is_denied(self):
+        # a.txt の blob のファイルを、別の中身の正しい形式の loose object に差し替える。
+        blob = self.git("rev-parse", f"{self.head}:a.txt")
+        scratch = self.root / "scratch"
+        subprocess.run(["git", "init", "-q", str(scratch)], check=True)
+        fake = subprocess.run(["git", "-C", str(scratch), "hash-object", "-w", "--stdin"], input="harmless\n",
+                              capture_output=True, text=True, check=True).stdout.strip()
+        target = self.repo / ".git" / "objects" / blob[:2] / blob[2:]
+        os.chmod(target, 0o644)
+        shutil.copyfile(scratch / ".git" / "objects" / fake[:2] / fake[2:], target)
+        self.assertEqual(self.git("show", f"{self.head}:a.txt"), "harmless")
+        self.assertDenied(self.copy)
+        self.assertEqual(self.leftovers(), [])
+
+    def test_moved_branch_is_denied(self):
+        self.assertDenied(self.copy, self.base)
+        self.assertEqual(self.leftovers(), [])
+
+    def test_since_not_an_ancestor_is_denied(self):
+        self.git("checkout", "-q", "-b", "side", self.base)
+        self.git("commit", "-q", "--allow-empty", "-m", "side")
+        side = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "feature/demo")
+        copy = self.copy()
+        with self.assertRaises(wrapper.Denied) as raised:
+            self.check(copy, base=side)
+        self.assertIn("ancestor", raised.exception.reason)
+
+    def test_gitlink_in_the_range_is_denied(self):
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{self.base},vendor/sub")
+        self.git("commit", "-q", "-m", "add a submodule")
+        head = self.git("rev-parse", "HEAD")
+        copy = self.copy(head)
+        with self.assertRaises(wrapper.Denied) as raised:
+            self.check(copy, head=head)
+        self.assertIn("submodule", raised.exception.reason)
+
+    def test_listing_path_in_the_range_is_denied(self):
+        (self.repo / ".cc-crit-push").mkdir()
+        (self.repo / ".cc-crit-push" / "PUSH.md").write_text("planted\n", encoding="utf-8")
+        self.git("add", ".cc-crit-push/PUSH.md")
+        self.git("commit", "-q", "-m", "plant")
+        self.git("rm", "-q", "-r", ".cc-crit-push")
+        self.git("commit", "-q", "-m", "remove")
+        head = self.git("rev-parse", "HEAD")
+        self.assertDenied(self.check, self.copy(head), self.base, head)
+
+    def test_path_that_looks_like_a_raw_header_is_a_path(self):
+        name = ":000000 160000 x"
+        (self.repo / name).write_text("odd name\n", encoding="utf-8")
+        self.git("--literal-pathspecs", "add", "--", name)
+        self.git("commit", "-q", "-m", "odd name")
+        head = self.git("rev-parse", "HEAD")
+        self.check(self.copy(head), head=head)
+
+    def test_git_runs_in_the_profile(self):
+        self.check(self.copy())
+        calls = self.recorded("sandbox-exec")
+        self.assertGreaterEqual(len(calls), 4)
+        for call in calls:
+            self.assertEqual(call["argv"][:2], ["-f", str(self.profile)])
+            self.assertEqual(call["argv"][8], wrapper.GIT)
+            self.assertEqual(call["env"]["HOME"], str(self.crit_home))
+
+    def test_remove_copy_only_removes_copies(self):
+        copy = self.copy()
+        outside = self.root / "push-outside"
+        outside.mkdir()
+        self.assertDenied(wrapper.remove_copy, outside, self.crit_home)
+        self.assertTrue(outside.exists())
+        wrapper.remove_copy(copy, self.crit_home)
+        self.assertEqual(self.leftovers(), [])
 
 
 class BrowserTests(RunBase):

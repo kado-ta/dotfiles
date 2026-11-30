@@ -21,6 +21,7 @@ import json
 import os
 import pwd
 import re
+import shutil
 import signal
 import socket
 import stat
@@ -35,6 +36,9 @@ sys.dont_write_bytecode = True
 
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 CRIT = "/opt/homebrew/bin/crit"
+# cc-crit.sb が実行を許す git。push のレビューの写しは、この git を profile の中で動かして作る。
+GIT = "/opt/homebrew/bin/git"
+GIT_TIMEOUT = 300
 OPEN = "/usr/bin/open"
 PROFILE = Path(__file__).resolve().with_name("cc-crit.sb")
 # cc-crit.sb のネットワークの規則と同じ範囲。
@@ -80,6 +84,10 @@ PUSH_DIR = Path("/usr/local/libexec/claude-push")
 PUSH_FIELDS = {"since", "pr"}
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 PUSH_WRAPPERS_MISSING = "cc-safe-push and cc-safe-pr must be installed for the push review"
+# 公開されるもの一覧のファイル。表示のためのコミットにだけ置き、範囲の中では使わせない。
+LISTING_DIR = ".cc-crit-push"
+LISTING_PATH = f"{LISTING_DIR}/PUSH.md"
+COPY_FAILED = "the commits could not be copied with verified hashes"
 REPLY_FIELDS = {"reply_to", "body"}
 # Finish の後に crit が出す案内文（crit の Go のテンプレート）。既定の案内は crit comment で返信し、
 # crit --session で次のラウンドへ進むよう書くが、Claude Code からは crit を直接実行できない。
@@ -595,6 +603,88 @@ def sandbox_argv(home_real: Path, crit_home: Path, argv: list[str]) -> list[str]
             "-D", f"CRIT_HOME={crit_home}",
             "-D", f"PRIVATE_TMP={private_tmp(crit_home)}",
             *argv]
+
+
+def profile_git(home_real: Path, crit_home: Path, cwd: Path, *args: str, stdin: bytes | None = None) -> bytes:
+    """git を crit と同じ profile と環境変数で動かす。sandbox の外では git を動かさない。"""
+    try:
+        cp = subprocess.run(sandbox_argv(home_real, crit_home, [GIT, *args]), cwd=cwd, env=crit_env(crit_home),
+                            input=stdin, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=GIT_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired):
+        raise Denied("git failed in the Crit profile")
+    # stderr は出さない。リポジトリの中のファイルの内容が出ることがある。
+    if cp.returncode:
+        raise Denied("git failed in the Crit profile")
+    return cp.stdout
+
+
+def remove_copy(path: Path, crit_home: Path) -> None:
+    if path.parent != private_tmp(crit_home) or not path.name.startswith("push-") or path.is_symlink():
+        raise Denied(f"refusing to remove {path}")
+    shutil.rmtree(path, ignore_errors=True)
+
+
+def make_copy(top: Path, branch: str, head: str, home_real: Path, crit_home: Path,
+              extra_refs: tuple[str, ...] = ()) -> Path:
+    """push のレビューで crit に見せる写しを、~/.cc-crit/tmp の下に作る。
+
+    作業リポジトリのオブジェクトは sandbox から書き換えられ、git は読むときにハッシュを確かめない。
+    bundle を作って取り込むと、index-pack が中身からハッシュを計算し直すので、差し替えたオブジェクトでは失敗する。
+    fetch で作業リポジトリから直接取り込む方法は、git-upload-pack をシェル経由で起動するので profile が止める。
+    """
+    tmp = private_tmp(crit_home)
+    name = f"push-{uuid.uuid4().hex}"
+    copy, bundle = tmp / name, tmp / f"{name}.bundle"
+    refs = (f"refs/heads/{branch}", *extra_refs)
+    try:
+        try:
+            # bundle は SHA だけでは作れないので、ref で作り、取り込んだ先端を確かめる。
+            profile_git(home_real, crit_home, top, "bundle", "create", "--quiet", str(bundle), *refs)
+            profile_git(home_real, crit_home, tmp, "init", "--quiet", str(copy))
+            profile_git(home_real, crit_home, copy, "fetch", "--quiet", "--no-tags", str(bundle),
+                        *(f"+{ref}:refs/copy/{i}" for i, ref in enumerate(refs)))
+            tip = profile_git(home_real, crit_home, copy, "rev-parse", "--verify", "refs/copy/0^{commit}")
+        except Denied:
+            raise Denied(COPY_FAILED)
+        if tip.decode("ascii", "replace").strip() != head:
+            raise Denied("the branch moved after it was checked; open the push review again")
+    except BaseException:
+        remove_copy(copy, crit_home)
+        raise
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(bundle)
+    return copy
+
+
+def check_range(copy: Path, base: str, head: str, home_real: Path, crit_home: Path) -> None:
+    """範囲が push のレビューで見せられる形であることを確かめる。"""
+    try:
+        profile_git(home_real, crit_home, copy, "merge-base", "--is-ancestor", base, head)
+    except Denied:
+        raise Denied("since must be an ancestor of HEAD")
+    # マージのコミットも、それぞれの親との差分を見る（-m）。パスは -z で区切る。
+    raw = profile_git(home_real, crit_home, copy, "log", "--format=", "--raw", "-r", "-m", "-z", "--no-abbrev",
+                      "--no-renames", f"{base}..{head}")
+    tokens = raw.split(b"\0")
+    i = 0
+    while i < len(tokens):
+        header = tokens[i].lstrip(b"\n")
+        if not header.startswith(b":"):
+            i += 1
+            continue
+        # 見出し（":old new oldsha newsha status"）の次の 1 つがパス。パスは見出しとして読まない。
+        fields = header[1:].split(b" ")
+        if len(fields) != 5 or i + 1 >= len(tokens):
+            raise Denied("unexpected git log output")
+        new_mode, name = fields[1], tokens[i + 1].decode("utf-8", "surrogateescape")
+        i += 2
+        if new_mode == b"160000":
+            raise Denied("submodule changes cannot be pushed from Claude; push them from a terminal")
+        if name == LISTING_DIR or name.startswith(LISTING_DIR + "/"):
+            raise Denied(f"{LISTING_DIR} is reserved for the push review listing")
+    if profile_git(home_real, crit_home, copy, "ls-tree", "--name-only", head, "--", LISTING_DIR).strip():
+        raise Denied(f"{LISTING_DIR} is reserved for the push review listing")
 
 
 def run_review(files: list[str], top: Path, home_real: Path, crit_home: Path, lock: StartLock) -> int:
