@@ -18,7 +18,9 @@ judge = judge_gh_api.judge
 
 def run_main(stdin_text):
     out = io.StringIO()
-    with mock.patch.object(sys, "stdin", io.StringIO(stdin_text)), mock.patch.object(sys, "stdout", out):
+    # main() は時間制限の SIGALRM を設定する。同じプロセスで動くテストが後で止められないよう、ここでは差し替える。
+    with mock.patch.object(sys, "stdin", io.StringIO(stdin_text)), mock.patch.object(sys, "stdout", out), \
+            mock.patch.object(judge_gh_api.signal, "alarm"):
         code = judge_gh_api.main()
     return code, out.getvalue()
 
@@ -28,16 +30,14 @@ class RestJudgeTest(unittest.TestCase):
         # 記録で多かった GET の形。承認が出ると使い勝手が後退する。
         for cmd in (
             "gh api user",
-            "gh api repos/o/r/actions/runs?branch=main --jq '.workflow_runs[0].status'",
+            "gh api 'repos/o/r/actions/runs?branch=main' --jq '.workflow_runs[0].status'",
             "gh api 'repos/{owner}/{repo}/git/ref/heads/main' --jq .object.sha",
             "gh api repos/o/r/contents/a.rb -H 'Accept: application/vnd.github.raw'",
             "gh api -X get search/issues -f q=repo:o/r",
             "gh api --method=GET search/issues -F per_page=5",
             "gh api repos/o/r/pulls --paginate --slurp",
             "cd sub && gh api user 2>&1 | head -5",
-            'gh api user > "$TMPDIR/u.json"',
             "/opt/homebrew/bin/gh api user",
-            "echo a\ngh api user",
             # 引用符の中の波括弧・[・; は展開も区切りもされない。
             "gh api user --jq '{a: .login, b: .id}'",
             "gh api repos/o/r/pulls --jq '[.[] | .number]'",
@@ -246,15 +246,16 @@ class ReviewFixTest(unittest.TestCase):
 
     def test_line_continuation(self):
         # 行継続は引用符の外と二重引用符の中だけ。コメントは行末の \ で続かない。
-        self.assertEqual(judge("gh api user # x\\\ngh api -X DELETE y")[0], "ask")
-        self.assertEqual(judge("gh api \\\nuser"), ("auto", ""))
-        self.assertEqual(judge('gh api "rep\\\nos/o/r"'), ("auto", ""))
+        # 関門は改行もバックスラッシュも通さないので、行継続を含む形はすべて承認に回る。
+        for cmd in ("gh api user # x\\\ngh api -X DELETE y", "gh api \\\nuser", 'gh api "rep\\\nos/o/r"'):
+            with self.subTest(cmd=repr(cmd)):
+                self.assertEqual(judge(cmd)[0], "ask")
 
     def test_unknown_operator_runs_ask(self):
-        for cmd in ("gh api user;>/dev/null gh api -X DELETE x", "gh api user;;", "gh api user;>x"):
+        for cmd in ("gh api user;>/dev/null gh api -X DELETE x", "gh api user;;", "gh api user;>x",
+                    "gh api user >| out 2>&1"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(judge(cmd)[0], "ask")
-        self.assertEqual(judge("gh api user >| out 2>&1"), ("auto", ""))
 
     def test_fragment_fan_out_is_bounded(self):
         # 各フラグメントが次を 2 回展開する鎖。上限がないと指数的に伸びて、フックの timeout を超える。
@@ -334,6 +335,102 @@ class ReviewFixTest(unittest.TestCase):
         text = reason('grep -rn "gh api" claude/')
         self.assertNotIn("コマンド置換や別のシェルの中にある", text)
         self.assertIn("呼び出しを確かめられない", text)
+
+
+class StrictGateTest(unittest.TestCase):
+    """自動にするのは、コマンド全体が単純な形に完全に一致し、解析でも GET と判定できたときだけ（plan.md の D13）。"""
+
+    def test_simple_forms_are_automatic(self):
+        for cmd in (
+            "gh api user",
+            "gh api 'repos/{owner}/{repo}/git/ref/heads/main' --jq .object.sha",
+            'gh api "repos/o/r/contents/a.rb?ref=v1" -H "Accept: application/vnd.github.raw"',
+            "cd /opt/work/dotfiles && gh api repos/o/r --jq .default_branch",
+            "gh api user 2>&1 | head -5",
+            "gh api repos/o/r/pulls --paginate --jq '.[].number' | sort | uniq -c",
+            "/opt/homebrew/bin/gh api user",
+            "gh api -X GET search/issues -f q=repo:o/r",
+            "gh api user 2>/dev/null | jq -r .login",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(judge(cmd), ("auto", ""))
+
+    def test_other_forms_ask(self):
+        for cmd in (
+            "echo a; gh api user",
+            "echo a\ngh api user",
+            "gh api user > out.json",
+            'gh api user > "$TMPDIR/u.json"',
+            "gh api user | sh",
+            "gh api 'repos/o/r?x=1' | xargs echo",
+            "gh api repos/o/r?x=1",
+            "gh  api user",
+            "gh api user\t--jq .x",
+            'gh api "repos/$R"',
+            "gh api user &",
+            "gh api 'a'b",
+            "gh api user G",
+            "gh api user L",
+            "gh api user -q .x*",
+            # 2 回目の /review で見つかった形。
+            'gh api repos/o/r/issues/comments/1 -q "1">/dev/null -XDELETE',
+            "gh api user >/dev/null${y#;} -XDELETE",
+            "gh api x -q /usr/bin/python<3-3> --method=DELETE",
+            "print -v PATH /tmp/x; gh api user",
+            "path[1]=/tmp/x; gh api user",
+            "functions[gh]='x'; gh api user",
+            "g\\\nh api user; timeout 30 gh api -X DELETE x",
+            "bash -c 'g\\\nh api -X DELETE x'",
+            "echo x | xargs g\\\nh api -X DELETE x",
+            "gh a\\\npi user; bash -c 'gh api -X DELETE x'",
+        ):
+            with self.subTest(cmd=repr(cmd)):
+                self.assertEqual(judge(cmd)[0], "ask")
+
+    def test_gate_reason(self):
+        text = reason("gh api user > out.json")
+        self.assertIn("自動にする単純な形", text)
+        self.assertIn("読み取り: GET", text)
+
+
+class ReviewPassTwoTest(unittest.TestCase):
+    """2 回目の /review の指摘（説明と、解析の側の守り）の回帰テスト。"""
+
+    def test_graphql_endpoint_spellings_ask(self):
+        # 関門を通る引用の形でも、GraphQL のエンドポイントに行きうる書き方は承認に回す。
+        for cmd in ("gh api 'graphql#x' -X GET -f query=x", "gh api '%67raphql'", "gh api 'repos/../graphql'",
+                    "gh api './graphql'"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(judge(cmd)[0], "ask")
+
+    def test_url_overrides_hostname(self):
+        # gh は URL のエンドポイントを --hostname より優先して送る。
+        self.assertIn("URL「https://evil.example/x」",
+                      reason("gh api --hostname github.com https://evil.example/x -X DELETE"))
+
+    def test_deep_graphql_nesting(self):
+        self.assertIn("クエリを解析できない", reason("gh api graphql -f query='" + "{a " * 1200 + "}" * 1200 + "'"))
+
+    def test_unclosed_brace_word_is_fast(self):
+        import time
+        start = time.monotonic()
+        judge("gh api user; echo {" + "a," * 100000)
+        self.assertLess(time.monotonic() - start, 2)
+
+    def test_reason_order_and_summary(self):
+        calls = [f"gh api --verbose repos/o/r/very/long/path/segment/number/{i}/with/more/segments" for i in range(8)]
+        text = reason(" && ".join(calls + ["gh api -X DELETE repos/o/r/git/refs/heads/x"]))
+        self.assertTrue(text.startswith("呼び出し 9 件（書き込み 1・判定できない 0・読み取り 8）"), text[:60])
+        self.assertIn("書き込み: DELETE", text)
+
+    def test_parser_rejects_input_redirection_and_odd_fd_words(self):
+        # 関門の内側の 2 つ目の守りとして、解析の側でも < と、1 桁の数字でない fd の語を受け付けない。
+        for text in ('gh api x -q "1">/dev/null -XDELETE', "gh api x -q \\1>/dev/null -XDELETE",
+                     "gh api x -q 10>/dev/null -XDELETE", "gh api x <3-3> y", "gh api x < /dev/null"):
+            with self.subTest(text=text):
+                with self.assertRaises(judge_gh_api.Unparsable):
+                    judge_gh_api.split_commands(text)
+        self.assertEqual(len(judge_gh_api.split_commands("gh api x 2>&1")[0]), 3)
 
 
 if __name__ == "__main__":

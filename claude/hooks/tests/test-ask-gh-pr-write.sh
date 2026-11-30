@@ -111,7 +111,7 @@ check none ''
 
 # Plain gh api GETs run without a prompt (judge-gh-api.py decides)
 check none 'gh api user'
-check none "gh api repos/o/r/actions/runs?branch=main --jq '.workflow_runs[0].status'"
+check none "gh api 'repos/o/r/actions/runs?branch=main' --jq '.workflow_runs[0].status'"
 check none "gh api repos/o/r/contents/a.rb -H 'Accept: application/vnd.github.raw'"
 check none 'gh api -X get search/issues -f q=repo:o/r'
 
@@ -218,7 +218,8 @@ else
 fi
 
 # The same command after a gh api GET goes through judge-gh-api.py and still finishes well below the timeout
-{ time check none "gh api user && $longer" 'gh api GET followed by a longer command'; } 2>"$T/longer-api.time"
+# (it asks: a gh api call followed by other commands is not one of the simple forms that run without a prompt)
+{ time check ask "gh api user && $longer" 'gh api GET followed by a longer command'; } 2>"$T/longer-api.time"
 elapsed=$(<"$T/longer-api.time")
 if awk -v e="$elapsed" 'BEGIN { exit !(e < 3) }'; then
   pass=$((pass + 1))

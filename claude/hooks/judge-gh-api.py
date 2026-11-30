@@ -11,13 +11,29 @@ import signal
 import sys
 
 AUTO, ASK = "auto", "ask"
+# フックの timeout（settings.json で 30 秒。check-repo.py の GH_WRITE_MIN_TIMEOUT が下限の 20 秒）より短くする。
 TIME_LIMIT = 10
 MAX_COMMAND = 500_000
 OPS = set(";&|()<>")
 BLANKS = " \t"
-# 区切りとリダイレクトとして読む演算子。括弧と、ほかの並び（;> や ;; など）は承認に回す。
+# 区切りとリダイレクトとして読む演算子。括弧、< を含むもの（入力のリダイレクトと zsh の <a-b> のグロブ）と、
+# ほかの並び（;> や ;; など）は承認に回す。
 SEPARATORS = {";", "&", "&&", "|", "||", "|&"}
-REDIRECTS = {">", ">>", "<", ">&", "&>", "&>>", "<&", ">|", "<>"}
+REDIRECTS = {">", ">>", ">&", "&>", "&>>", ">|"}
+# 自動にしてよいのは、コマンド全体がこの単純な形に完全に一致するときだけ（plan.md の D13）。zsh の構文の細部
+# （グロブ・展開・代入・行継続など）を解析で止めきるのは難しいので、許す形を構文で決める。解析はこの後に重ねて当てる。
+# 語は、英数字と ./_=:,@+- だけの語、- で始まるオプション、単一引用符、$・`・\・! のない二重引用符のどれか。
+GATE_BARE = r"[A-Za-z0-9_./][A-Za-z0-9_./=:,@+-]*"
+GATE_FLAG = r"--?[A-Za-z0-9][A-Za-z0-9-]*(?:=[A-Za-z0-9_./=:,@+-]*)?"
+GATE_SQ = r"'[^'\x00-\x1f\x7f]*'"
+GATE_DQ = r'"[^"$`\\!\x00-\x1f\x7f]*"'
+GATE_WORD = rf"(?:{GATE_FLAG}|{GATE_BARE}|{GATE_SQ}|{GATE_DQ})"
+GATE_GH = r"(?:gh|/opt/homebrew/bin/gh|/usr/local/bin/gh|/usr/bin/gh)"
+GATE_FILTER = r"(?:jq|head|tail|wc|sort|uniq|grep|cut|tr|cat)"
+GATE = re.compile(rf"(?:cd {GATE_WORD} && )?{GATE_GH} api(?: {GATE_WORD})+(?: 2>(?:&1|/dev/null))?"
+                  rf"(?: \| {GATE_FILTER}(?: {GATE_WORD})*)* *")
+# 大文字 1〜2 文字の語は、zsh のグローバルエイリアス（zsh/alias.zsh の G・L など）に展開されうる。
+SHORT_CAPS = re.compile(r"(?<![^ ])[A-Z]{1,2}(?![^ ])")
 # タブと改行以外の制御文字。zsh と bash はこれらで語を区切らないので、分け方がずれる。
 CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f]")
 # フックの grep と同じ意味の正規表現。引用符とバックスラッシュを除いた文（改行はつながない）に当てて、gh api の数を数える。
@@ -34,7 +50,8 @@ SHELL_STATE = {"export", "declare", "typeset", "local", "readonly", "integer", "
 # 自動にしてよい gh の実行ファイル。ほかの場所（./gh、$TMPDIR/gh など）は、何が動くか分からないので承認に回す。
 TRUSTED_GH = {"gh", "/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"}
 # 引用符の外の波括弧の展開（{a,b}・{1..3}）。引用符の中の文字は x に置き換えてから当てる。
-BRACE = re.compile(r"\{[^{}]*(?:,|\.\.)[^{}]*\}")
+# 前半が最初の , や .. を飲み込まない形にして、閉じない { の長い語でも線形の時間で終わらせる。
+BRACE = re.compile(r"\{(?:[^{},.]|\.(?!\.))*(?:,|\.\.)[^{}]*\}")
 # 語の先頭にあると、- で始まるファイル名にも展開されうる文字（グロブ、zsh の ^・~・=）。
 GLOB_START = set("*?[^~=!")
 # gojq の env と $ENV は環境変数を読み、読み取り用のトークン（GH_TOKEN）を出力できる。
@@ -69,12 +86,14 @@ NOTES = {
     "--allow-escape-sequences": "--allow-escape-sequences はターミナルの制御文字を出す",
     "no-endpoint": "エンドポイントがない",
     "graphql-path": "GraphQL のエンドポイントに送る形で、中身を確かめられない",
+    "unusual-path": "エンドポイントに #・%・. や .. の区切りがある（送り先のパスが変わりうる）",
     "jq-env": "--jq が環境変数を読む（トークンが出うる）",
-    "write-method": "メソッドが GET ではない",
 }
 # これがあると、メソッドや送り先が説明のとおりだと言えない。説明の種類を「判定できない」にする。
 UNCERTAIN = {"unknown-option", "extra-positional", "expansion", "missing-value", "no-endpoint", "variable", "header",
-             "graphql-path"}
+             "graphql-path", "unusual-path"}
+COUNT_MESSAGE = "gh api が引数の文字列や、別のシェル・コマンド置換の中にあり、呼び出しを確かめられない"
+GATE_MESSAGE = "（コマンドの形が、自動にする単純な形（cd … && gh api … と jq などへのパイプ）に当たらないので承認に回す） "
 
 
 class Unparsable(Exception):
@@ -191,6 +210,8 @@ def tokenize(text):
             op = text[i:j]
             if "<<" in op:
                 raise Unparsable("ヒアドキュメントがある")
+            if "<" in op:
+                raise Unparsable("入力のリダイレクトか、zsh の数の範囲のグロブ（<…>）がある")
             if "(" in op or ")" in op:
                 raise Unparsable("引用符の外に括弧がある（サブシェル、コマンド置換、zsh のグロブなど）")
             if op not in SEPARATORS and op not in REDIRECTS:
@@ -218,10 +239,14 @@ def split_commands(text):
                 commands[-1].append(item)
             continue
         if item in REDIRECTS:
-            # 2>&1 の 2 のように、演算子にくっついた数字はファイル記述子なので、引数に数えない。
+            # 2>&1 の 2 のように、演算子にくっついた引用符のない 1 桁の数字はファイル記述子なので、引数に数えない。
+            # "1"・\1・10・ほかの文字の数字は、zsh では普通の引数になる。どちらか確かめられないので承認に回す。
             last = commands[-1][-1] if commands[-1] else None
-            if last is not None and last.end == pos and last.value.isdigit():
-                commands[-1].pop()
+            if last is not None and last.end == pos:
+                if re.fullmatch("[0-9]", text[last.start:last.end]):
+                    commands[-1].pop()
+                elif last.value.isdigit():
+                    raise Unparsable("リダイレクトの前の数字の語が、ファイル記述子か引数か確かめられない")
             skip_target = True
             continue
         skip_target = False
@@ -299,10 +324,15 @@ def parse_call(args):
         problems.append(("graphql", ""))
     else:
         # gh が graphql として扱うのは完全に一致するときだけ。/graphql や graphql?… は、GraphQL のエンドポイントへの GET になる。
-        if endpoint.value.lstrip("/").split("?", 1)[0].rstrip("/").lower() == "graphql":
-            problems.append(("graphql-path", endpoint.value))
-        if "://" in endpoint.value:
-            problems.append(("url", endpoint.value))
+        # #（送らない）・%（エンコード）・. や ..（サーバーが解決しうる）を含む形は、行き先のパスを確かめられない。
+        value = endpoint.value
+        path = value.split("#", 1)[0].split("?", 1)[0]
+        if "#" in value or "%" in value or any(segment in (".", "..") for segment in path.split("/")):
+            problems.append(("unusual-path", value))
+        elif path.strip("/").lower() == "graphql":
+            problems.append(("graphql-path", value))
+        if "://" in value:
+            problems.append(("url", value))
     method = info["method"]
     if method is not None and method.upper() != "GET":
         problems.append(("write-method", method))
@@ -368,10 +398,11 @@ def explain_rest(info):
         kind = "読み取り: GET" + (f"。承認に回す理由: {'、'.join(reasons)}" if reasons else "")
         notes = []
     segments = []
-    if info["hostname"] is not None:
-        segments.append(f"送り先: {quote(info['hostname'])}")
-    elif is_url:
+    # gh は URL のエンドポイントを --hostname より優先して送る。
+    if is_url:
         segments.append(f"送り先: URL{quote_path(endpoint.value)}")
+    elif info["hostname"] is not None:
+        segments.append(f"送り先: {quote(info['hostname'])}")
     elif not dynamic_endpoint:
         segments.append("送り先: github.com")
     if endpoint is not None and not is_url:
@@ -557,7 +588,8 @@ def explain_graphql(info):
         return unknown("クエリがない")
     try:
         operations = [op for _, val, _ in queries for op in parse_graphql(val, operation_name)]
-    except ValueError:
+    except (ValueError, RecursionError):
+        # RecursionError は、入れ子が深すぎるクエリ。
         return unknown("クエリを解析できない")
     if any(kind == "subscription" for kind, _, _ in operations):
         return unknown("subscription の操作がある")
@@ -666,8 +698,9 @@ def judge(command):
     except Unparsable as e:
         return ASK, undecidable(str(e))
     calls = find_calls(commands)
-    if len(calls) != hits:
-        return ASK, undecidable("gh api が引数の文字列や、別のシェル・コマンド置換の中にあり、呼び出しを確かめられない")
+    # フックは gh api を見つけたときだけ判定の処理を呼ぶので、呼び出しが 0 件なら、分けた結果に見えないところにある。
+    if not calls or len(calls) != hits:
+        return ASK, undecidable(COUNT_MESSAGE)
     state = shell_state_change(commands, command)
     if state:
         return ASK, undecidable(state)
@@ -678,16 +711,35 @@ def judge(command):
             continue
         info = parse_call(args)
         results.append((not info["problems"], n, explain(info)))
+    prefix = ""
     if all(automatic for automatic, _, _ in results):
-        return AUTO, ""
-    # 承認に回す呼び出しの説明を先に並べ、長くて切れても書き込みの説明が残るようにする。
-    ordered = sorted(results, key=lambda result: result[0])
+        if is_simple_form(command):
+            return AUTO, ""
+        prefix = GATE_MESSAGE
+    # 重い順（書き込み、判定できない、読み取り）に並べ、長くて切れても書き込みの説明が残るようにする。
+    ordered = sorted(results, key=lambda result: (result[0], weight(result[2])))
     if len(ordered) > 1:
-        texts = [f"[{n}] {text}" for _, n, text in ordered]
+        weights = [weight(text) for _, _, text in results]
+        summary = (f"呼び出し {len(results)} 件（書き込み {weights.count(0)}・判定できない {weights.count(1)}"
+                   f"・読み取り {weights.count(2)}）: ")
+        body = " ".join(f"[{n}] {text}" for _, n, text in ordered)
     else:
-        texts = [ordered[0][2]]
-    reason = " ".join(texts)
+        summary, body = "", ordered[0][2]
+    reason = prefix + summary + body
     return ASK, reason if len(reason) <= REASON_LIMIT else reason[:REASON_LIMIT - 1] + "…"
+
+
+def weight(text):
+    """説明の重さ。0: 書き込み、1: 判定できない、2: 読み取り。"""
+    if "（書き込み" in text:
+        return 0
+    if "判定できない" in text or "中身を確かめられない" in text:
+        return 1
+    return 2
+
+
+def is_simple_form(command):
+    return GATE.fullmatch(command) is not None and not SHORT_CAPS.search(command)
 
 
 def main():
