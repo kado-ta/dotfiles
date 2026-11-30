@@ -164,6 +164,16 @@ verdict block '{"tool_input":{}}' 'missing command'
 verdict block '' 'empty input'
 verdict block 'not json' 'invalid JSON'
 
+# Monitor (matcher Bash|Monitor): a command is judged like a Bash command. A WebSocket watch (ws) has no shell command,
+# so there is nothing to judge. Anything else without a readable command still blocks.
+verdict ask '{"tool_name":"Monitor","tool_input":{"command":"gh api -X DELETE repos/o/r/git/refs/heads/x","description":"d","timeout_ms":60000}}' 'Monitor: gh api write'
+verdict none '{"tool_name":"Monitor","tool_input":{"command":"gh api user","description":"d","timeout_ms":60000}}' 'Monitor: gh api GET'
+verdict ask '{"tool_name":"Monitor","tool_input":{"command":"gh pr merge 1","description":"d","timeout_ms":60000}}' 'Monitor: gh pr merge'
+verdict none '{"tool_name":"Monitor","tool_input":{"ws":{"url":"wss://example.com/s"},"description":"d","timeout_ms":60000}}' 'Monitor: WebSocket watch'
+verdict block '{"tool_name":"Monitor","tool_input":{"description":"d","timeout_ms":60000}}' 'Monitor: neither command nor ws'
+verdict block '{"tool_name":"Monitor","tool_input":{"command":null,"ws":{"url":"wss://example.com/s"}}}' 'Monitor: null command beside ws'
+verdict block '{"tool_name":"Bash","tool_input":{"ws":{"url":"wss://example.com/s"}}}' 'Bash: ws without a command'
+
 # A broken or missing tool blocks every command, because it cannot be inspected (fail closed)
 BROKEN_JQ="$T/broken-jq"
 NO_JQ="$T/no-jq"

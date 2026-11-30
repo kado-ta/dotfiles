@@ -6,6 +6,12 @@ set -euo pipefail
 # 途中の失敗は exit 2 にそろえ、onFailure の設定に依存せずブロックする。
 trap 'exit 2' ERR
 INPUT=$(cat)
+# matcher は Bash|Monitor。Monitor の WebSocket の監視（ws）には、シェルのコマンドがないので判定するものがない。
+# command があるときと、ほかの読めない入力は、下の照合とブロックに進む。
+if printf '%s' "$INPUT" | jq -e '.tool_name == "Monitor" and (.tool_input | type == "object"
+    and (has("command") | not) and (.ws | type == "object"))' >/dev/null 2>&1; then
+  exit 0
+fi
 # 引用符とバックスラッシュを除き、`"gh" pr merge` や `gh a\pi` を同じ形にそろえる。照合する文は 2 つをつなげる。
 # 1 つ目は行継続をつないだ文（`gh pr \<改行> merge`）。2 つ目は改行をつながない文で、行末が \ のコメント
 # （zsh と bash はコメントを \ で続けない）の次の行に置いた呼び出しも見える。
