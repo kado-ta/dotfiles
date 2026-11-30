@@ -412,7 +412,7 @@ Claude Code から `git push` するためのラッパー。`settings.json` で 
 | レビューの範囲の起点（base）が、GitHub のどのブランチからも届かない                                           | 拒否する。fetch してから開き直す             |
 | 判定できない場合（detached HEAD、origin が `git@github.com:OWNER/REPO.git` の形でない、許可リストの異常など） | 拒否する                                     |
 
-push のレビューは `/crit-review`（[cc-crit](#cc-crit)）で開く。承認されると、cc-crit が `~/.cc-crit/approvals/` に、リポジトリ・ブランチ・HEAD・範囲の base・PR の文面を記録する。cc-safe-push はその記録を読み、push の前に、範囲の base が GitHub のどれかのブランチから届くことを、リモートから取ったコミットだけで確かめる（作業リポジトリのオブジェクトと remote-tracking ref は sandbox から書き換えられるので使わない）。この確かめと push は SSH の接続を 1 本にまとめる（ControlMaster）ので、1Password の承認は 1 回で済む。
+push のレビューは `/crit-review`（[cc-crit](#cc-crit)）で開く。承認されると、cc-crit が `~/.cc-crit/approvals/` に、リポジトリ・ブランチ・HEAD・範囲の base・PR の文面を記録する。cc-safe-push はその記録を読み、push の前に、範囲の base が GitHub のどれかのブランチから届くことを、リモートから取ったコミットだけで確かめる（作業リポジトリのオブジェクトと remote-tracking ref は sandbox から書き換えられるので使わない）。この確かめと push は SSH の接続を 1 本にまとめる（ControlMaster）ので、1Password の承認は 1 回で済む（ただし、下の写しを作るのに 30 秒を超えると、接続が閉じて 2 回目の承認が出ることがある）。送るオブジェクトは、作業リポジトリから pack にして空の一時リポジトリに取り込み、ハッシュを計算し直したものだけにする（作業リポジトリのオブジェクトを借りて送ると、承認の後に差し替えた中身を送れてしまうため）。写しを作る `pack-objects` は、作業リポジトリの設定（`pack.*` など）と属性ファイルを sandbox の外で読むので、その設定によっては写しが失敗し、push しない。サブモジュールの参照の追加・変更、GitHub に新しく出る NUL を含むファイル、crit が拡張子だけで画面から外すファイル（`.svg`・`.png`・`.pdf` など）の追加・変更は、push のレビューが拒否するので、人間がターミナルで push する。
 
 終了コードは、0 が成功、1 が push の失敗、2 が拒否。
 
@@ -496,7 +496,7 @@ Claude は実行ユーザーの権限で動くので、root 所有にすると�
 
 ### 更新するとき
 
-- ラッパーを変更したら、再度インストールする。リポジトリのファイルを直しただけでは、動作は変わらない。
+- ラッパーを変更したら、再度インストールする。リポジトリのファイルを直しただけでは、動作は変わらない。`cc-safe-push`・`cc-safe-pr`・`cc-crit` は互いの関数を使うので、どれかを変えたら 3 つをそろえて入れ直す。
 
   ```sh
   sudo install -o root -g wheel -m 0755 claude/bin/cc-safe-push /usr/local/libexec/claude-push/cc-safe-push
@@ -514,7 +514,7 @@ Claude は実行ユーザーの権限で動くので、root 所有にすると�
 
 ## cc-safe-pr
 
-Claude Code から PR を作成・編集するためのラッパー。`cc-safe-push` と同じ許可リストのリポジトリでは、承認なしで動く。許可リストにないリポジトリでは拒否するので、人間が自分のターミナルで `gh pr create` を実行する。マージとクローズの機能はない。
+Claude Code から PR を作成・編集するためのラッパー。`cc-safe-push` と同じ許可リストのリポジトリでは、Crit の push のレビューで承認された HEAD と文面なら、承認画面なしで動く。許可リストにないリポジトリでは拒否するので、人間が自分のターミナルで `gh pr create` を実行する。マージとクローズの機能はない。
 
 > [!NOTE]
 > sandbox 内の `gh` は読み取り専用トークンで動き、書き込みのできるトークンには届かない（[sandbox 内の gh](#gh-read-token)）。フックと `ask` ルールはセキュリティ境界ではないが、sandbox 内からの書き込みは GitHub が 403 で拒否する。
@@ -607,7 +607,7 @@ Claude は個人スキル `/crit-review`（`claude/skills/crit-review/SKILL.md`�
 
 終了コードは、0 が成功、1 が失敗、2 が拒否。依頼ファイルは実行のたびに消える。
 
-review の依頼に `{"push": {"since": "<SHA>", "pr": {…}}}` を書くと、push のレビューになる（形式と進め方は `/crit-review` の 6 節）。cc-crit は、作業リポジトリの bundle から、ハッシュを検証した写しを `~/.cc-crit/tmp` に作り、範囲の上に「公開されるもの一覧」（`.cc-crit-push/PUSH.md`）だけを足した表示用のコミットを置いて、crit を range モードで開く。crit が `approved: true` の行を返したら、承認の記録を `~/.cc-crit/approvals/` に書き、`APPROVED FOR PUSH:` の行を出す。リポジトリ・ブランチ・HEAD は cc-safe-push と同じ判定を使うので、cc-crit は `/usr/local/libexec/claude-push/` の cc-safe-pr と cc-safe-push を読み込む。
+review の依頼に `{"push": {"since": "<SHA>", "pr": {…}}}` を書くと、push のレビューになる（形式と進め方は `/crit-review` の 6 節）。cc-crit は、作業リポジトリの bundle から、ハッシュを検証した写しを `~/.cc-crit/tmp` に作り、範囲の上に「公開されるもの一覧」（`.cc-crit-push/PUSH.txt`。プレーンテキスト）だけを足した表示用のコミットを置いて、crit を range モードで開く（`--no-ignore` を付け、crit の既定の除外の `.crit/` も画面に出す）。crit を更新したら、cc-crit の `CRIT_HIDDEN_EXTENSIONS` が crit の拡張子の除外の一覧と合っているかを確かめる。レビューを始めるときに、そのブランチの前の承認の記録を消す。crit の起動（またはつないだ）の行の後に、判定の行が `approved: true` の 1 つだけ出て、終了コードが 0 のときだけ、承認の記録を `~/.cc-crit/approvals/` に書き、`APPROVED FOR PUSH:` の行を出す。リポジトリ・ブランチ・HEAD は cc-safe-push と同じ判定を使うので、cc-crit は `/usr/local/libexec/claude-push/` の cc-safe-pr と cc-safe-push を読み込む。
 
 crit はレビュー中のファイルの全文を `~/.cc-crit` に書き出すので、`settings.json` で Claude の sandbox から `~/.cc-crit` を読ませない（`sandbox.filesystem.denyRead` と `permissions.deny` の `Read(~/.cc-crit/**)`）。結果は `cc-crit` の出力で Claude に届く。
 

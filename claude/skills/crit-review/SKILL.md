@@ -71,11 +71,11 @@ Plan Mode の plan のレビューは、Crit プラグインの hook が ExitPla
 {"push": {"since": "<前に push したコミットの SHA>", "pr": {"title": "fix: …", "body": "…", "base": "main", "draft": false}}}
 ```
 
-- `since`: 最初の push では省く。origin の既定のブランチ（`pr.base` があればそのブランチ）との merge-base から範囲を取る。追加の push では、前に push したコミット（`cc-safe-push` の `PUSHED:` の行の SHA）を書く。
+- `since`: 最初の push では省く。origin の既定のブランチ（`pr.base` があればそのブランチ）との merge-base から範囲を取る。追加の push では、前に push したコミットの 40 桁の SHA を書く（`PUSHED:` の行は 12 桁なので、`git rev-parse <その 12 桁>` で 40 桁にする）。
 - `pr`: PR を作るか編集する push で書く。値は、後で書く `.cc-pr-request.json` と同じにする（1 文字でも違えば `cc-safe-pr` が拒否する）。`edit` だけに使うときも `title` と `body` を両方書く。PR を作らない push では省く。
 - `files` と一緒には書けない。
 
-実行は 2 と同じ。crit は、コミットの範囲の差分と、公開されるもの一覧（`.cc-crit-push/PUSH.md`。範囲のコミットの生のテキスト、途中のコミットにだけある変更、mode の変化と symlink の先、見えない文字の場所、PR の文面）を見せる。一覧は表示のためだけのもので、push されない。
+実行は 2 と同じ。crit は、コミットの範囲の差分と、公開されるもの一覧（`.cc-crit-push/PUSH.txt`。プレーンテキスト。変わるファイルのすべて、範囲のコミットの生のテキスト、途中のコミットにだけある変更、mode の変化と symlink の先、見えない文字の場所、PR の文面）を見せる。一覧は表示のためだけのもので、push されない。
 
 - 出力の最後に `APPROVED FOR PUSH: <OWNER/REPO> <branch> <SHA の 12 桁>` が出たら、承認された。HEAD を変えずに、`cc-safe-push`、`cc-safe-pr create`（または `edit`）の順に、確認を求めずに実行する。
 - `approved: false` でコメントが返ったら、4 の返信は使わない。直して下の進め方でコミットに入れ、依頼を書き直して開き直す。毎回新しいレビューになり、前の回のコメントは出ないので、直したことはチャットで短く伝える。
@@ -97,11 +97,14 @@ Plan Mode の plan のレビューは、Crit プラグインの hook が ExitPla
 - 終了コード 2（`DENIED`）: 理由を読んで伝える。依頼ファイルの形式、リポジトリの外のファイル、範囲内のポートを crit 以外が使っている、`denyRead` を `cc-crit.sb` が覆っていない、`cc-crit` がインストールされていない、などがある。再実行するときは依頼ファイルを書き直す。
 - 終了コード 1（`FAILED`）で `run cc-crit alone` と出た: 連結や前置きがあって sandbox の中で動いた。単独で実行し直す。
 - `cc-crit` がない: インストールは dotfiles の `claude/README.md` の cc-crit の節にあり、人間が `sudo` で行う。
-- 1 ラウンド目の待機を途中で止めた（バックグラウンドのタスクの停止など）: crit が daemon も止める。付いたコメントはレビューのファイルに残るので、1 から実行し直せば開き直せる。2 ラウンド目以降に止めたときは、daemon は残る。
+- 1 ラウンド目の待機を途中で止めた（バックグラウンドのタスクの停止など）: crit が daemon も止める。付いたコメントはレビューのファイルに残るので、1 から実行し直せば開き直せる。2 ラウンド目以降に止めたときは、daemon は残る。push のレビューは毎回新しい写しで開くので、止めたレビューのコメントは引き継がれない。
+- push のレビューで、`APPROVED FOR PUSH:` が出ずに `this was a push review. Do not reply` が出た（終了コードは 0 のことが多い）: コメントが残ったか、承認と判定できなかった。4 の返信は使わず、直して新しい push のレビューを開く。
 - push のレビューの拒否（2）:
   - `since must be an ancestor of HEAD`: `since` が HEAD の祖先でない。
   - `cannot find the base branch in origin`: origin の既定のブランチ（または `pr.base`）の remote-tracking ref がない。`git fetch` するか、`since` を書く。
-  - `submodule changes cannot be pushed from Claude`: サブモジュールの変更は、人間がターミナルで push する。
+  - `submodule changes cannot be pushed from Claude`・`binary files cannot be pushed from Claude`: サブモジュールの参照の追加・変更と、GitHub に新しく出る NUL を含むファイル（途中のコミットにだけあるもの、symlink も。base がすでに持つものは除く）は、画面で中身を確かめられないので、人間がターミナルで push する。
+  - `files crit does not show`: crit は拡張子（`.svg`・`.png`・`.pdf`・`.bin`・`.zip` など）だけで画面からファイルを外すので、その拡張子のファイルを足すか変える push は、人間がターミナルで push する。
+  - `the previous Crit approval could not be removed`: 前の承認の記録を消せなかった。`~/.cc-crit/approvals` の状態を人間に確かめてもらう。
   - `.cc-crit-push is reserved`: その名前のディレクトリは、push のレビューの一覧のために空けておく。
   - `cc-safe-push and cc-safe-pr must be installed`: 2 つのラッパーが `/usr/local/libexec/claude-push/` に入っていない。
-- `cc-safe-push` の拒否で `open the push review` と出た: 承認がないか、承認の後に HEAD が変わった。6 を開き直す。`the reviewed range does not start at a commit on GitHub` なら、`since` か origin の ref が GitHub と合っていない。`git fetch` してから開き直す。
+- `cc-safe-push`・`cc-safe-pr` の拒否で `open the push review` と出た: 承認がないか、承認の後に HEAD が変わったか、PR の文面が承認と違う。6 を開き直す。`the reviewed range does not start at a commit on GitHub` なら、`since` か origin の ref が GitHub と合っていない。`git fetch` してから開き直す。
