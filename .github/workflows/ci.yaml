@@ -67,17 +67,6 @@ jobs:
           chmod +x "$bin/gitleaks"
           echo "$bin" >> "$GITHUB_PATH"
 
-      # KAD-51 の確かめ（一時的。次の push で外す）。ボトルの gitleaks がシステムのローダーで動くことと、正規表現の実装を見る。
-      - name: "KAD-51 check: gitleaks bottle"
-        run: |
-          file "$RUNNER_TEMP/gitleaks-bottle/gitleaks"
-          cat "$(command -v gitleaks)"
-          gitleaks version
-          d=$(mktemp -d)
-          printf 'hello\n' > "$d/a.txt"
-          cd "$d"
-          time gitleaks dir . --no-banner --log-level debug --report-format json --report-path "$d/r.json"
-
       - name: Repository checks
         run: python3 -B .github/scripts/check-repo.py
 
@@ -105,14 +94,6 @@ jobs:
       # オンラインでしか動かない監査はトークンが要るので、--offline で外す。指摘があれば終了コード 11〜14 で失敗する。
       - name: zizmor
         run: zizmor --offline --format=github .
-
-      # KAD-51 の確かめ（一時的。次の push で外す）。非公開の ubuntu-latest（2 CPU）の代わりに、CPU を 2 つに絞って動かす。
-      - name: "KAD-51 check: 2 CPUs"
-        run: |
-          nproc
-          grep -m 1 'model name' /proc/cpuinfo
-          taskset -c 0,1 nproc
-          time taskset -c 0,1 python3 -B .github/scripts/test-check-repo.py
 
   # macOS のジョブ（hook-tests）は、PR でテストが読むファイルが変わったときだけ動かす。main への push では動かさない
   # （KAD-52。非公開にした後の Actions の費用を Free の枠に収めるため）。
