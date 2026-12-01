@@ -140,7 +140,7 @@ PR #204 の 1 回目の run（`46682459894`）で測った（[試験記録](test
 4. ~~書き直したこの plan を `/crit-review` で承認してもらう。~~（済み。2026-12-02）
 5. ~~D11 の変更を作る。→ 確かめ: `actionlint`・`zizmor --offline .`・`check-repo.py`・`test-check-repo.py`（変更なしで 189 件）・`test-detect-hook-test-changes.py` が通る。`test-check-repo.py` の差分が `main` と同じ（D1 の 2 行が消えた）。~~（済み。`75720b0`）
 6. ~~push のレビュー → push。その run で C1〜C4 を確かめ、試験記録に書く。ボトルが動かなければ D10。~~（済み。ボトルは単体で動かず、D9 の起動の仕方にした。`9ea1501` の run で確かめた）
-7. 一時的なステップを外す（済み。`05aad23`）。`/review` と `/security-review`（Codex のレビューを提案する）→ push のレビュー → push。その run のジョブの時間を測り（C1・C5）、PR の題と本文を直して、下書きから戻す。
+7. ~~一時的なステップを外す。`/review` と `/security-review`（Codex のレビューを提案する）→ push のレビュー → push。その run のジョブの時間を測り（C1・C5）、PR の題と本文を直す。~~（済み。`dac77f4` の run でジョブは 64 秒。下書きから戻すのはユーザーが行う）
 8. マージの後、KAD-34 に、非公開にした後に 2 CPU で測ることと、費用の見込みの変化を書く。
 
 <a name="rollback"></a>

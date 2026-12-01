@@ -149,4 +149,22 @@ Codex の review は「patch is incorrect」としたが、理由は上の P3 �
 
 直した後の手元の試験: 回帰テストは 15 件 OK。わざと壊した写しは、タグの名前で拾わない写しを足して 15 通りにし、すべてでテストが失敗した。
 
+<a name="ci-final"></a>
+
+### 直した後の CI（PR #204 の 4 回目の push `dac77f4`、run `46767981221`、2026-12-01T23:15Z）
+
+3 つのジョブがすべて成功した。
+
+| # | 確かめたこと | 結果 |
+| --- | --- | --- |
+| C3 | 入れるステップ（取得・`sha256sum -c`・`--wildcards` の取り出し・`install-gitleaks-bottle.sh`） | 成功（2 秒）。`gitleaks.tar.gz: OK`。`::error::` は出ず、本物のボトルの `readelf -d` は許可の一覧を通った（RUNPATH などはない）。ランナーに `readelf` がある |
+| C4 | リポジトリ全体の `check-repo.py` | すべて `PASS`（`secret-content`・`tool-versions` を含む） |
+| C2 | `test-check-repo.py` | `Ran 201 tests in 48.912s`、`OK` |
+| — | 回帰テストのステップ（`test-install-gitleaks-bottle.py`） | `Ran 15 tests`、`OK` |
+| C1 | `Repository checks` のジョブの時間 | 64 秒（23:15:26Z〜23:16:30Z）。120 秒以内。60 秒を超えたので、料金は切り上げて 2 分ぶん（前の run からの見込みの約 59 秒・1 分ぶんとは違った） |
+| C5 | 測るための一時的な変更が残らない | 分岐点からの差分は、`ci.yaml`（gitleaks の入れ方とコメント、テストのステップ）、`CLAUDE.md`、新しいスクリプトとテスト、作業文書だけ。`test-check-repo.py` に変更はない |
+| — | `Hook regression tests`（macOS） | 成功（23:20:37Z〜23:24:15Z） |
+
+非公開にした後の本物の 2 CPU のランナーでの時間は、KAD-34 の後に確かめる（R4）。
+
 `/review` の QA（`.gstack/tmp/qa-reports/run-20261201T214429Z/`、Git の管理外）の判定は inconclusive。開いたままのものは、CI のログの確かめ（`9ea1501` の run。直した後の入れ方は次の push の CI で確かめる）と、ステップの中にあったときの確かめ（スクリプトに移したので、回帰テストが同じことを確かめる）。手元には GNU tar・`readelf`・`/lib64/ld-linux-x86-64.so.2` がないので、`--wildcards` の取り出し、本物のボトルの `readelf -d`、ローダーでの起動は、次の push の CI で初めて動く。
