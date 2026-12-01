@@ -19,8 +19,7 @@ jobs:
     name: Repository checks
     # ubuntu-slim（1 CPU）は、PR #174 の run で 236 秒と 465 秒と速さが揺れ、上限に近づいたので使わない。
     runs-on: ubuntu-latest
-    # KAD-51 の測定のあいだだけ 20 分にする（一時的。次の push で 5 に戻す）。
-    timeout-minutes: 20
+    timeout-minutes: 5
     env:
       SHELLCHECK_VERSION: v0.11.0
       SHELLCHECK_SHA256: 8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
@@ -29,7 +28,7 @@ jobs:
       ZIZMOR_VERSION: 1.33.1
       ZIZMOR_SHA256: 3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43
       GITLEAKS_VERSION: 8.30.1
-      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+      GITLEAKS_SHA256: 78b43afdf14a05c5df07b73aeaf63ae56b784c905f057411a43ee8fde40fe5d1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,6 +37,10 @@ jobs:
       # 版を固定し、チェックサムを確かめてから使う。手元（Homebrew）の版と違うと check-repo.py の tool-versions が失敗する。
       # 手元が上がったら、別の PR で版と SHA256 を一緒に上げる。SHA256 は GitHub のリリースの asset の digest か
       # checksums ファイルから取り、両方あれば照らす。
+      # gitleaks は、手元と同じ Homebrew のビルド（x86_64_linux のボトル）を使う。公式のリリースは正規表現に RE2 の
+      # WebAssembly 版を使い、起動に約 0.4 秒かかる（test-check-repo.py は約 350 回起動する。KAD-51）。SHA256 は
+      # homebrew-core の Formula/g/gitleaks.rb の bottle do の x86_64_linux の値で、同じ formula の url の版が手元と同じことと、
+      # Mac のボトルの値が手元の brew info --json=v2 gitleaks と同じことを照らす。
       - name: Install shellcheck, actionlint, zizmor and gitleaks
         run: |
           bin="$RUNNER_TEMP/bin"
@@ -53,17 +56,30 @@ jobs:
           curl -fsSLo zizmor.tar.gz "https://github.com/zizmorcore/zizmor/releases/download/v${ZIZMOR_VERSION}/zizmor-x86_64-unknown-linux-gnu.tar.gz"
           echo "${ZIZMOR_SHA256}  zizmor.tar.gz" | sha256sum -c -
           tar -xzf zizmor.tar.gz -C "$bin" zizmor
-          curl -fsSLo gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          # Bearer QQ== は、Homebrew が公開のボトルを ghcr.io から取るときに使う匿名のトークン。
+          curl -fsSLo gitleaks.tar.gz -H "Authorization: Bearer QQ==" "https://ghcr.io/v2/homebrew/core/gitleaks/blobs/sha256:${GITLEAKS_SHA256}"
           echo "${GITLEAKS_SHA256}  gitleaks.tar.gz" | sha256sum -c -
-          tar -xzf gitleaks.tar.gz -C "$bin" gitleaks
+          tar -xzf gitleaks.tar.gz -C "$bin" --strip-components=3 "gitleaks/${GITLEAKS_VERSION}/bin/gitleaks"
           echo "$bin" >> "$GITHUB_PATH"
+
+      # KAD-51 の確かめ（一時的。次の push で外す）。ボトルの gitleaks が単体で動くことと、正規表現の実装を見る。
+      # 静的にリンクされていれば ldd は 1 で終わるので、失敗を止めない。
+      - name: "KAD-51 check: gitleaks bottle"
+        run: |
+          gl=$(command -v gitleaks)
+          file "$gl"
+          ldd "$gl" || true
+          gitleaks version
+          d=$(mktemp -d)
+          printf 'hello\n' > "$d/a.txt"
+          cd "$d"
+          time gitleaks dir . --no-banner --log-level debug --report-format json --report-path "$d/r.json"
 
       - name: Repository checks
         run: python3 -B .github/scripts/check-repo.py
 
-      # KAD-51 の測定（一時的）: -v で 1 件ごとに行を出し、ログの時刻から 1 件ごとの時間を出す。
       - name: Tests for repository checks
-        run: python3 -B .github/scripts/test-check-repo.py -v
+        run: python3 -B .github/scripts/test-check-repo.py
 
       # changes ジョブの判定（Compare with the base の run:）を ci.yaml から抜き出し、一時的なリポジトリで試す。
       - name: Tests for hook test change detection
@@ -87,53 +103,8 @@ jobs:
       - name: zizmor
         run: zizmor --offline --format=github .
 
-      # KAD-51 の測定（一時的。次の push で外す）。親（テスト）と子（check-repo.py）を cProfile で測る。
-      # python3 -m cProfile は SystemExit を握りつぶして終了コードを 0 にするので、子は runpy で包んで終了コードを返す。
-      - name: "KAD-51 measure: profile"
-        run: |
-          dir="$RUNNER_TEMP/kad51"
-          mkdir -p "$dir/prof"
-          cat > "$dir/child.py" <<'EOF'
-          import cProfile
-          import os
-          import runpy
-          import sys
-          import uuid
-
-          script = sys.argv[1]
-          sys.argv = sys.argv[1:]
-          profiler = cProfile.Profile()
-          code = 0
-          try:
-              profiler.runcall(runpy.run_path, script, run_name="__main__")
-          except SystemExit as e:
-              code = e.code
-          finally:
-              profiler.dump_stats(os.path.join(os.path.dirname(os.path.abspath(__file__)), "prof", uuid.uuid4().hex + ".prof"))
-          sys.exit(code)
-          EOF
-          cat > "$dir/report.py" <<'EOF'
-          import pstats
-          import sys
-
-          parent_file, *child_files = sys.argv[1:]
-          parent = pstats.Stats(parent_file).strip_dirs()
-          print(f"== parent: total {parent.total_tt:.1f}s")
-          parent.sort_stats("cumulative").print_stats(r"test-check-repo", 20)
-          parent.print_callers(r"subprocess.py:\d+\(run\)")
-          children = pstats.Stats(*child_files).strip_dirs()
-          # 見出しにプロファイルのファイル名がすべて並ぶので、件数だけにする。
-          children.files = [f"{len(child_files)} profiles"]
-          print(f"== children: {len(child_files)} profiles, total {children.total_tt:.1f}s")
-          children.sort_stats("cumulative").print_stats(40)
-          children.print_stats(r"check-repo\.py", 40)
-          children.print_callers(r"subprocess.py:\d+\(run\)")
-          EOF
-          KAD51_PROFILE_WRAPPER="$dir/child.py" python3 -B -m cProfile -o "$dir/parent.prof" .github/scripts/test-check-repo.py
-          python3 -B "$dir/report.py" "$dir/parent.prof" "$dir"/prof/*.prof
-
-      # KAD-51 の測定（一時的。次の push で外す）。非公開の ubuntu-latest（2 CPU）の代わりに、CPU を 2 つに絞って動かす。
-      - name: "KAD-51 measure: 2 CPUs"
+      # KAD-51 の確かめ（一時的。次の push で外す）。非公開の ubuntu-latest（2 CPU）の代わりに、CPU を 2 つに絞って動かす。
+      - name: "KAD-51 check: 2 CPUs"
         run: |
           nproc
           grep -m 1 'model name' /proc/cpuinfo
