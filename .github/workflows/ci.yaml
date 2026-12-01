@@ -59,16 +59,19 @@ jobs:
           # Bearer QQ== は、Homebrew が公開のボトルを ghcr.io から取るときに使う匿名のトークン。
           curl -fsSLo gitleaks.tar.gz -H "Authorization: Bearer QQ==" "https://ghcr.io/v2/homebrew/core/gitleaks/blobs/sha256:${GITLEAKS_SHA256}"
           echo "${GITLEAKS_SHA256}  gitleaks.tar.gz" | sha256sum -c -
-          tar -xzf gitleaks.tar.gz -C "$bin" --strip-components=3 "gitleaks/${GITLEAKS_VERSION}/bin/gitleaks"
+          mkdir -p "$RUNNER_TEMP/gitleaks-bottle"
+          tar -xzf gitleaks.tar.gz -C "$RUNNER_TEMP/gitleaks-bottle" --strip-components=3 "gitleaks/${GITLEAKS_VERSION}/bin/gitleaks"
+          # ボトルのローダーのパスは、Homebrew が入れるときに書き換える前の文字列（@@HOMEBREW_PREFIX@@/lib/ld.so）のままで、
+          # そのままでは起動できない。依存は libc だけなので、PATH の gitleaks はシステムのローダーで起動するスクリプトにする。
+          printf '#!/bin/sh\nexec /lib64/ld-linux-x86-64.so.2 %s "$@"\n' "$RUNNER_TEMP/gitleaks-bottle/gitleaks" > "$bin/gitleaks"
+          chmod +x "$bin/gitleaks"
           echo "$bin" >> "$GITHUB_PATH"
 
-      # KAD-51 の確かめ（一時的。次の push で外す）。ボトルの gitleaks が単体で動くことと、正規表現の実装を見る。
-      # 静的にリンクされていれば ldd は 1 で終わるので、失敗を止めない。
+      # KAD-51 の確かめ（一時的。次の push で外す）。ボトルの gitleaks がシステムのローダーで動くことと、正規表現の実装を見る。
       - name: "KAD-51 check: gitleaks bottle"
         run: |
-          gl=$(command -v gitleaks)
-          file "$gl"
-          ldd "$gl" || true
+          file "$RUNNER_TEMP/gitleaks-bottle/gitleaks"
+          cat "$(command -v gitleaks)"
           gitleaks version
           d=$(mktemp -d)
           printf 'hello\n' > "$d/a.txt"
