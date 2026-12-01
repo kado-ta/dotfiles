@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-01
 ---
 
@@ -20,6 +20,7 @@ created: 2026-12-01
 - Linear の KAD-28（Codex を提案する条件を揃える。plan の challenge も Codex の回数に数える）
 - Linear の KAD-86（gstack を `/review` 中心に絞る）
 - Linear の KAD-87（insecure-defaults・sharp-edges を試す。sharp-edges は設計の段階で使う点が重なる）
+- Linear の KAD-91（タスク 6 の残り: 試行と比較、最初の月の集計）
 
 <a name="global-constraints"></a>
 
@@ -188,7 +189,10 @@ created: 2026-12-01
 
 ### タスク 6: 起動の確かめと試行
 
-- [ ] 人間が `~/dotfiles` の main を pull し、すべてのセッションを閉じてから、通常のターミナルで `ln -s ~/dotfiles/claude/skills/security-plan ~/.claude/skills/security-plan` を実行する（`claude/setup.sh` でもよい）。KAD-86 は 2026-12-01 にマージ済みで、このブランチにも取り込んだ。そのうえで、人間が通常のターミナルで `/usr/bin/python3 -B ~/dotfiles/claude/scripts/skills-check.py snapshot` を実行してスナップショットを作り直し、後続の PR に入れる。`mise run claude:skills-check` が差分なしになることを確かめる。ほかの Mac でも、pull の後に同じリンクを張る。
+> [!NOTE]
+> 1 項目目は 2026-12-02 に済んだ（[試験記録の 6 章](test-report.md#post-merge)）。ほかの Mac のリンクと、2 項目目以降は Linear の KAD-91 で追う（PR #203 のマージで KAD-88 が閉じ、この文書を done にしたため）。
+
+- [x] 人間が `~/dotfiles` の main を pull し、すべてのセッションを閉じてから、通常のターミナルで `ln -s ~/dotfiles/claude/skills/security-plan ~/.claude/skills/security-plan` を実行する（`claude/setup.sh` でもよい）。KAD-86 は 2026-12-01 にマージ済みで、このブランチにも取り込んだ。そのうえで、人間が通常のターミナルで `/usr/bin/python3 -B ~/dotfiles/claude/scripts/skills-check.py snapshot` を実行してスナップショットを作り直し、後続の PR に入れる。`mise run claude:skills-check` が差分なしになることを確かめる。ほかの Mac でも、pull の後に同じリンクを張る。
 - [ ] 新しいセッションで、次のセキュリティの作業（Linear の KAD のうち、セキュリティの境界に触れるもの）の plan を書くとき、`security-plan` が plan を書く前に使われたかを、会話の記録で確かめる。
 - [ ] 非セキュリティの作業 1 件の plan で、使われないことを確かめる。
 - [ ] 2〜3 件のセキュリティの作業で使い、`/review` の回数、採用した指摘の数と分類、「plan で防げた」の割合を、調査の数字（[2 章](research-review-findings.md#summary)）と比べる。調査と同じく、実装後のレビューで採用した指摘を数え、plan の challenge と plan の Crit の指摘は別に数える。同じ指摘が複数のレビューで出たら 1 件にする。結果は KAD-88 に書き、続けるか直すかを決める。

@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-01
 ---
 
@@ -10,6 +10,7 @@ created: 2026-12-01
 - [plan.md](plan.md)
 - [research-review-findings.md](research-review-findings.md)
 - Linear の KAD-88
+- Linear の KAD-91（タスク 6 の残り。試行の結果はそこに書く）
 
 <a name="premise"></a>
 
@@ -162,3 +163,18 @@ SKILL.md の 6 章の形。この作業（dotfiles）で直した指摘は、同
 | 2026-12-01 | B | 防げた | 名前を照らす検査は、APFS（大小を区別しない）と Linux の CI で結果が変わらないか | 4.4 | PITFALLS.md |
 | 2026-12-01 | D | 一部 | 並行する作業と同じ文書を変えるときは、取り込みの順序を plan に書く | 4.3 の 13 行目 | PITFALLS.md |
 | 2026-12-01 | G | 防げない | （試験の題材に答えが読み込まれ、比較が無効になった。dotfiles に固有なので一般化しない） | [2.2](#retro-results) | 戻さない |
+
+<a name="post-merge"></a>
+
+## 6. マージの後の確かめ（タスク 6 の 1 項目目、2026-12-02）
+
+| 確かめたこと | コマンド・方法 | 結果 |
+| --- | --- | --- |
+| PR #203 の CI | `gh pr checks 203` | 3 件とも pass。macOS のジョブ（Hook regression tests）は、1 回目はランナーが割り当てられないまま 15 分で取り消された（ステップは 1 つも動いていない）。ユーザーが失敗したジョブをやり直し、通った |
+| マージ | `gh pr view 203` | 2026-12-01 21:25 UTC に `bf016cd` でマージされた。Linear の KAD-88 は、マージで自動で Done になった |
+| マージのコミットの main への push の CI | `gh api` の `actions/runs?head_sha=` | success（Repository checks と Detect hook test changes が success、macOS のジョブは main への push なので skipped） |
+| スキルのリンク | `ls -l ~/.claude/skills/security-plan` | ユーザーが張った。main のチェックアウトの `claude/skills/security-plan` を指す。その後のセッションのスキルの一覧に `security-plan` が出た（読み込まれたことの確かめで、正しい場面で起動するかは KAD-91 で見る） |
+| スナップショット | `python3 -B claude/scripts/skills-check.py check` | 作り直す前の差分は `skill added: security-plan (personal)` の 1 件だけ。作り直した後は差分なし |
+
+- plan では、スナップショットを人間が通常のターミナルで作り直す手順だった。実際は、sandbox の中で `skills-check.py snapshot --repo <一時ディレクトリ>` で作り（作業ツリーの `claude/` には sandbox から書けない。`--repo` は project スキルの読み込み元にもなるので、作業ツリーの `.claude/skills` の写しを置いた）、足された 1 項目を Edit で作業ツリーに写して、`cmp` で一致を確かめた。`mise run claude:skills-check` の代わりに、同じスクリプトを sandbox の中で直接実行した。
+- ほかの Mac のリンクと、タスク 6 の 2 項目目以降は、Linear の KAD-91 で追う。
