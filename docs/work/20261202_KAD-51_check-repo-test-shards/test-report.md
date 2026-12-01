@@ -65,3 +65,25 @@ plan の D11 の変更（測るための変更を外し、gitleaks を Homebrew 
 | `test-check-repo.py` の差分 | `git diff --stat main -- .github/scripts/test-check-repo.py` | 差分なし（D1 の 2 行を外した） |
 | `test-check-repo.py` | `python3 -B .github/scripts/test-check-repo.py` | 189 件 OK（80.0 秒） |
 | 規約の検査 | `actionlint`（shellcheck も `run:` に当たる）、`zizmor --offline .`、`check-repo.py`、`test-detect-hook-test-changes.py` | すべて通過。判定のテストは 13 件 OK |
+
+<a name="ci-bottle-1"></a>
+
+## ボトルの CI の 1 回目（PR #204 の 2 回目の push `75720b0`、run `46749230487`、2026-12-01T21:28Z）
+
+`Repository checks` は、確かめのステップ（`KAD-51 check: gitleaks bottle`）で失敗した（5 秒）。後ろのステップは skip。
+
+- ボトルの取得と `sha256sum -c` は通った（`gitleaks.tar.gz: OK`）。`tar` の取り出しも通った。
+- `file`: `ELF 64-bit LSB executable, x86-64, ... dynamically linked, interpreter @@HOMEBREW_PREFIX@@/lib/ld.so`
+- `ldd`: 依存は `libc.so.6`（`/usr/lib/x86_64-linux-gnu/libc.so.6` に解決）と、ローダー（`@@HOMEBREW_PREFIX@@/lib/ld.so => /lib64/ld-linux-x86-64.so.2`）だけ。
+- `gitleaks version`: `cannot execute: required file not found`（終了コード 127）。ローダーのパスが、Homebrew が入れるときに書き換える前の文字列のままなので、そのままでは起動できない（plan の R1 が起きた）。
+- 判断を仰ぎ、システムのローダーで起動するスクリプトを PATH に置く案になった（plan の D9）。
+
+<a name="loader-local"></a>
+
+## システムのローダーで起動する変更の手元の確認（2026-12-02）
+
+| 対象 | コマンド | 結果 |
+| --- | --- | --- |
+| 入れるステップの shellcheck | `ci.yaml` の入れるステップを抜き出し、`shellcheck -s bash` | 足した行への指摘はない（`printf` の書式の `"$@"` に SC2016 は出ない）。既存の `cd "$RUNNER_TEMP"` に SC2164 が出るが、`actionlint` は出さない（前からある行） |
+| 作るスクリプト | 同じ `printf` の行を、`RUNNER_TEMP` を一時ディレクトリにして実行 | `#!/bin/sh` と `exec /lib64/ld-linux-x86-64.so.2 <RUNNER_TEMP>/gitleaks-bottle/gitleaks "$@"` の 2 行。`sh -n` が通る |
+| 規約の検査 | `actionlint`、`zizmor --offline .`、`check-repo.py`、`test-detect-hook-test-changes.py` | すべて通過。判定のテストは 13 件 OK |

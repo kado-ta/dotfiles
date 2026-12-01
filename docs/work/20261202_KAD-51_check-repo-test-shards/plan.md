@@ -96,6 +96,7 @@ PR #204 の 1 回目の run（`46682459894`）で測った（[試験記録](test
 - D9: CI の gitleaks を、Homebrew の `x86_64_linux` のボトル（bottle）に替える。手元の Mac と同じ formula（同じソースの tar と同じビルドの手順）からできたもの。
   - 取り方: `https://ghcr.io/v2/homebrew/core/gitleaks/blobs/sha256:<SHA256>` を、匿名のトークン（`Authorization: Bearer QQ==`。Homebrew が公開のボトルを取るときに使う）で取る。取ったファイルの SHA256 を、`ci.yaml` の値と `sha256sum -c` で照らす（今の入れ方と同じ）。blob はハッシュで指すので、別の中身が返れば照らし合わせで失敗する。
   - 取り出すのは `gitleaks/<版>/bin/gitleaks` だけ。
+  - 起動の仕方（2026-12-02、CI の 1 回目の後にユーザーが選んだ）: ボトルのローダーのパスは、Homebrew が入れるときに書き換える前の文字列（`@@HOMEBREW_PREFIX@@/lib/ld.so`）のままで、そのままでは起動できなかった（[試験記録](test-report.md#ci-bottle-1)）。依存は libc だけなので、ボトルの gitleaks は `$RUNNER_TEMP/gitleaks-bottle/` に置き、PATH の `gitleaks` を `exec /lib64/ld-linux-x86-64.so.2 <ボトルの gitleaks> "$@"` のスクリプトにする。SHA256 で確かめた中身は書き換えない。採らなかった案: ソースからビルドする（毎回 30〜60 秒以上）、ローダーのパスを書き換える（確かめた後のファイルを書き換える）、前の案 A に戻す。
   - 版の上げ方: 手元で `brew upgrade gitleaks` したら、`GITLEAKS_VERSION` と、homebrew-core の formula（`Formula/g/gitleaks.rb`）の `bottle do` の `x86_64_linux` の sha256 を、別の PR で一緒に上げる。formula の `url` の版が手元と同じことと、同じ formula の Mac のボトルの sha256 が `brew info --json=v2 gitleaks` の `bottle.stable.files` の値と同じことを確かめる（同じ版の同じビルドであることを照らす）。Mac の `brew info --json=v2` は、その Mac のボトルしか載せない（2026-12-02 に確かめた。`x86_64_linux` は載らない）。`ci.yaml` のコメントを、この手順に直す。
   - 今の値（2026-12-02）: formula は `v8.30.1` の tar（sha256 `e90fb266…`）、`x86_64_linux` のボトルは `78b43afdf14a05c5df07b73aeaf63ae56b784c905f057411a43ee8fde40fe5d1`。同じ formula の `arm64_tahoe` の値（`ea543daa…`）は、手元の `brew info --json=v2 gitleaks` と同じ。
   - 変数の名前（`GITLEAKS_VERSION`・`GITLEAKS_SHA256`）は変えない。`check-repo.py` の `tool-versions` は `GITLEAKS_VERSION` を読み、案内の文（`update GITLEAKS_VERSION and GITLEAKS_SHA256 together`）もそのまま使える。
@@ -113,6 +114,7 @@ PR #204 の 1 回目の run（`46682459894`）で測った（[試験記録](test
 ## リスク
 
 - R1: ボトルが単体で動かないかもしれない（Homebrew の Linux のボトルは、Homebrew の glibc や `ld.so` を前提にすることがある）。D11 の確かめのステップで分かる。動かなければ、CI の入れるステップかテストが失敗する（黙って通らない）。D10。
+  - 結果: ローダーのパスが書き換える前の文字列で、起動できなかった。D9 の起動の仕方（システムのローダーで起動する）にした。Homebrew がボトルの作り（ローダーのパスの書き方や、依存のライブラリ）を変えると、また起動できなくなりうる。そのときは gitleaks が動かず、`secret-content` とテストが失敗する（黙って通らない）。
 - R2: CI が信頼する先が、gitleaks の開発者のリリースから、Homebrew のビルド（gitleaks のソースを Homebrew の CI でビルドしたもの）に変わる。手元の Mac はもともと Homebrew のボトルを使っているので、全体として信頼する先は増えない。SHA256 で固定するので、確かめた中身だけが動く。セキュリティの見直し（`/security-review`）の対象にする。
 - R3: ghcr.io の匿名の取り方が変わる、古いボトルが消される、などで取れなくなると、CI の入れるステップが失敗する（黙って通らない）。版を上げるか、D10 の案に移る。
 - R4: `taskset` で CPU を 2 つに絞っても、本物の 2 CPU の VM と同じとは限らない。KAD-34 で非公開にした後の run で確かめる。そこで 120 秒を超えたら、新しい Issue にする。
