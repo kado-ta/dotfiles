@@ -3,7 +3,7 @@ status: in-progress
 created: 2026-12-02
 ---
 
-# 試験記録: test-check-repo.py を 2 つのプロセスで動かす（KAD-51）
+# 試験記録: CI の Repository checks を 2 分以内にする（gitleaks のビルドを手元と揃える。KAD-51）
 
 <a name="related"></a>
 
@@ -106,3 +106,47 @@ PR の run は main とのマージの結果で動く。この run の前に mai
 
 - テストのステップは 185 秒から 41 秒になった。2 CPU でも 42 秒なので、非公開の 2 CPU でもジョブは約 60 秒の見込み（料金 1〜2 分）。
 - 一時的な 2 つのステップを外し、最後の push の run でジョブの時間を測る（C1・C5）。
+- この run の `Hook regression tests`（macOS）は、runner に割り当てられないまま（`runner_name` が空、ステップなし）21:34:15Z〜21:49:16Z の 15 分で `cancelled` になり、run 全体は `failure` と表示された。この変更が原因ではない。2 回目の push の run（`46749230487`）の macOS のジョブは、3 回目の push で取り消された（`concurrency`）。
+
+<a name="review"></a>
+
+## `/review` と Codex のレビュー（2026-12-02）
+
+`05aad23`（一時的なステップを外した後）に対して、gstack の `/review` を 3 回（3 回とも直したので、上限の 3 回で収束しないまま終えた）と、Codex の review と challenge を 1 回ずつ（`full`、このブランチで 2 回目まで）動かした。Codex は 1 回目の `/review` の読み取りと並行に動かした。どの指摘も重大度は低く（Low / INFORMATIONAL）、マージを止めるものはなかった。採否はユーザーが選んだ（plan の D9・D14・R6・R7）。
+
+| 回 | 読み手 | 指摘と採否 |
+| --- | --- | --- |
+| 1 | Testing・Simplification | なし |
+| 1 | Maintainability | 試験記録の題、plan の C2 の件数、手順の済みの印 → 直した |
+| 1 | red-team・敵対的レビュー・Codex | ボトルの RUNPATH が書き換える前の文字列で残りうる（未確認）→ `readelf` で確かめる。revision 付きのボトルで取り出しが失敗する → `--wildcards`。生成するスクリプトのパスの引用（Codex の review の P3）→ 単一引用符。正規表現の実装の違い、実行ビット、取得の再試行、起動できないときの出力、`LD_*`、手元とビルドが揃う範囲 → 受け入れて plan の R6・R7 に書いた |
+| 2 | Testing | `readelf` の確かめが GNU の書式でしか RPATH・RUNPATH を見つけられず、書式が違うと素通りする → 許可の一覧にした |
+| 2 | 敵対的レビュー | スラッシュを含む依存と AUDIT も見ていない → 許可の一覧にした。版の上げ方のコメントが gitleaks にも当てはまるように読める → 直した。止める分岐が CI で動かない → 確かめをスクリプトにして回帰テストを足した（D14、ユーザーが選んだ） |
+| 2 | Maintainability・Simplification・red-team | なし |
+| 3 | Testing・Security（一致） | 許可の一覧と書いたが、FILTER・AUXILIARY が通る → 文字列の値を持つ項目を libc.so.6 の 1 行だけに限った |
+| 3 | Maintainability・敵対的レビュー・red-team | ボトルのパスが相対パスや単一引用符を含むと、カレントディレクトリが基準になる・引用が壊れる → 拒む。偽の readelf が引数を見ていない → 確かめる。`readelf` の出力はロケールで訳される → `LC_ALL=C`。`grep -q` は pipefail で判定が逆になりうる → 使わない。文書の llvm の書式の書き方 → 直した |
+| 3 | Performance・Simplification | なし |
+
+Codex の review は「patch is incorrect」としたが、理由は上の P3 の 1 件だけ（標準のランナーでは起きない）。Codex の challenge は、正規表現の実装の違いで一部の入力の検出が変わりうること（詳しい条件は Linear の KAD-51。公開のリポジトリには書かない）、取得・取り出し・版の上げ方の取り違え、ランナーの前提を挙げた。
+
+<a name="install-script-local"></a>
+
+### 確かめのスクリプトの手元の試験（2026-12-02）
+
+| 対象 | コマンド | 結果 |
+| --- | --- | --- |
+| 回帰テスト | `python3 -B .github/scripts/test-install-gitleaks-bottle.py` | スクリプトを書く前と直す前は全件が失敗した。直した後は 14 件 OK |
+| スクリプトをわざと壊した写し | 14 通り（RPATH・RUNPATH だけを拒む、どの依存も許す、正規表現の先頭・末尾の錨を外す、`LC_ALL=C` を外す、`readelf` の失敗を無視する、パスの確かめを外す・片方だけにする、引用を外す、拒否で 0 を返す、確かめの前にスクリプトを書く、`exec` を外す、`chmod` を外す） | 14 通りすべてでテストが失敗した。初めは「先頭の錨を外す」を捉えられず、依存の前に項目があるテストを足した |
+| 規約の検査 | `check-repo.py`、`test-check-repo.py`（189 件 OK、93.7 秒）、`test-detect-hook-test-changes.py`（13 件）、`shellcheck -S style`、`actionlint`、`zizmor --offline .` | すべて通過 |
+
+<a name="review-after"></a>
+
+### `/review` の後の Codex の review と `/security-review`（2026-12-02）
+
+| レビュー | 対象 | 結果と採否 |
+| --- | --- | --- |
+| Codex の review（このブランチで 3 回目） | `ffca541` | 2 件。[P2] 値の文字列を解決できない動的タグ（readelf は値を数値で出す）が確かめられないまま通る → タグの名前でも拾うようにし、テストを足した（plan の D14）。[P3] シークレットの検査が見逃す条件の詳細を公開の文書に書いていた（`CLAUDE.md` の Issue の管理の規約）→ plan の R6 と、この試験記録を要点だけにし、詳細は Linear の KAD-51 に移した。どちらもユーザーが選んだ |
+| `/security-review` | `ffca541` | 確信度 8 以上の脆弱性はなし。ボトルの取得と照らし合わせ、取り出し、確かめのスクリプトへの入力、ローダーで起動するときに PT_INTERP のファイルが開かれないこと、ワークフローの権限を確かめた |
+
+直した後の手元の試験: 回帰テストは 15 件 OK。わざと壊した写しは、タグの名前で拾わない写しを足して 15 通りにし、すべてでテストが失敗した。
+
+`/review` の QA（`.gstack/tmp/qa-reports/run-20261201T214429Z/`、Git の管理外）の判定は inconclusive。開いたままのものは、CI のログの確かめ（`9ea1501` の run。直した後の入れ方は次の push の CI で確かめる）と、ステップの中にあったときの確かめ（スクリプトに移したので、回帰テストが同じことを確かめる）。手元には GNU tar・`readelf`・`/lib64/ld-linux-x86-64.so.2` がないので、`--wildcards` の取り出し、本物のボトルの `readelf -d`、ローダーでの起動は、次の push の CI で初めて動く。
