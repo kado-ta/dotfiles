@@ -28,15 +28,19 @@ jobs:
       ZIZMOR_VERSION: 1.33.1
       ZIZMOR_SHA256: 3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43
       GITLEAKS_VERSION: 8.30.1
-      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+      GITLEAKS_SHA256: 78b43afdf14a05c5df07b73aeaf63ae56b784c905f057411a43ee8fde40fe5d1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       # 版を固定し、チェックサムを確かめてから使う。手元（Homebrew）の版と違うと check-repo.py の tool-versions が失敗する。
-      # 手元が上がったら、別の PR で版と SHA256 を一緒に上げる。SHA256 は GitHub のリリースの asset の digest か
-      # checksums ファイルから取り、両方あれば照らす。
+      # 手元が上がったら、別の PR で版と SHA256 を一緒に上げる。shellcheck・actionlint・zizmor の SHA256 は、GitHub の
+      # リリースの asset の digest か checksums ファイルから取り、両方あれば照らす。
+      # gitleaks は、手元と同じ Homebrew のビルド（x86_64_linux のボトル）を使う。公式のリリースは正規表現に RE2 の
+      # WebAssembly 版を使い、起動に約 0.4 秒かかる（test-check-repo.py は約 350 回起動する。KAD-51）。SHA256 は
+      # homebrew-core の Formula/g/gitleaks.rb の bottle do の x86_64_linux の値で、同じ formula の url の版が手元と同じことと、
+      # Mac のボトルの値が手元の brew info --json=v2 gitleaks と同じことを照らす。
       - name: Install shellcheck, actionlint, zizmor and gitleaks
         run: |
           bin="$RUNNER_TEMP/bin"
@@ -52,9 +56,15 @@ jobs:
           curl -fsSLo zizmor.tar.gz "https://github.com/zizmorcore/zizmor/releases/download/v${ZIZMOR_VERSION}/zizmor-x86_64-unknown-linux-gnu.tar.gz"
           echo "${ZIZMOR_SHA256}  zizmor.tar.gz" | sha256sum -c -
           tar -xzf zizmor.tar.gz -C "$bin" zizmor
-          curl -fsSLo gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          # Bearer QQ== は、Homebrew が公開のボトルを ghcr.io から取るときに使う匿名のトークン。
+          curl -fsSLo gitleaks.tar.gz -H "Authorization: Bearer QQ==" "https://ghcr.io/v2/homebrew/core/gitleaks/blobs/sha256:${GITLEAKS_SHA256}"
           echo "${GITLEAKS_SHA256}  gitleaks.tar.gz" | sha256sum -c -
-          tar -xzf gitleaks.tar.gz -C "$bin" gitleaks
+          mkdir -p "$RUNNER_TEMP/gitleaks-bottle"
+          # formula に revision があると、ボトルの中のディレクトリは <版>_<revision> になる。版の照合は tool-versions が行う。
+          tar -xzf gitleaks.tar.gz -C "$RUNNER_TEMP/gitleaks-bottle" --strip-components=3 --wildcards "gitleaks/${GITLEAKS_VERSION}*/bin/gitleaks"
+          # ボトルのローダーのパスは書き換える前の文字列のままなので、PATH の gitleaks は、システムのローダーで起動する
+          # スクリプトにする。ボトルの依存などを確かめてから置く（理由はスクリプトの先頭）。
+          bash "$GITHUB_WORKSPACE/.github/scripts/install-gitleaks-bottle.sh" "$RUNNER_TEMP/gitleaks-bottle/gitleaks" "$bin"
           echo "$bin" >> "$GITHUB_PATH"
 
       - name: Repository checks
@@ -66,6 +76,9 @@ jobs:
       # changes ジョブの判定（Compare with the base の run:）を ci.yaml から抜き出し、一時的なリポジトリで試す。
       - name: Tests for hook test change detection
         run: python3 -B .github/scripts/test-detect-hook-test-changes.py
+
+      - name: Tests for the gitleaks install script
+        run: python3 -B .github/scripts/test-install-gitleaks-bottle.py
 
       # 実物の ~/.claude は CI にないので、偽の ~/.claude を使う単体テストだけを実行する。
       - name: Tests for Claude scripts
