@@ -15,15 +15,15 @@
 - 軽微: 次をすべて満たす。1〜2 ファイルの局所的な変更である。仕様が明確である。既存のテストか確認コマンドで確かめられる。元に戻せる。高リスクに当たらない。
 - 通常: 仕様と設計の方針は決まっていて、既存のパターンに沿って複数のファイルを変える。
 - 複雑: 次のどれかに当たる。仕様か設計が決まっていない。設計の案が複数ある。複数のモジュールやシステムにまたがる。大規模である。
-- 高リスク（規模とは別に判定）: 認証認可、DB スキーマ・マイグレーション・既存データ、公開 API・OpenAPI の契約、インフラ・Terraform、複数のアプリが使う共通基盤、本番のデータ、元に戻せない操作。1 行の変更でも当たる。
-- セキュリティの境界: 認証認可、権限（IAM を含む）、秘密情報の扱い、外部からの入力（公開 API、webhook）、データとネットワークの公開範囲（テナントの分離、S3、ALB、Cloudflare）。
+- 高リスク（規模とは別に判定）: 認証認可、DB スキーマ・マイグレーション・既存データ、公開 API・OpenAPI の契約、インフラ・Terraform、Claude Code の sandbox・フック・権限の設定、複数のアプリが使う共通基盤、本番のデータ、元に戻せない操作。1 行の変更でも当たる。
+- セキュリティの境界: 認証認可、権限（IAM、Claude Code の sandbox・フック・権限の設定を含む）、秘密情報の扱い、外部からの入力（公開 API、webhook）、データとネットワークの公開範囲（テナントの分離、S3、ALB、Cloudflare）。
 
 | 区分 | 構成 |
 | --- | --- |
 | 軽微 | スキルを使わない。テストか確認コマンドを実行して終える |
 | 通常 | 振る舞いを変えるなら `test-driven-development`。PR の前に `/review` |
 | 複雑 | `brainstorming` → `writing-plans` → `/crit-review <plan>` → 実装 → `/review`（Claude が始めるときは、Codex レビューを始める前に提案し、並行して動かす）→ push の前に `/crit-review` の push のレビュー |
-| 高リスク | 規模の構成に次を足す。実装の前に変更の影響を確かめる（`/pstack:blast-radius` を提案する）。セキュリティの境界に触れるなら `/security-review`。ロールバックの手順。Codex レビューの提案 |
+| 高リスク | 規模の構成に次を足す。実装の前に変更の影響を確かめる（`/pstack:blast-radius` を提案する）。セキュリティの境界に触れるなら、design・plan を書くときに `security-plan` を使い、実装の前に plan の challenge（`/codex-handoff challenge`）を提案する。実装の後は `/security-review`。ロールバックの手順。Codex レビューの提案 |
 
 ## Overlapping skills
 
@@ -31,6 +31,7 @@
 - 機能の要件整理と設計は `brainstorming` を使う。何を作るか自体から決めたいときは、`/office-hours` を提案する（下の表）。同じ要件に両方は使わない。
 - 今のブランチの差分のレビューは `/review` だけ（ほかの PR は CLAUDE.md の Tools 節）。同じ差分に `/code-review` や `requesting-code-review` を重ねない。
 - セキュリティのレビューは `/security-review` を使う。
+- plan のセキュリティの確かめは `security-plan` を使う。`writing-plans` の Review Focus は残し、`security-plan` の節を別に足す。
 - コードの理解は、まず通常の読解（広く探すなら Explore）を使う。understand-anything のグラフ（`.ua/`）が既にあるリポジトリで、全体にまたがる質問なら `understand-chat` を使ってよい。グラフを作る `understand` は、自分では起動せず提案する（下の表）。
 - PR とリリースは CLAUDE.md の Git 節に従う。`finishing-a-development-branch` の push と PR 作成の手順は使わない。
 - Codex のレビューと challenge は `/codex-handoff`（引数は `review`・`full`・`challenge`）で行う。複雑か高リスクの変更が完了する前に使う。Claude が `/review` を始めるときは、その前に準備して、並行して動かす。ブランチの差分を `/crit-review` で開くときは、その前。
@@ -56,3 +57,4 @@
 - 調査: 根拠（ファイルと行）を付けて問いに答えたら終える。
 - レビュー: 指摘への対応が決まったら終える。別のレビューを重ねるのは、ユーザーが指定したときと、高リスクのときだけ。
 - Codex のレビュー: `codex-handoff` の手順で結果を読み、1 回ずつ test-report に記録してから、採否を整理する（`/review` と並行するときは、作業ツリーの外に控え、`/review` の記録の後に test-report に書く）。
+- 自分の作業のうち、セキュリティの境界に触れるもののレビュー: 採用した指摘に分類と「plan で防げたか」を付けて記録する（`security-plan` の 6 章。置き場所は test-report か、なければそのリポジトリの記録の置き場所。dotfiles の作業では落とし穴リストにも足す）。

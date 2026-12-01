@@ -263,6 +263,20 @@ MWG_DENY = (
     "Bash(npm *modern-web-guidance*)",
     "Bash(deno *modern-web-guidance*)",
 )
+# security-plan の落とし穴リスト。根拠は作業ディレクトリの名前で書き、項目と根拠は読める数に抑える（SKILL.md の 6 章）。
+# 各項目の「（根拠:」より後ろだけを見る。そこにある数字で始まるコードスパンを作業ディレクトリの名前とみなし、形と、
+# docs/work の名前との一致（大小を区別する。APFS でも CI と揃える）を確かめる。集計の根拠も数に入れる。
+SECURITY_PLAN_PITFALLS = "claude/skills/security-plan/PITFALLS.md"
+SECURITY_PLAN_PITFALL_LIMIT = 50
+SECURITY_PLAN_EVIDENCE_LIMIT = 3
+SECURITY_PLAN_EVIDENCE_MARK = "（根拠:"
+SECURITY_PLAN_AGGREGATED = "ほかのリポジトリ（集計"
+SECURITY_PLAN_EVIDENCE_TOKEN = re.compile(r"`(\d[^`]*)`")
+SECURITY_PLAN_EVIDENCE = re.compile(r"\d{8}_[A-Za-z0-9_-]+")
+# 作業ディレクトリ・集計のほかに認める根拠（ADR と、dotfiles の設計メモ）。どれもない「（根拠:」は根拠なしとみなす。
+SECURITY_PLAN_OTHER_EVIDENCE = ("ADR ", "CLAUDE_CONFIG.md")
+SECURITY_PLAN_CODE_SPAN = re.compile(r"`[^`]*`")
+SECURITY_PLAN_OTHER_BULLET = re.compile(r"[*+] ")
 JSONC_FILES = {"vscode/settings.json", "vscode/keybindings.json"}
 SETTINGS = "claude/settings.json"
 PROJECT_SETTINGS = ".claude/settings.json"
@@ -857,6 +871,48 @@ def check_modern_web_guidance(root):
             for rule in MWG_DENY if rule not in deny]
 
 
+def check_security_plan(root):
+    path = root / SECURITY_PLAN_PITFALLS
+    if not path.exists():
+        return []
+    text = path.read_text(encoding="utf-8")
+    work = root / "docs/work"
+    existing = {p.name for p in work.iterdir() if p.is_dir()} if work.is_dir() else set()
+    errors, names = [], set()
+    items = 0
+    for lineno, line in enumerate(text.splitlines(), 1):
+        if SECURITY_PLAN_OTHER_BULLET.match(line):
+            errors.append(f"{SECURITY_PLAN_PITFALLS}:{lineno}: use '- ' for items (other markers are not counted)")
+            continue
+        if not line.startswith("- "):
+            continue
+        items += 1
+        start = line.find(SECURITY_PLAN_EVIDENCE_MARK)
+        evidence = line[start:] if start >= 0 else ""
+        tokens = SECURITY_PLAN_EVIDENCE_TOKEN.findall(evidence)
+        names.update(tokens)
+        count = len(tokens) + evidence.count(SECURITY_PLAN_AGGREGATED)
+        if SECURITY_PLAN_EVIDENCE.search(SECURITY_PLAN_CODE_SPAN.sub("", evidence)):
+            errors.append(f"{SECURITY_PLAN_PITFALLS}:{lineno}: wrap work directory names in backticks")
+            continue
+        if not count and not any(form in evidence for form in SECURITY_PLAN_OTHER_EVIDENCE):
+            errors.append(f"{SECURITY_PLAN_PITFALLS}:{lineno}: no evidence (write {SECURITY_PLAN_EVIDENCE_MARK} "
+                          "`YYYYMMDD_name`）, an ADR or CLAUDE_CONFIG.md)")
+            continue
+        if count > SECURITY_PLAN_EVIDENCE_LIMIT:
+            errors.append(f"{SECURITY_PLAN_PITFALLS}:{lineno}: {count} evidence (the limit is "
+                          f"{SECURITY_PLAN_EVIDENCE_LIMIT} per item); drop the oldest")
+    for name in sorted(names):
+        if not SECURITY_PLAN_EVIDENCE.fullmatch(name):
+            errors.append(f"{SECURITY_PLAN_PITFALLS}: evidence {name} is not a work directory name (YYYYMMDD_name)")
+        elif name not in existing:
+            errors.append(f"{SECURITY_PLAN_PITFALLS}: evidence {name} is not a directory under docs/work")
+    if items > SECURITY_PLAN_PITFALL_LIMIT:
+        errors.append(f"{SECURITY_PLAN_PITFALLS}: {items} items (the limit is {SECURITY_PLAN_PITFALL_LIMIT}); "
+                      "merge items of the same kind")
+    return errors
+
+
 def key_paths(value, prefix=""):
     """dict を末端のキーのパス（a.b.c）に展開する。空の dict も末端として返す。"""
     if isinstance(value, dict) and value:
@@ -1143,6 +1199,7 @@ CHECKS = (
     ("obsidian-vault", check_obsidian_vault),
     ("workbook-intake", check_workbook_intake),
     ("modern-web-guidance", check_modern_web_guidance),
+    ("security-plan", check_security_plan),
     ("project-permissions", check_project_permissions),
     ("mise-paranoid", check_mise_paranoid),
     ("rerere", check_rerere),
