@@ -87,3 +87,22 @@ plan の D11 の変更（測るための変更を外し、gitleaks を Homebrew 
 | 入れるステップの shellcheck | `ci.yaml` の入れるステップを抜き出し、`shellcheck -s bash` | 足した行への指摘はない（`printf` の書式の `"$@"` に SC2016 は出ない）。既存の `cd "$RUNNER_TEMP"` に SC2164 が出るが、`actionlint` は出さない（前からある行） |
 | 作るスクリプト | 同じ `printf` の行を、`RUNNER_TEMP` を一時ディレクトリにして実行 | `#!/bin/sh` と `exec /lib64/ld-linux-x86-64.so.2 <RUNNER_TEMP>/gitleaks-bottle/gitleaks "$@"` の 2 行。`sh -n` が通る |
 | 規約の検査 | `actionlint`、`zizmor --offline .`、`check-repo.py`、`test-detect-hook-test-changes.py` | すべて通過。判定のテストは 13 件 OK |
+
+<a name="ci-bottle-2"></a>
+
+## ボトルの CI の 2 回目（PR #204 の 3 回目の push `9ea1501`、run `46750222938`、2026-12-01T21:33Z）
+
+`Repository checks` は成功した。ジョブは 101 秒で、そのうち一時的な 2 CPU のステップが 42 秒。CPU は `AMD EPYC 9V74 80-Core Processor`（1 回目の測定の run とは別の型）。
+
+PR の run は main とのマージの結果で動く。この run の前に main に PR #203（KAD-88）が入り、`test-check-repo.py` は 201 件（このブランチの 189 件と、PR #203 で増えた 12 件）、`check-repo.py` の検査に `security-plan` が増えた。
+
+| # | 確かめたこと | 結果 |
+| --- | --- | --- |
+| C3 | ボトルの gitleaks がシステムのローダーで動く | `file` は前と同じ（ローダーのパスは書き換える前の文字列）。PATH の `gitleaks` は `#!/bin/sh` と `exec /lib64/ld-linux-x86-64.so.2 $RUNNER_TEMP/gitleaks-bottle/gitleaks "$@"`（ログでは `$RUNNER_TEMP` が展開されている）。`gitleaks version` は `8.30.1`。`--log-level debug` は `using stdlib regex engine`。小さなディレクトリで `real 0m0.030s`（前は 1 回 0.44 秒） |
+| C4 | リポジトリ全体の `check-repo.py` | 22 の検査がすべて `PASS`（`secret-content`・`tool-versions` を含む）。2 秒 |
+| C2 | `test-check-repo.py` | `Ran 201 tests in 40.788s`、`OK`（skip なし）。前の run（189 件）は 185 秒 |
+| C1 | ジョブの時間 | 101 秒。一時的な 2 CPU のステップ（42 秒）を除くと約 59 秒 |
+| C1 | 2 CPU（`taskset -c 0,1`） | `taskset -c 0,1 nproc` は `2`。`Ran 201 tests in 42.077s`、`OK`。4 CPU（40.8 秒）とほぼ同じ |
+
+- テストのステップは 185 秒から 41 秒になった。2 CPU でも 42 秒なので、非公開の 2 CPU でもジョブは約 60 秒の見込み（料金 1〜2 分）。
+- 一時的な 2 つのステップを外し、最後の push の run でジョブの時間を測る（C1・C5）。
