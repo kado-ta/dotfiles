@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-01
 ---
 
@@ -182,3 +182,19 @@ Claude は設定ファイルを編集できないので、人間が worktree の
 - `permissions.additionalDirectories` の `~/.gstack/projects` を外すか。Write ツールでそこに書くのは、明示だけの `/office-hours` だけになる。外せば `guard-additional-dirs.sh` の前提（symlink に差し替えられる経路）がなくなる。ただし `check-repo.py` の `edit-permissions` と、CLAUDE_CONFIG.md の節も変える必要がある。使われ方を見てから決める。
 - insecure-defaults と sharp-edges を試す（KAD-87）。
 - 規則が off の gstack のスキルを使わせていないかと、増えた gstack のスキルが `on` のまま入っていないかを、`skills-check` で報告する（KAD-89。`/review` の指摘から分けた）。
+
+<a name="post-merge"></a>
+
+## 7. マージの後の確認（2026-12-01）
+
+PR #201 は `f9f9d52` でマージされた。CI（run 46540710748）は 3 つのジョブがすべて通った。Linear の KAD-86 と KAD-16 は、マージで Done になった。
+
+| 確認 | 結果 |
+| --- | --- |
+| 本体の `claude/settings.json` がマージ後の版と同じ | 同じ（`cmp` で、マージ後の版と同じ中身の worktree のファイルと比べた） |
+| 本体の `claude/CLAUDE.md` がマージ後の中身 | マージ後の中身（Tools 節の `/review` の中の画面の確認の行がある） |
+| `/usr/bin/python3 -B claude/scripts/skills-check.py check` | `RESULT: no differences`（終了コード 0） |
+| `gstack-config get proactive` | `off` |
+| 新しいセッションのスキルの一覧に出る gstack のスキルが `review` と `gstack-upgrade` だけ | Claude からは一覧そのものを見ていない。今の設定で `skills-check` が違いを出さないことで代えた |
+
+ほかの Mac では、pull の後に `claude/setup.sh` を実行し直す（`proactive` を off にするため）。
