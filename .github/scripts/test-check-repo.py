@@ -129,6 +129,7 @@ MWG_DENY = [
     "Bash(npm *modern-web-guidance*)",
     "Bash(deno *modern-web-guidance*)",
 ]
+SECURITY_PLAN_PITFALLS = "claude/skills/security-plan/PITFALLS.md"
 README = "## Foo Bar\n\n[x](#foo-bar)\n\n"
 PARANOID_CONFIG = '[settings]\nparanoid = ["config", "env_files"]\n'
 GITCONFIG = "[merge]\n\tff = false\n[rerere]\n\tenabled = false\n"
@@ -1865,6 +1866,76 @@ class CheckRepoTests(unittest.TestCase):
         data["permissions"]["deny"] += MWG_DENY
         self.write_settings(data)
         self.assert_passes()
+
+    def test_security_plan_pitfalls_with_existing_evidence_passes(self):
+        # 根拠はちょうど上限の 3 つ。本文の数字で始まるコードスパン（`2>&1`）は根拠とみなさない。
+        names = [f"2026112{i}_example" for i in range(3)]
+        for name in names:
+            self.write(f"docs/work/{name}/test-report.md", "# x\n")
+        self.write(SECURITY_PLAN_PITFALLS, "# x\n\n- `2>&1` も見る（根拠: " + "、".join(f"`{n}`" for n in names) + "）\n")
+        self.assert_passes()
+
+    def test_security_plan_pitfalls_item_without_evidence_fails(self):
+        for body in ("- 確かめること\n", "- 確かめること（根拠: ）\n"):
+            with self.subTest(body=body):
+                self.write(SECURITY_PLAN_PITFALLS, "# x\n\n" + body)
+                self.assert_fails("FAIL security-plan", "no evidence")
+
+    def test_security_plan_pitfalls_other_evidence_forms_pass(self):
+        self.write(SECURITY_PLAN_PITFALLS, "# x\n\n- 確かめること（根拠: dotfiles の ADR 0001）\n"
+                   "- 確かめること（根拠: dotfiles の `.claude/rules/CLAUDE_CONFIG.md` の節）\n")
+        self.assert_passes()
+
+    def test_security_plan_pitfalls_unquoted_work_directory_fails(self):
+        # バッククォートのない名前は、ディレクトリの有無を確かめられないので失敗にする。
+        self.write(SECURITY_PLAN_PITFALLS, "# x\n\n- 確かめること（根拠: 20261125_missing）\n")
+        self.assert_fails("FAIL security-plan", "backticks")
+
+    def test_security_plan_pitfalls_other_bullet_markers_fail(self):
+        for marker in ("*", "+"):
+            with self.subTest(marker=marker):
+                self.write(SECURITY_PLAN_PITFALLS, f"# x\n\n{marker} 確かめること\n")
+                self.assert_fails("FAIL security-plan", "use '- '")
+
+    def test_security_plan_pitfalls_aggregated_evidence_counts_toward_limit(self):
+        names = [f"2026112{i}_example" for i in range(3)]
+        for name in names:
+            self.write(f"docs/work/{name}/test-report.md", "# x\n")
+        self.write(SECURITY_PLAN_PITFALLS, "# x\n\n- 確かめること（根拠: " + "、".join(f"`{n}`" for n in names)
+                   + "、ほかのリポジトリ（集計 2026-12-01））\n")
+        self.assert_fails("FAIL security-plan", "4 evidence")
+
+    def test_security_plan_pitfalls_missing_evidence_fails(self):
+        # 根拠は作業ディレクトリの名前で書くので、綴りの誤りや消えたディレクトリに気づけるようにする。
+        self.write("docs/work/20261125_example/test-report.md", "# x\n")
+        self.write(SECURITY_PLAN_PITFALLS, "# x\n\n- 確かめること（根拠: `20261125_example`、`20261125_missing`）\n")
+        self.assert_fails("FAIL security-plan", "20261125_missing")
+
+    def test_security_plan_pitfalls_over_item_limit_fails(self):
+        self.write(SECURITY_PLAN_PITFALLS, "# x\n\n" + "".join(f"- 項目 {i}\n" for i in range(51)))
+        self.assert_fails("FAIL security-plan", "51 items")
+
+    def test_security_plan_pitfalls_at_item_limit_passes(self):
+        self.write(SECURITY_PLAN_PITFALLS, "# x\n\n" + "".join(f"- 項目 {i}（根拠: ほかのリポジトリ（集計 2026-12-01））\n"
+                                                              for i in range(50)))
+        self.assert_passes()
+
+    def test_security_plan_pitfalls_case_mismatch_fails(self):
+        # macOS の APFS は大小を区別しないので、ディレクトリの有無ではなく名前の一致で確かめる（Linux の CI と揃える）。
+        self.write("docs/work/20261125_Example/test-report.md", "# x\n")
+        self.write(SECURITY_PLAN_PITFALLS, "# x\n\n- 確かめること（根拠: `20261125_example`）\n")
+        self.assert_fails("FAIL security-plan", "20261125_example")
+
+    def test_security_plan_pitfalls_malformed_evidence_fails(self):
+        self.write(SECURITY_PLAN_PITFALLS, "# x\n\n- 確かめること（根拠: `2026112_example`）\n")
+        self.assert_fails("FAIL security-plan", "2026112_example")
+
+    def test_security_plan_pitfalls_too_many_evidence_fails(self):
+        names = [f"2026112{i}_example" for i in range(4)]
+        for name in names:
+            self.write(f"docs/work/{name}/test-report.md", "# x\n")
+        self.write(SECURITY_PLAN_PITFALLS, "# x\n\n- 確かめること（根拠: " + "、".join(f"`{n}`" for n in names) + "）\n")
+        self.assert_fails("FAIL security-plan", "4 evidence")
 
     def test_missing_link_target_fails(self):
         self.write("README.md", README + "[x](NOPE.md)\n")
