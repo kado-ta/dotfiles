@@ -1066,6 +1066,14 @@
       "provider": "gstack",
       "user_invocable": true
     },
+    "security-plan": {
+      "description": "sha256:77e238ae33fa91f3",
+      "dmi": false,
+      "hooks": null,
+      "override": "on",
+      "provider": "personal",
+      "user_invocable": true
+    },
     "setup-browser-cookies": {
       "description": "sha256:8aa6200947d1e197",
       "dmi": false,
