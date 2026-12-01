@@ -363,7 +363,10 @@ class CheckRepoTests(unittest.TestCase):
             # local-paths はログイン名を変数の直後でも止めるので、実行する人の名前に結果が左右されないよう固定する。
             env = {**os.environ, "PATH": os.pathsep.join([*map(str, self.path_dirs), os.environ["PATH"]]),
                    "LOGNAME": "check-repo-test"}
-        cp = subprocess.run([sys.executable, "-B", str(SCRIPT), str(self.root)], capture_output=True, text=True, env=env)
+        # KAD-51 の測定（一時的。次の push で外す）: 子を cProfile で包むスクリプトを差し込む。
+        wrapper = os.environ.get("KAD51_PROFILE_WRAPPER")
+        cp = subprocess.run([sys.executable, "-B", *([wrapper] if wrapper else []), str(SCRIPT), str(self.root)],
+                            capture_output=True, text=True, env=env)
         return cp.returncode, cp.stdout + cp.stderr
 
     def assert_passes(self):

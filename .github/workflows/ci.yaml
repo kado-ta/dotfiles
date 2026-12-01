@@ -19,7 +19,8 @@ jobs:
     name: Repository checks
     # ubuntu-slim（1 CPU）は、PR #174 の run で 236 秒と 465 秒と速さが揺れ、上限に近づいたので使わない。
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # KAD-51 の測定のあいだだけ 20 分にする（一時的。次の push で 5 に戻す）。
+    timeout-minutes: 20
     env:
       SHELLCHECK_VERSION: v0.11.0
       SHELLCHECK_SHA256: 8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
@@ -60,8 +61,9 @@ jobs:
       - name: Repository checks
         run: python3 -B .github/scripts/check-repo.py
 
+      # KAD-51 の測定（一時的）: -v で 1 件ごとに行を出し、ログの時刻から 1 件ごとの時間を出す。
       - name: Tests for repository checks
-        run: python3 -B .github/scripts/test-check-repo.py
+        run: python3 -B .github/scripts/test-check-repo.py -v
 
       # changes ジョブの判定（Compare with the base の run:）を ci.yaml から抜き出し、一時的なリポジトリで試す。
       - name: Tests for hook test change detection
@@ -84,6 +86,59 @@ jobs:
       # オンラインでしか動かない監査はトークンが要るので、--offline で外す。指摘があれば終了コード 11〜14 で失敗する。
       - name: zizmor
         run: zizmor --offline --format=github .
+
+      # KAD-51 の測定（一時的。次の push で外す）。親（テスト）と子（check-repo.py）を cProfile で測る。
+      # python3 -m cProfile は SystemExit を握りつぶして終了コードを 0 にするので、子は runpy で包んで終了コードを返す。
+      - name: "KAD-51 measure: profile"
+        run: |
+          dir="$RUNNER_TEMP/kad51"
+          mkdir -p "$dir/prof"
+          cat > "$dir/child.py" <<'EOF'
+          import cProfile
+          import os
+          import runpy
+          import sys
+          import uuid
+
+          script = sys.argv[1]
+          sys.argv = sys.argv[1:]
+          profiler = cProfile.Profile()
+          code = 0
+          try:
+              profiler.runcall(runpy.run_path, script, run_name="__main__")
+          except SystemExit as e:
+              code = e.code
+          finally:
+              profiler.dump_stats(os.path.join(os.path.dirname(os.path.abspath(__file__)), "prof", uuid.uuid4().hex + ".prof"))
+          sys.exit(code)
+          EOF
+          cat > "$dir/report.py" <<'EOF'
+          import pstats
+          import sys
+
+          parent_file, *child_files = sys.argv[1:]
+          parent = pstats.Stats(parent_file).strip_dirs()
+          print(f"== parent: total {parent.total_tt:.1f}s")
+          parent.sort_stats("cumulative").print_stats(r"test-check-repo", 20)
+          parent.print_callers(r"subprocess.py:\d+\(run\)")
+          children = pstats.Stats(*child_files).strip_dirs()
+          # 見出しにプロファイルのファイル名がすべて並ぶので、件数だけにする。
+          children.files = [f"{len(child_files)} profiles"]
+          print(f"== children: {len(child_files)} profiles, total {children.total_tt:.1f}s")
+          children.sort_stats("cumulative").print_stats(40)
+          children.print_stats(r"check-repo\.py", 40)
+          children.print_callers(r"subprocess.py:\d+\(run\)")
+          EOF
+          KAD51_PROFILE_WRAPPER="$dir/child.py" python3 -B -m cProfile -o "$dir/parent.prof" .github/scripts/test-check-repo.py
+          python3 -B "$dir/report.py" "$dir/parent.prof" "$dir"/prof/*.prof
+
+      # KAD-51 の測定（一時的。次の push で外す）。非公開の ubuntu-latest（2 CPU）の代わりに、CPU を 2 つに絞って動かす。
+      - name: "KAD-51 measure: 2 CPUs"
+        run: |
+          nproc
+          grep -m 1 'model name' /proc/cpuinfo
+          taskset -c 0,1 nproc
+          time taskset -c 0,1 python3 -B .github/scripts/test-check-repo.py
 
   # macOS のジョブ（hook-tests）は、PR でテストが読むファイルが変わったときだけ動かす。main への push では動かさない
   # （KAD-52。非公開にした後の Actions の費用を Free の枠に収めるため）。
