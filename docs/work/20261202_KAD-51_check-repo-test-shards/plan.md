@@ -3,7 +3,7 @@ status: in-progress
 created: 2026-12-02
 ---
 
-# CI の Repository checks の test-check-repo.py を 2 つのプロセスで動かし、ジョブを 2 分以内にする
+# CI の Repository checks を 2 分以内にする（gitleaks のビルドを手元と揃える）
 
 <a name="related"></a>
 
@@ -11,6 +11,8 @@ created: 2026-12-02
 
 - Linear: KAD-51（この作業）、KAD-39（前の作業。この作業は、その plan の D11 で分けた後続）、KAD-34（リポジトリを非公開にする。本物の 2 CPU で測れるのは、その後）、KAD-52（main への push の CI では macOS のジョブを動かさない）
 - 前の作業: [KAD-39 の plan の D11](../20261129_KAD-39_ci-job-time/plan.md#decisions)と[費用の見込み](../20261129_KAD-39_ci-job-time/plan.md#cost-measured)、[KAD-39 の試験記録](../20261129_KAD-39_ci-job-time/test-report.md)
+- 試験記録: [test-report.md](test-report.md)
+- PR: #204
 
 <a name="goal"></a>
 
@@ -19,6 +21,8 @@ created: 2026-12-02
 - `Repository checks` のジョブを、通常 120 秒以内（料金 2 分）にする。非公開にした後の `ubuntu-latest`（2 CPU）を想定する。
 - 確かめる範囲は減らさない。今のテスト（189 件）は、すべて今と同じ結果で動く。
 - KAD-34 の費用の見込み（月 9.7〜13.2 ドル。Free の枠は 12 ドル）を下げる。`checks` は main への push でも動くので、1 分減ると月約 1.6 ドル減る（run が月 272 回の見込みのとき）。
+
+Issue は `test-check-repo.py` を 2 つのプロセスに分ける案だったが、D1 で測った結果、CI の gitleaks のビルドを替える案に変えた（[方針の変更](#change)）。
 
 <a name="findings"></a>
 
@@ -40,16 +44,32 @@ created: 2026-12-02
 
 - ジョブの料金は 3〜4 分。KAD-39 の PR の run（141 秒）より遅い。テストが 169 件から 189 件に増えた。
 - テストのステップ以外は、合わせて約 12 秒。`check-repo.py` をリポジトリ全体に 1 回動かすのは約 1 秒。
-- テスト 1 件あたり 0.7〜1.0 秒。手元（Mac）では 169 件で 69 秒（1 件 0.41 秒）だったので、CI は手元の約 2 倍遅い。
 - テストは 1 つのクラス（`CheckRepoTests`）にあり、ほとんどの件が `check()` で `check-repo.py` を子プロセスとして起動する。5 件は `check-repo.py` をモジュールとして読み込み、`main()` を呼ぶ。
-- ログはドットだけなので、CI の中でどこに時間がかかっているかは分からない。KAD-39 では、手元の内訳を CI に当てはめて見込みを外した（Issue の注意）。
 
-<a name="findings-split"></a>
+<a name="findings-measure"></a>
 
-### 2 つに分けたときの見込み
+### CI の内訳（D1 の測定。詳細は試験記録）
 
-- 4 CPU（今）: ステップは 68〜97 秒、ジョブは 80〜110 秒の見込み。
-- 2 CPU（非公開）: 子プロセスの gitleaks は Go で、複数のスレッドを使う。2 つのプロセスで CPU を取り合うと、半分にはならないかもしれない。測るまで分からない。
+PR #204 の 1 回目の run（`46682459894`）で測った（[試験記録](test-report.md#ci-measure)）。
+
+- テストのステップは 185 秒。そのうち約 152 秒が、子の `check-repo.py` が起動する gitleaks（349 回、1 回 0.44 秒）。ほかの検査は 1 回あたり約 0.03 秒。
+- CPU を 2 つに絞っても（`taskset -c 0,1`）184 秒で、4 CPU と変わらない。1 つのプロセスは CPU を 1 つしか使っていない。
+- CI が入れる gitleaks の公式のリリースは `gore2regex` のタグでビルドされ、正規表現に RE2 を WebAssembly で動かす実装（`wasilibs/go-re2`）を使う。Homebrew の formula はタグなしでビルドし、Go の標準の `regexp` を使う。手元（Homebrew）の gitleaks は 1 回 0.02〜0.04 秒（[試験記録](test-report.md#gitleaks-engine)）。
+- 推測: CI の 1 回 0.44 秒の大半は、go-re2 の起動（WebAssembly のモジュールの準備と、既定のルールの正規表現のコンパイル）。
+
+<a name="change"></a>
+
+### 方針の変更（2026-12-02、ユーザーが選んだ）
+
+質問で挙げた 3 つの案から、ユーザーは B' を選んだ。
+
+| 案 | 見込み | 採否 |
+| --- | --- | --- |
+| A: 計画どおり 2 つのプロセスに分ける（前の D2〜D8） | 2 CPU でテスト約 93 秒、ジョブ約 105 秒。テストが 1 件増えるごとに約 0.5 秒延びる（KAD-39 の後の数日で 20 件増えた） | 採らない |
+| B: secret-content を確かめないテストでは、偽の gitleaks を使う | ジョブ約 50 秒。ほかのテストで本物の gitleaks が動かなくなり、確かめる範囲が減る | 採らない |
+| B': CI の gitleaks を、手元と同じ Homebrew のビルド（Go の標準の正規表現）に替える | テスト約 50 秒、ジョブ約 60 秒（試すまで分からない）。手元と CI の gitleaks の実装も揃う | 採る |
+
+前の D2〜D8（`load_tests` で番号で分ける、親が子を起動して件数を照らし合わせる、など）は、この変更で採らなかった。前の版は `6b60dfa` の plan にある。
 
 <a name="done-criteria"></a>
 
@@ -57,79 +77,62 @@ created: 2026-12-02
 
 | # | 条件 | 確かめ方 |
 | --- | --- | --- |
-| C1 | `Repository checks` のジョブが、通常 120 秒以内で終わる | PR の run で、ジョブの時間を測る（4 CPU）。2 CPU は、一時的なステップで `taskset -c 0,1` を使って測る（D7） |
-| C2 | 今の 189 件が、すべて動いて通る | テストの ID の一覧を、変更の前と後で比べる。差は、足したテストだけになる。PR の run の件数を足し合わせて確かめる |
-| C3 | 2 つのプロセスの件数の合計が全体の件数と違うとき、どちらかのプロセスが失敗したときに、ステップが失敗する | D5 のテスト |
-| C4 | 2 つのプロセスの出力が混ざらない。どちらが失敗したかがログから分かる | D5 のテストと、PR の run のログ |
+| C1 | `Repository checks` のジョブが、通常 120 秒以内で終わる | PR の run で、ジョブの時間を測る（4 CPU）。2 CPU は、一時的なステップで `taskset -c 0,1` を使って測る（D11） |
+| C2 | `test-check-repo.py` の 189 件が、今と同じ結果で通る（skip なし） | PR の run のログの `Ran 189 tests` と `OK` |
+| C3 | CI の gitleaks が、Homebrew のビルドで、単体で動く | 一時的なステップで、`file`・`ldd` の結果、`gitleaks version` が `8.30.1`、`--log-level debug` の `using stdlib regex engine` を出す（D11） |
+| C4 | リポジトリ全体の `check-repo.py`（`secret-content` を含む）が、CI で今と同じく通る | PR の run の `Repository checks` のステップ |
+| C5 | 測るための一時的な変更が残らない | 最後の差分で、`test-check-repo.py` に変更がなく、`ci.yaml` の変更が gitleaks の入れ方とそのコメントだけである |
 
 <a name="decisions"></a>
 
 ## 決めること
 
-D1 の結果で、D2 以降を見直す。
-
-- D1: 先に CI で内訳を測る。PR の 1 回目の push を、測るための一時的な変更だけにする（下書きの PR）。測り終えたら、次の push で外す。
-  - `Repository checks` の `timeout-minutes` を一時的に 20 にし、次を足す。
-    - M1: 今のテストのステップに `-v` を付ける。ログの行の時刻から、1 件ごとの時間を出す。遅い件がないかを見る。
-    - M2: cProfile での内訳。親（テストのプロセス）は、`check()`・`setUp` の git・そのほかの割合を見る。子（`check-repo.py`）は、gitleaks・版を読むツール・git・Python の処理の割合を見る。子を cProfile で動かすため、`check()` に環境変数で包みのスクリプトを差し込む 2 行を、一時的に足す（`python3 -m cProfile` は `SystemExit` を握りつぶし、終了コードが 0 になるので使わない）。
-    - M3: `taskset -c 0,1` で、今のテストを 1 つのプロセスのまま 2 CPU で動かす。2 CPU での、分ける前の時間を知る。
-  - 測った後の判断: 2 つに分ける（A）のが主な案。内訳で、ほかの手のほうがよいと分かったら、ユーザーに選んでもらう（[ほかの案](#alternatives)）。
+- D1: 先に CI で内訳を測る。PR の 1 回目の push を、測るための一時的な変更だけにする（下書きの PR）。測り終えたら、次の push で外す。（済み。[試験記録](test-report.md#ci-measure)）
+  - `Repository checks` の `timeout-minutes` を一時的に 20 にし、次を足した。
+    - M1: 今のテストのステップに `-v` を付ける。ログの行の時刻から、1 件ごとの時間を出す。
+    - M2: cProfile での内訳。親は `check()`・`setUp` の git・そのほかの割合、子（`check-repo.py`）は gitleaks・版を読むツール・git・Python の処理の割合を見る。子を cProfile で動かすため、`check()` に環境変数で包みのスクリプトを差し込む 2 行を、一時的に足した（`python3 -m cProfile` は `SystemExit` を握りつぶし、終了コードが 0 になるので使わない）。
+    - M3: `taskset -c 0,1` で、今のテストを 1 つのプロセスのまま 2 CPU で動かす。
   - 一時的なコミットは、履歴に残る（force push はしない）。
-- D2: テストを分ける方法。`test-check-repo.py` に `load_tests` を足し、環境変数 `CHECK_REPO_TEST_SHARD=<k>/<N>` があれば、テストを ID の順に並べて、`i % N == k - 1` の件だけを動かす。
-  - 番号で分けるのは、Issue の注記のとおり、`-k`（fnmatch）では補集合を書けず、名前の付け方しだいで、どちらにも入らないテストが出うるため。順に配るので、遅い件が名前の近くに固まっていても、2 つに散る。
-  - 値が `<k>/<N>`（1 ≦ k ≦ N ≦ 99）でなければ、エラーにする。
-  - 分けたときは、`shard <k>/<N>: <m> of <T> tests` を標準エラーに出す。手元でうっかり設定したときも、一部しか動いていないことが分かるようにする。
-  - 環境変数がなければ、今と同じく全部を動かす。手元のコマンド（`CLAUDE.md` の一覧）は変わらない。
-- D3: 並べて動かす方法。`test-check-repo.py` を、環境変数 `CHECK_REPO_TEST_JOBS=<N>` で動かすと、自分を `N` 個の子プロセスとして起動し（子には `CHECK_REPO_TEST_SHARD` を渡す）、終わるのを待つ。
-  - 子の標準出力と標準エラーは、子ごとの一時ファイルに書く（パイプにしない。KAD-39 の runner と同じく、テストが残したプロセスが出力を持っていても待たないため）。標準入力は `/dev/null`。
-  - すべて終わったら、子の番号の順に `::group::PASS shard 1/2`（失敗は `FAIL` と終了コード）で囲んで出す。最後に、失敗した子と件数の食い違いを `::error::` で並べる。
-  - CI のステップは `exec python3 -B .github/scripts/test-check-repo.py` にし、`env` に `CHECK_REPO_TEST_JOBS: "2"` を置く。
-  - 採らない案: `ci.yaml` の `run:` に bash で書く（背景で 2 つ起動して `wait`）。件数の照らし合わせを bash で書くことになり、単体のテストも書きにくい。runner（`run-tests.sh`）を使い回す案は、macOS の bash 3.2 向けで、子ごとに環境変数を渡せないので採らない。変えると macOS のジョブも動く。
-- D4: 件数を確かめる。親は、自分のモジュールのテストの件数（分けない数）を数え、子の出力の最後の `Ran <n> tests` の合計と比べる。違えば失敗にする（C3）。子がテストを 1 件も動かさなかったときも、`Ran` の行が出ないか 0 件になるので、失敗する。
-  - 分け方そのもの（どの件も、ちょうど 1 つの子に入る）は、実際のテストの一覧を使う単体テストで確かめる。
-- D5: D2〜D4 の単体テスト（新しいクラス `ShardRunnerTests`）を足す。
-  - 確かめること: 分け方が、N = 1〜4 で全件をちょうど 1 回ずつ覆う。不正な値を拒む。全部が通れば 0。子が 1 つ失敗すれば 1 で、もう一方の出力も出る。件数が合わなければ 1。`Ran` の行がなければ 1。出力が子ごとにまとまり、番号の順に出る。子に `CHECK_REPO_TEST_JOBS` が渡らない。
-  - 子の代わりに、環境変数に応じて決まった出力と終了コードを返す小さなスクリプトを、一時ディレクトリに書いて使う（本物のテストを動かすと遅いため）。
-  - このテストは、並べて動かす仕組みの外でも動かす。CI に、`python3 -B .github/scripts/test-check-repo.py ShardRunnerTests` のステップを足す。仕組みが壊れて失敗を成功と報告すると、その中で動いた自分のテストの失敗も隠れるため（KAD-39 の D2 と同じ考え方）。
-- D6: 止められたとき。親が SIGINT か SIGTERM を受けたら、子ごとの途中の出力を `::group::UNFINISHED shard <k>/<N>` で出し、子を止めて、1 で終える。今の 1 つのプロセスでは、時間切れのときも途中までのドットが出ているが、子の出力をファイルに書くと、何も出ないまま消えるため（KAD-39 の D10 と同じ）。
-- D7: 2 CPU での確かめ方。リポジトリは公開なので、今の `ubuntu-latest` は 4 CPU。PR の run の間だけ、一時的なステップで `taskset -c 0,1` を付けて、D3 の形で動かす（gitleaks の Go は、CPU の割り当てに合わせてスレッドの数を決める）。本物の 2 CPU は、KAD-34 で非公開にした後の run で確かめる。KAD-34 の手順に足す。
-  - VM の大きさ（メモリなど）と CPU の型は、本物の 2 CPU と同じとは限らない（R4）。
-- D8: プロセスの数は 2 にする。非公開の `ubuntu-latest` の CPU の数。D1 の M3 と D7 の結果で、3 のほうがよいと分かれば、判断を仰ぐ。
-
-<a name="alternatives"></a>
-
-## ほかの案（D1 の結果で考える）
-
-- B: gitleaks の時間が大半なら、`secret-content` を確かめないテストでは、偽の gitleaks（空の結果を返す）を使う。件数と結果は変わらないが、ほかのテストで gitleaks が実際に動かなくなり、確かめる範囲が減る。採るなら、ユーザーに選んでもらう。
-- C: Python の起動と読み込みが大半なら、`check()` を子プロセスではなく、モジュールの `main()` の呼び出しにする。終了コードや、例外で落ちる場合の確かめ方が変わり、テストの書き換えが大きい。
-- A（2 つに分ける）は、内訳によらず効く。B・C は A と一緒に使える。
+- D9: CI の gitleaks を、Homebrew の `x86_64_linux` のボトル（bottle）に替える。手元の Mac と同じ formula（同じソースの tar と同じビルドの手順）からできたもの。
+  - 取り方: `https://ghcr.io/v2/homebrew/core/gitleaks/blobs/sha256:<SHA256>` を、匿名のトークン（`Authorization: Bearer QQ==`。Homebrew が公開のボトルを取るときに使う）で取る。取ったファイルの SHA256 を、`ci.yaml` の値と `sha256sum -c` で照らす（今の入れ方と同じ）。blob はハッシュで指すので、別の中身が返れば照らし合わせで失敗する。
+  - 取り出すのは `gitleaks/<版>/bin/gitleaks` だけ。
+  - 版の上げ方: 手元で `brew upgrade gitleaks` したら、`GITLEAKS_VERSION` と、homebrew-core の formula（`Formula/g/gitleaks.rb`）の `bottle do` の `x86_64_linux` の sha256 を、別の PR で一緒に上げる。formula の `url` の版が手元と同じことと、同じ formula の Mac のボトルの sha256 が `brew info --json=v2 gitleaks` の `bottle.stable.files` の値と同じことを確かめる（同じ版の同じビルドであることを照らす）。Mac の `brew info --json=v2` は、その Mac のボトルしか載せない（2026-12-02 に確かめた。`x86_64_linux` は載らない）。`ci.yaml` のコメントを、この手順に直す。
+  - 今の値（2026-12-02）: formula は `v8.30.1` の tar（sha256 `e90fb266…`）、`x86_64_linux` のボトルは `78b43afdf14a05c5df07b73aeaf63ae56b784c905f057411a43ee8fde40fe5d1`。同じ formula の `arm64_tahoe` の値（`ea543daa…`）は、手元の `brew info --json=v2 gitleaks` と同じ。
+  - 変数の名前（`GITLEAKS_VERSION`・`GITLEAKS_SHA256`）は変えない。`check-repo.py` の `tool-versions` は `GITLEAKS_VERSION` を読み、案内の文（`update GITLEAKS_VERSION and GITLEAKS_SHA256 together`）もそのまま使える。
+- D10: ボトルが単体で動かないとき（Homebrew の glibc を前提にしているなど）は、ソースから `go build`（formula と同じ、タグなし）する案に切り替える前に、判断を仰ぐ。ビルドは毎回 30〜60 秒かかる見込みで、Go と依存のモジュールの取り方も決める必要があるため。
+- D11: 次の push（試す push）で、次をまとめて行う。
+  - D1 の測るための変更を外す（`-v`、cProfile のステップ、`taskset` のステップ、`check()` の 2 行、`timeout-minutes` を 5 に戻す）。
+  - D9 の入れ方に替える。
+  - 一時的な確かめのステップを足す（C3 の `file`・`ldd`・版・正規表現の実装、C1 の `taskset -c 0,1` での `test-check-repo.py`）。
+  - その run で C1〜C4 を確かめたら、最後の push で一時的なステップを外し、その run のジョブの時間を測る。
+- D12: CI の gitleaks の正規表現の実装は、RE2（WebAssembly）から Go の標準の `regexp` に変わる。どちらも RE2 の文法で、gitleaks の既定のビルド（タグなし）と手元は、もともと標準の `regexp` を使っている。見つけるものが変わるとしても、手元と CI が揃う向き。C2・C4 で、テストとリポジトリ全体の検査が通ることを確かめる。
+- D13: CI の時間が十分に減れば、`test-check-repo.py` は分けない。D11 の `taskset` の結果が 120 秒に近ければ、前の案 A を足すかの判断を仰ぐ。
 
 <a name="risks"></a>
 
 ## リスク
 
-- R1: 2 CPU で 2 つのプロセスを動かすと、gitleaks のスレッドと CPU を取り合い、120 秒に届かないかもしれない。D7 で測り、届かなければ、[ほかの案](#alternatives)を足すかの判断を仰ぐ。
-- R2: 並べて動かすと、テストどうしがぶつかりうる。調べた範囲では、ぶつかる箇所はない。各テストは `tempfile` で自分のディレクトリを作り、偽のツールはクラス（プロセス）ごとに作る。決まったパスに書くテストはない。時間の上限は、gitleaks が 120 秒、版を読むツールが 10 秒で、余裕がある。上限を 1 秒にするテスト 2 件は、止まる偽のツールで、時間切れになることを確かめるもの。ぶつかれば失敗する向きなので、黙って通ることはない。
-- R3: 並べて動かす仕組みが壊れて、失敗を成功と報告すると、テストなしで必須のチェックが通る。D4 の件数の照らし合わせと、D5 のテストを仕組みの外で動かすことで防ぐ。
-- R4: `taskset` で CPU を 2 つに絞っても、本物の 2 CPU の VM と同じとは限らない。KAD-34 の後の run で確かめる。そこで 120 秒を超えたら、新しい Issue にする。
-- R5: 子の出力はファイルに書くので、終わるまでログに何も出ない（今は途中のドットが出る）。時間切れのときは D6 で途中の出力を出す。
+- R1: ボトルが単体で動かないかもしれない（Homebrew の Linux のボトルは、Homebrew の glibc や `ld.so` を前提にすることがある）。D11 の確かめのステップで分かる。動かなければ、CI の入れるステップかテストが失敗する（黙って通らない）。D10。
+- R2: CI が信頼する先が、gitleaks の開発者のリリースから、Homebrew のビルド（gitleaks のソースを Homebrew の CI でビルドしたもの）に変わる。手元の Mac はもともと Homebrew のボトルを使っているので、全体として信頼する先は増えない。SHA256 で固定するので、確かめた中身だけが動く。セキュリティの見直し（`/security-review`）の対象にする。
+- R3: ghcr.io の匿名の取り方が変わる、古いボトルが消される、などで取れなくなると、CI の入れるステップが失敗する（黙って通らない）。版を上げるか、D10 の案に移る。
+- R4: `taskset` で CPU を 2 つに絞っても、本物の 2 CPU の VM と同じとは限らない。KAD-34 で非公開にした後の run で確かめる。そこで 120 秒を超えたら、新しい Issue にする。
+- R5: 手元の Homebrew の gitleaks が先に上がると、今と同じく `tool-versions` が手元で失敗する。上げる手順は D9 のとおり、今と同じく別の PR にする。
 
 <a name="steps"></a>
 
 ## 手順
 
-1. この plan を `/crit-review` で承認してもらう。
-2. D1 の測るための変更（`ci.yaml` と、`test-check-repo.py` の `check()` の 2 行）を作る。→ 確かめ: `actionlint`・`zizmor --offline .`・`check-repo.py` が通る。
-3. push のレビュー → push → 下書きの PR。run のログから M1〜M3 を出し、試験記録に書く。→ 確かめ: 内訳の合計が、ステップの時間とおおよそ合う。
-4. 結果を見て、D2〜D8 を見直す。ほかの案がよければ、ユーザーに選んでもらう。
-5. D5 のテストを先に書き、失敗することを確かめる。D2〜D4・D6 を書いて通す。→ 確かめ: `python3 -B .github/scripts/test-check-repo.py` と `CHECK_REPO_TEST_JOBS=2 python3 -B .github/scripts/test-check-repo.py` が通り、件数が同じ。テストの ID の一覧の、変更の前との差が、足したテストだけ。
-6. `ci.yaml` を D3・D5 の形にし、D1 の測るための変更を外し、D7 の一時的なステップを足す。→ 確かめ: 規約の検査一式（`check-repo.py`・`test-check-repo.py`・shellcheck・`actionlint`・`zizmor --offline .`・`test-detect-hook-test-changes.py`）が通る。
-7. `/review`（Codex のレビューを提案する）→ push のレビュー → push。PR の run で C1・C2・C4 を測り、試験記録に書く。
-8. D7 の一時的なステップを外して push し、その run のジョブの時間を測る。PR を下書きから戻す。
-9. マージの後、KAD-34 に、非公開にした後に 2 CPU で測ることと、費用の見込みの変化を書く。
+1. ~~この plan を `/crit-review` で承認してもらう。~~（済み。2026-12-02）
+2. ~~D1 の測るための変更を作る。push のレビュー → push → 下書きの PR（#204）。M1〜M3 を試験記録に書く。~~（済み）
+3. ~~結果を見て方針を見直し、ユーザーに選んでもらう。~~（済み。B'）
+4. 書き直したこの plan を `/crit-review` で承認してもらう。
+5. D11 の変更を作る。→ 確かめ: `actionlint`・`zizmor --offline .`・`check-repo.py`・`test-check-repo.py`（変更なしで 189 件）・`test-detect-hook-test-changes.py` が通る。`test-check-repo.py` の差分が `main` と同じ（D1 の 2 行が消えた）。
+6. push のレビュー → push。その run で C1〜C4 を確かめ、試験記録に書く。ボトルが動かなければ D10。
+7. 一時的なステップを外す。`/review` と `/security-review`（Codex のレビューを提案する）→ push のレビュー → push。その run のジョブの時間を測り（C1・C5）、PR の題と本文を直して、下書きから戻す。
+8. マージの後、KAD-34 に、非公開にした後に 2 CPU で測ることと、費用の見込みの変化を書く。
 
 <a name="rollback"></a>
 
 ## ロールバック
 
-マージコミットを `git revert -m 1` で打ち消す PR を作る。`ci.yaml` と `test-check-repo.py` が元に戻る。必須のチェックの名前（`Repository checks`）は変えないので、ruleset は変えなくてよい。
+マージコミットを `git revert -m 1` で打ち消す PR を作る。`ci.yaml` の gitleaks の入れ方が公式のリリースに戻る。必須のチェックの名前（`Repository checks`）は変えないので、ruleset は変えなくてよい。ボトルが取れなくなって CI が止まったときも、同じ revert で戻せる（版と SHA256 は前の値に戻る）。

@@ -1,0 +1,67 @@
+---
+status: in-progress
+created: 2026-12-02
+---
+
+# 試験記録: test-check-repo.py を 2 つのプロセスで動かす（KAD-51）
+
+<a name="related"></a>
+
+## 関連
+
+- 計画: [plan.md](plan.md)
+- Linear: KAD-51
+- PR: #204
+
+<a name="measure-local"></a>
+
+## 測るための変更の手元の確認（2026-12-02、Mac、Claude Code の sandbox の中）
+
+plan の D1 の一時的な変更（`849774e`）を、push の前に手元で確かめた。
+
+| 対象 | コマンド | 結果 |
+| --- | --- | --- |
+| 測定のステップ（M2） | `ci.yaml` の `KAD-51 measure: profile` の `run:` を抜き出し、`RUNNER_TEMP` を一時ディレクトリにして `bash -e` で動かす | 189 件 OK（88.1 秒、cProfile の分を含む）。子のプロファイルは 354 件。集計の出力は 158 行 |
+| `test-check-repo.py` | `python3 -B .github/scripts/test-check-repo.py`（環境変数なし） | 189 件 OK（81.2 秒） |
+| 規約の検査 | `check-repo.py`、`actionlint`（shellcheck も `run:` に当たる）、`zizmor --offline .`、`test-detect-hook-test-changes.py` | すべて通過。判定のテストは 13 件 OK |
+
+手元の内訳（参考。CI に当てはめない）: `check()` が 354 回で 70.0 秒（1 回 0.20 秒）、テストの側の git が 754 回で 11.9 秒。子の 1 回の中では、gitleaks が約 36 ms、版を読む偽のツール 4 つが約 45 ms、git が 5 回（`git()` が 4 回、`check_rerere` の `git config` が 1 回）で約 46 ms。
+
+<a name="ci-measure"></a>
+
+## CI の内訳（PR #204 の 1 回目の run `46682459894`、2026-12-01T15:43Z）
+
+公開の `ubuntu-latest`（4 CPU、`INTEL(R) XEON(R) PLATINUM 8573C`）。run は成功。ジョブは 584 秒（測るステップを含む）。
+
+| 測ったもの | 結果 |
+| --- | --- |
+| M1: テストのステップ（`-v`） | 189 件 OK、185.0 秒（1 件平均 0.98 秒）。いちばん遅いのは `test_link_guard_lookalikes_fail` の 8.2 秒で、`check()` を何回も呼ぶ件が上に並ぶ。止まって待つような外れ値はない |
+| M2: 親（cProfile） | 全体 197.7 秒のうち、`check()`（354 回）が 190.4 秒（1 回 0.54 秒）。テストの側の git（754 回）は 2.6 秒、`setUp` は小さい |
+| M2: 子（`check-repo.py`、354 回の合計） | 全体 181.0 秒のうち、`check_secret_content` が 153.8 秒（1 回 0.435 秒）。その中の gitleaks の `subprocess.run` が 152.1 秒（349 回、1 回 0.436 秒）。ほかの検査は合わせて 1 回あたり約 0.03 秒（版を読む偽のツールが 2.4 秒、git が 2.1 秒、`check_codex_handoff` が 2.4 秒など）。読み込みとコンパイルが約 11 秒 |
+| M3: `taskset -c 0,1`（2 CPU） | 189 件 OK、184.1 秒（`real 3m4.169s`）。4 CPU の 185.0 秒と変わらない |
+
+- CI の時間の約 8 割は gitleaks の起動。1 回 0.44 秒で、手元（Homebrew の gitleaks）の約 12 倍。
+- 1 つのプロセスは CPU を 2 つ以上使っていない（M3）。2 CPU でも、2 つのプロセスに分ければ、それぞれが CPU を 1 つずつ使える見込み。
+
+<a name="gitleaks-engine"></a>
+
+### gitleaks が CI で遅い理由（調べたこと）
+
+- 事実: CI が入れる公式のリリース（`gitleaks_8.30.1_linux_x64.tar.gz`）は、`.goreleaser.yml`（v8.30.1）の `tags: [gore2regex]` でビルドされる。このタグでは、正規表現に `github.com/wasilibs/go-re2`（RE2 を WebAssembly で動かす実装）を使う（`regexp/wasilibs_regex.go`）。
+- 事実: Homebrew の formula は `go build` をタグなしでビルドするので、Go の標準の `regexp` を使う。手元の `gitleaks dir . --log-level debug` は `using stdlib regex engine` と出し、小さなディレクトリで 0.02〜0.04 秒で終わる。
+- 推測: CI の 1 回 0.44 秒の大半は、go-re2 の起動（WebAssembly のモジュールの準備と、既定のルールの正規表現のコンパイル）。CI のログでは、まだ正規表現の実装を確かめていない。
+- 手元と CI で、`secret-content` の gitleaks の正規表現の実装が違う（手元は Go の標準、CI は RE2）。
+- 方針はユーザーが選んだ（plan の[方針の変更](plan.md#change)）。CI の gitleaks を Homebrew のボトルに替える。
+
+<a name="bottle-local"></a>
+
+## ボトルに替える変更の手元の確認（2026-12-02）
+
+plan の D11 の変更（測るための変更を外し、gitleaks を Homebrew の `x86_64_linux` のボトルに替え、一時的な確かめのステップを足す）を、push の前に手元で確かめた。ボトル自体は手元で取っていない（取得は許可の範囲の外だった）。単体で動くかは、CI の確かめのステップで見る。
+
+| 対象 | コマンド | 結果 |
+| --- | --- | --- |
+| ボトルの SHA256 | homebrew-core の `Formula/g/gitleaks.rb`（`gh api` で読んだ）と、手元の `brew info --json=v2 gitleaks` | formula は `v8.30.1` の tar。`x86_64_linux` は `78b43afd…`。同じ formula の `arm64_tahoe`（`ea543daa…`）は、手元の `brew info` と同じ。手元の `brew info` には Mac のボトルしか載らない |
+| `test-check-repo.py` の差分 | `git diff --stat main -- .github/scripts/test-check-repo.py` | 差分なし（D1 の 2 行を外した） |
+| `test-check-repo.py` | `python3 -B .github/scripts/test-check-repo.py` | 189 件 OK（80.0 秒） |
+| 規約の検査 | `actionlint`（shellcheck も `run:` に当たる）、`zizmor --offline .`、`check-repo.py`、`test-detect-hook-test-changes.py` | すべて通過。判定のテストは 13 件 OK |
