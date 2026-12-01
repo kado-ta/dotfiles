@@ -35,8 +35,8 @@ jobs:
           persist-credentials: false
 
       # 版を固定し、チェックサムを確かめてから使う。手元（Homebrew）の版と違うと check-repo.py の tool-versions が失敗する。
-      # 手元が上がったら、別の PR で版と SHA256 を一緒に上げる。SHA256 は GitHub のリリースの asset の digest か
-      # checksums ファイルから取り、両方あれば照らす。
+      # 手元が上がったら、別の PR で版と SHA256 を一緒に上げる。shellcheck・actionlint・zizmor の SHA256 は、GitHub の
+      # リリースの asset の digest か checksums ファイルから取り、両方あれば照らす。
       # gitleaks は、手元と同じ Homebrew のビルド（x86_64_linux のボトル）を使う。公式のリリースは正規表現に RE2 の
       # WebAssembly 版を使い、起動に約 0.4 秒かかる（test-check-repo.py は約 350 回起動する。KAD-51）。SHA256 は
       # homebrew-core の Formula/g/gitleaks.rb の bottle do の x86_64_linux の値で、同じ formula の url の版が手元と同じことと、
@@ -60,11 +60,11 @@ jobs:
           curl -fsSLo gitleaks.tar.gz -H "Authorization: Bearer QQ==" "https://ghcr.io/v2/homebrew/core/gitleaks/blobs/sha256:${GITLEAKS_SHA256}"
           echo "${GITLEAKS_SHA256}  gitleaks.tar.gz" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/gitleaks-bottle"
-          tar -xzf gitleaks.tar.gz -C "$RUNNER_TEMP/gitleaks-bottle" --strip-components=3 "gitleaks/${GITLEAKS_VERSION}/bin/gitleaks"
-          # ボトルのローダーのパスは、Homebrew が入れるときに書き換える前の文字列（@@HOMEBREW_PREFIX@@/lib/ld.so）のままで、
-          # そのままでは起動できない。依存は libc だけなので、PATH の gitleaks はシステムのローダーで起動するスクリプトにする。
-          printf '#!/bin/sh\nexec /lib64/ld-linux-x86-64.so.2 %s "$@"\n' "$RUNNER_TEMP/gitleaks-bottle/gitleaks" > "$bin/gitleaks"
-          chmod +x "$bin/gitleaks"
+          # formula に revision があると、ボトルの中のディレクトリは <版>_<revision> になる。版の照合は tool-versions が行う。
+          tar -xzf gitleaks.tar.gz -C "$RUNNER_TEMP/gitleaks-bottle" --strip-components=3 --wildcards "gitleaks/${GITLEAKS_VERSION}*/bin/gitleaks"
+          # ボトルのローダーのパスは書き換える前の文字列のままなので、PATH の gitleaks は、システムのローダーで起動する
+          # スクリプトにする。ボトルの依存などを確かめてから置く（理由はスクリプトの先頭）。
+          bash "$GITHUB_WORKSPACE/.github/scripts/install-gitleaks-bottle.sh" "$RUNNER_TEMP/gitleaks-bottle/gitleaks" "$bin"
           echo "$bin" >> "$GITHUB_PATH"
 
       - name: Repository checks
@@ -76,6 +76,9 @@ jobs:
       # changes ジョブの判定（Compare with the base の run:）を ci.yaml から抜き出し、一時的なリポジトリで試す。
       - name: Tests for hook test change detection
         run: python3 -B .github/scripts/test-detect-hook-test-changes.py
+
+      - name: Tests for the gitleaks install script
+        run: python3 -B .github/scripts/test-install-gitleaks-bottle.py
 
       # 実物の ~/.claude は CI にないので、偽の ~/.claude を使う単体テストだけを実行する。
       - name: Tests for Claude scripts
