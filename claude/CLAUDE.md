@@ -104,10 +104,9 @@ https://x.com/ai_database/status/2114184481951330365?s=12
 - ブラウザの操作は次のように使い分ける。
   - Claude が操作して調べるとき（公開ページのスクリーンショット・スタイル値、JS で描画される文書、ローカルの画面の確認）は Playwright MCP（`mcp__playwright__*`）を使う。`filename`・`paths` 引数は付けない（フックが止める）。user スコープの定義だけを使い、プロジェクトの `.mcp.json` や `claude mcp add` で Playwright MCP を足すことは提案しない。
   - 繰り返す確認は、そのプロジェクトの `@playwright/test` にテストとして書き、実行は人間（通常ターミナル）か CI に任せる（sandbox の中ではブラウザが起動しない。`!` もセッションによっては sandbox の中で動く）。プロジェクトに Playwright がなければ、導入は提案に留める。
-  - gstack のスキル（`/qa` など）の中の browse は、スキルの手順に従う。
 - 静的なドキュメント参照（公式ドキュメント・MDN・GitHub README など、読むだけ）は `WebFetch` を使ってよい。`settings.json` の allow リストにないドメインは、取得前に許可を求める。
 - `mcp__claude-in-chrome__*` ツールは使わない。
-- サイト・API・CLI の動作を通しで検証し、見つけたバグまで直す依頼には gstack の `/qa` を使う。個別のブラウザ操作は上記の Playwright MCP を使う。
+- サイト・API の動作を通しで確かめる依頼では、画面とローカルのサーバーは上記の Playwright MCP で調べる（ローカルでない API には使わない）。gstack の `/review` の中の画面の確認はスキルの手順に従い、sandbox で止まったら、Playwright MCP で確かめるかをユーザーに聞く。
 - 今のブランチの差分のレビューには gstack の `/review` を使う。Codex レビューの方針は「Cross-model review (Codex)」のとおりで、これを置き換えない。
 - 今のブランチ以外の PR のレビュー依頼には、作者を問わず、チェックアウトせずに `/code-review medium <PR の URL>` を使う（番号だけなら `gh pr view` で URL にする。URL なら、読めないときにほかの差分をレビューせずに止まる）。`--comment`・`--fix` は付けない。高リスクでも、今のブランチを見るレビュー（`/security-review`・Codex・`interrogate`）は重ねない。`/review <番号>` で今のブランチ以外の PR を頼まれたら、始める前に止めてこちらを提案する。レビューのために PR を手元に取り込まない（PR の hooks などが sandbox の外で動きうる）。`ultra` は、Claude のアカウントに GitHub をつなぐ必要があるので提案しない。
 - Crit での人間のレビューは `/crit-review` で開く。

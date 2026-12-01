@@ -1,5 +1,5 @@
 ---
-status: in-review
+status: done
 created: 2026-12-01
 ---
 
@@ -56,7 +56,7 @@ gstack の `/cso` がなくなったので、その代わりや機能の追加�
 | `vulnerability-triage-brocards` | 受け取った脆弱性の報告を、7 つの経験則で振り分ける | 文書だけ | 必要になったら | 同上 |
 | `fp-check` | 疑わしいバグが本物かを段階を踏んで確かめる | `fp-check/hooks/hooks.json` が Stop と SubagentStop に、matcher `*` の prompt フックを登録する | 入れない | fp-check と関係のない会話でも、応答やサブエージェントが止まるたびにモデルによる判定が走る（関係なければ `ok` を返すようプロンプトに書いてあるだけ） |
 | `gh-cli` | GitHub の URL の取得と curl・wget を `gh` に振り替える | `gh-cli/hooks/hooks.json`: SessionStart で `setup-shims.sh`（PATH の shim）と `persist-session-id.sh`、PreToolUse で WebFetch・MCP の fetch 系と Bash を検査、SessionEnd で clone を消す | 入れない | 読み取り専用トークン（`claude/hooks/gh-read-token.sh`）・`ask-gh-pr-write.sh`・WebFetch の方針と重なる。フックは sandbox の外で動く |
-| `second-opinion` | Codex か Antigravity に独立したレビューを頼む | Bash から `codex exec` を実行する（`second-opinion/skills/second-opinion/SKILL.md:64`） | 入れない | Bash から `codex exec` を呼ぶと、auto モードの判定で拒否された記録がある（SKILL_INVENTORY.md の `codex` の行）。独立したモデルのレビューは `/codex-handoff` が担当する |
+| `second-opinion` | Codex か Antigravity に独立したレビューを頼む | Bash から `codex exec` を実行する（`second-opinion/skills/second-opinion/SKILL.md:64`） | 入れない | Bash から `codex exec` を呼ぶと、auto モードの判定で拒否された記録がある（2026-11-11。`claude/skills/codex-handoff/SKILL.md` の冒頭）。独立したモデルのレビューは `/codex-handoff` が担当する |
 
 <a name="recommendation"></a>
 
@@ -83,3 +83,12 @@ gstack の `/cso` がなくなったので、その代わりや機能の追加�
 - どのプラグインも動かしていない。検出の質は測っていない。
 - `insecure-defaults` の Workflow が、sandbox の中で最後まで動くか。どこに書くか。
 - `sharp-edges` が、説明文の一致でどのくらい起動するか。
+
+<a name="decision"></a>
+
+## 7. 決定（2026-12-01、人間の判断）
+
+- gstack は `/review` 中心に絞る（Linear の KAD-86。[plan](../20261201_KAD-86_gstack-review-only/plan.md)）。
+- `insecure-defaults` と `sharp-edges` は常設せず、`claude --plugin-dir` で 1 回試してから決める（Linear の KAD-87）。
+  - `sharp-edges` は、3 章で「`brainstorming` と重なりうる」としていたが、中身を比べ直して試す対象に入れた。組み込みの `/security-review` は、ハードニングの不足を報告せず（除外 7）、環境変数と CLI フラグを信頼できる値とみなす（前例 3）。`sharp-edges` が見る「既定値の意味」と「設定の崖」は、そこから外れる。`brainstorming` とは、設計の会話で両方が起動しうるだけで、中身は重ならない。
+  - `insecure-defaults` の Workflow は、偵察 1・探索 6・検証（opus、16 件ごとに 1）・報告 1 で、最低 8 エージェントが動く（`workflows/audit.js`）。6 章の「どこに書くか」は、スクリプトにファイルへの書き出しの指示がなく、報告は戻り値で返る。

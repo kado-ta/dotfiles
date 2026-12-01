@@ -27,7 +27,7 @@ description: Use after adding, removing or updating a Claude Code plugin or skil
 6. チートシートと規則は、スキルの役割や名前が変わったとき（主担当が消えた、重複が増えた、など）だけ直す。規則は全プロジェクトで毎回読み込まれるので、変える行を最小にし、報告で目立たせる。
 7. 提供元を足した・外したときは、`claude/setup.sh` のインストールの処理と、`claude/README.md` のプラグインの一覧も合わせる。
 8. `claude/settings.json` は直さない。次のような変更は提案だけにする。
-   - 新しい gstack のスキルの `skillOverrides`（増えたスキルは `on` のまま入る）
+   - 新しい gstack のスキルの `skillOverrides`（増えたスキルは `on` のまま入る）。gstack は `/review` 中心に絞っているので、既定では `off` を提案する（KAD-86）
    - `permissions.deny` の追加
 9. 棚卸しの「提供元ごとの注意」に沿って、ユーザーに頼むことを伝える。
    - crit: sandbox の外で `mise run crit:profile-test` を実行してもらう。
