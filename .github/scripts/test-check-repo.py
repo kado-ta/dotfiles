@@ -1670,11 +1670,22 @@ class CheckRepoTests(unittest.TestCase):
             # register-mcp.sh はファイル名をサーバー名にする。中身に linear がなくても、名前で拒む。
             ("claude/mcp/Linear.json", json.dumps({"url": "https://mcp.example.invalid/mcp"})),
             (".mcp.json", json.dumps({"mcpServers": {"issues": {"type": "http", "url": "https://mcp.linear.app/mcp"}}})),
+            # 大文字・小文字を区別しない macOS では、.mcp.json として読まれる。Linux の CI でも見落とさない。
+            (".MCP.json", json.dumps({"mcpServers": {"issues": {"type": "http", "url": "https://mcp.linear.app/mcp"}}})),
         ):
             with self.subTest(rel=rel):
                 self.write(rel, text)
                 self.assert_fails("FAIL linear-mcp", rel)
                 self.git("rm", "-q", "-f", rel)
+
+    def test_linear_definition_in_another_case_fails(self):
+        # 大文字・小文字を区別しない macOS では、claude/MCP/ も register-mcp.sh が読む claude/mcp/ になる。Linux の CI
+        # でも見落とさないよう、各階層の実際の名前を大小を問わずに照らす（macOS では、その名前で報告されることを見る）。
+        self.git("rm", "-q", "--cached", "claude/mcp/playwright.json")
+        (self.root / "claude/mcp/playwright.json").unlink()
+        (self.root / "claude/mcp").rmdir()
+        self.write("claude/MCP/tracker.json", json.dumps({"name": "Linear"}))
+        self.assert_fails("FAIL linear-mcp", "claude/MCP/tracker.json")
 
     def test_linear_plugin_listed_fails(self):
         # 公式のマーケットプレイスの linear プラグインは、コネクタと同じ URL のサーバーを定義する。false でも置かない。

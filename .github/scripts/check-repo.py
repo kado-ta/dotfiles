@@ -863,12 +863,19 @@ def linear_hook(hook):
     return strict_command_hook(hook, LINEAR_COMMAND, LINEAR_MIN_TIMEOUT)
 
 
+def same_names(parent, name):
+    """parent の子のうち、大文字・小文字を問わずに name と同じ名前のもの。"""
+    return sorted(path for path in parent.iterdir() if path.name.lower() == name) if parent.is_dir() else []
+
+
 def linear_definitions(root):
     """dotfiles の MCP の定義のうち、Linear を含むもの。JSON を読んでから比べる（\\/ などのエスケープで抜けない）。"""
     errors = []
-    paths = sorted((root / PLAYWRIGHT_DEFINITION).parent.glob("*.json"))
-    if (root / ".mcp.json").exists():
-        paths.append(root / ".mcp.json")
+    # 大文字・小文字を区別しない macOS では、claude/MCP/ や .MCP.json なども claude/mcp/・.mcp.json として読まれる
+    # ので、各階層の実際の名前を大小を問わずに照らす（Linux の CI でも見落とさない）。
+    paths = sorted(path for top in same_names(root, "claude") for mcp in same_names(top, "mcp") if mcp.is_dir()
+                   for path in mcp.iterdir() if path.name.lower().endswith(".json") and path.is_file())
+    paths += same_names(root, ".mcp.json")
     for path in paths:
         rel = path.relative_to(root).as_posix()
         try:
