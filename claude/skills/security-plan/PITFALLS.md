@@ -37,17 +37,24 @@
 ### 状態と順序
 
 - 入れる順序と戻す順序: 守り（遮断・profile）を先に効かせてから、使う側を入れるか。途中で失敗したとき、どの版の組み合わせで動くか（根拠: `20261124_cc-crit-port-range`、`20261126_KAD-19_obsidian-vault-sandbox`）
-- 動いているプロセス・daemon・セッションが、古い版のまま残らないか。入れた版を `cmp` などで照らすか（根拠: `20261126_KAD-19_obsidian-vault-sandbox`、`20261127_workbook-intake`）
+- 動いているプロセス・daemon・セッションが、古い版のまま残らないか。入れた版を `cmp` などで照らすか。利用者の文書に効き始めの契機（新しいセッション・compact など）を書くときは、設定（フックの matcher など）と照らすか（根拠: `20261126_KAD-19_obsidian-vault-sandbox`、`20261127_workbook-intake`、`20261202_KAD-57_private-repo-read`）
 - 同時に動く 2 つ（worktree・セッション・入れ直し・並行する PR）が、同じ記録や同じ入れ先・同じ文書を上書きしないか。取り込みの順序を plan に書いたか（根拠: `20261114_cc-crit-robustness`、`20261130_KAD-75_push-listing-gaps`、`20261201_KAD-88_security-plan`）
 - Ctrl-C・異常終了の後に、半分だけ変わった状態が残らないか（根拠: `20261123_mwg-pin-rollback`）
+
+<a name="secrets"></a>
+
+### 秘密と権限
+
+- 秘密の値が、トレースやテストの失敗の表示に出ないか。秘密を扱うシェルスクリプトは、引き継いだシェルの設定（`SHELLOPTS`・`BASH_ENV`）でトレースが出るので、最初に標準エラーを捨てる。本物の値がある環境で動きうるテストは、環境を消して動かし、失敗の表示には有無だけを出す（根拠: `20261202_KAD-57_private-repo-read`）
+- 外部の権限（読み取り専用のトークンなど）に頼る守りは、同じ資格情報を新しい経路（別のプロトコル・別のクライアント）で使うときも、その権限が効くことを実測したか（根拠: `20261202_KAD-57_private-repo-read`）
 
 <a name="tests"></a>
 
 ### テスト
 
-- 否定テストが、実装（守り）がなくても通らないか。実装の前に全件が失敗することを見る（根拠: `20261121_claude-trust-audit`）
-- 守りを外した写しでテストが失敗するか。「効く」側だけでなく、「効きすぎる」側（全部を外す・全部を止める）も確かめるか（根拠: `20261125_gitleaks-check`、`20261119_mcp-dirs-deny-write`）
-- テストが本物の経路を通るか（たとえば、パイプとファイルのリダイレクトでは、stdin を読まないフックの振る舞いが違う）（根拠: `20261118_playwright-mcp`）
+- 否定テストが、実装（守り）がなくても通らないか。実装の前に全件が失敗することを見る。同じテストの中に、守りが効く条件の対照を置く（根拠: `20261121_claude-trust-audit`、`20261202_KAD-57_private-repo-read`）
+- 守りを外した写しでテストが失敗するか。「効く」側だけでなく、「効きすぎる」側（全部を外す・全部を止める）も確かめるか。入力の検証の条件は、境界値（空文字列など）の分岐も 1 つずつ消して確かめる（根拠: `20261125_gitleaks-check`、`20261119_mcp-dirs-deny-write`、`20261202_KAD-57_private-repo-read`）
+- テストが本物の経路を通るか（たとえば、パイプとファイルのリダイレクトでは、stdin を読まないフックの振る舞いが違う）。外部のプログラムが渡す入力の形（値が複数あるキー、終わりの空行の有無）は、手書きの例ではなく、本物の経路で記録してから使う（根拠: `20261118_playwright-mcp`、`20261202_KAD-57_private-repo-read`）
 - 新しく足した一覧や設定には、中身（形・参照先の有無・数の上限）を確かめる検査を、同じ PR で足したか。上限は、ちょうどの値で通ることも確かめる（根拠: `20261201_KAD-88_security-plan`）
 
 <a name="docs-procedures"></a>
@@ -64,9 +71,10 @@
 
 ## Claude Code の設定・フック・ラッパー
 
-- sandbox から書けるもの（作業ツリー、`$TMPDIR`、`.git` の一部、`node_modules`）を、sandbox の外で動くもの（フック、root のラッパー、人間が貼るコマンド、MCP、Codex）が実行する・読む経路がないか。信頼境界の表で 1 つずつ確かめる（根拠: `20261123_modern-web-guidance`、`20261123_code-review-routing`、`20261128_KAD-38_codex-handoff`）
+- sandbox から書けるもの（作業ツリー、`$TMPDIR`、`.git` の一部、`node_modules`）を、sandbox の外で動くもの（フック、root のラッパー、人間が貼るコマンド、MCP、Codex）が実行する・読む経路がないか。PATH で探すコマンドも含む（PATH に sandbox から書ける場所が入りうる）。信頼境界の表で 1 つずつ確かめる（根拠: `20261123_code-review-routing`、`20261128_KAD-38_codex-handoff`、`20261202_KAD-57_private-repo-read`）
 - `~` や `~/Dev` で起動したセッションでは、その下のリポジトリがすべて作業ディレクトリと allowWrite の `.` に入り、リポジトリどうしの境界を守れない。その起動でも守れるか（根拠: `20261114_edit-write-rules`、`20261116_sandbox-path-gaps`、`20261119_mcp-dirs-deny-write`）
-- Bash 以外の入口（Monitor、Edit・Write、MCP のツール、`!`、人間のターミナル）でも、同じ守りが効くか（根拠: `20261116_sandbox-path-gaps`、dotfiles の `.claude/rules/CLAUDE_CONFIG.md` の cc-safe-pr の節）
+- Bash 以外の入口（Monitor、Edit・Write、MCP のツール、`!`、人間のターミナル）でも、同じ守りが効くか。環境（環境ファイル・環境変数）が効くかと、sandbox の中か外かの両方を測る（根拠: `20261116_sandbox-path-gaps`、`20261202_KAD-57_private-repo-read`、dotfiles の `.claude/rules/CLAUDE_CONFIG.md` の cc-safe-pr の節）
+- 作業ディレクトリで振る舞いが変わる確かめと案内（環境ファイルが作る値など）は、Bash ツールが作業ディレクトリの外への `cd` を持ち越さないこと（サブエージェントでは持ち越さない）と、`cd` と連結したコマンドが前の作業ディレクトリで環境を作ることを前提にしたか（根拠: `20261202_KAD-57_private-repo-read`）
 - 設定のスコープ（ユーザー・プロジェクト・local・`.mcp.json`）と環境変数で、守りが上書きされないか（根拠: `20261118_playwright-mcp`、`20261109_gh-token-isolation`）
 - 共通の denyRead を変えたら、cc-crit の `COVERED_DENY_READ` と `cc-crit.sb` も直すか。プロジェクトに固有の非公開のパスは、公開の定数や profile に載せない（KAD-81 の root 所有の手元の設定で覆う）（根拠: dotfiles の `.claude/rules/CLAUDE_CONFIG.md` の Obsidian の Vault の節と cc-crit の節）
 
