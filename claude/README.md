@@ -13,6 +13,7 @@ Claude Code の設定を管理するディレクトリ。`setup.sh` で `~/.clau
   - [Vault のノートの点検](#vault-note-check)
 - [MCP サーバー](#mcp)
   - [Playwright MCP](#playwright-mcp)
+  - [Linear のコネクタ](#linear-mcp)
 - [workbook-intake](#workbook-intake)
   - [全 Mac に共通の設定](#workbook-intake-settings)
   - [全 Mac で行うこと](#workbook-intake-all-macs)
@@ -106,6 +107,7 @@ mise run claude:update
 | `hooks/ask-shared-tree-git.sh`   | PreToolUse（Bash）                                 | ブランチの切り替えなど作業ツリーの状態を動かす git 操作の前に、同じ作業ツリーで別の Claude セッションが動いていれば人間の承認に回す。検査できないときは何もしない                                                                         |
 | `hooks/guard-additional-dirs.sh` | PreToolUse（Edit・Write・MultiEdit・NotebookEdit） | `~/.gstack/projects`（`additionalDirectories`）が symlink に差し替えられているあいだ、Edit・Write 系のツールをすべてブロックする                                                                                                          |
 | `hooks/guard-playwright-mcp.sh`  | PreToolUse（`mcp__playwright__.*`）                | Playwright MCP の呼び出しのうち、ローカルのファイルを指す `filename`・`paths` 引数を含むものと、`url` が `file:` で始まるもの、Crit のポート（47800〜47829）を指すものをブロックする。入力を検査できないときもブロックする                |
+| `hooks/guard-linear-mcp.sh`      | PreToolUse（サーバー名に `linear` を含む MCP）     | Linear のコネクタの読み取りの 39 個だけを通し、`merge_diff`・`submit_diff_review`・`update_diff` をブロックし、それ以外（一覧にない名前、コネクタ以外のサーバー）は人間の確認に回す。確認の画面に引数の要約を出す（[詳細](#linear-mcp)） |
 | `hooks/check-vault-note.sh`      | PostToolUse（Edit・Write・MultiEdit）              | Vault（`~/Obsidian/main`）の `.md` を Edit・Write したとき、dotfiles の写しを Seatbelt の中で実行し、誤りを Claude に伝える。Vault の点検スクリプトが写しと違えば実行しない（[詳細](#vault-note-check)）                                  |
 | `hooks/herdr-agent-state.sh`     | SessionStart                                       | herdr 上で起動したセッションの開始を herdr に通知する。herdr が生成・管理するため、直接編集しない                                                                                                                                         |
 | `hooks/gh-read-token.sh`         | SessionStart                                       | sandbox 内の Bash に、作業中のリポジトリの owner 用の読み取り専用トークンを `GH_TOKEN` として渡す                                                                                                                                         |
@@ -124,6 +126,7 @@ bash claude/hooks/tests/test-ask-shared-tree-git.sh
 bash claude/hooks/tests/test-gh-read-token.sh
 bash claude/hooks/tests/test-guard-additional-dirs.sh
 bash claude/hooks/tests/test-guard-playwright-mcp.sh
+bash claude/hooks/tests/test-guard-linear-mcp.sh
 bash claude/hooks/tests/test-check-vault-note.sh
 /usr/bin/python3 -B claude/hooks/tests/test-judge-gh-api.py
 /usr/bin/python3 -B claude/hooks/tests/test-cc-safe-push.py
@@ -239,6 +242,34 @@ headless のブラウザを止めるサイトもある（login.salesforce.com �
 2. `mcp/playwright.json` を消す（残すと `setup.sh` が登録し直す）。
 3. `settings.json` の deny（`mcp__playwright__*` の 2 つ、`Read(~/.crit/**)`、`Edit(~/.local/share/claude-mcp/**)`、`Edit(~/Library/Caches/playwright-mcp/**)`）、denyRead の `~/.crit`、denyWrite の `~/.local/share/claude-mcp` と `~/Library/Caches/playwright-mcp`、`disabledMcpjsonServers` の `playwright`、フックの登録を消す。定義がなければ、`check-repo.py` はこれらを求めない。
 4. 入れた `~/.local/share/claude-mcp/playwright` と、出力の `~/Library/Caches/playwright-mcp` を消す。
+
+<a name="linear-mcp"></a>
+
+### Linear のコネクタ
+
+Linear は claude.ai のコネクタ（Claude Code ではツール名 `mcp__claude_ai_Linear__*`）だけでつなぐ。`claude mcp add`・`.mcp.json`・プラグイン（公式のマーケットプレイスの `linear` など）では足さない。同じ URL のサーバーはコネクタより先に使われてツール名が変わり、deny が効かなくなるため。ほかのプロジェクトの `.mcp.json` に Linear のサーバーがあっても承認しない。設計の理由は [.claude/rules/CLAUDE_CONFIG.md](../.claude/rules/CLAUDE_CONFIG.md#linear-mcp)、経緯は [plan](../docs/work/20261202_KAD-25_linear-mcp-guard/plan.md) にある。
+
+- フック `hooks/guard-linear-mcp.sh`: コネクタの読み取りの 39 個だけを確認なしで通し、ほかは人間の確認に回す。区分は [research-linear-tools.md](../docs/work/20261202_KAD-25_linear-mcp-guard/research-linear-tools.md#classification) にある。`claude -p` など確認に答える人がいないセッションでは、書き込みは拒否される。
+- `settings.json` の `permissions.deny` の `mcp__claude_ai_Linear__merge_diff`・`submit_diff_review`・`update_diff`: GitHub の PR のマージ・承認・文面の変更とクローズに当たる。フックも、どのサーバーの同じ名前でも止める。
+- `check-repo.py` の `linear-mcp`: フックの登録と deny、Linear のツールに当たるほかの PreToolUse のフックと PermissionRequest のフックがないこと（フックの一覧のすべての名前で照らし、文字列に `linear` を含む matcher も拒む）、dotfiles の定義（`mcp/*.json` の中身とファイル名、リポジトリのルートの `.mcp.json`、`settings.json` の `enabledPlugins`）に `linear` という文字列がないことを確かめる。ほかのプロジェクトの `.mcp.json` と `~/.claude.json` の登録は見ない。
+
+確認の画面の見方:
+
+- 理由の文は「Linear MCP の<区分>: <ツール名>。引数（…）: …」。区分は「書き込み・変更」「外から取ってくる読み取り」「一覧にないツール」「コネクタ以外のサーバー」。
+- 引数は JSON の表記（文字列は引用符の中）で、短い値（宛先など）を先に出す。制御文字・書式文字・見えない結合文字（異体字セレクタなど）・引用符に似た文字などは `\uXXXX` で出る。
+- 画面に出しきれない引数（予算を超える数の引数、400 文字を超える配列・オブジェクト・数）がある呼び出しは、確認に回さずに止める。Claude には、呼び出しを分けるよう伝わる。
+- 長い文字列は、先頭・`…（中略）…`・末尾と、全文字数・SHA-256（64 桁）で出る。全文を確かめるときは No を選び、Claude に本文をファイルに書かせる。Claude のターンが終わってから、自分のターミナルで `shasum -a 256 <ファイル>` を実行し、同じファイルを読む（Claude に `shasum` を実行させない。その後でファイルを差し替えられる）。同じ本文で呼び直させ、確認の画面の SHA-256 が自分で出した値と 64 桁とも同じなら、読んだ本文と同じ（ファイルの末尾の改行の有無で値が変わる）。
+- `prepare_file_upload`・`prepare_attachment_upload` は、承認の前に、何を送るための準備かをチャットで確かめる。
+- Linear の確認には、理由の文が出るターミナルの画面で答える（VS Code の拡張や Remote Control の画面に理由の文が出るかは、確かめていない）。
+- 「Yes, and don't ask again」は選ばない。選んでもフックの確認は外れないが、保存された allow の規則が、フックを外した後に効く。
+
+ツールの一覧が変わったとき（Claude Code のツールの一覧で、`mcp__claude_ai_Linear__` で始まるものの数が 76 から変わった、説明や引数が変わった）は、区分を見直し、フック・回帰テスト・research を同じ PR で直す。一覧にない新しいツールは、見直すまで確認に回る。
+
+戻し方:
+
+1. 確認を保ったまま直す: フックを直す PR を出す。
+2. 前の運用（auto mode の判定）に戻す: PR を revert し、main のチェックアウトで `git pull` する。そのあと、ユーザー・プロジェクト・local の設定に Linear の allow の規則（`mcp__claude_ai_Linear__…`）が保存されていれば消す。deny の 3 つは revert で一緒に外れる。
+3. 急いで止める（フックが読み取りまで止めるなど）: 人間が main のチェックアウトの `claude/settings.json` からフックの組を外す。main に差分が残るので、続けて PR にする。
 
 [目次に戻る](#toc)
 

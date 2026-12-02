@@ -59,6 +59,22 @@ Playwright MCP（`claude/mcp/playwright.json`）は Claude Code が起動し、s
 
 出力先をこの場所にしたのは、リポジトリに出力しないため。ページの内容によるプロンプトインジェクションと、プロキシを通らない通信（localhost の確認に要る）は受け入れた。経緯は [docs/work/20261118_playwright-mcp/plan.md](../../docs/work/20261118_playwright-mcp/plan.md#decisions) を参照する。
 
+<a name="linear-mcp"></a>
+
+## Linear の MCP
+
+Linear は claude.ai のコネクタ（Claude Code ではツール名 `mcp__claude_ai_Linear__*`）でつなぐ。ツールは claude.ai の側で動き、OAuth のトークンも claude.ai が持つので、sandbox は効かない。権限の規則とフックで守り、`check-repo.py` の `linear-mcp` が次を確かめる。使い方は [claude/README.md](../../claude/README.md#linear-mcp) にある。
+
+- PreToolUse の `hooks/guard-linear-mcp.sh`（`onFailure: block`）: コネクタの読み取りの名前だけを許可リストで通し、それ以外は ask を返す。書き込みのツールを `permissions.ask` に並べないのは、後から増えたツールが漏れて auto mode の判定に任されるため。フックの allow は ask の規則を越えないので、「全体を ask の規則にして、読み取りだけをフックで通す」もできない。ask は auto mode の判定に人間を足すのではなく、判定を置き換える（確認に回したツールは、人間が Yes を選べば動く）。
+- 確認の画面には、長い引数や複数行の引数が出なかった（2026-12-02、Claude Code 2.1.333）。そのため、理由の文に引数を JSON の表記で出す。値は引用符の中に置き（本文の中の文字で別の引数に見せかけさせない）、短い値（宛先など）を先に出し、長い文字列には先頭・末尾・文字数・SHA-256 を出す。SHA-256 は 64 桁すべてを出す（先頭だけでは、見せる本文と送る本文の両方を選べる相手に、衝突を作られうる）。出しきれない引数（予算を超える数の引数、400 文字を超える配列・オブジェクト・数）があれば止める。件数だけを出すと、更新の対象（`id` など）を隠したまま承認させられ、配列の中ほどには確かめる手段がない。書式文字・制御文字のほか、カテゴリーでは拾えない見えない文字（異体字セレクタなどの結合文字、埋め字）と引用符に似た文字も `\uXXXX` にする。日本語の濁点などの結合文字は書き換えない。理由の文は、`claude -p` などで確認に答える人がいないと Claude に届く（値は Claude 自身が決めたもの）。止めるときの文は固定にし、入力の値を入れない。
+- matcher は、サーバー名に `linear` を含むツール。プラグインや `claude mcp add` でコネクタと同じ URL のサーバーを足すと、コネクタより先に使われ、ツール名が変わるため。ただし、読み取りを確認なしで通すのは、コネクタの接頭辞と完全に一致する名前だけにする。名前の末尾だけで許可すると、別のサーバーの同じ名前や、`__` を含む別の名前にも許可が引き継がれる。名前に `linear` を含む無関係なサーバーにも、確認が出る。
+- `permissions.deny` の `merge_diff`・`submit_diff_review`・`update_diff`: GitHub の PR の URL を受け取り、マージ・承認・文面の変更とクローズができる。PR のマージとクローズは人間がし、文面の変更は Crit の承認を経た `cc-safe-pr` だけで行う。フックも、どのサーバーの同じ名前でも止める。
+- `extract_images` は読み取りだが、確認に回す。取りに行く先の URL を Claude が決められ、WebFetch の許可リストを通らない。
+- `onFailure: block` はタイムアウトにも効いた（2026-12-02、2.1.333）ので、フックの中に制限時間は設けない。allow の規則（「今後は確認しない」で保存されるもの）があっても、フックの ask で確認が出た。
+- Linear のツールに当たるほかの PreToolUse のフック（引数を書き換える、判断を変える）と、PermissionRequest のフック（確認に自動で答える）を置かない。確認の画面の要約と実際の呼び出しが食い違うか、確認が人間に届かない。`check-repo.py` は、Claude Code の matcher の解釈（すべて、完全一致の一覧、正規表現）をまねて、フックの一覧のすべての名前と一覧にない名前に、コネクタとプラグインの接頭辞を付けて照らす（一覧はフックから読む）。一覧にない名前だけを狙う matcher もあるので、文字列に `linear` を含む matcher も拒む。プラグインのフックと mod は見ない。
+
+この守りの外に残る経路（登録の経路に関するもの）は、Linear の KAD-25 に記録している。経緯は [docs/work/20261202_KAD-25_linear-mcp-guard/plan.md](../../docs/work/20261202_KAD-25_linear-mcp-guard/plan.md) を参照する。
+
 <a name="edit-write-rules"></a>
 
 ## Edit・Write ツールの書き込み
