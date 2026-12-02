@@ -101,5 +101,5 @@
 - Edit の deny は sandbox の denyWrite にもなる。パスの接頭辞（なし・`~/`・`//`）で基準の場所が変わる（根拠: `20261114_edit-write-rules`、`20261116_sandbox-path-gaps`）
 - `permissions.additionalDirectories` を symlink に差し替えると、次のセッションの Edit・Write がその先に書けた（2026-11-16 に実測。起動時に解決される見込み）（根拠: dotfiles の `.claude/rules/CLAUDE_CONFIG.md` の Edit・Write ツールの書き込みの節）
 - MCP のツールの確認の画面の引数の欄に、複数行で長い引数（1229 文字）が出なかった（1 行の 549 文字は出た。Claude Code 2.1.333）。人間に判断させるなら、フックの理由の文に要約を出す（根拠: `20261202_KAD-25_linear-mcp-guard`）
-- 確認の画面は、フックの理由の文を Claude Code の 1 行目を含めて 10 行で切り（`… (+N more lines)`）、Ctrl+O でも広がらなかった。80 列のターミナルでは 72 桁で、単語の区切りで折り返した（Claude Code 2.1.333）。判断に要る部分を先頭に置き、自分で改行を入れて行で数える（根拠: `20261202_KAD-25_linear-mcp-guard`）
+- 確認の画面は、フックの理由の文を約 10 行で切り（`… (+N more lines)`。80 列では Claude Code の 1 行目を含めて 10 行）、Ctrl+O でも広がらなかった。80 列のターミナルでは 72 桁で、単語の区切りで折り返した（Claude Code 2.1.333）。判断に要る部分を先頭に置き、自分で改行を入れて行で数える（根拠: `20261202_KAD-25_linear-mcp-guard`）
 - PreToolUse のフックの `onFailure: block` は、タイムアウトでも呼び出しを止めた。allow の規則があっても、フックの ask で確認が出た（Claude Code 2.1.333）（根拠: `20261202_KAD-25_linear-mcp-guard`）
