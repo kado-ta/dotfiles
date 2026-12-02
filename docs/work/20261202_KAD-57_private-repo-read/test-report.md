@@ -63,6 +63,16 @@ created: 2026-12-02
 - plan からの変更: plan の `cred: stderr stays empty with inherited tracing` は、`cred: inherited tracing does not print the token` にした。引き継いだ `SHELLOPTS=xtrace` では、最初の `exec 2>/dev/null` そのものがトレースに出るので、標準エラーを空にはできない。守るべきなのはトークンが出ないことなので、それを確かめる。
 - `shellcheck -S warning claude/hooks/gh-read-credential.sh claude/hooks/tests/test-gh-read-token.sh` → 指摘なし【実測】。
 
+<a name="tests-task-2"></a>
+
+### 3.2 タスク 2（環境ファイルの 1 行）
+
+- 実装の前: `bash claude/hooks/tests/test-gh-read-token.sh` → 58 件が PASS、20 件が FAIL【実測】。FAIL は、`env git:` の bash と zsh の各 8 件、`fill uses the helper for github.com`、`fill with another owner's directory gives no password`、`helper answers what git sends over HTTP`、`install adds the new line next to an old one`。PASS した新しいテストは、`fill does not use the helper for http` と `… for another host` の 2 件だけ（plan のとおり、今と同じ振る舞いを確かめるテスト）。
+- 実装の後: 同じコマンドで 78 件が PASS、FAIL 0【実測】。zsh（`/bin/zsh`）でも同じテストが通った。
+- `http`・別のホストの 2 件の効き目: URL のない `credential.helper` を足す写しの 1 行で回すと、この 2 件が FAIL になった（グローバルのヘルパーまで外れるため）【実測】。
+- 本物の git の入力のテスト: `http.proactiveAuth=basic` と閉じたポートのプロキシで、git がヘルパーに渡す入力を接続せずに記録し、1 行が設定したヘルパーを git と同じ形（`git config --get-urlmatch` で解決し、`sh -c` で実行）で動かして、答えが返ることを確かめた【実測】。
+- `shellcheck -S warning claude/hooks/gh-read-token.sh claude/hooks/tests/test-gh-read-token.sh` → 指摘なし【実測】。
+
 <a name="plan-challenge"></a>
 
 ## 2. plan の challenge（2026-12-02）
