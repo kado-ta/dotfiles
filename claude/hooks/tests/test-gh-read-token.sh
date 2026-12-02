@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Regression tests for gh-read-token.sh.
-# Usage: test-gh-read-token.sh [hook-path]
+# Regression tests for gh-read-token.sh and gh-read-credential.sh.
+# Usage: test-gh-read-token.sh [hook-path] [credential-helper-path]
 set -uo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 HOOK="${1:-${SCRIPT_DIR}/../gh-read-token.sh}"
+CRED="${2:-${SCRIPT_DIR}/../gh-read-credential.sh}"
 
 # Use an explicit template: plain `mktemp -d` ignores TMPDIR on macOS.
 T=$(mktemp -d "${TMPDIR:-/tmp}/test-gh-read-token.XXXXXX") || {
@@ -31,6 +32,8 @@ export HOME="$T/home"
 TOKENS="$HOME/.config/cc-gh-read"
 mkdir -p "$TOKENS" "$HOME/.claude/hooks"
 cp "$HOOK" "$HOME/.claude/hooks/gh-read-token.sh"
+# The env line points git at this copy of the credential helper.
+[ ! -f "$CRED" ] || cp "$CRED" "$HOME/.claude/hooks/gh-read-credential.sh"
 KADO=github_pat_kadota_0123456789abcdef
 ORG=github_pat_org_0123456789abcdef
 printf '%s\n' "$KADO" >"$TOKENS/kado-ta.token"
@@ -142,6 +145,93 @@ if [ "$actual" = 'unset|unset|unset' ]; then
   ok 'env line: other GitHub tokens are unset'
 else
   ng "env line: other GitHub tokens are unset (got '$actual')"
+fi
+
+# The credential helper answers git only for https://github.com, with the token in GH_TOKEN.
+# cred <expected-stdout> <action> <token|UNSET> <input> <description> [VAR=value...]
+# An empty action runs the helper without an argument. Expected and input go through printf %b.
+cred() {
+  local expected="$1" action="$2" token="$3" input="$4" desc="$5" code
+  shift 5
+  local vars=("HOME=$HOME" "PATH=$PATH" "$@") args=()
+  [ "$token" = UNSET ] || vars+=("GH_TOKEN=$token")
+  [ -z "$action" ] || args=("$action")
+  printf '%b' "$expected" >"$T/cred.exp"
+  printf '%b' "$input" | env -i "${vars[@]}" "$BASH" "$CRED" ${args[@]+"${args[@]}"} >"$T/cred.out" 2>"$T/cred.err"
+  code=$?
+  if [ "$code" = 0 ] && cmp -s "$T/cred.exp" "$T/cred.out" && [ ! -s "$T/cred.err" ]; then
+    ok "$desc"
+  else
+    ng "$desc (exit $code, stdout $(cmp -s "$T/cred.exp" "$T/cred.out" && echo matches || echo differs), stderr $([ -s "$T/cred.err" ] && echo not-empty || echo empty))"
+  fi
+}
+ANSWER="username=x-access-token\npassword=$KADO\n"
+GOOD='protocol=https\nhost=github.com\n\n'
+
+cred "$ANSWER" get "$KADO" "$GOOD" 'cred: answers https github.com'
+cred "$ANSWER" get "$KADO" 'capability[]=authtype\ncapability[]=state\nprotocol=https\nhost=github.com\nwwwauth[]=Basic\n' \
+  'cred: answers the input real git sends'
+cred "$ANSWER" get "$KADO" 'host=github.com\ncapability[]=authtype\nprotocol=https\nusername=u\nwwwauth[]=Basic realm="GitHub"\nwwwauth[]=Bearer\n\n' \
+  'cred: answers with keys in any order and extra keys'
+cred "$ANSWER" get "$KADO" 'protocol=https\nhost=github.com\n\nhost=evil.example\n' 'cred: ignores lines after the blank line'
+cred "$ANSWER" get "$KADO" 'protocol=https\nhost=github.com\n' 'cred: answers without the blank line'
+cred "$ANSWER" get "$KADO" 'protocol=https\nhost=github.com' 'cred: answers without the final newline'
+
+# Tracing inherited from the environment prints the commands it runs, but never the token.
+printf 'set -x\n' >"$T/bash_env"
+printf '%b' "$ANSWER" >"$T/cred.exp"
+for var in SHELLOPTS=xtrace "BASH_ENV=$T/bash_env"; do
+  printf '%b' "$GOOD" | env -i "HOME=$HOME" "PATH=$PATH" "GH_TOKEN=$KADO" "$var" "$BASH" "$CRED" get >"$T/cred.out" 2>"$T/cred.err"
+  code=$?
+  if [ "$code" = 0 ] && cmp -s "$T/cred.exp" "$T/cred.out" && ! grep -qF "$KADO" "$T/cred.err"; then
+    ok "cred: inherited tracing does not print the token (${var%%=*})"
+  else
+    ng "cred: inherited tracing does not print the token (${var%%=*}, exit $code)"
+  fi
+done
+
+cred '' get "$KADO" 'protocol=http\nhost=github.com\n\n' 'cred: http is refused'
+cred '' get "$KADO" 'protocol=https\nhost=github.com:443\n\n' 'cred: port is refused'
+cred '' get "$KADO" 'protocol=https\nhost=GitHub.com\n\n' 'cred: case differs is refused'
+cred '' get "$KADO" 'protocol=https\nhost=github.com.evil.example\n\n' 'cred: look-alike host is refused'
+cred '' get "$KADO" 'protocol=https\nhost=gist.github.com\n\n' 'cred: subdomain is refused'
+cred '' get "$KADO" 'protocol=https\nhost=github.com\r\n\n' 'cred: CR in host is refused'
+cred '' get "$KADO" 'protocol=https\r\nhost=github.com\n\n' 'cred: CR in protocol is refused'
+cred '' get "$KADO" 'capability[]=authtype\ncapability[]=state\nprotocol=https\nhost=github.com\nhost=evil.example\n' \
+  'cred: duplicate host is refused'
+cred '' get "$KADO" 'capability[]=authtype\ncapability[]=state\nprotocol=https\nhost=evil.example\nhost=github.com\n' \
+  'cred: duplicate host is refused (good value last)'
+cred '' get "$KADO" 'protocol=https\nprotocol=http\nhost=github.com\n\n' 'cred: duplicate protocol is refused'
+cred '' get "$KADO" 'protocol=http\nprotocol=https\nhost=github.com\n\n' 'cred: duplicate protocol is refused (good value last)'
+cred '' get "$KADO" 'protocol=https\n\n' 'cred: missing host is refused'
+cred '' get "$KADO" 'host=github.com\n\n' 'cred: missing protocol is refused'
+cred '' get '' "$GOOD" 'cred: empty token is refused'
+cred '' get UNSET "$GOOD" 'cred: unset token is refused'
+cred '' get $'abc\nhost=evil' "$GOOD" 'cred: token with newline is refused'
+cred '' get 'a b' "$GOOD" 'cred: token with space is refused'
+cred '' get 'a=b' "$GOOD" 'cred: token with = is refused'
+cred '' store "$KADO" 'protocol=https\nhost=github.com\nusername=x\npassword=x\n\n' 'cred: store prints nothing'
+cred '' erase "$KADO" 'protocol=https\nhost=github.com\nusername=x\npassword=x\n\n' 'cred: erase prints nothing'
+cred '' list "$KADO" "$GOOD" 'cred: unknown action prints nothing'
+cred '' '' "$KADO" "$GOOD" 'cred: no action prints nothing'
+
+# The helper reads all of its input, so git (the writer) is not killed by SIGPIPE.
+awk 'BEGIN { for (i = 0; i < 20000; i++) print "k=v" }' >"$T/big"
+cat "$T/big" | env -i "HOME=$HOME" "PATH=$PATH" "GH_TOKEN=$KADO" "$BASH" "$CRED" store >/dev/null 2>&1
+writer=${PIPESTATUS[0]}
+if [ "$writer" = 0 ]; then
+  ok 'cred: store reads all of stdin'
+else
+  ng "cred: store reads all of stdin (writer exit $writer)"
+fi
+start=$SECONDS
+env -i "HOME=$HOME" "PATH=$PATH" "GH_TOKEN=$KADO" "$BASH" "$CRED" get <"$T/big" >"$T/cred.out" 2>&1
+code=$?
+elapsed=$((SECONDS - start))
+if [ "$code" = 0 ] && [ ! -s "$T/cred.out" ] && [ "$elapsed" -le 5 ]; then
+  ok 'cred: large input finishes'
+else
+  ng "cred: large input finishes (exit $code, ${elapsed}s)"
 fi
 
 echo "---"
