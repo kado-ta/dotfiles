@@ -716,17 +716,18 @@ sandbox 内の `gh` には、`hooks/gh-read-token.sh` が owner ごとの読み�
 
 - ヘルパーが答えるのは `https://github.com` だけで、TLS のない接続と別のホストにはトークンを渡さない。
 - 設定は、Claude Code が `GIT_CONFIG_COUNT` で渡す設定の後ろに足す。システム・グローバル・リポジトリの設定の資格情報ヘルパー（osxkeychain など）は、`https://github.com` に限って外す。人間のターミナルの git は変わらない。
-- この 1 行は、取り込んだ後に始まったセッションから効く（新しいセッション・`/clear`・resume）。前から動いているセッションでは、private リポジトリは読めないまま。
+- Claude Code のプロンプトの `!` のコマンドにも、同じ 1 行が効く（2026-12-02 に確かめた）。`!` の `gh` と、git の `https://github.com` への操作も読み取りトークンを使うので、書き込み（PR の作成、HTTPS の push など）は通常のターミナルで行う。
+- この 1 行は、取り込んだ後の SessionStart（新しいセッション・`/clear`・resume・compact）から効く。前から動いているセッションも、次の compact の後は効く見込み（compact で環境ファイルが作り直されるかは、確かめていない）。
 
 | 操作                                                       | 結果                                                                                                   |
 | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | 読み取り（`gh pr view`、`gh pr list`、`gh run list` など） | 成功する                                                                                               |
 | `gh api` の GET（`hooks/ask-gh-pr-write.sh` が GET と判定したもの） | 承認なしで成功する。それ以外の `gh api` は、承認画面に送り先と操作が出る（承認しても書き込みは 403） |
 | 書き込み（PR の作成・編集・マージ、Issue の作成など）      | 403 で失敗する。許可リストのリポジトリの PR は `cc-safe-pr` で、それ以外は人間が自分のターミナルで行う |
-| git の HTTPS の読み取り（`https://github.com` への `git clone`・`git fetch`・`git ls-remote`） | 成功する（private リポジトリも） |
+| git の HTTPS の読み取り（`https://github.com` への `git clone`・`git fetch`・`git ls-remote`） | 成功する（作業ディレクトリの origin の owner の private リポジトリも） |
 | トークンを置いていない owner、origin のないディレクトリ    | `GH_TOKEN` が空になり未認証になる（private リポジトリは、`gh` でも git でも読めない）                  |
 
-トークンは cwd の origin で選ぶので、`-R` で別の owner のリポジトリを指定しても、その owner のトークンは使われない。git も同じで、`cd <別の場所> && git fetch` のように `cd` と連結したコマンドや `git -C <別の場所>` は、コマンドを始めたディレクトリのトークンを使う。別の owner のリポジトリは、`cd` だけを実行してそこに移ってから読む。
+トークンは cwd の origin で選ぶので、`-R` で別の owner のリポジトリを指定しても、その owner のトークンは使われない。git も同じで、`cd <別の場所> && git fetch` のように `cd` と連結したコマンドや `git -C <別の場所>` は、コマンドを始めたディレクトリのトークンを使う。別の owner のリポジトリは、`cd` だけを実行してそこに移ってから読む。Bash ツールが `cd` を次のコマンドに持ち越すのは、メインのセッションで、作業ディレクトリ（`/add-dir` で足したものを含む）の中に移ったときだけ。それ以外の場所のリポジトリは、そのリポジトリで Claude Code を起動して読む。
 
 `gh pr checks` は、sandbox の中でも CI のチェック結果を読める（2026-11-24 に、dotfiles の PR #76・#77・#80・#82・#89 で確認）。ただし、CI が終わった後でも `no checks reported` と出たことがある（2026-11-23 の PR #76。後で読み直すと出た。原因は分かっていない）。そのときは、少し待って読み直すか、`gh api 'repos/<owner>/<repo>/actions/runs?branch=<ブランチ>'` で確かめる。
 

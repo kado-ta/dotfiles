@@ -226,10 +226,10 @@ git の資格情報ヘルパーの約束事【文書: gitcredentials・git-crede
 | 入口 | 呼ぶ主体 | 起動の場所・設定のスコープ・環境変数 | 守りが効くか | 確かめ方 |
 | --- | --- | --- | --- | --- |
 | Bash ツール | Claude（サブエージェントも含む。P11） | sandbox の中。環境ファイルの 1 行で設定を足す | 効く | 新しいセッションで確かめる（plan の V） |
-| Monitor のコマンド | Claude | 環境ファイルが効くか【未確認】 | 効かなければ、読めないだけ（今と同じ） | plan のタスク 0 |
-| `!` のコマンド | 人間 | sandbox の中か外かはセッションによる。環境ファイルが効くか【未確認】 | 外で効くなら、ヘルパーは sandbox の外で動く。読むのは `GH_TOKEN` と git の入力だけで、実体は sandbox から書けない | plan のタスク 0 |
+| Monitor のコマンド | Claude | sandbox の中。環境ファイルの 1 行が効く【実測、M1】 | 効く（Bash ツールと同じ） | test-report 1.2 の M1 |
+| `!` のコマンド | 人間 | sandbox の中か外かはセッションによる。環境ファイルは効く【実測、試験記録の M3。詳細は Linear の KAD-57】 | 外で効くなら、ヘルパーは sandbox の外で動く。読むのは `GH_TOKEN` と git の入力だけで、実体は sandbox から書けない | plan のタスク 0 |
 | ラッパー（`cc-safe-push`・`cc-safe-pr`・`cc-crit`） | Claude | sandbox の外。`env -i` で起動 | 設定は届かない（P8） | コードと、既存のラッパーのテスト |
-| フック | Claude Code | sandbox の外。環境ファイルは効かない見込み【推測】 | 変わらない | plan のタスク 0（公式文書） |
+| フック | Claude Code | sandbox の外。環境ファイルが実行されるのは Bash ツールのコマンドの前で、`CLAUDE_ENV_FILE` を扱えるのは SessionStart などのフックだけ【文書、M2】 | 変わらない | test-report 1.2 の M2 |
 | Claude Code 自身の git | Claude Code | sandbox の外。自分の環境で動く | 変わらない | — |
 | 人間のターミナルの git・gh・プロンプト | 人間 | 環境ファイルなし | 変わらない | plan の V |
 
@@ -262,6 +262,7 @@ git の資格情報ヘルパーの約束事【文書: gitcredentials・git-crede
 | 読み取りトークンの値は、今も sandbox から読める（P10） | 受け入れる（今と同じ）。後続の B・C で減らす |
 | `cd` と連結したコマンド、`git -C <別の場所>` は、コマンドを始めた作業ディレクトリのトークンを使う | 受け入れる（今の `gh` と同じ）。別の owner なら読めないだけ |
 | `https://github.com:443/...` や大文字のホストでは読めない | 受け入れる（fail closed） |
+| `GIT_TRACE_CURL=1`（または `GIT_CURL_VERBOSE=1`）と `GIT_TRACE_REDACT=0` を明示して git を動かすと、送った Authorization の行（読み取りトークンを含む）が標準エラーに出る見込み（git の文書から。実測していない） | 受け入れる（人間の判断、2026-12-02。/review の敵対的レビューの指摘）。git は既定で伏せ、伏せない設定を明示したときだけ起きる。値を表示するコマンドと同じ種類で、引き出せるものは増えない |
 | sandbox の中で `git credential fill` に `protocol=https`・`host=github.com` を渡すと、読み取りトークンの値が表示される。今の deny（`gh auth token*`・`gh auth git-credential*`）とは方針がそろわない | 受け入れる（人間の判断、2026-12-02）。値は今も `printenv GH_TOKEN` とトークンのファイルで表示できるので、引き出せるものは増えない。deny は文字列の照合で、alias などの別の書き方で回り込める |
 
 <a name="follow-up"></a>
@@ -271,7 +272,7 @@ git の資格情報ヘルパーの約束事【文書: gitcredentials・git-crede
 KAD-57 の完了の条件には、B（トークンを `sandbox.credentials` の mask で隠す）を短い実験で確かめ、B・C・期限と範囲を絞る案のどれを採るかを決めることも入っている。この PR とは分ける。
 
 - 実験は、人間が通常のターミナルで、`claude --settings <一時ファイル>` を使って行う（永続的な変更をしない）。
-- 確かめること: sandbox の中で代わりの値が見えること、`curl` と `gh api` が通ること（TLS の検証）、git の HTTPS が通ること（この PR のヘルパーが代わりの値を返す形で）、`enableWeakerNetworkIsolation` なしで通ること。
+- 確かめること: sandbox の中で代わりの値が見えること、`curl` と `gh api` が通ること（TLS の検証）、git の HTTPS が通ること（この PR のヘルパーが代わりの値を返す形で）、`enableWeakerNetworkIsolation` なしで通ること。この PR の 1 行が足す空の値（前のスコープのヘルパーを外す）と、mask のために足すヘルパーの順序で、どちらが効くか。
 - 結果は Linear の KAD-57 に書き、採る案を決める。B を採るなら、別の PR にする。
 
 <a name="builder"></a>
