@@ -52,8 +52,10 @@ DENY_TOOLS=(merge_diff submit_diff_review update_diff)
 
 # check.py writes inputs (gen: JSON of a Python expression, raw: the expression's string as is) and checks an ask
 # decision (ask <stdout-file> [options]). Options: --starts/--has/--lacks <text>, the same with -py <expression>,
-# --before <a> <b>, --max-len <n>, --clean (no control, format, surrogate, private use, unassigned or separator
-# characters left in the reason).
+# --before <a> <b>, --max-len <n> (these read the reason with its rows joined), --clean (no control, format,
+# surrogate, private use, unassigned or separator characters left in the reason, apart from the newlines between
+# rows), --max-rows <n> and --max-width <n> (rows of the front part, before the row of the long strings, and their
+# display width, wide characters counting 2), --row-has <text> and --row-has-py <expression> (on one front row).
 cat >"$T/check.py" <<'EOF'
 import hashlib
 import json
@@ -62,6 +64,11 @@ import unicodedata
 
 BS = chr(92)
 P = "mcp__claude_ai_Linear__"
+BACK_START = "長い文字列の中身（"
+
+
+def width(text):
+    return sum(2 if unicodedata.east_asian_width(c) in ("W", "F") else 1 for c in text)
 
 
 def ev(name, tool_input=None):
@@ -111,13 +118,16 @@ try:
 except Exception as e:
     print("not an ask decision: %r" % (e,))
     sys.exit(1)
+rows = reason.split("\n")
+front = next((rows[:i] for i, row in enumerate(rows) if row.startswith(BACK_START)), rows)
+text = "".join(rows)
 args = sys.argv[3:]
 problems = []
 i = 0
 while i < len(args):
     option = args[i]
     if option == "--clean":
-        bad = sorted({hex(ord(c)) for c in reason
+        bad = sorted({hex(ord(c)) for c in text
                       if unicodedata.category(c) in ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp")})
         if bad:
             problems.append("raw characters " + ",".join(bad))
@@ -125,7 +135,7 @@ while i < len(args):
         continue
     if option == "--before":
         a, b = args[i + 1], args[i + 2]
-        if not (a in reason and b in reason and reason.index(a) < reason.index(b)):
+        if not (a in text and b in text and text.index(a) < text.index(b)):
             problems.append("not in order: %r, %r" % (a[:40], b[:40]))
         i += 3
         continue
@@ -133,14 +143,20 @@ while i < len(args):
     i += 2
     if option.endswith("-py"):
         option, value = option[:-3], py(value)
-    if option == "--starts" and not reason.startswith(value):
+    if option == "--starts" and not text.startswith(value):
         problems.append("does not start with %r" % value[:80])
-    elif option == "--has" and value not in reason:
+    elif option == "--has" and value not in text:
         problems.append("lacks %r" % value[:80])
-    elif option == "--lacks" and value in reason:
+    elif option == "--lacks" and value in text:
         problems.append("has %r" % value[:80])
-    elif option == "--max-len" and len(reason) > int(value):
-        problems.append("length %d > %s" % (len(reason), value))
+    elif option == "--max-len" and len(text) > int(value):
+        problems.append("length %d > %s" % (len(text), value))
+    elif option == "--max-rows" and len(front) > int(value):
+        problems.append("%d front rows > %s" % (len(front), value))
+    elif option == "--max-width" and max(map(width, front)) > int(value):
+        problems.append("a front row is %d columns > %s" % (max(map(width, front)), value))
+    elif option == "--row-has" and not any(value in row for row in front):
+        problems.append("no front row has %r" % value[:80])
 if problems:
     print("; ".join(problems) + " (reason starts %r)" % reason[:120])
     sys.exit(1)
@@ -210,7 +226,8 @@ pipe_run() {
   elapsed=$(awk -v s="$start" -v e="$end" 'BEGIN { printf "%.2f", e - s }')
 }
 
-HEADER_ARGS="引数（Claude が決めた値。JSON の表記、制御文字などは ${bs}uXXXX）: "
+HEADER_ARGS="引数（JSON、制御文字などは ${bs}uXXXX）: "
+BACK="長い文字列の中身（画面で切れてもよい。全文は SHA-256 で確かめる）: "
 
 # The lists above are a copy; a name added only to the hook (for example to its read list) must fail here.
 if msg=$("${PY[@]}" "$T/check.py" lists "$HOOK" "${READ_TOOLS[*]}" "${ASK_TOOLS[*]}" "${DENY_TOOLS[*]}"); then
@@ -261,11 +278,13 @@ for name in mcp__linear__merge_diff mcp__plugin_linear_linear__update_diff; do
   expect_block "other server blocks: $name" "$T/in.json"
 done
 
-# The permission prompt does not show long arguments, so the reason carries them: short values (targets) first.
+# The permission prompt does not show long arguments and cuts the reason after about 10 rows, so the reason has a
+# front part that always fits (targets, then the length and SHA-256 of each long string) and a back part, from its
+# own row, with the long strings themselves, which may be cut.
 input "$T/in.json" "ev(P + 'save_comment', {'body': 'a' * 200, 'issueId': 'KAD-1'})"
 expect_ask 'reason puts short values first' "$T/in.json" \
-  --starts "Linear MCP の書き込み・変更: ${P}save_comment。${HEADER_ARGS}" \
-  --before '"issueId": "KAD-1"' '"body": "aaa' --clean
+  --starts "Linear MCP の書き込み・変更: ${P}save_comment。${HEADER_ARGS}\"issueId\": \"KAD-1\", \"body\": （全 200 文字、" \
+  --before '"body": （全 200 文字' "$BACK" --before "$BACK" '"body": "aaa' --clean --max-rows 4 --max-width 71
 
 # Values are JSON: a quote in a body cannot fake another argument, and strings stay apart from null and arrays.
 input "$T/in.json" "ev(P + 'save_comment', {'issueId': 'KAD-1', 'body': 'x\", \"issueId\": \"KAD-9', 'a': 'null', \
@@ -281,35 +300,70 @@ expect_ask 'long value: 120 characters is short' "$T/in.json" --before '"body": 
 input "$T/in.json" "ev(P + 'save_comment', {'body': 'a' * 121, 'issueId': 'KAD-1'})"
 expect_ask 'long value: 121 characters is long' "$T/in.json" --before '"issueId": "KAD-1"' '"body": "'
 
-# Up to 400 characters a long value is shown whole; beyond that, its head, tail, length and SHA-256.
+# A long string has its length and SHA-256 in the front part. In the back part it is shown whole up to 400
+# characters; beyond that, its head and tail.
 input "$T/in.json" "ev(P + 'save_comment', {'body': 'H' * 300 + '~' * 100})"
 expect_ask 'long value: 400 characters is shown whole' "$T/in.json" \
-  --has-py '"\"body\": \"" + "H" * 300 + "~" * 100 + "\""' --lacks '（全 '
+  --has-py '"\"body\": （全 400 文字、sha256: " + sha("H" * 300 + "~" * 100) + "）"' \
+  --has-py '"\"body\": \"" + "H" * 300 + "~" * 100 + "\""' --lacks '（中略）'
 for n in 401 5000; do
   input "$T/in.json" "ev(P + 'save_comment', {'body': 'H' * 300 + '~' * ($n - 400) + 'T' * 100})"
   expect_ask "long value: $n characters is cut with its length and hash" "$T/in.json" \
-    --has-py "'\"body\": \"' + 'H' * 300 + '\" …（中略）… \"' + 'T' * 100 + '\"（全 $n 文字、sha256: ' \
-+ sha('H' * 300 + '~' * ($n - 400) + 'T' * 100) + '）'" --lacks '~'
+    --has-py "'\"body\": （全 $n 文字、sha256: ' + sha('H' * 300 + '~' * ($n - 400) + 'T' * 100) + '）'" \
+    --has-py "'\"body\": \"' + 'H' * 300 + '\" …（中略）… \"' + 'T' * 100 + '\"'" --lacks '~'
 done
 
 # Cuts fall between whole escapes: 50 escapes fill the 300-character head, 16 the 100-character tail.
 input "$T/in.json" "ev(P + 'save_comment', {'body': chr(27) * 400})"
 expect_ask 'long value is cut on whole escapes' "$T/in.json" \
-  --has-py '"\"body\": \"" + (BS + "u001b") * 50 + "\" …（中略）… \"" + (BS + "u001b") * 16 + "\"（全 400 文字、sha256: " + sha(chr(27) * 400) + "）"'
+  --has-py '"\"body\": （全 400 文字、sha256: " + sha(chr(27) * 400) + "）"' \
+  --has-py '"\"body\": \"" + (BS + "u001b") * 50 + "\" …（中略）… \"" + (BS + "u001b") * 16 + "\""'
 
-# Short values share 600 characters and long ones 1200. What fits is shown; a call with an argument that does not
-# fit is blocked, so no argument (an update target such as id) hides behind a count.
-input "$T/in.json" "ev(P + 'save_comment', dict([('k%d' % i, 's' * 100) for i in range(4)] \
+# In an 80-column terminal the prompt wraps the hook's box at 72 columns and shows 10 rows of it, Claude Code's own
+# first line (Hook PreToolUse:<name> requires confirmation for this tool:) included; Ctrl+O does not open the rest.
+# The hook wraps the front part (header, short values, then the length and SHA-256 of each long string) itself, into
+# rows of at most 70 display columns (wide characters count 2; a separating space may follow), keeps each SHA-256 on
+# one row, and blocks a call whose front part does not fit, so no argument (an update target such as id) is pushed
+# out of sight. Joined, the rows give back the text (the other checks read it joined).
+input "$T/in.json" "ev(P + 'save_issue', {'id': 'KAD-99999', 'title': ('計測' * 52)[:103], 'priority': 4, \
+'state': 'Backlog', 'description': ''.join('body-%02d measure-80x24 ' % i for i in range(1, 26)).rstrip()})"
+expect_ask 'rows: the save_issue measured at 80 columns fits' "$T/in.json" --max-rows 8 --max-width 71 \
+  --row-has-py "sha(''.join('body-%02d measure-80x24 ' % i for i in range(1, 26)).rstrip()) + '）'" \
+  --has '"id": "KAD-99999", "title": "計測' --has '"state": "Backlog", "description": （全 549 文字、sha256: ' --clean
+input "$T/in.json" "ev(P + 'save_comment', dict([('k%d' % i, 's' * 40) for i in range(2)] \
 + [('L%d' % i, 'b' * 2000) for i in range(2)]))"
-expect_ask 'budgets: everything that fits is shown' "$T/in.json" \
-  --has '"k3": "' --has-py '"\"L1\": \"" + "b" * 300' --lacks 'ほかに' --max-len 2100 --clean
+expect_ask 'rows: everything that fits is shown' "$T/in.json" --max-rows 8 --max-width 71 \
+  --has '"k1": "' --has '"L1": （全 2000 文字、sha256: ' --row-has-py 'sha("b" * 2000) + "）"' \
+  --has-py '"\"L1\": \"" + "b" * 300' --clean
+# Six values that each need a row of their own fit after the two header rows; a seventh does not, although the
+# whole front part is far shorter than 8 full rows.
+input "$T/in.json" "ev(P + 'save_comment', dict([('k%d' % i, 'x' * 28) for i in range(6)]))"
+expect_ask 'rows: six values that each need a row fit' "$T/in.json" --max-rows 8 --max-width 71 --has '"k5": "'
+input "$T/in.json" "ev(P + 'save_comment', dict([('k%d' % i, 'x' * 28) for i in range(6)] \
++ [('id', 'PLANTED-MARKER' + 'x' * 14)]))"
+expect_block 'rows: a seventh value that needs its own row blocks' "$T/in.json" PLANTED-MARKER
+input "$T/in.json" "ev(P + 'save_comment', {'a': 'x' * 100, 'b': 'x' * 100, 'c': 'x' * 100})"
+expect_ask 'rows: narrow characters fit' "$T/in.json" --max-rows 8 --max-width 71 --has '"c": "xxx'
+input "$T/in.json" "ev(P + 'save_comment', {'a': chr(0x3042) * 100, 'b': chr(0x3042) * 100, \
+'c': 'PLANTED-MARKER' + chr(0x3042) * 86})"
+expect_block 'rows: wide characters count double' "$T/in.json" PLANTED-MARKER
 input "$T/in.json" "ev(P + 'save_comment', dict([('k%02d' % i, 'PLANTED-MARKER') for i in range(40)]))"
-expect_block 'budgets: too many short values block' "$T/in.json" PLANTED-MARKER
-input "$T/in.json" "ev(P + 'save_comment', dict([('L%d' % i, 'PLANTED-MARKER' * 200) for i in range(3)]))"
-expect_block 'budgets: too many long values block' "$T/in.json" PLANTED-MARKER
+expect_block 'rows: too many short values block' "$T/in.json" PLANTED-MARKER
+input "$T/in.json" "ev(P + 'save_comment', dict([('L%d' % i, 'b' * 2000) for i in range(3)]))"
+expect_ask 'rows: three long values fit' "$T/in.json" --max-rows 8 --max-width 71 --row-has-py 'sha("b" * 2000) + "）"'
+input "$T/in.json" "ev(P + 'save_comment', dict([('L%d' % i, 'PLANTED-MARKER' * 200) for i in range(4)]))"
+expect_block 'rows: four long values block' "$T/in.json" PLANTED-MARKER
 input "$T/in.json" "ev(P + 'save_comment', dict([('issueId', 'KAD-25')] + [(k, 'x' * 94) for k in ('projectId', \
 'initiativeId', 'documentId', 'milestoneId', 'statusUpdateId')] + [('body', 'LGTM'), ('id', 'PLANTED-MARKER')]))"
-expect_block 'budgets: an update target behind the short values blocks' "$T/in.json" PLANTED-MARKER
+expect_block 'rows: an update target behind the short values blocks' "$T/in.json" PLANTED-MARKER
+# A long tool name takes more rows of Claude Code's first line, which leaves fewer for the front part.
+input "$T/in.json" "ev('mcp__plugin_linear_linear__save_issue', dict([('k%d' % i, 'x' * 28) for i in range(3)] \
++ [('id', 'KAD-1' + 'x' * 23)]))"
+expect_ask 'rows: four values that each need a row fit under a short tool name' "$T/in.json" --max-rows 8 \
+  --max-width 71 --has '"id": "KAD-1'
+input "$T/in.json" "ev('mcp__linear' + 'x' * 55 + '__save_issue', dict([('k%d' % i, 'x' * 28) for i in range(3)] \
++ [('id', 'PLANTED-MARKER' + 'x' * 14)]))"
+expect_block 'rows: the same values block under a long tool name' "$T/in.json" PLANTED-MARKER
 
 # Argument names are shown whole (60 characters after rewriting) or the call is blocked: a cut name cannot be told
 # apart from another name with the same start.
@@ -320,13 +374,14 @@ expect_block 'argument name: 61 characters blocks' "$T/in.json" PLANTED-MARKER
 input "$T/in.json" "ev(P + 'save_comment', {'a' + chr(7) * 10: 'v'})"
 expect_block 'argument name: 61 characters after rewriting blocks' "$T/in.json"
 
-# Lists and objects are shown whole or not at all: their middle (one recipient among many) has no hash to check.
-input "$T/in.json" "ev(P + 'share_document', {'users': ['x' * 396]})"
-expect_ask 'list: 400 characters is shown whole' "$T/in.json" --has-py '"\"users\": [\"" + "x" * 396 + "\"]"'
-input "$T/in.json" "ev(P + 'share_document', {'users': ['PLANTED-MARKER' + 'x' * 383]})"
-expect_block 'list: 401 characters blocks' "$T/in.json" PLANTED-MARKER
-input "$T/in.json" "ev(P + 'save_issue', {'links': {'PLANTED-MARKER': 'x' * 400}})"
-expect_block 'object over 400 characters blocks' "$T/in.json" PLANTED-MARKER
+# Lists and objects are short values (120 characters) or the call is blocked: their middle (one recipient among
+# many) has no hash to check.
+input "$T/in.json" "ev(P + 'share_document', {'users': ['x' * 116]})"
+expect_ask 'list: 120 characters is shown whole' "$T/in.json" --has-py '"\"users\": [\"" + "x" * 116 + "\"]"'
+input "$T/in.json" "ev(P + 'share_document', {'users': ['PLANTED-MARKER' + 'x' * 103]})"
+expect_block 'list: 121 characters blocks' "$T/in.json" PLANTED-MARKER
+input "$T/in.json" "ev(P + 'save_issue', {'links': {'PLANTED-MARKER': 'x' * 120}})"
+expect_block 'object over 120 characters blocks' "$T/in.json" PLANTED-MARKER
 input "$T/in.json" "ev(P + 'share_document', {'users': ['user%02d@example.com' % i for i in range(24)], 'role': 'edit'})"
 expect_block 'list: 24 recipients block' "$T/in.json"
 for pad in 3 4; do
@@ -346,11 +401,23 @@ expect_ask 'reason rewrites invisible and quote-like characters' "$T/in.json" \
 + "u3164" + BS + "u115f" + BS + "uffa0" + BS + "u2800" + BS + "u02ba" + BS + "uff02" + BS + "u201c" + BS + "u201d"
 + BS + "u2033z\"")' --lacks-py 'chr(0xfe0f)' --lacks-py 'chr(0xff02)' --has-py '"\"title\": \"か" + chr(0x3099) + "\""'
 
-# Integers: up to 400 digits are shown whole; a longer literal is blocked before int() (quadratic in its length).
-input "$T/in.json" "ev(P + 'save_issue', {'n': int('9' * 400)})"
-expect_ask 'integer: 400 digits is shown whole' "$T/in.json" --has-py '"\"n\": " + "9" * 400'
-raw "$T/in.json" "'{\"tool_name\": \"' + P + 'save_issue\", \"tool_input\": {\"n\": ' + '9' * 401 + '}}'"
-expect_block 'integer: 401 digits blocks' "$T/in.json"
+# A combining mark (the voiced sound mark) or a Hangul vowel or final jamo stays with the character before it: a row
+# break or a cut between them would show another character (か for が).
+input "$T/in.json" "ev(P + 'save_comment', {'title': 'x' * 21 + chr(0x304b) + chr(0x3099) + 'y' * 60})"
+expect_ask 'rows: a combining mark stays on the row of its base' "$T/in.json" --max-width 71 \
+  --row-has-py 'chr(0x304b) + chr(0x3099)'
+for pair in '0x304b, 0x3099' '0x1100, 0x1161'; do
+  input "$T/in.json" "ev(P + 'save_comment', {'body': 'H' * 299 + ''.join(map(chr, ($pair))) + '~' * 200 \
++ ''.join(map(chr, ($pair))) + 'T' * 99})"
+  expect_ask "long value: a cut keeps a combining character with its base ($pair)" "$T/in.json" \
+    --has-py "'\"body\": \"' + 'H' * 299 + '\" …（中略）… \"' + 'T' * 99 + '\"'"
+done
+
+# Integers: up to 120 digits are short values; a longer literal is blocked before int() (quadratic in its length).
+input "$T/in.json" "ev(P + 'save_issue', {'n': int('9' * 120)})"
+expect_ask 'integer: 120 digits is shown whole' "$T/in.json" --has-py '"\"n\": " + "9" * 120'
+raw "$T/in.json" "'{\"tool_name\": \"' + P + 'save_issue\", \"tool_input\": {\"n\": ' + '9' * 121 + '}}'"
+expect_block 'integer: 121 digits blocks' "$T/in.json"
 
 # Control, format, separator and surrogate characters become notations, in keys and values alike.
 input "$T/in.json" 'ev(P + "save_comment", {"te" + chr(7) + "xt": "a" + chr(27) + "b" + chr(10) + "c" + chr(13)
