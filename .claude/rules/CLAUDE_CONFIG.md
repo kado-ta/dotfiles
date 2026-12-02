@@ -21,7 +21,7 @@ PR の作成・編集は、Crit の push のレビューで承認された HEAD 
 
 ラッパーは `evaluate()` の外で git を実行しない。index を読む git は `core.fsmonitor` を起動し、`core.hooksPath` では止まらないので、sandbox の外で任意のコードが動く経路になる。
 
-sandbox 内からは Keychain を読めない（`sandbox.filesystem.denyRead`）ので、書き込みのできる `gh` のトークンを使えるのは、このラッパーと `cc-safe-push`、人間のターミナルだけ。sandbox 内の `gh` には `hooks/gh-read-token.sh` が読み取り専用トークンを渡す。詳細は [claude/README.md](../../claude/README.md#gh-read-token) を参照する。
+sandbox 内からは Keychain を読めない（`sandbox.filesystem.denyRead`）ので、書き込みのできる `gh` のトークンを使えるのは、このラッパーと `cc-safe-push`、人間のターミナルだけ。sandbox 内の `gh` と git の HTTPS には、`hooks/gh-read-token.sh` が読み取り専用トークンを渡す（git には、資格情報ヘルパーの `hooks/gh-read-credential.sh` を通して渡す）。詳細は [claude/README.md](../../claude/README.md#gh-read-token) を参照する。
 
 <a name="cc-crit"></a>
 

@@ -227,7 +227,7 @@
 | PreToolUse（Edit・Write・MultiEdit・NotebookEdit） | settings | `guard-additional-dirs.sh`（`~/.gstack/projects` が symlink のあいだ、Edit・Write 系をすべて止める） |
 | PostToolUse（Bash） | settings | PR の URL を表示する |
 | PostToolUse（Bash） | understand-anything | commit・merge などの後にグラフの更新を指示する |
-| SessionStart | settings | `herdr-agent-state.sh`、`gh-read-token.sh`（読み取り専用のトークン） |
+| SessionStart | settings | `herdr-agent-state.sh`、`gh-read-token.sh`（読み取り専用のトークン。git の HTTPS にも） |
 | SessionStart | superpowers | `using-superpowers` を注入する（startup・clear・compact） |
 | SessionStart | understand-anything | `config.json` の `autoUpdate` が true のリポジトリだけ、グラフの更新を指示する |
 | PermissionRequest（ExitPlanMode） | crit | `crit plan-hook` |

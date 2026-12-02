@@ -73,6 +73,29 @@ created: 2026-12-02
 - 本物の git の入力のテスト: `http.proactiveAuth=basic` と閉じたポートのプロキシで、git がヘルパーに渡す入力を接続せずに記録し、1 行が設定したヘルパーを git と同じ形（`git config --get-urlmatch` で解決し、`sh -c` で実行）で動かして、答えが返ることを確かめた【実測】。
 - `shellcheck -S warning claude/hooks/gh-read-token.sh claude/hooks/tests/test-gh-read-token.sh` → 指摘なし【実測】。
 
+<a name="tests-task-3"></a>
+
+### 3.3 タスク 3（文書とリポジトリの検査）
+
+2026-12-02、worktree のセッション（sandbox の中）で実行した【実測】。
+
+| コマンド | 結果 |
+| --- | --- |
+| `python3 -B .github/scripts/check-repo.py` | 22 件すべて PASS（`markdown-links` を含む） |
+| `python3 -B .github/scripts/test-check-repo.py` | 201 件 OK |
+| `git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' \| xargs -0 shellcheck -S warning` | 指摘なし |
+| `actionlint` | 指摘なし |
+| `zizmor --offline .` | 指摘なし |
+| `bash claude/hooks/tests/test-protect-main-branch.sh` | pass=131 fail=0 |
+| `bash claude/hooks/tests/test-validate-command.sh` | pass=29 fail=0 |
+| `bash claude/hooks/tests/test-ask-gh-pr-write.sh` | pass=94 fail=0 |
+| `bash claude/hooks/tests/test-ask-shared-tree-git.sh` | pass=111 fail=0 |
+| `bash claude/hooks/tests/test-gh-read-token.sh` | pass=78 fail=0 |
+| `bash claude/hooks/tests/test-guard-additional-dirs.sh` | pass=17 fail=0 |
+| `bash claude/hooks/tests/test-guard-playwright-mcp.sh` | pass=51 fail=0 |
+| `bash claude/hooks/tests/test-check-vault-note.sh` | pass=27 fail=0 skip=1（Seatbelt の部分は sandbox の中ではスキップされる。今回の変更と関係しないので、sandbox の外では実行していない） |
+| `/usr/bin/python3 -B claude/hooks/tests/test-judge-gh-api.py` | OK |
+
 <a name="plan-challenge"></a>
 
 ## 2. plan の challenge（2026-12-02）

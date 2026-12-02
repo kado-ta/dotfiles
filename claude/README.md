@@ -108,7 +108,7 @@ mise run claude:update
 | `hooks/guard-playwright-mcp.sh`  | PreToolUse（`mcp__playwright__.*`）                | Playwright MCP の呼び出しのうち、ローカルのファイルを指す `filename`・`paths` 引数を含むものと、`url` が `file:` で始まるもの、Crit のポート（47800〜47829）を指すものをブロックする。入力を検査できないときもブロックする                |
 | `hooks/check-vault-note.sh`      | PostToolUse（Edit・Write・MultiEdit）              | Vault（`~/Obsidian/main`）の `.md` を Edit・Write したとき、dotfiles の写しを Seatbelt の中で実行し、誤りを Claude に伝える。Vault の点検スクリプトが写しと違えば実行しない（[詳細](#vault-note-check)）                                  |
 | `hooks/herdr-agent-state.sh`     | SessionStart                                       | herdr 上で起動したセッションの開始を herdr に通知する。herdr が生成・管理するため、直接編集しない                                                                                                                                         |
-| `hooks/gh-read-token.sh`         | SessionStart                                       | sandbox 内の Bash に、作業中のリポジトリの owner 用の読み取り専用トークンを `GH_TOKEN` として渡す                                                                                                                                         |
+| `hooks/gh-read-token.sh`         | SessionStart                                       | sandbox 内の Bash に、作業中のリポジトリの owner 用の読み取り専用トークンを `GH_TOKEN` として渡す。git の資格情報ヘルパー（`gh-read-credential.sh`）も設定する                                                                                                                                      |
 
 このほか、入力待ちや応答完了の通知、PR 作成時の URL 表示などのフックを `settings.json` に直接記述している。ステータスライン（`scripts/statusline.sh`）は、カレントディレクトリ・ブランチ・コンテキスト使用率・利用上限の使用率・モデル・effort を表示する。
 
@@ -712,14 +712,21 @@ sandbox 内の Bash からは Keychain を読めない（`sandbox.filesystem.den
 
 sandbox 内の `gh` には、`hooks/gh-read-token.sh` が owner ごとの読み取り専用トークンを `GH_TOKEN` として渡す。SessionStart で `CLAUDE_ENV_FILE` に 1 行を追記し、その 1 行が Bash コマンドのたびに、カレントディレクトリの origin の owner に対応するトークンを選ぶ。
 
+同じ 1 行で、sandbox 内の git にも資格情報ヘルパー（`hooks/gh-read-credential.sh`）を設定する。sandbox 内の git は、`https://github.com` の private リポジトリを、同じトークンで clone・fetch できる。
+
+- ヘルパーが答えるのは `https://github.com` だけで、TLS のない接続と別のホストにはトークンを渡さない。
+- 設定は、Claude Code が `GIT_CONFIG_COUNT` で渡す設定の後ろに足す。システム・グローバル・リポジトリの設定の資格情報ヘルパー（osxkeychain など）は、`https://github.com` に限って外す。人間のターミナルの git は変わらない。
+- この 1 行は、取り込んだ後に始まったセッションから効く（新しいセッション・`/clear`・resume）。前から動いているセッションでは、private リポジトリは読めないまま。
+
 | 操作                                                       | 結果                                                                                                   |
 | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | 読み取り（`gh pr view`、`gh pr list`、`gh run list` など） | 成功する                                                                                               |
 | `gh api` の GET（`hooks/ask-gh-pr-write.sh` が GET と判定したもの） | 承認なしで成功する。それ以外の `gh api` は、承認画面に送り先と操作が出る（承認しても書き込みは 403） |
 | 書き込み（PR の作成・編集・マージ、Issue の作成など）      | 403 で失敗する。許可リストのリポジトリの PR は `cc-safe-pr` で、それ以外は人間が自分のターミナルで行う |
-| トークンを置いていない owner、origin のないディレクトリ    | `GH_TOKEN` が空になり未認証になる（private リポジトリは読めない）                                      |
+| git の HTTPS の読み取り（`https://github.com` への `git clone`・`git fetch`・`git ls-remote`） | 成功する（private リポジトリも） |
+| トークンを置いていない owner、origin のないディレクトリ    | `GH_TOKEN` が空になり未認証になる（private リポジトリは、`gh` でも git でも読めない）                  |
 
-トークンは cwd の origin で選ぶので、`-R` で別の owner のリポジトリを指定しても、その owner のトークンは使われない。
+トークンは cwd の origin で選ぶので、`-R` で別の owner のリポジトリを指定しても、その owner のトークンは使われない。git も同じで、`cd <別の場所> && git fetch` のように `cd` と連結したコマンドや `git -C <別の場所>` は、コマンドを始めたディレクトリのトークンを使う。別の owner のリポジトリは、`cd` だけを実行してそこに移ってから読む。
 
 `gh pr checks` は、sandbox の中でも CI のチェック結果を読める（2026-11-24 に、dotfiles の PR #76・#77・#80・#82・#89 で確認）。ただし、CI が終わった後でも `no checks reported` と出たことがある（2026-11-23 の PR #76。後で読み直すと出た。原因は分かっていない）。そのときは、少し待って読み直すか、`gh api 'repos/<owner>/<repo>/actions/runs?branch=<ブランチ>'` で確かめる。
 
@@ -738,7 +745,7 @@ sandbox 内の `gh` には、`hooks/gh-read-token.sh` が owner ごとの読み�
 
 更新するときは 1〜3 をやり直す。Bash コマンドのたびにファイルを読むので、Claude Code の再起動は要らない。owner を追加するときも、トークンを置くだけでよい。
 
-`settings.json` の変更を戻すと、次のセッションから `GH_TOKEN` は設定されず、sandbox 内の `gh` は Keychain のトークンを使うようになる。
+`settings.json` の変更を戻すと、次のセッションから `GH_TOKEN` は設定されず、sandbox 内の `gh` は Keychain のトークンを使うようになる。sandbox 内の git も、private リポジトリを読めなくなる。
 
 [目次に戻る](#toc)
 
