@@ -251,13 +251,13 @@ Linear は claude.ai のコネクタ（Claude Code ではツール名 `mcp__clau
 
 - フック `hooks/guard-linear-mcp.sh`: コネクタの読み取りの 39 個だけを確認なしで通し、ほかは人間の確認に回す。区分は [research-linear-tools.md](../docs/work/20261202_KAD-25_linear-mcp-guard/research-linear-tools.md#classification) にある。`claude -p` など確認に答える人がいないセッションでは、書き込みは拒否される。
 - `settings.json` の `permissions.deny` の `mcp__claude_ai_Linear__merge_diff`・`submit_diff_review`・`update_diff`: GitHub の PR のマージ・承認・文面の変更とクローズに当たる。フックも、どのサーバーの同じ名前でも止める。
-- `check-repo.py` の `linear-mcp`: フックの登録と deny、Linear のツールに当たるほかの PreToolUse のフックと PermissionRequest のフックがないこと（フックの一覧のすべての名前で照らし、文字列に `linear` を含む matcher も拒む）、dotfiles の定義（`mcp/*.json` の中身とファイル名、リポジトリのルートの `.mcp.json`、`settings.json` の `enabledPlugins`）に `linear` という文字列がないことを確かめる。ほかのプロジェクトの `.mcp.json` と `~/.claude.json` の登録は見ない。
+- `check-repo.py` の `linear-mcp`: フックの登録と deny、Linear のツールに当たるほかの PreToolUse のフックと PermissionRequest のフックがないこと（ほかのフックの matcher は、完全一致の一覧か、サーバー名に `linear` を含まない `mcp__<サーバー>__.*` だけを通す）、dotfiles の定義（`mcp/*.json` の中身とファイル名、リポジトリのルートの `.mcp.json`、`settings.json` の `enabledPlugins`）に `linear` という文字列がないことを確かめる。ほかのプロジェクトの `.mcp.json` と `~/.claude.json` の登録は見ない。
 
 確認の画面の見方:
 
 - 理由の文は「Linear MCP の<区分>: <ツール名>。引数（…）: …」。区分は「書き込み・変更」「外から取ってくる読み取り」「一覧にないツール」「コネクタ以外のサーバー」。
 - 引数は JSON の表記（文字列は引用符の中）で、短い値（宛先など）を先に出す。制御文字・書式文字・見えない結合文字（異体字セレクタなど）・引用符に似た文字などは `\uXXXX` で出る。
-- 画面に出しきれない引数（予算を超える数の引数、400 文字を超える配列・オブジェクト・数）がある呼び出しは、確認に回さずに止める。Claude には、呼び出しを分けるよう伝わる。
+- 画面に出しきれない引数（予算を超える数の引数、400 文字を超える配列・オブジェクト・数、60 文字を超える引数名）がある呼び出しは、確認に回さずに止める。Claude には、呼び出しを分けるよう伝わる。
 - 長い文字列は、先頭・`…（中略）…`・末尾と、全文字数・SHA-256（64 桁）で出る。全文を確かめるときは No を選び、Claude に本文をファイルに書かせる。Claude のターンが終わってから、自分のターミナルで `shasum -a 256 <ファイル>` を実行し、同じファイルを読む（Claude に `shasum` を実行させない。その後でファイルを差し替えられる）。同じ本文で呼び直させ、確認の画面の SHA-256 が自分で出した値と 64 桁とも同じなら、読んだ本文と同じ（ファイルの末尾の改行の有無で値が変わる）。
 - `prepare_file_upload`・`prepare_attachment_upload` は、承認の前に、何を送るための準備かをチャットで確かめる。
 - Linear の確認には、理由の文が出るターミナルの画面で答える（VS Code の拡張や Remote Control の画面に理由の文が出るかは、確かめていない）。
