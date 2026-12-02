@@ -31,6 +31,7 @@
 - 機能の要件整理と設計は `brainstorming` を使う。何を作るか自体から決めたいときは、`/office-hours` を提案する（下の表）。同じ要件に両方は使わない。
 - 今のブランチの差分のレビューは `/review` だけ（ほかの PR は CLAUDE.md の Tools 節）。同じ差分に `/code-review` や `requesting-code-review` を重ねない。
 - セキュリティのレビューは `/security-review` を使う。
+- 差分ではなく、リポジトリ全体のセキュリティの監査や、設定・API の設計が誤用を招くかの確認を頼まれたときは、スキルを使わずに通常の読解で行い、次の観点も見る。安全でない既定値（フォールバックの秘密、既定の認証情報、fail-open、弱い暗号、広すぎる権限、本番に残るデバッグ機能）と、設定の崖（`0`・`""`・`null`・`-1` などの既定値の意味、安全を一つで外せる設定、危険な組み合わせ、環境変数や CLI フラグによる上書き）。trailofbits の `insecure-defaults`・`sharp-edges` は、観点を添えた依頼と同じ程度だったので入れていない（KAD-87）。
 - plan のセキュリティの確かめは `security-plan` を使う。`writing-plans` の Review Focus は残し、`security-plan` の節を別に足す。
 - コードの理解は、まず通常の読解（広く探すなら Explore）を使う。understand-anything のグラフ（`.ua/`）が既にあるリポジトリで、全体にまたがる質問なら `understand-chat` を使ってよい。グラフを作る `understand` は、自分では起動せず提案する（下の表）。
 - PR とリリースは CLAUDE.md の Git 節に従う。`finishing-a-development-branch` の push と PR 作成の手順は使わない。

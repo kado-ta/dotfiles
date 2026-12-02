@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-02
 ---
 
@@ -168,3 +168,15 @@ Codex の review は「patch is incorrect」としたが、理由は上の P3 �
 非公開にした後の本物の 2 CPU のランナーでの時間は、KAD-34 の後に確かめる（R4）。
 
 `/review` の QA（`.gstack/tmp/qa-reports/run-20261201T214429Z/`、Git の管理外）の判定は inconclusive。開いたままのものは、CI のログの確かめ（`9ea1501` の run。直した後の入れ方は次の push の CI で確かめる）と、ステップの中にあったときの確かめ（スクリプトに移したので、回帰テストが同じことを確かめる）。手元には GNU tar・`readelf`・`/lib64/ld-linux-x86-64.so.2` がないので、`--wildcards` の取り出し、本物のボトルの `readelf -d`、ローダーでの起動は、次の push の CI で初めて動く。
+
+<a name="after-merge"></a>
+
+## マージの後の確認（2026-12-02）
+
+| 確かめたこと | 結果 |
+| --- | --- |
+| PR #204 | 2026-12-01T23:51:51Z にユーザーがマージした（マージコミット `c8b8cda`） |
+| main への push の CI（run `46773738904`） | 成功。`Repository checks` は 63 秒（23:51:57Z〜23:53:00Z）。`Detect hook test changes` は成功、`Hook regression tests`（macOS）は KAD-52 のとおり skip |
+| Linear | KAD-51 はマージで Done になった。KAD-34 に、`Repository checks` の時間と費用の見込みの変化、非公開にした後に本物の 2 CPU で測ることをコメントした |
+
+`Repository checks` のジョブは、PR と main への push の 3 回の run で 60〜64 秒（料金は切り上げて 1〜2 分ぶん）。非公開にした後の本物の 2 CPU のランナーでの時間は、KAD-34 で確かめる。
