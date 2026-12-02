@@ -311,6 +311,15 @@ input "$T/in.json" "ev(P + 'save_comment', dict([('issueId', 'KAD-25')] + [(k, '
 'initiativeId', 'documentId', 'milestoneId', 'statusUpdateId')] + [('body', 'LGTM'), ('id', 'PLANTED-MARKER')]))"
 expect_block 'budgets: an update target behind the short values blocks' "$T/in.json" PLANTED-MARKER
 
+# Argument names are shown whole (60 characters after rewriting) or the call is blocked: a cut name cannot be told
+# apart from another name with the same start.
+input "$T/in.json" "ev(P + 'save_comment', {'k' * 60: 'v'})"
+expect_ask 'argument name: 60 characters is shown whole' "$T/in.json" --has-py '"\"" + "k" * 60 + "\": \"v\""'
+input "$T/in.json" "ev(P + 'save_comment', {'k' * 61: 'PLANTED-MARKER'})"
+expect_block 'argument name: 61 characters blocks' "$T/in.json" PLANTED-MARKER
+input "$T/in.json" "ev(P + 'save_comment', {'a' + chr(7) * 10: 'v'})"
+expect_block 'argument name: 61 characters after rewriting blocks' "$T/in.json"
+
 # Lists and objects are shown whole or not at all: their middle (one recipient among many) has no hash to check.
 input "$T/in.json" "ev(P + 'share_document', {'users': ['x' * 396]})"
 expect_ask 'list: 400 characters is shown whole' "$T/in.json" --has-py '"\"users\": [\"" + "x" * 396 + "\"]"'

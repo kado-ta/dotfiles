@@ -1595,6 +1595,33 @@ class CheckRepoTests(unittest.TestCase):
                 self.write_settings(data)
                 self.assert_fails("FAIL linear-mcp", "hooks.PermissionRequest")
 
+    def test_unverifiable_matcher_fails(self):
+        # 正規表現の matcher は、mcp__<サーバー>__.*（サーバー名に linear を含まない）の形でなければ、Linear のツール
+        # （将来のものを含む）に当たらないと確かめられない。JavaScript だけの構文も、例外ではなく、この理由で失敗する。
+        other = {"type": "command", "command": "/bin/bash ~/.claude/hooks/viabash.sh"}
+        for matcher in ("mcp__claude_ai_.*__future_tool", "^Bash$", "(?<name>Bash)", "mcp__.*__x",
+                        "mcp__claude_ai_linear__.*"):
+            with self.subTest(event="PreToolUse", matcher=matcher):
+                data = settings()
+                data["hooks"]["PreToolUse"].insert(0, {"matcher": matcher, "hooks": [other]})
+                self.write_settings(data)
+                self.assert_fails("FAIL linear-mcp", "also runs on Linear MCP tools")
+            with self.subTest(event="PermissionRequest", matcher=matcher):
+                data = settings()
+                data["hooks"]["PermissionRequest"] = [{"matcher": matcher, "hooks": [other]}]
+                self.write_settings(data)
+                self.assert_fails("FAIL linear-mcp", "hooks.PermissionRequest")
+
+    def test_verifiable_matchers_pass(self):
+        # 完全一致の一覧と、ほかのサーバーの mcp__<サーバー>__.* は、Linear のツールに当たらないと確かめられる。
+        other = {"type": "command", "command": "/bin/bash ~/.claude/hooks/viabash.sh"}
+        data = settings()
+        data["hooks"]["PreToolUse"][0:0] = [{"matcher": "mcp__github__.*", "hooks": [other]},
+                                            {"matcher": "^mcp__notion-server__.*", "hooks": [other]}]
+        data["hooks"]["PermissionRequest"] = [{"matcher": "Read|Grep", "hooks": [other]}]
+        self.write_settings(data)
+        self.assert_passes()
+
     def test_linear_tool_names_come_from_the_hook(self):
         # 照らす名前はフックの READ_TOOLS・ASK_TOOLS・DENY_TOOLS から読む（一覧を 1 か所に保つ）。読めなければ失敗する。
         self.assertEqual(len(load_check_repo().linear_tool_names(self.root)), 76)

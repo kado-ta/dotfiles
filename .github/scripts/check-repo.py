@@ -234,9 +234,11 @@ STRICT_HOOK_KEYS = {"type", "command", "timeout", "onFailure"}
 # - 拒否の 3 つは permissions.deny にも置く（ツールが一覧から消える）。
 # - 同じツールに当たるほかの PreToolUse のフック（引数を書き換える、判断を変える）と、PermissionRequest のフック
 #   （確認に自動で答える）があると、確認の画面の要約と実際の呼び出しが食い違うか、確認が人間に届かない。
-#   matcher の解釈は matcher_hits でまねる。照らす名前は、フックの一覧（READ_TOOLS・ASK_TOOLS・DENY_TOOLS）の
-#   すべての名前と一覧にない名前に、コネクタとプラグインの接頭辞を付けたもの。一覧はフックから読む（1 か所に保つ）。
-#   一覧にない名前だけを狙う matcher もあるので、文字列に linear を含む matcher も拒む。プラグインのフックと mod は見ない。
+#   ほかのフックの matcher が Linear のツールに当たらないと確かめられるのは、完全一致の一覧（名前ごとに
+#   LINEAR_MATCHER で照らすので、将来のツールも当たる）と、ほかのサーバーの mcp__<サーバー>__.* だけ。それ以外の
+#   正規表現は、将来のツールだけに当たるものを見本では見つけられず、JavaScript の正規表現を Python で同じ意味に
+#   評価できるとも限らないので、当たりうるとみなす。mcp__<サーバー>__.* は、フックの一覧（READ_TOOLS・ASK_TOOLS・
+#   DENY_TOOLS。フックから読む）の名前でも照らす。プラグインのフックと mod は見ない。
 # - onFailure は block。タイムアウトでも止まった（Claude Code 2.1.333、2026-12-02）。disableAllHooks は
 #   gh-write-hook の検査が拒む。フックは Python の起動を含めて 1 秒かからないので、timeout の下限は 5 秒にする。
 # - dotfiles の定義（claude/mcp/*.json、ルートの .mcp.json、enabledPlugins）に Linear を置かない。文字列の linear で
@@ -250,6 +252,8 @@ LINEAR_MIN_TIMEOUT = 5
 LINEAR_DENY = tuple(f"mcp__claude_ai_Linear__{tool}" for tool in ("merge_diff", "submit_diff_review", "update_diff"))
 LINEAR_PREFIXES = ("mcp__claude_ai_Linear__", "mcp__plugin_linear_linear__")
 LINEAR_LISTS = ("READ_TOOLS", "ASK_TOOLS", "DENY_TOOLS")
+LINEAR_OTHER_SERVER = r"\^?mcp__([A-Za-z0-9_-]+?)__\.\*"
+LINEAR_OTHER_HOOK_HINT = "other hooks use an exact tool list or mcp__<server>__.* for a server without linear in its name"
 # Obsidian の Vault。.obsidian/plugins のコードは、次に Obsidian が起動したとき sandbox の外で動き、その設定（data.json など）
 # には認証情報がある。.obsidian の中の symlink はリンク自体を差し替えられるので、.obsidian ごと書かせない。Vault を
 # 動かしても外れないよう、場所を問わず名前で判定する。Vault の .gitignore で .obsidian を外すと、sandbox の外の
@@ -888,7 +892,12 @@ def linear_tool_names(root):
 
 
 def linear_matcher_hits(matcher, names):
-    return "linear" in matcher.lower() or any(matcher_hits(matcher, name) for name in names)
+    """ほかのフックの matcher が Linear のツールに当たりうるか。当たらないと確かめられる形（完全一致の一覧と、
+    ほかのサーバーの mcp__<サーバー>__.*）でなければ、正規表現を評価せずに当たりうるとみなす。"""
+    if matcher not in ("", "*") and re.fullmatch(r"[A-Za-z0-9_\- ,|]*", matcher):
+        return any(re.search(LINEAR_MATCHER, part.strip()) for part in re.split(r"[|,]", matcher))
+    other = re.fullmatch(LINEAR_OTHER_SERVER, matcher)
+    return not other or "linear" in other.group(1).lower() or any(matcher_hits(matcher, name) for name in names)
 
 
 def check_linear_mcp(root):
@@ -906,12 +915,12 @@ def check_linear_mcp(root):
         matcher = group.get("matcher", "")
         if linear_matcher_hits(matcher, names) and not all(linear_hook(hook) for hook in group.get("hooks", [])):
             errors.append(f"{SETTINGS}: hooks.PreToolUse: a hook other than {LINEAR_HOOK} also runs on Linear MCP tools "
-                          f"(matcher {matcher!r})")
+                          f"(matcher {matcher!r}; {LINEAR_OTHER_HOOK_HINT})")
     for group in hooks.get("PermissionRequest", []):
         matcher = group.get("matcher", "")
         if linear_matcher_hits(matcher, names):
             errors.append(f"{SETTINGS}: hooks.PermissionRequest answers the prompt for Linear MCP tools "
-                          f"(matcher {matcher!r}); the prompt must reach the human")
+                          f"(matcher {matcher!r}); the prompt must reach the human ({LINEAR_OTHER_HOOK_HINT})")
     deny = set(settings.get("permissions", {}).get("deny", []))
     errors += [f"{SETTINGS}: permissions.deny lacks {rule}" for rule in LINEAR_DENY if rule not in deny]
     errors += [f"{SETTINGS}: enabledPlugins lists {name}; connect Linear only as the claude.ai connector"

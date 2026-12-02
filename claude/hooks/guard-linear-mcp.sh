@@ -6,7 +6,7 @@
 #   名前の末尾だけで許可すると、別のサーバーの同じ名前や、__ を含む別の名前にも許可が引き継がれる。
 # 確認の画面には長い引数が出ないので（2026-12-02 に実測）、ask の理由の文に、引数を JSON の表記で出す。
 # 短い値（宛先など）を先に、長い文字列は先頭・末尾・文字数・SHA-256 を出す。配列・オブジェクト・長い数は全文だけを出す。
-# 出しきれない引数（予算を超える数の引数、400 文字を超える配列・オブジェクト・数）があれば止める（件数だけを出して
+# 出しきれない引数（予算を超える数の引数、400 文字を超える配列・オブジェクト・数、60 文字を超える引数名）があれば止める（件数だけを出して
 # 宛先などを隠させない）。制御文字・書式文字・サロゲート・見えない結合文字・引用符に似た文字などは \uXXXX にし、
 # 長さは書き換えた後で数える（表記の途中では切らない）。
 # 入力を解釈できないときは、固定の文で止める（fail closed）。止める文に入力の値を入れない。
@@ -56,7 +56,7 @@ BS = chr(92)
 TOKEN = re.compile(BS * 2 + "u[0-9a-fA-F]{4}|" + BS * 2 + ".|.", re.S)
 UNCHECKED = "the Linear MCP tool input could not be checked."
 UNSHOWN = ("the Linear MCP call has more than the permission prompt can show (a list, object or number over 400 "
-           "characters, or more arguments than fit). Split it into smaller calls.")
+           "characters, an argument name over 60 characters, or more arguments than fit). Split it into smaller calls.")
 
 
 class Blocked(Exception):
@@ -151,8 +151,11 @@ def json_value(value):
 
 
 def key_text(key):
+    # 切り詰めた名前は、先頭が同じ別の引数名と見分けられないので、全文を出せなければ止める。
     tokens, whole = take(char_tokens(key), KEY_MAX)
-    return "\"" + "".join(tokens) + "\"" + ("" if whole else "…")
+    if not whole:
+        raise Blocked(UNSHOWN)
+    return "\"" + "".join(tokens) + "\""
 
 
 def short_value(value):
