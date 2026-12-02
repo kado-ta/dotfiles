@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-02
 ---
 
@@ -46,6 +46,11 @@ trailofbits/skills の 2 つのプラグインを、`claude --plugin-dir` でそ
 | 3 | sharp-edges にも、プラグインなしで同じ対象を素直に頼むセッションを足す | gstack の計測では、素直な依頼が `/cso` より多く見つけた。比べる相手を「`/security-review` の対象外か」の判断だけにしない |
 | 4 | sharp-edges が説明文の一致で自分で起動する回数は測らない | 常設するときは Claude からの起動を止めて明示だけにするので、判断に使わない |
 | 5 | 判断の基準を [6 章](#criteria)のとおりにする | 「素直な依頼より良いか」を、本物の指摘の数で決める |
+
+2026-12-02（試行の後）:
+
+- どちらのプラグインも入れない（[test-report.md](test-report.md#decision)）。
+- [6 章](#criteria)で別の作業としていた規則（SKILL_ROUTING.md）の更新は、この作業の PR に含める。
 
 <a name="checked"></a>
 
