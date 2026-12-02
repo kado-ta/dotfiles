@@ -203,7 +203,10 @@
       "Edit(~/Dev/workbook_intake/**)",
       "Edit(~/.cache/uv/**)",
       "Edit(~/.local/share/uv/**)",
-      "Edit(~/Library/Caches/codex-handoff/**)"
+      "Edit(~/Library/Caches/codex-handoff/**)",
+      "mcp__claude_ai_Linear__merge_diff",
+      "mcp__claude_ai_Linear__submit_diff_review",
+      "mcp__claude_ai_Linear__update_diff"
     ],
     "ask": [
       "Bash(gh pr create*)",
@@ -387,6 +390,17 @@
           {
             "type": "command",
             "command": "/bin/bash ~/.claude/hooks/guard-playwright-mcp.sh",
+            "timeout": 10,
+            "onFailure": "block"
+          }
+        ]
+      },
+      {
+        "matcher": "^mcp__.*[Ll][Ii][Nn][Ee][Aa][Rr].*__",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/bash ~/.claude/hooks/guard-linear-mcp.sh",
             "timeout": 10,
             "onFailure": "block"
           }

@@ -8,6 +8,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -72,6 +73,12 @@ PLAYWRIGHT_DENY_WRITE = ["~/.local/share/claude-mcp", "~/Library/Caches/playwrig
 PLAYWRIGHT_OUTPUT_DIR = "${HOME}/Library/Caches/playwright-mcp"
 PLAYWRIGHT_HOOK_ERROR = "hooks.PreToolUse lacks hooks/guard-playwright-mcp.sh"
 GH_WRITE_HOOK_ERROR = "hooks.PreToolUse lacks hooks/ask-gh-pr-write.sh for Bash|Monitor with onFailure block"
+LINEAR_MATCHER = "^mcp__.*[Ll][Ii][Nn][Ee][Aa][Rr].*__"
+LINEAR_COMMAND = "/bin/bash ~/.claude/hooks/guard-linear-mcp.sh"
+LINEAR_DENY = [f"mcp__claude_ai_Linear__{tool}" for tool in ("merge_diff", "submit_diff_review", "update_diff")]
+LINEAR_HOOK_ERROR = "hooks.PreToolUse lacks hooks/guard-linear-mcp.sh"
+# linear-mcp は、ほかのフックの matcher をフックの一覧の名前で照らすので、雛形には本物のフックを置く。
+LINEAR_HOOK_TEXT = (SCRIPT.parents[2] / "claude/hooks/guard-linear-mcp.sh").read_text(encoding="utf-8")
 OBSIDIAN_DENY_WRITE = ["/**/.obsidian", "~/Obsidian/*/.gitignore"]
 OBSIDIAN_DENY_READ = ["/**/.obsidian/plugins"]
 OBSIDIAN_DENY = ["Edit(//**/.obsidian/**)", "Read(//**/.obsidian/plugins/**)"]
@@ -180,7 +187,7 @@ def settings():
         "permissions": {
             "allow": [f"Bash({c})" for c in WRAPPER_COMMANDS] + CODEX_HANDOFF_RULES,
             "deny": list(DENY_PUSH) + CRIT_DENY + LIMA_DENY + EDIT_DENY + MISE_EDIT_DENY + PLAYWRIGHT_DENY + OBSIDIAN_DENY
-                    + [CODEX_HANDOFF_EDIT_DENY],
+                    + [CODEX_HANDOFF_EDIT_DENY] + LINEAR_DENY,
             "ask": list(MISE_ASK) + EDIT_ASK + MISE_EDIT_ASK + OBSIDIAN_ASK,
             "blockWritesOutsideWorkingDirectories": True,
             "additionalDirectories": ["~/.gstack/projects"],
@@ -226,6 +233,10 @@ def settings():
                             "onFailure": "block",
                         },
                     ],
+                },
+                {
+                    "matcher": LINEAR_MATCHER,
+                    "hooks": [{"type": "command", "command": LINEAR_COMMAND, "timeout": 10, "onFailure": "block"}],
                 },
                 {
                     "matcher": "|".join(GUARD_TOOLS),
@@ -317,6 +328,7 @@ class CheckRepoTests(unittest.TestCase):
         self.write("claude/hooks/viabash.sh", "#!/bin/bash\n")
         self.write("claude/hooks/guard-additional-dirs.sh", "#!/bin/bash\n")
         self.write("claude/hooks/guard-playwright-mcp.sh", "#!/bin/bash\n")
+        self.write("claude/hooks/guard-linear-mcp.sh", LINEAR_HOOK_TEXT)
         self.write("claude/hooks/ask-gh-pr-write.sh", "#!/bin/bash\n")
         self.write_playwright_args(["cli.js", "--output-dir", PLAYWRIGHT_OUTPUT_DIR])
         self.write("claude/scripts/status.sh", "#!/bin/bash\n", 0o755)
@@ -1473,6 +1485,227 @@ class CheckRepoTests(unittest.TestCase):
         data["hooks"]["PreToolUse"].remove(self.playwright_group(data))
         self.write_settings(data)
         self.assert_passes()
+
+    def linear_group(self, data):
+        return next(g for g in data["hooks"]["PreToolUse"] if g["matcher"] == LINEAR_MATCHER)
+
+    def test_missing_linear_hook_fails(self):
+        # このフックがないと、Linear の書き込みは auto mode の判定だけで動く。
+        data = settings()
+        data["hooks"]["PreToolUse"].remove(self.linear_group(data))
+        self.write_settings(data)
+        self.assert_fails("FAIL linear-mcp", LINEAR_HOOK_ERROR)
+
+    def test_linear_hook_other_matcher_fails(self):
+        # コネクタだけの matcher は、プラグインなどで足した Linear に当たらない。小文字だけの形は、コネクタの
+        # claude_ai_Linear に当たらない。すべての MCP に当てると、ほかのサーバーまで確認になる。
+        for matcher in ("mcp__claude_ai_Linear__.*", "^mcp__.*linear.*__", "mcp__.*"):
+            with self.subTest(matcher=matcher):
+                data = settings()
+                self.linear_group(data)["matcher"] = matcher
+                self.write_settings(data)
+                self.assert_fails("FAIL linear-mcp", LINEAR_HOOK_ERROR)
+
+    def test_linear_hook_other_command_fails(self):
+        data = settings()
+        self.linear_group(data)["hooks"][0]["command"] = "/bin/bash ~/.claude/hooks/viabash.sh"
+        self.write_settings(data)
+        self.assert_fails("FAIL linear-mcp", LINEAR_HOOK_ERROR)
+
+    def test_linear_hook_prefixed_command_fails(self):
+        # 末尾だけを比べると、フックが動かない書き方（exit 0; …）でも通ってしまう。
+        data = settings()
+        self.linear_group(data)["hooks"][0]["command"] = "exit 0; " + LINEAR_COMMAND
+        self.write_settings(data)
+        self.assert_fails("FAIL linear-mcp", LINEAR_HOOK_ERROR)
+
+    def test_linear_hook_without_block_fails(self):
+        # onFailure: block がないと、フックの失敗とタイムアウトでツールが通る。
+        data = settings()
+        del self.linear_group(data)["hooks"][0]["onFailure"]
+        self.write_settings(data)
+        self.assert_fails("FAIL linear-mcp", LINEAR_HOOK_ERROR)
+
+    def test_linear_hook_short_or_missing_timeout_fails(self):
+        for timeout in (4, None):
+            with self.subTest(timeout=timeout):
+                data = settings()
+                hook = self.linear_group(data)["hooks"][0]
+                if timeout is None:
+                    del hook["timeout"]
+                else:
+                    hook["timeout"] = timeout
+                self.write_settings(data)
+                self.assert_fails("FAIL linear-mcp", LINEAR_HOOK_ERROR)
+
+    def test_linear_hook_minimum_timeout_passes(self):
+        data = settings()
+        self.linear_group(data)["hooks"][0]["timeout"] = 5
+        self.write_settings(data)
+        self.assert_passes()
+
+    def test_linear_hook_extra_keys_or_other_type_fail(self):
+        for key, value in (("async", True), ("asyncRewake", True), ("if", "mcp__claude_ai_Linear__save_issue"),
+                           ("once", True), ("type", "http")):
+            with self.subTest(key=key):
+                data = settings()
+                self.linear_group(data)["hooks"][0][key] = value
+                self.write_settings(data)
+                self.assert_fails("FAIL linear-mcp", LINEAR_HOOK_ERROR)
+
+    def test_other_hook_on_linear_tools_fails(self):
+        # 同じツールに当たるほかのフックは、引数を書き換えたり判断を変えたりして、確認の画面の要約と実際の呼び出しを
+        # 食い違わせうる。matcher の解釈（すべて、完全一致の一覧、正規表現）のどれで当たっても止める。
+        other = {"type": "command", "command": "/bin/bash ~/.claude/hooks/viabash.sh"}
+        for matcher in ("mcp__.*", "", "*", "mcp__claude_ai_Linear__save_comment",
+                        "Bash|mcp__claude_ai_Linear__get_issue"):
+            with self.subTest(matcher=matcher):
+                data = settings()
+                data["hooks"]["PreToolUse"].insert(0, {"matcher": matcher, "hooks": [other]})
+                self.write_settings(data)
+                self.assert_fails("FAIL linear-mcp", "also runs on Linear MCP tools")
+        data = settings()
+        self.linear_group(data)["hooks"].append(other)
+        self.write_settings(data)
+        self.assert_fails("FAIL linear-mcp", "also runs on Linear MCP tools")
+
+    def test_permission_request_hook_on_linear_tools_fails(self):
+        # PermissionRequest のフックは、確認に自動で答えられる。Linear の確認は人間に届かなければならない。
+        data = settings()
+        data["hooks"]["PermissionRequest"] = [
+            {"matcher": "mcp__.*", "hooks": [{"type": "command", "command": "/bin/bash ~/.claude/hooks/viabash.sh"}]}]
+        self.write_settings(data)
+        self.assert_fails("FAIL linear-mcp", "hooks.PermissionRequest")
+
+    def test_hooks_on_one_linear_tool_fail(self):
+        # 見本の名前だけで照らすと、ほかの 1 つのツールだけを名指しする matcher を見逃す。フックの一覧のすべての名前を、
+        # コネクタとプラグインの接頭辞で照らし、一覧にない名前を狙う matcher（文字列に linear を含むもの）も拒む。
+        other = {"type": "command", "command": "/bin/bash ~/.claude/hooks/viabash.sh"}
+        for matcher in ("mcp__claude_ai_Linear__save_issue", "mcp__claude_ai_Linear__delete_comment|Bash",
+                        "Linear__save_(issue|document)", "^mcp__claude_ai_.*__share_document",
+                        "mcp__plugin_linear_linear__resolve_diff_thread", "mcp__claude_ai_Linear__new_tool"):
+            with self.subTest(event="PreToolUse", matcher=matcher):
+                data = settings()
+                data["hooks"]["PreToolUse"].insert(0, {"matcher": matcher, "hooks": [other]})
+                self.write_settings(data)
+                self.assert_fails("FAIL linear-mcp", "also runs on Linear MCP tools")
+            with self.subTest(event="PermissionRequest", matcher=matcher):
+                data = settings()
+                data["hooks"]["PermissionRequest"] = [{"matcher": matcher, "hooks": [other]}]
+                self.write_settings(data)
+                self.assert_fails("FAIL linear-mcp", "hooks.PermissionRequest")
+
+    def test_unverifiable_matcher_fails(self):
+        # 正規表現の matcher は、mcp__<サーバー>__.*（サーバー名に linear を含まない）の形でなければ、Linear のツール
+        # （将来のものを含む）に当たらないと確かめられない。JavaScript だけの構文も、例外ではなく、この理由で失敗する。
+        other = {"type": "command", "command": "/bin/bash ~/.claude/hooks/viabash.sh"}
+        for matcher in ("mcp__claude_ai_.*__future_tool", "^Bash$", "(?<name>Bash)", "mcp__.*__x",
+                        "mcp__claude_ai_linear__.*"):
+            with self.subTest(event="PreToolUse", matcher=matcher):
+                data = settings()
+                data["hooks"]["PreToolUse"].insert(0, {"matcher": matcher, "hooks": [other]})
+                self.write_settings(data)
+                self.assert_fails("FAIL linear-mcp", "also runs on Linear MCP tools")
+            with self.subTest(event="PermissionRequest", matcher=matcher):
+                data = settings()
+                data["hooks"]["PermissionRequest"] = [{"matcher": matcher, "hooks": [other]}]
+                self.write_settings(data)
+                self.assert_fails("FAIL linear-mcp", "hooks.PermissionRequest")
+
+    def test_verifiable_matchers_pass(self):
+        # 完全一致の一覧と、ほかのサーバーの mcp__<サーバー>__.* は、Linear のツールに当たらないと確かめられる。
+        other = {"type": "command", "command": "/bin/bash ~/.claude/hooks/viabash.sh"}
+        data = settings()
+        data["hooks"]["PreToolUse"][0:0] = [{"matcher": "mcp__github__.*", "hooks": [other]},
+                                            {"matcher": "^mcp__notion-server__.*", "hooks": [other]}]
+        data["hooks"]["PermissionRequest"] = [{"matcher": "Read|Grep", "hooks": [other]}]
+        self.write_settings(data)
+        self.assert_passes()
+
+    def test_linear_tool_names_come_from_the_hook(self):
+        # 照らす名前はフックの READ_TOOLS・ASK_TOOLS・DENY_TOOLS から読む（一覧を 1 か所に保つ）。読めなければ失敗する。
+        self.assertEqual(len(load_check_repo().linear_tool_names(self.root)), 76)
+        self.write("claude/hooks/guard-linear-mcp.sh", "#!/bin/bash\n")
+        self.assert_fails("FAIL linear-mcp")
+
+    def test_unrelated_hooks_pass(self):
+        data = settings()
+        data["hooks"]["PermissionRequest"] = [
+            {"matcher": "Bash", "hooks": [{"type": "command", "command": "/bin/bash ~/.claude/hooks/viabash.sh"}]}]
+        self.write_settings(data)
+        self.assert_passes()
+
+    def test_matcher_hits(self):
+        check_repo = load_check_repo()
+        name = "mcp__claude_ai_Linear__get_issue"
+        for matcher, target, expected in (
+            ("", name, True),
+            ("*", name, True),
+            ("Bash|Monitor", "Monitor", True),
+            ("Bash", "BashX", False),
+            ("Edit, Write", "Write", True),
+            (name, name, True),
+            ("mcp__claude_ai_Linear__get", name, False),
+            ("mcp__.*", name, True),
+            ("mcp__playwright__.*", name, False),
+        ):
+            with self.subTest(matcher=matcher, target=target):
+                self.assertIs(check_repo.matcher_hits(matcher, target), expected)
+
+    def test_missing_linear_deny_fails(self):
+        # 3 つはフックでも止めるが、deny があればツールが一覧から消える。
+        for rule in LINEAR_DENY:
+            with self.subTest(rule=rule):
+                data = settings()
+                data["permissions"]["deny"].remove(rule)
+                self.write_settings(data)
+                self.assert_fails("FAIL linear-mcp", f"permissions.deny lacks {rule}")
+
+    def test_linear_under_another_name_fails(self):
+        # コネクタ以外で足した Linear は、コネクタより先に使われ、ツール名が変わる。JSON の \/ や大文字でも素通りさせない。
+        for rel, text in (
+            ("claude/mcp/linear.json", json.dumps({"url": "https://mcp.linear.app/mcp"})),
+            ("claude/mcp/tracker.json", json.dumps({"name": "Linear"})),
+            ("claude/mcp/escaped.json", '{"url": "https:\\/\\/mcp.linear.app\\/mcp"}'),
+            # register-mcp.sh はファイル名をサーバー名にする。中身に linear がなくても、名前で拒む。
+            ("claude/mcp/Linear.json", json.dumps({"url": "https://mcp.example.invalid/mcp"})),
+            (".mcp.json", json.dumps({"mcpServers": {"issues": {"type": "http", "url": "https://mcp.linear.app/mcp"}}})),
+            # 大文字・小文字を区別しない macOS では、.mcp.json として読まれる。Linux の CI でも見落とさない。
+            (".MCP.json", json.dumps({"mcpServers": {"issues": {"type": "http", "url": "https://mcp.linear.app/mcp"}}})),
+        ):
+            with self.subTest(rel=rel):
+                self.write(rel, text)
+                self.assert_fails("FAIL linear-mcp", rel)
+                self.git("rm", "-q", "-f", rel)
+
+    def test_linear_definition_in_another_case_fails(self):
+        # 大文字・小文字を区別しない macOS では、claude/MCP/ も register-mcp.sh が読む claude/mcp/ になる。Linux の CI
+        # でも見落とさないよう、各階層の実際の名前を大小を問わずに照らす（macOS では、その名前で報告されることを見る）。
+        self.git("rm", "-q", "--cached", "claude/mcp/playwright.json")
+        (self.root / "claude/mcp/playwright.json").unlink()
+        (self.root / "claude/mcp").rmdir()
+        self.write("claude/MCP/tracker.json", json.dumps({"name": "Linear"}))
+        self.assert_fails("FAIL linear-mcp", "claude/MCP/tracker.json")
+
+    def test_linear_plugin_listed_fails(self):
+        # 公式のマーケットプレイスの linear プラグインは、コネクタと同じ URL のサーバーを定義する。false でも置かない。
+        for enabled in (True, False):
+            with self.subTest(enabled=enabled):
+                data = settings()
+                data["enabledPlugins"] = {"linear@claude-plugins-official": enabled}
+                self.write_settings(data)
+                self.assert_fails("FAIL linear-mcp", "enabledPlugins")
+
+    def test_linear_matcher_covers_server_names(self):
+        # Claude Code が作る MCP の名前（英数字・_・-）に限れば、この正規表現の結果は Python の re.search と
+        # JavaScript の RegExp.prototype.test で同じになる。
+        for name in ("mcp__claude_ai_Linear__save_issue", "mcp__plugin_linear_linear__save_issue",
+                     "mcp__linear__get_issue", "mcp__LINEAR-server__x"):
+            with self.subTest(name=name):
+                self.assertIsNotNone(re.search(LINEAR_MATCHER, name))
+        for name in ("mcp__playwright__browser_navigate", "mcp__math__linear_solve", "mcp__claude_ai_Notion__search"):
+            with self.subTest(name=name):
+                self.assertIsNone(re.search(LINEAR_MATCHER, name))
 
     def test_missing_mise_global_config_fails(self):
         self.git("rm", "-q", "--cached", "mise/mise_config.toml")
