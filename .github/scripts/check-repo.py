@@ -8,6 +8,7 @@
 CI は push の後に動くので、公開前に防ぐには push する前に手元で実行する。そのとき git add 前のファイルも見る。
 """
 
+import ast
 import functools
 import getpass
 import json
@@ -222,7 +223,33 @@ GH_WRITE_HOOK = "hooks/ask-gh-pr-write.sh"
 GH_WRITE_MATCHER = "Bash|Monitor"
 GH_WRITE_COMMAND = "/bin/bash ~/.claude/hooks/ask-gh-pr-write.sh"
 GH_WRITE_MIN_TIMEOUT = 20
-GH_WRITE_KEYS = {"type", "command", "timeout", "onFailure"}
+# 守りのフックに許すキー。async・asyncRewake は判断を返す前にツールを動かし、if は対象の呼び出しのときにフックを
+# 動かさないことがある。
+STRICT_HOOK_KEYS = {"type", "command", "timeout", "onFailure"}
+# Linear の MCP（claude.ai のコネクタ、ツール名 mcp__claude_ai_Linear__*）。hooks/guard-linear-mcp.sh が、コネクタの
+# 読み取りの 39 個だけを通し、PR のマージ・承認・編集に当たる 3 つを止め、それ以外を人間の確認に回す。
+# - matcher は、サーバー名に linear を含むツール（大文字・小文字を問わない）。公式のマーケットプレイスの linear
+#   プラグインはコネクタと同じ URL で、入れるとコネクタより先に使われ、ツール名が mcp__plugin_linear_linear__* に
+#   変わる。読み取りを確認なしで通すのはコネクタの完全な名前だけで、それはフックの中で判定する。
+# - 拒否の 3 つは permissions.deny にも置く（ツールが一覧から消える）。
+# - 同じツールに当たるほかの PreToolUse のフック（引数を書き換える、判断を変える）と、PermissionRequest のフック
+#   （確認に自動で答える）があると、確認の画面の要約と実際の呼び出しが食い違うか、確認が人間に届かない。
+#   matcher の解釈は matcher_hits でまねる。照らす名前は、フックの一覧（READ_TOOLS・ASK_TOOLS・DENY_TOOLS）の
+#   すべての名前と一覧にない名前に、コネクタとプラグインの接頭辞を付けたもの。一覧はフックから読む（1 か所に保つ）。
+#   一覧にない名前だけを狙う matcher もあるので、文字列に linear を含む matcher も拒む。プラグインのフックと mod は見ない。
+# - onFailure は block。タイムアウトでも止まった（Claude Code 2.1.333、2026-12-02）。disableAllHooks は
+#   gh-write-hook の検査が拒む。フックは Python の起動を含めて 1 秒かからないので、timeout の下限は 5 秒にする。
+# - dotfiles の定義（claude/mcp/*.json、ルートの .mcp.json、enabledPlugins）に Linear を置かない。文字列の linear で
+#   判定するので、無関係な linear も止まる。claude/mcp/<名前>.json は、register-mcp.sh が <名前> で登録するので、
+#   ファイル名も見る。ほかのプロジェクトの .mcp.json と ~/.claude.json の登録は見ない。
+# 経緯は docs/work/20261202_KAD-25_linear-mcp-guard/。
+LINEAR_HOOK = "hooks/guard-linear-mcp.sh"
+LINEAR_MATCHER = "^mcp__.*[Ll][Ii][Nn][Ee][Aa][Rr].*__"
+LINEAR_COMMAND = "/bin/bash ~/.claude/hooks/guard-linear-mcp.sh"
+LINEAR_MIN_TIMEOUT = 5
+LINEAR_DENY = tuple(f"mcp__claude_ai_Linear__{tool}" for tool in ("merge_diff", "submit_diff_review", "update_diff"))
+LINEAR_PREFIXES = ("mcp__claude_ai_Linear__", "mcp__plugin_linear_linear__")
+LINEAR_LISTS = ("READ_TOOLS", "ASK_TOOLS", "DENY_TOOLS")
 # Obsidian の Vault。.obsidian/plugins のコードは、次に Obsidian が起動したとき sandbox の外で動き、その設定（data.json など）
 # には認証情報がある。.obsidian の中の symlink はリンク自体を差し替えられるので、.obsidian ごと書かせない。Vault を
 # 動かしても外れないよう、場所を問わず名前で判定する。Vault の .gitignore で .obsidian を外すと、sandbox の外の
@@ -654,13 +681,26 @@ def bash_rule_matches(rule, command):
     return re.fullmatch(regex, command, re.S) is not None
 
 
-def gh_write_hook(hook):
-    # ほかのキーは付けさせない。async・asyncRewake は判断を返す前にツールを動かし、if は gh api のときに
-    # フックを動かさないことがある。
+def strict_command_hook(hook, command, min_timeout):
+    # ほかのキーは付けさせない（STRICT_HOOK_KEYS）。command は完全一致で比べる。
     timeout = hook.get("timeout")
-    return (set(hook) == GH_WRITE_KEYS and hook.get("type") == "command" and hook.get("command") == GH_WRITE_COMMAND
+    return (set(hook) == STRICT_HOOK_KEYS and hook.get("type") == "command" and hook.get("command") == command
             and hook.get("onFailure") == "block" and isinstance(timeout, int) and not isinstance(timeout, bool)
-            and timeout >= GH_WRITE_MIN_TIMEOUT)
+            and timeout >= min_timeout)
+
+
+def gh_write_hook(hook):
+    return strict_command_hook(hook, GH_WRITE_COMMAND, GH_WRITE_MIN_TIMEOUT)
+
+
+def matcher_hits(matcher, name):
+    """Claude Code のフックの matcher がツール名に当たるか。空と * はすべてに当たる。英数字・_・-・空白・,・| だけなら、
+    | と , で分けた完全一致の一覧。それ以外は JavaScript の正規表現（アンカーなし）で、Python の re で近似する。"""
+    if matcher in ("", "*"):
+        return True
+    if re.fullmatch(r"[A-Za-z0-9_\- ,|]*", matcher):
+        return name in {part.strip() for part in re.split(r"[|,]", matcher)}
+    return re.search(matcher, name) is not None
 
 
 def check_gh_write_hook(root):
@@ -673,7 +713,7 @@ def check_gh_write_hook(root):
                for group in settings.get("hooks", {}).get("PreToolUse", [])):
         errors.append(f"{SETTINGS}: hooks.PreToolUse lacks {GH_WRITE_HOOK} for {GH_WRITE_MATCHER} with onFailure block "
                       f"(command {GH_WRITE_COMMAND}, timeout >= {GH_WRITE_MIN_TIMEOUT}, "
-                      f"keys {', '.join(sorted(GH_WRITE_KEYS))} only)")
+                      f"keys {', '.join(sorted(STRICT_HOOK_KEYS))} only)")
     return errors
 
 
@@ -812,6 +852,70 @@ def check_playwright_mcp(root):
                for group in settings.get("hooks", {}).get("PreToolUse", [])):
         errors.append(f"{SETTINGS}: hooks.PreToolUse lacks {PLAYWRIGHT_HOOK} for {PLAYWRIGHT_MATCHER} "
                       f"with onFailure block (required while {PLAYWRIGHT_DEFINITION} exists)")
+    return errors
+
+
+def linear_hook(hook):
+    return strict_command_hook(hook, LINEAR_COMMAND, LINEAR_MIN_TIMEOUT)
+
+
+def linear_definitions(root):
+    """dotfiles の MCP の定義のうち、Linear を含むもの。JSON を読んでから比べる（\\/ などのエスケープで抜けない）。"""
+    errors = []
+    paths = sorted((root / PLAYWRIGHT_DEFINITION).parent.glob("*.json"))
+    if (root / ".mcp.json").exists():
+        paths.append(root / ".mcp.json")
+    for path in paths:
+        rel = path.relative_to(root).as_posix()
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            errors.append(f"{rel}: cannot be parsed as JSON")
+            continue
+        if "linear" in rel.lower() or "linear" in json.dumps(data).lower():
+            errors.append(f"{rel}: mentions Linear; connect Linear only as the claude.ai connector")
+    return errors
+
+
+def linear_tool_names(root):
+    """フックの Python の READ_TOOLS・ASK_TOOLS・DENY_TOOLS の名前。読めなければ例外にする（検査は失敗する）。"""
+    text = (root / "claude" / LINEAR_HOOK).read_text(encoding="utf-8")
+    program = text.split("-c '", 1)[1].split("'", 1)[0]
+    lists = {node.targets[0].id: ast.literal_eval(node.value.args[0]) for node in ast.parse(program).body
+             if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
+             and node.targets[0].id in LINEAR_LISTS}
+    return {name for key in LINEAR_LISTS for name in lists[key]}
+
+
+def linear_matcher_hits(matcher, names):
+    return "linear" in matcher.lower() or any(matcher_hits(matcher, name) for name in names)
+
+
+def check_linear_mcp(root):
+    settings = load_settings(root)
+    errors = linear_definitions(root)
+    names = [prefix + tool for prefix in LINEAR_PREFIXES for tool in sorted(linear_tool_names(root)) + ["unknown_tool"]]
+    hooks = settings.get("hooks", {})
+    pre_tool_use = hooks.get("PreToolUse", [])
+    if not any(group.get("matcher") == LINEAR_MATCHER and any(linear_hook(hook) for hook in group.get("hooks", []))
+               for group in pre_tool_use):
+        errors.append(f"{SETTINGS}: hooks.PreToolUse lacks {LINEAR_HOOK} for {LINEAR_MATCHER} with onFailure block "
+                      f"(command {LINEAR_COMMAND}, timeout >= {LINEAR_MIN_TIMEOUT}, "
+                      f"keys {', '.join(sorted(STRICT_HOOK_KEYS))} only)")
+    for group in pre_tool_use:
+        matcher = group.get("matcher", "")
+        if linear_matcher_hits(matcher, names) and not all(linear_hook(hook) for hook in group.get("hooks", [])):
+            errors.append(f"{SETTINGS}: hooks.PreToolUse: a hook other than {LINEAR_HOOK} also runs on Linear MCP tools "
+                          f"(matcher {matcher!r})")
+    for group in hooks.get("PermissionRequest", []):
+        matcher = group.get("matcher", "")
+        if linear_matcher_hits(matcher, names):
+            errors.append(f"{SETTINGS}: hooks.PermissionRequest answers the prompt for Linear MCP tools "
+                          f"(matcher {matcher!r}); the prompt must reach the human")
+    deny = set(settings.get("permissions", {}).get("deny", []))
+    errors += [f"{SETTINGS}: permissions.deny lacks {rule}" for rule in LINEAR_DENY if rule not in deny]
+    errors += [f"{SETTINGS}: enabledPlugins lists {name}; connect Linear only as the claude.ai connector"
+               for name in settings.get("enabledPlugins", {}) if "linear" in name.lower()]
     return errors
 
 
@@ -1196,6 +1300,7 @@ CHECKS = (
     ("codex-handoff", check_codex_handoff),
     ("edit-permissions", check_edit_permissions),
     ("playwright-mcp", check_playwright_mcp),
+    ("linear-mcp", check_linear_mcp),
     ("obsidian-vault", check_obsidian_vault),
     ("workbook-intake", check_workbook_intake),
     ("modern-web-guidance", check_modern_web_guidance),
