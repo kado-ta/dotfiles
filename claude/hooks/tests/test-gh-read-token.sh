@@ -224,6 +224,8 @@ if [ "$writer" = 0 ]; then
 else
   ng "cred: store reads all of stdin (writer exit $writer)"
 fi
+# gstack-timing-ok: 20000 lines take about 0.15 s (2026-12-02); the 5 s bound only catches a loop
+# that grows with the square of the input, not a slow runner.
 start=$SECONDS
 env -i "HOME=$HOME" "PATH=$PATH" "GH_TOKEN=$KADO" "$BASH" "$CRED" get <"$T/big" >"$T/cred.out" 2>&1
 code=$?
@@ -312,7 +314,7 @@ rc=0" ] || bad=1
 
   # A HOME that would need quoting adds nothing; the GH_TOKEN part still runs
   bad=0
-  for home in "$T/home dir" "$T/it's" relative/home; do
+  for home in "$T/home dir" "$T/it's" relative/home ''; do
     [ "$(envgit "$sh" "$T/kado" "HOME=$home")" = "_cc_gh_n=unset
 rc=0" ] || bad=1
   done
