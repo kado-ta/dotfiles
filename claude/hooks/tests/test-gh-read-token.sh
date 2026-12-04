@@ -324,13 +324,13 @@ rc=0" ] || bad=1
   if [ "$bad" = 0 ]; then ok "env git: unusual HOME adds nothing ($s)"; else ng "env git: unusual HOME adds nothing ($s)"; fi
 
   out=$(envgit "$sh" "$T/kado")
-  if printf '%s\n' "$out" | grep -qx '_cc_gh_n=unset' && printf '%s\n' "$out" | grep -qx 'GIT_CONFIG_COUNT=2'; then
+  if grep -qx '_cc_gh_n=unset' <<<"$out" && grep -qx 'GIT_CONFIG_COUNT=2' <<<"$out"; then
     ok "env git: work variable is removed ($s)"
   else
     ng "env git: work variable is removed ($s)"
   fi
 
-  if "$sh" -n "$env_file" && printf '%s\n' "$out" | grep -q '^GIT_CONFIG_KEY_1='; then
+  if "$sh" -n "$env_file" && grep -q '^GIT_CONFIG_KEY_1=' <<<"$out"; then
     ok "env git: line parses in both shells ($s)"
   else
     ng "env git: line parses in both shells ($s)"
