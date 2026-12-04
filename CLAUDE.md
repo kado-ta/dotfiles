@@ -69,6 +69,15 @@ worktree は `claude -w <name>` で始める。この設定では EnterWorktree�
 - PreToolUse の `hooks/guard-linear-mcp.sh` の登録（matcher `^mcp__.*[Ll][Ii][Nn][Ee][Aa][Rr].*__`、`type` `command`、command `/bin/bash ~/.claude/hooks/guard-linear-mcp.sh`、`onFailure: block`、`timeout` 5 秒以上、ほかのキーなし）と、`permissions.deny` の `mcp__claude_ai_Linear__merge_diff`・`mcp__claude_ai_Linear__submit_diff_review`・`mcp__claude_ai_Linear__update_diff` を外さない。Linear のツールに当たるほかの PreToolUse のフックと PermissionRequest のフックを足さない。ほかの PreToolUse・PermissionRequest のフックの matcher は、完全一致の一覧か、`mcp__<サーバー>__.*`（サーバー名に `linear` を含まない）にする（それ以外の正規表現は、Linear のツールに当たらないと確かめられないので失敗する）。Linear は claude.ai のコネクタだけでつなぎ、`claude/mcp/*.json`・ルートの `.mcp.json`・`enabledPlugins` に足さない（`check-repo.py` の `linear-mcp` が失敗する。理由は [.claude/rules/CLAUDE_CONFIG.md](.claude/rules/CLAUDE_CONFIG.md#linear-mcp)）。
 - `bin/.gitconfig` の `rerere.enabled = false` を外さない。その後ろに include（`include.path`・`includeif.*.path`）を置かない（`check-repo.py` の `rerere` が失敗する。理由は [.claude/rules/CLAUDE_CONFIG.md](.claude/rules/CLAUDE_CONFIG.md#git-rerere)）。
 
+<a name="sandbox-behavior"></a>
+
+## sandbox と権限の動作
+
+- ファイルは Read ツールで読む。Bash の `cat` は権限の規則（`Bash(cat **)` の deny）が拒否するので使わない。`head`・`tail` も、ファイルを読む目的では使わない。
+- worktree（`claude -w`）のセッションでは、名前に git を含むパス（`.github/` など）を引数にとる複合コマンド（`&&`・`;`・パイプ・リダイレクト・`cd`・`$(...)`）を Claude Code の worktree のガードが止める。1 つずつ実行するか、scratchpad のスクリプトにまとめて絶対パスで呼ぶ。
+- コマンドが sandbox・フック・権限のルールで拒否されたら、回避策を探さない。報告し、私が自分のターミナルで実行する正確なコマンドを伝える。
+- エージェントが Bash で書き込めないパス: `claude/`（プロジェクト設定の denyWrite。Edit・Write ツールは承認で書ける）。`claude/` に書くスクリプト（スナップショットの作り直しの `mise run claude:skills-snapshot` など）は、手順を私に渡す。
+
 <a name="issue-tracking"></a>
 
 ## Issue の管理
