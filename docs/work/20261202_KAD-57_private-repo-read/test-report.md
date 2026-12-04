@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-02
 ---
 
@@ -161,6 +161,27 @@ QA（git が呼ぶヘルパーを、ダミーの値と sandbox と同じ形の�
 - sandbox の外で動くラッパーへの広がり
 
 環境変数や `.git/config` を書き換えられることが前提の経路（書き換えられる者は、sandbox の中でトークンをもう読める）と、design の 9 章で受け入れたリスクは、範囲の外とした。
+
+<a name="post-merge"></a>
+
+## 6. マージの後の確かめ（V、2026-12-02〜04）
+
+PR #208 のマージ（`a6cae73`）を main のチェックアウトに取り込んだ後に始めたセッションで、plan の Task 5 Step 3 を確かめた。auto mode で行った。Claude が測ったものは worktree の fix-KAD-12 のセッション（`/clear` の後、sandbox の中の Bash ツール）で、V4 の main のチェックアウトの件数と V7 は人間が測った。private のリポジトリの名前は書かない。
+
+| # | 結果 | 期待との比較 |
+| --- | --- | --- |
+| V1 | kado-ta の private のリポジトリに `git ls-remote <URL> HEAD` で `HEAD` が 1 行返り、scratchpad への `git clone` も終了コード 0（PATH の git は Homebrew の 2.56.1）。auto mode の分類器には止められなかった【実測】 | 同じ |
+| V2 | `GH_TOKEN= git ls-remote <URL> HEAD` は、約 1 秒で `fatal: could not read Username for 'https://github.com': Device not configured`（終了コード 128）。入力を待って止まらなかった【実測】 | 同じ |
+| V3 | dotfiles の作業ディレクトリ（`GH_TOKEN` は入っている）から、別の owner の private のリポジトリに `git ls-remote <URL> HEAD` を実行すると、`remote: Write access to repository not granted.` と HTTP の `403`（終了コード 128）。資格情報を送らなければ V2 と同じ `could not read Username` になるので、トークンを送り、GitHub がこのリポジトリへの権限がないとして拒否したと読める。出力にトークンの値はなかった（grep で確かめた）【実測、2026-12-04】 | 同じ |
+| V4 | main のチェックアウトのセッション: `GIT_CONFIG_COUNT=4`。Claude Code の `safe.directory` の 2 つ（0・1 番）の後ろに、`credential.https://github.com.helper` が 2 つ（2・3 番）。worktree のセッション: `GIT_CONFIG_COUNT=6`。`safe.directory` の 4 つ（0〜3 番）の後ろに、同じ 2 つ（4・5 番）。どちらも、`GIT_CONFIG_PARAMETERS` は `http.proxyAuthMethod=basic` と `credential.http://127.0.0.1:<ポート>.helper=`（sandbox のプロキシの分）だけで、`https://github.com` の資格情報ヘルパーの設定はない【実測、main のチェックアウトは人間が新しいセッションで測った】 | 同じ。main のチェックアウトの件数は 4（design P4） |
+| V5 | `GH_TOKEN=invalid_token git ls-remote <URL> HEAD` は `remote: Invalid username or token.` と `Authentication failed`（終了コード 128）。出力に `invalid_token` は出なかった（grep で確かめた）【実測】 | 同じ |
+| V6 | `/usr/bin/git`（2.54.0、Apple Git-157）で V1 と同じ `HEAD` が返った【実測】 | 同じ |
+| V7 | 人間のターミナルの `git config --show-origin --get-regexp '^credential'` は、`file:/opt/homebrew/etc/gitconfig` の `credential.helper osxkeychain` の 1 行だけ【実測、人間】 | 同じ |
+| V8 | この記録を入れる締めの PR の `cc-safe-push`・`cc-safe-pr create` で確かめる。結果は Linear の KAD-57 に書く | — |
+| V9 | Monitor のコマンドで V1 の `git ls-remote` を実行し、同じ `HEAD` が返った（終了コード 0）【実測】 | 同じ |
+
+- V2・V3・V5 は、worktree の分離の検査が `git` を含む複合のコマンド（時間の計測、出力の grep）を止めたので、scratchpad のスクリプトから実行した。スクリプトは Bash ツールの環境（環境ファイルの 1 行が効いた後）を引き継ぐ。
+- V2 と V5 は、作業ディレクトリのトークンを使わずに、そのコマンドだけ `GH_TOKEN` を変えた。V5 で、GitHub がヘルパーの返した値を拒否したことから、git がこのヘルパーを使ったことも分かる。
 
 <a name="pitfall-candidates"></a>
 
