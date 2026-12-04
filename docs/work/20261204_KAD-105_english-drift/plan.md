@@ -469,7 +469,7 @@ git commit -m "feat(claude): add a script that counts English-heavy replies and 
 - [ ] 同じセッションで: Agent ツールの一覧に `docs-researcher` が出る。SKILL_ROUTING の行に従って委任されるかを、名前を出さない依頼で見る。`/compact` の要約が日本語
 - [ ] A と B が動き始めた日時を test-report に書く。1 週間のあいだの自然な自動の圧縮も、`en_summaries/compactions` で見る
 - [ ] D+8 以降に集計を実行して比べ、C を決める（KAD-105）
-- [ ] ほかの Mac でも、同じ手順で pull と `setup.sh` を実行する
+- [ ] ほかの Mac でも、同じ手順で pull と `setup.sh` を実行する。`setup.sh` の後に `readlink ~/.claude/agents` で、リンクできたかを確かめる（実体やほかの先へのリンクなら、`setup.sh` は警告を 1 行出すだけで終了コードは 0。`setup.command` から実行すると、後の Codex・VS Code の出力で警告が流れる）
 - [ ] 結果を後続の PR で test-report に書き、plan と test-report の `status` を `done` にする
 
 <a name="verification"></a>
@@ -540,7 +540,7 @@ git commit -m "feat(claude): add a script that counts English-heavy replies and 
 
 - 入れる順序: スクリプトと登録は同じ PR で入れる。ただし `git pull` は、動いているセッションから見て一度に切り替わるとは限らない。`~/.claude/settings.json` と `~/.claude/hooks` はリンク済みなので、A は取り込んだ時点から効きうる。B は `setup.sh` でリンクするまで読み込まれず、そのあいだ SKILL_ROUTING の行は当たらない（Agent の一覧に出ないので委任されない）。A と B の有効化は別に記録する
 - 戻す順序（通常）: すべてのセッションを閉じる → `readlink ~/.claude/agents` が `~/dotfiles/claude/agents` を指すことを確かめてから `rm ~/.claude/agents`（末尾に `/` を付けない。実ディレクトリや別の先を指すリンクなら消さずに止める） → PR を revert して main のチェックアウトで取り込む → 新しいセッションで `/compact` を実行し、日本語の指示が消えたことを確かめる
-- 急いで止める: 圧縮が失敗するときは、人間が main のチェックアウトの `claude/settings.json` から PreCompact の登録を外す（SessionStart は残してよい）。worktree の `.claude/settings.local.json` に試験の登録が残っていないことも確かめる。手元の一時の対応で、この登録を求める検査はないので、外す PR もそのまま通る。`compaction-policy` はフックのファイルがある限り照らすので、ファイルは残してよい
+- 急いで止める: 圧縮が失敗するときは、人間が main のチェックアウトの `claude/settings.json` から PreCompact の登録を外す（SessionStart は残してよい）。worktree の `.claude/settings.local.json` に試験の登録が残っていないことも確かめる。外す PR では、`claude/hooks/tests/test-compact-language.sh` の `registered_commands_fail_open` の期待（`EXPECTED`）からも PreCompact を外す（登録の形を固定しているので、外さないと手元と CI のフックのテストが失敗する。`/review` での指摘で直した）。`compaction-policy` はフックのファイルがある限り照らすので、ファイルは残してよい
 - 入れた版の照らし方: Task 6 で、新しいセッションの `/compact` と Agent の一覧を見る
 
 <a name="premises"></a>
