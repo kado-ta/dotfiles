@@ -781,6 +781,8 @@ sandbox 内の `gh` には、`hooks/gh-read-token.sh` が owner ごとの読み�
 
 更新するときは 1〜3 をやり直す。Bash コマンドのたびにファイルを読むので、Claude Code の再起動は要らない。owner を追加するときも、トークンを置くだけでよい。
 
+期限は、通常のターミナルで dotfiles の `mise run claude:gh-read-token-expiry` を実行して確かめる。owner ごとに応答の状態と期限を表示し、トークンの値は表示しない。期限の行がなければ、期限がない。
+
 `settings.json` の変更を戻すと、次のセッションから `GH_TOKEN` は設定されず、sandbox 内の `gh` は Keychain のトークンを使うようになる。sandbox 内の git も、private リポジトリを読めなくなる。
 
 [目次に戻る](#toc)
