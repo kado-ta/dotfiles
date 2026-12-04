@@ -69,6 +69,15 @@ worktree は `claude -w <name>` で始める。この設定では EnterWorktree�
 - PreToolUse の `hooks/guard-linear-mcp.sh` の登録（matcher `^mcp__.*[Ll][Ii][Nn][Ee][Aa][Rr].*__`、`type` `command`、command `/bin/bash ~/.claude/hooks/guard-linear-mcp.sh`、`onFailure: block`、`timeout` 5 秒以上、ほかのキーなし）と、`permissions.deny` の `mcp__claude_ai_Linear__merge_diff`・`mcp__claude_ai_Linear__submit_diff_review`・`mcp__claude_ai_Linear__update_diff` を外さない。Linear のツールに当たるほかの PreToolUse のフックと PermissionRequest のフックを足さない。ほかの PreToolUse・PermissionRequest のフックの matcher は、完全一致の一覧か、`mcp__<サーバー>__.*`（サーバー名に `linear` を含まない）にする（それ以外の正規表現は、Linear のツールに当たらないと確かめられないので失敗する）。Linear は claude.ai のコネクタだけでつなぎ、`claude/mcp/*.json`・ルートの `.mcp.json`・`enabledPlugins` に足さない（`check-repo.py` の `linear-mcp` が失敗する。理由は [.claude/rules/CLAUDE_CONFIG.md](.claude/rules/CLAUDE_CONFIG.md#linear-mcp)）。
 - `bin/.gitconfig` の `rerere.enabled = false` を外さない。その後ろに include（`include.path`・`includeif.*.path`）を置かない（`check-repo.py` の `rerere` が失敗する。理由は [.claude/rules/CLAUDE_CONFIG.md](.claude/rules/CLAUDE_CONFIG.md#git-rerere)）。
 
+<a name="sandbox-behavior"></a>
+
+## sandbox と権限の動作
+
+- ファイルは Read ツールで読む。Bash の `cat` は権限の規則（`Bash(cat **)` の deny）が拒否するので使わない。`head`・`tail` も、ファイルを読む目的では使わない。
+- worktree（`claude -w`）のセッションでは、名前に git を含むパス（`.github/` など）を引数にとる複合コマンド（`&&`・`;`・パイプ・リダイレクト・`cd`・`$(...)`）を Claude Code の worktree のガードが止める。1 つずつ実行するか、scratchpad のスクリプトにまとめて絶対パスで呼ぶ。
+- コマンドが sandbox・フック・権限のルールで拒否されたら、回避策を探さない。報告し、私が自分のターミナルで実行する正確なコマンドを伝える。
+- エージェントが Bash で書き込めないパス: `claude/`（プロジェクト設定の denyWrite。Edit・Write ツールは承認で書ける）。`claude/` に書くスクリプト（スナップショットの作り直しの `mise run claude:skills-snapshot` など）は、手順を私に渡す。
+
 <a name="issue-tracking"></a>
 
 ## Issue の管理
@@ -79,6 +88,12 @@ Issue は Linear の dotfiles プロジェクト（チーム KAD）で管理す�
 - 作業ディレクトリとブランチの ID は `KAD-<番号>` にする（例: `docs/work/20261126_KAD-11_env-zsh/`、`fix/KAD-11-env-zsh`）。
 - リポジトリ（文書・コミット・PR の本文）には Linear の ID だけを書き、URL は書かない。Linear の URL にはタイトルが入るため。
 - 公開リポジトリなので、直す前のセキュリティの穴の詳細（再現の手順、迂回の経路、狙える設定やパス）は Linear の Issue にだけ書く。`docs/work`・コミットメッセージ・PR の本文には、直した後に要点だけを書く。
+
+<a name="pr-workflow"></a>
+
+## PR のワークフロー
+
+標準の流れ: ブランチ → コミット → AI のレビュー（規模とリスクに応じて `/review`・Codex。SKILL_ROUTING の区分）→ Crit での差分のレビュー → Crit の push のレビュー → push（`cc-safe-push`）→ PR（`cc-safe-pr`）→ CI の監視 → Linear の Issue（`KAD-<番号>`）の更新。`cc-safe-push` が `SSH authentication failed`（1Password の承認の時間切れなど）で失敗したら、私に頼む前に 1 回だけ再実行する。
 
 ## 規約
 
