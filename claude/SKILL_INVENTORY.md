@@ -2,7 +2,7 @@
 
 入っているプラグイン・スキル・エージェント・hooks・MCP の一覧と、その状態・制約を書く。スキルの選び方の規則は [rules/SKILL_ROUTING.md](rules/SKILL_ROUTING.md)（毎回読み込まれる）、タスク別の早見表は [SKILL_CHEATSHEET.md](SKILL_CHEATSHEET.md) にある。重複の裁定の根拠は [作業文書](../docs/work/20261116_skill-role-division/research-routing.md) にある。
 
-- 時点: 2026-11-16。2026-11-23 に gstack 1.102.2.0 と pstack 0.15.46 への更新、個人スキル `/socratic-tutor`・`modern-web-guidance`・`chrome-extensions` の追加、gstack 1.103.0.0 への更新（`verify` を `build-check` に改名）を反映した。2026-11-24 に pstack 0.15.47 への更新（`reframe` の追加）を反映した。2026-11-25 に gstack 1.103.1.0・pstack 0.15.48・crit 1.8.18 への更新（スキルの増減なし）を反映した。2026-11-26 に個人スキル `/pm-assist` の追加と、gstack 1.103.3.0 への更新（スキルの増減なし）を反映した。2026-11-27 に workbook-intake 0.1.1（別リポジトリの local スコープ）の追加を反映した。2026-11-29 に個人スキル `/codex-handoff` の追加を反映し、local スコープだけのプラグインを表とスナップショットから外した（workbook-intake の行は版を「—」にして残す）。2026-12-01 に gstack 1.105.4.0（`cso` の廃止、`ship` を `gstack-ship` に改名）と pstack 0.15.50 への更新を反映した。同じ日に、gstack を `/review` 中心に絞った（KAD-86）。同じ日に、個人スキル `security-plan` の追加（KAD-88）を反映した（リンクとスナップショットはマージの後）。2026-12-04 に gstack 1.107.0.0（1.106.4.0 から既定のインストールが core のパックだけになり、50 件のスキルがリンクされなくなった）・pstack 0.15.51（`no-prose` の追加）への更新と、個人スキル `modern-web-guidance` の 1.0.3 の取り込みを反映した。Claude Code の版は 2.1.330（2026-11-23 に確認）。各スキルの SKILL.md・設定・hooks の実物を読んで書いた。
+- 時点: 2026-11-16。2026-11-23 に gstack 1.102.2.0 と pstack 0.15.46 への更新、個人スキル `/socratic-tutor`・`modern-web-guidance`・`chrome-extensions` の追加、gstack 1.103.0.0 への更新（`verify` を `build-check` に改名）を反映した。2026-11-24 に pstack 0.15.47 への更新（`reframe` の追加）を反映した。2026-11-25 に gstack 1.103.1.0・pstack 0.15.48・crit 1.8.18 への更新（スキルの増減なし）を反映した。2026-11-26 に個人スキル `/pm-assist` の追加と、gstack 1.103.3.0 への更新（スキルの増減なし）を反映した。2026-11-27 に workbook-intake 0.1.1（別リポジトリの local スコープ）の追加を反映した。2026-11-29 に個人スキル `/codex-handoff` の追加を反映し、local スコープだけのプラグインを表とスナップショットから外した（workbook-intake の行は版を「—」にして残す）。2026-12-01 に gstack 1.105.4.0（`cso` の廃止、`ship` を `gstack-ship` に改名）と pstack 0.15.50 への更新を反映した。同じ日に、gstack を `/review` 中心に絞った（KAD-86）。同じ日に、個人スキル `security-plan` の追加（KAD-88）を反映した（リンクとスナップショットはマージの後）。2026-12-04 に gstack 1.107.0.0（1.106.4.0 から既定のインストールが core のパックだけになり、50 件のスキルがリンクされなくなった）・pstack 0.15.51（`no-prose` の追加）への更新と、個人スキル `modern-web-guidance` の 1.0.3 の取り込みを反映した。同じ日に、個人エージェント `docs-researcher` と圧縮のフック `compact-language.sh` の追加（KAD-105）を反映した（`~/.claude/agents` のリンクはマージの後）。Claude Code の版は 2.1.330（2026-11-23 に確認）。各スキルの SKILL.md・設定・hooks の実物を読んで書いた。
 - この文書は `~/.claude` にリンクされない。Claude のコンテキストには載らない。
 - プラグインやスキルを更新したら、[更新したときの見直し](#upgrade)に従って直す。
 
@@ -36,6 +36,7 @@
 | claude-code-setup | 1.0.0 | プラグイン、user | 1 | 0 | なし | `/plugin` |
 | ruby-lsp | 1.0.0 | プラグイン、user | 0（LSP だけ） | 0 | なし | `/plugin` |
 | 個人スキル | — | dotfiles の `claude/skills/` を `~/.claude/skills/` にリンク | 10 | 0 | なし | dotfiles（`modern-web-guidance`・`chrome-extensions` は `update-skills.sh`） |
+| 個人エージェント | — | dotfiles の `claude/agents/` を `~/.claude/agents/` にリンク | 0 | 1 | なし | dotfiles |
 | dotfiles の project スキル | — | dotfiles の `.claude/skills/`。dotfiles で起動したセッションだけで使える | 1 | 0 | なし | dotfiles |
 | 組み込み・claude.ai | — | Claude Code に同梱、または claude.ai のアカウントから提供 | 下の表 | 7 | — | Claude Code の更新 |
 | workbook-intake | — | プラグイン（workbook-intake）、別リポジトリの local スコープ。このリポジトリでは無効。マーケットプレイスは `settings.json` でコミットの SHA に固定 | 1 | 1 | PreToolUse（xlide）、PostToolUse（AskUserQuestion） | [README の手順](README.md#workbook-intake-update)（プラグインは `update-skills.sh` の対象外） |
@@ -43,7 +44,7 @@
 - local・project スコープだけで入れたプラグイン（user スコープの登録がないもの）は、この表とスナップショットに載せず、skills-check も照合しない。公開リポジトリに、ほかのプロジェクトで使うものの名前を載せないため。workbook-intake は、名前が `settings.json` にもあり、全 Mac に共通の守りがあるので、版を「—」にして行を残す。
 - プラグインも `claude/scripts/update-skills.sh` でまとめて更新できる（user スコープのもの。ID が `@builtin` で終わる、Claude Code に同梱されたプラグインは、本体と一緒に更新されるので除く。crit は CLI も）。表の「更新」は、個別に更新するときの方法。手順は[更新したときの見直し](#upgrade)にある。
 - superpowers・claude-code-setup・ruby-lsp・understand-anything には、dotfiles を projectPath とする project スコープの重複登録があった（`installed_plugins.json`）。2026-11-16 に `claude plugin uninstall <名前> --scope project --keep-data` で消した。登録日の 2026-10-05 は `claude/` が `.claude/` という名前で、ユーザー設定がプロジェクト設定としても読み込まれていたためと推測する。`claude plugin list` に `Scope: project` が再び出たら、同じ手順で消す。
-- `~/.claude/commands/` と `~/.claude/agents/` はない。有効なプラグインにコマンドはない。
+- `~/.claude/commands/` はない。`~/.claude/agents/` は dotfiles の `claude/agents/` へのリンク（`setup.sh` の最後でリンクする）。有効なプラグインにコマンドはない。
 
 <a name="superpowers"></a>
 
@@ -232,6 +233,7 @@
 | 組み込み | `general-purpose`、`Explore`、`Plan`、`claude-code-guide`、`statusline-setup`、`web-fetch`、`claude` | 有効 |
 | understand-anything | `project-scanner`、`file-analyzer`、`architecture-analyzer`、`tour-builder`、`graph-reviewer`、`assemble-reviewer`、`domain-analyzer`、`article-analyzer`、`design-analyzer`、`knowledge-graph-guide`、`code-lesson-writer` | 有効。主に `/understand-anything:understand` が使う。`code-lesson-writer`（2.9.8 で追加）は、`autoUpdate` が true のリポジトリでは commit の後の自動更新でも確認なしで起動する |
 | pstack | `poteto-agent`、`comment-sicko` | 制限（`Agent(...)` を deny）。Agent の一覧に出ないことを 2026-11-16 に確認 |
+| 個人 | `docs-researcher` | 有効（マージの後に `setup.sh` でリンク）。ツールは読み取り系の 5 つだけ（`check-repo.py` の `agent-definitions`）。skills-check は照合しない（プラグインのエージェントだけを集める） |
 
 <a name="hooks"></a>
 

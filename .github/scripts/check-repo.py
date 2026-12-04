@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+import unicodedata
 import urllib.parse
 from pathlib import Path, PurePosixPath
 
@@ -316,6 +317,22 @@ COMPACTION_HOOK = "claude/hooks/compact-language.sh"
 GLOBAL_CLAUDE_MD = "claude/CLAUDE.md"
 COMPACTION_SECTION = "## Compaction policy"
 COMPACTION_PREFIX = "- コンテキスト圧縮時は、次を要約に必ず残す: "
+# ユーザーレベルのサブエージェントの定義（~/.claude/agents にリンクする。KAD-105）。tools を省くと使えるツールを
+# すべて引き継ぎ、permissionMode・mcpServers などは権限を変えるので、frontmatter のキーとツールを許可リストで照らす。
+# YAML のライブラリは使わず、1 行の「キー: 値」だけを読む（リスト・複数行・コメントなど、ほかの書き方は止める）。
+# 値は、YAML が書いたとおりの文字列に読む平文だけを通す（引用符や記号で始まる値は、次の行まで続いたり、文字列以外に
+# なったりする）。Skill は外した（読み込むスキル次第で、読むだけという前提を確かめられないため）。
+# ツールを足すときは AGENT_TOOLS も変える。Claude Code が読むかを確かめていない形（.md 以外、下のディレクトリ）も止める。
+# ただし、git が無視する .md 以外のファイル（Finder の .DS_Store など）は飛ばす。.md は、無視されていても読まれるので照らす。
+AGENT_DIR = "claude/agents"
+AGENT_KEYS = ("name", "description", "tools", "model")
+AGENT_REQUIRED = ("name", "description", "tools")
+AGENT_TOOLS = ("Read", "Grep", "Glob", "WebFetch", "WebSearch")
+AGENT_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
+AGENT_KEY_LINE = re.compile(r"([A-Za-z][A-Za-z0-9_-]*): (\S.*)")
+# 英字で始まり、空白と「:」で終わらない値。YAML の 1.1 と 1.2 で文字列以外（null・真偽値）に読まれる語は別に止める。
+AGENT_VALUE = re.compile(r"[A-Za-z](?:.*[^\s:])?")
+AGENT_NON_STRING = frozenset({"null", "true", "false", "yes", "no", "on", "off", "y", "n"})
 JSONC_FILES = {"vscode/settings.json", "vscode/keybindings.json"}
 SETTINGS = "claude/settings.json"
 PROJECT_SETTINGS = ".claude/settings.json"
@@ -1064,6 +1081,83 @@ def check_compaction_policy(root):
             for item in items if f"- {item}" not in hook_lines]
 
 
+def agent_definition_errors(rel, text):
+    # Claude Code（2.1.336）は、先頭の行の後で最初に現れる「---」（行の途中でも）で frontmatter を閉じ、中を YAML で読む。
+    # 同じ範囲を読むよう、行は \n だけで分け、閉じの「---」が 1 行のときだけ通す。YAML が行の区切りとみなしうる文字
+    # （CR・NEL・U+2028 など）と、制御文字・見えない書式文字も止める。
+    if not text.startswith("---\n"):
+        return [f"{rel}: must start with a '---' frontmatter line"]
+    rest = text[len("---\n"):]
+    end = rest.find("---")
+    if end == -1:
+        return [f"{rel}: the frontmatter is not closed with '---'"]
+    if (end and rest[end - 1] != "\n") or rest[end + 3:end + 4] not in ("", "\n"):
+        return [f"{rel}: '---' may appear in the frontmatter only as its closing line "
+                "(Claude Code closes the frontmatter at the first '---', even in the middle of a line)"]
+    front = rest[:end]
+    bad = sorted({f"U+{ord(c):04X}" for c in front
+                  if c != "\n" and unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp")})
+    if bad:
+        return [f"{rel}: the frontmatter has control, format or line separator characters ({', '.join(bad)})"]
+    errors, fields, seen = [], {}, set()
+    for lineno, line in enumerate(front.split("\n")[:-1], 2):
+        m = AGENT_KEY_LINE.fullmatch(line)
+        if not m:
+            errors.append(f"{rel}:{lineno}: only one-line 'key: value' entries are allowed in the frontmatter")
+            continue
+        key, value = m.groups()
+        if key in seen:
+            errors.append(f"{rel}:{lineno}: duplicate key {key}")
+        elif key not in AGENT_KEYS:
+            errors.append(f"{rel}:{lineno}: key {key} is not allowed (allowed: {', '.join(AGENT_KEYS)})")
+        elif (not AGENT_VALUE.fullmatch(value) or ": " in value or " #" in value
+              or value.lower() in AGENT_NON_STRING):
+            errors.append(f"{rel}:{lineno}: the value of {key} must be plain text that YAML reads as the same string "
+                          "(start with a letter; no ': ' or ' #'; no trailing ':' or space; not null, true, false, "
+                          "yes, no, on, off, y or n)")
+        else:
+            fields[key] = value
+        seen.add(key)
+    errors += [f"{rel}: {key} is required" + (" (without it the agent inherits every tool)" if key == "tools" else "")
+               for key in AGENT_REQUIRED if key not in seen]
+    if "name" in fields and not AGENT_NAME.fullmatch(fields["name"]):
+        errors.append(f"{rel}: name must be lowercase letters, digits and hyphens")
+    if "tools" in fields:
+        tools = fields["tools"].split(", ")
+        if len(set(tools)) != len(tools) or not set(tools) <= set(AGENT_TOOLS):
+            errors.append(f"{rel}: tools must be a ', '-separated list of distinct names from {', '.join(AGENT_TOOLS)} "
+                          "(update AGENT_TOOLS in check-repo.py to add one on purpose)")
+    return errors
+
+
+def check_agent_definitions(root):
+    # 大文字・小文字を区別しない macOS では、claude/Agents/ なども claude/agents として setup.sh がリンクし、読み込まれる
+    # ので、各階層の実際の名前を大小を問わずに照らす（Linux の CI でも見落とさない）。
+    errors, listed = [], set(listed_files(root))
+    for directory in [agents for top in same_names(root, "claude") for agents in same_names(top, "agents")]:
+        base = directory.relative_to(root).as_posix()
+        if directory.is_symlink():
+            errors.append(f"{base}: must be a directory, not a symlink")
+            continue
+        if not directory.is_dir():
+            continue
+        for path in sorted(directory.iterdir()):
+            rel = f"{base}/{path.name}"
+            if path.suffix.lower() != ".md" and not path.is_dir() and rel not in listed:
+                continue
+            if path.is_symlink() or not path.is_file() or path.suffix != ".md":
+                errors.append(f"{rel}: only regular .md files may be in {AGENT_DIR}")
+                continue
+            try:
+                # 改行を変えずに読む（read_text() は CR を LF に直すので、CR を止める検査に届かない）。
+                text = path.read_bytes().decode("utf-8")
+            except (OSError, UnicodeDecodeError) as e:
+                errors.append(f"{rel}: cannot read ({type(e).__name__})")
+                continue
+            errors += agent_definition_errors(rel, text)
+    return errors
+
+
 def key_paths(value, prefix=""):
     """dict を末端のキーのパス（a.b.c）に展開する。空の dict も末端として返す。"""
     if isinstance(value, dict) and value:
@@ -1353,6 +1447,7 @@ CHECKS = (
     ("modern-web-guidance", check_modern_web_guidance),
     ("security-plan", check_security_plan),
     ("compaction-policy", check_compaction_policy),
+    ("agent-definitions", check_agent_definitions),
     ("project-permissions", check_project_permissions),
     ("mise-paranoid", check_mise_paranoid),
     ("rerere", check_rerere),
