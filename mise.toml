@@ -49,3 +49,21 @@ run = "/usr/bin/python3 -B claude/scripts/trust-audit.py || [ $? -eq 1 ]"
 [tasks."claude:update"]
 description = "gstack・プラグイン・crit の CLI を更新し、gstack が settings.json に書いた絶対パスを ~/ に戻し、modern-web-guidance の新しい版を知らせる（ターミナルで実行する）"
 run = "/bin/bash claude/scripts/update-skills.sh"
+
+# sandbox の中の gh・git が使う読み取りトークン（~/.config/cc-gh-read/<owner>.token）の期限を、owner ごとに表示する。
+# 値は gh の環境変数にだけ渡し、出力は応答の状態と期限の行に絞る。
+# Claude の Bash は作業ディレクトリの owner のトークンだけを使う決まりなので、ほかの owner のトークンも読むこのタスクは通常のターミナルで実行する。
+# gh にリポジトリの設定を読ませないよう、ホームで動かす。
+[tasks."claude:gh-read-token-expiry"]
+description = "読み取りトークンの期限を owner ごとに表示する（期限の行がなければ期限なし。通常のターミナルで実行する）"
+run = '''
+cd "$HOME" || exit 2
+found=0
+for f in "$HOME"/.config/cc-gh-read/*.token; do
+  [ -f "$f" ] || continue
+  found=1
+  echo "== $(basename "$f" .token)"
+  GH_TOKEN="$(/bin/cat "$f")" gh api -i rate_limit 2>&1 | /usr/bin/grep -i -E '^HTTP/|^github-authentication-token-expiration' || echo "(応答がない)"
+done
+[ "$found" = 1 ] || { echo "トークンがない: ~/.config/cc-gh-read" >&2; exit 1; }
+'''
