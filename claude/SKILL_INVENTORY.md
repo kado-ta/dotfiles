@@ -2,7 +2,7 @@
 
 入っているプラグイン・スキル・エージェント・hooks・MCP の一覧と、その状態・制約を書く。スキルの選び方の規則は [rules/SKILL_ROUTING.md](rules/SKILL_ROUTING.md)（毎回読み込まれる）、タスク別の早見表は [SKILL_CHEATSHEET.md](SKILL_CHEATSHEET.md) にある。重複の裁定の根拠は [作業文書](../docs/work/20261116_skill-role-division/research-routing.md) にある。
 
-- 時点: 2026-11-16。2026-11-23 に gstack 1.102.2.0 と pstack 0.15.46 への更新、個人スキル `/socratic-tutor`・`modern-web-guidance`・`chrome-extensions` の追加、gstack 1.103.0.0 への更新（`verify` を `build-check` に改名）を反映した。2026-11-24 に pstack 0.15.47 への更新（`reframe` の追加）を反映した。2026-11-25 に gstack 1.103.1.0・pstack 0.15.48・crit 1.8.18 への更新（スキルの増減なし）を反映した。2026-11-26 に個人スキル `/pm-assist` の追加と、gstack 1.103.3.0 への更新（スキルの増減なし）を反映した。2026-11-27 に workbook-intake 0.1.1（別リポジトリの local スコープ）の追加を反映した。2026-11-29 に個人スキル `/codex-handoff` の追加を反映し、local スコープだけのプラグインを表とスナップショットから外した（workbook-intake の行は版を「—」にして残す）。2026-12-01 に gstack 1.105.4.0（`cso` の廃止、`ship` を `gstack-ship` に改名）と pstack 0.15.50 への更新を反映した。同じ日に、gstack を `/review` 中心に絞った（KAD-86）。同じ日に、個人スキル `security-plan` の追加（KAD-88）を反映した（リンクとスナップショットはマージの後）。Claude Code の版は 2.1.330（2026-11-23 に確認）。各スキルの SKILL.md・設定・hooks の実物を読んで書いた。
+- 時点: 2026-11-16。2026-11-23 に gstack 1.102.2.0 と pstack 0.15.46 への更新、個人スキル `/socratic-tutor`・`modern-web-guidance`・`chrome-extensions` の追加、gstack 1.103.0.0 への更新（`verify` を `build-check` に改名）を反映した。2026-11-24 に pstack 0.15.47 への更新（`reframe` の追加）を反映した。2026-11-25 に gstack 1.103.1.0・pstack 0.15.48・crit 1.8.18 への更新（スキルの増減なし）を反映した。2026-11-26 に個人スキル `/pm-assist` の追加と、gstack 1.103.3.0 への更新（スキルの増減なし）を反映した。2026-11-27 に workbook-intake 0.1.1（別リポジトリの local スコープ）の追加を反映した。2026-11-29 に個人スキル `/codex-handoff` の追加を反映し、local スコープだけのプラグインを表とスナップショットから外した（workbook-intake の行は版を「—」にして残す）。2026-12-01 に gstack 1.105.4.0（`cso` の廃止、`ship` を `gstack-ship` に改名）と pstack 0.15.50 への更新を反映した。同じ日に、gstack を `/review` 中心に絞った（KAD-86）。同じ日に、個人スキル `security-plan` の追加（KAD-88）を反映した（リンクとスナップショットはマージの後）。2026-12-04 に gstack 1.107.0.0（1.106.4.0 から既定のインストールが core のパックだけになり、50 件のスキルがリンクされなくなった）・pstack 0.15.51（`no-prose` の追加）への更新と、個人スキル `modern-web-guidance` の 1.0.3 の取り込みを反映した。Claude Code の版は 2.1.330（2026-11-23 に確認）。各スキルの SKILL.md・設定・hooks の実物を読んで書いた。
 - この文書は `~/.claude` にリンクされない。Claude のコンテキストには載らない。
 - プラグインやスキルを更新したら、[更新したときの見直し](#upgrade)に従って直す。
 
@@ -29,8 +29,8 @@
 | 提供元 | 版 | 入れ方・スコープ | スキル | エージェント | hooks | 更新 |
 | --- | --- | --- | --- | --- | --- | --- |
 | superpowers | 7.0.2 | プラグイン（claude-plugins-official）、user | 15 | 0 | SessionStart | `/plugin` |
-| gstack | 1.105.4.0 | `git clone` で `~/.claude/skills/gstack`。プラグインではないので、名前に接頭辞が付かない | 63（有効 2、明示 5、無効 56） | 0 | スキルの frontmatter だけ | `update-skills.sh` か zsh の `gstack-upgrade`（sandbox の外） |
-| pstack | 0.15.50 | プラグイン（cursor-plugins）、user | 59 | 2（deny） | なし | `/plugin`（自動更新 off） |
+| gstack | 1.107.0.0 | `git clone` で `~/.claude/skills/gstack`。プラグインではないので、名前に接頭辞が付かない。`~/.claude/skills` にリンクされるのは、既定のパック（core）のスキルと `gstack-upgrade` など（1.106.4.0 から） | 13（有効 2、明示 4、無効 7） | 0 | スキルの frontmatter だけ | `update-skills.sh` か zsh の `gstack-upgrade`（sandbox の外） |
+| pstack | 0.15.51 | プラグイン（cursor-plugins）、user | 60 | 2（deny） | なし | `/plugin`（自動更新 off） |
 | understand-anything | 2.9.8 | プラグイン、user | 9 | 11 | SessionStart、PostToolUse | `/plugin`（自動更新 on） |
 | crit | 1.8.18 | プラグイン、user。CLI は 0.24.0 | 3 | 0 | PermissionRequest | `/plugin` と Homebrew |
 | claude-code-setup | 1.0.0 | プラグイン、user | 1 | 0 | なし | `/plugin` |
@@ -71,9 +71,9 @@
 
 <a name="gstack"></a>
 
-## gstack（63）
+## gstack（13）
 
-呼び出しは `/<名前>`（接頭辞なし）。2026-12-01 から `/review` 中心に絞っている（KAD-86。理由は [plan の 2 章](../docs/work/20261201_KAD-86_gstack-review-only/plan.md#decisions)）。有効は `/review` と `/gstack-upgrade` だけで、ほかは明示だけか無効。gstack の更新で増えたスキルは `skillOverrides` が `on` のまま入るので、既定では `off` にする。スキルのフォルダは消さない。`/review` は、無効にした qa のフォルダ（`sections/`・`templates/`）を読み、画面の確認では browse の実行ファイル（`browse/dist/browse`）を動かす。個人スキル `salesforce-help` の代わりの手順も、この実行ファイルを使う。`/review` は、文書が古いと `/document-release` を、前処理は `/context-save` を薦めることがあるが、どちらも無効で使えない。文書の指摘は通常の編集で直す。`proactive=off` なので、gstack のスキルの実行中に、頼まれずにほかのスキルを薦めない（Claude が規則に従って `/review` を起動することには影響しない）。`codex_reviews=disabled`（2026-11-23 から。外部レビューの段でリポジトリの内容を Codex に送らない。Codex はユーザーが通常のターミナルで実行する）。多くのスキルが共通の前処理で `~/.gstack/` に記録を書くが、`~/.gstack/projects` 以外は sandbox で書けず、失敗は無視される。
+呼び出しは `/<名前>`（接頭辞なし）。2026-12-01 から `/review` 中心に絞っている（KAD-86。理由は [plan の 2 章](../docs/work/20261201_KAD-86_gstack-review-only/plan.md#decisions)）。有効は `/review` と `/gstack-upgrade` だけで、ほかは明示だけか無効。gstack の更新で増えたスキルは `skillOverrides` が `on` のまま入るので、既定では `off` にする。スキルのフォルダは消さない。1.106.4.0 から、リンクされるのは既定のパック（core）のスキルだけになった（[入っていない 50 件](#gstack-not-installed)）。`/review` は、無効にした qa のフォルダ（`sections/`・`templates/`）を読み、画面の確認では browse の実行ファイル（`browse/dist/browse`）を動かす。browse のスキルは入っていないが、setup は実行ファイルを作る（2026-12-04 に、1.107.0.0 の更新で作られたことを確かめた）。個人スキル `salesforce-help` の代わりの手順も、この実行ファイルを使う。`/review` は、文書が古いと `document-release` を薦めることがあるが、入っていない。文書の指摘は通常の編集で直す。`proactive=off` なので、gstack のスキルの実行中に、頼まれずにほかのスキルを薦めない（Claude が規則に従って `/review` を起動することには影響しない）。`codex_reviews=disabled`（2026-11-23 から。外部レビューの段でリポジトリの内容を Codex に送らない。Codex はユーザーが通常のターミナルで実行する）。多くのスキルが共通の前処理で `~/.gstack/` に記録を書くが、`~/.gstack/projects` 以外は sandbox で書けず、失敗は無視される。
 
 1.102.1.0 から、Claude Code はスキルを読み込むときに SKILL.md の `` !`…` `` の行を実行する。これで `bin/gstack-skill-load` が共通の前処理と開始の処理を動かす。各スキルの `allowed-tools` がこのコマンドを許可している。sandbox の中で動くかは確かめていない。1.100.0.0 から、説明文に「いつ使うか」の節が付いた（Claude が `/review` などを読み込みやすくするため）。
 
@@ -88,32 +88,47 @@
 
 <a name="gstack-limited"></a>
 
-### 明示だけ（5。`user-invocable-only`）
+### 明示だけ（4。`user-invocable-only`）
 
 | スキル | 機能 | 理由 |
 | --- | --- | --- |
 | `office-hours` | 対話で「何を作るか」を詰め、設計文書を作る。既定の保存先は `docs/designs/` と `~/.gstack/projects/`（DOCUMENTS.md が優先する）。2 つ目の意見とデザイン案の Codex の段は、`codex_reviews=disabled` で尋ねずに飛ばす | Claude が起動したことはなく、ユーザーが手で使う。規則では Claude は提案だけする（2026-12-01、KAD-86） |
 | `careful` | 危険なコマンドの前に警告する（スキルの hooks） | 手動で使う |
-| `guard` | `careful` と `freeze` を合わせたもの | 手動で使う |
 | `freeze` | 編集できるディレクトリを絞る | 手動で使う |
 | `unfreeze` | `freeze` を解く | 手動で使う |
 
 <a name="gstack-off"></a>
 
-### 無効（56。`off`）
+### 無効（7。`off`）
 
-2026-12-01 に、差分のレビュー中心に絞って off にした 25 件（KAD-86。理由は [plan の 2 章](../docs/work/20261201_KAD-86_gstack-review-only/plan.md#decisions)）: `benchmark`、`browse`、`canary`、`qa`、`qa-only`、`design-review`（ブラウザを使う。画面の確認は Playwright MCP に寄せた）、`build-check`、`codex`（`/codex-handoff` に置き換えた）、`context-save`、`context-restore`、`design-consultation`、`design-html`、`design-shotgun`、`deslop-shared-libs`、`diagram`、`health`、`make-pdf`、`plan-ceo-review`、`plan-design-review`、`retro`、`test-audit`、`plan-eng-review`（技術設計の案の比較は `/pstack:architect` と Codex の challenge が受け持つ）、`document-release`・`document-generate`（commit・`git push`・PR の編集まで行う）、`spec`（GitHub Issue を作り、`git worktree add` と `claude -p` を使う）。
+2026-12-01 に、差分のレビュー中心に絞って off にしたもの（KAD-86。理由は [plan の 2 章](../docs/work/20261201_KAD-86_gstack-review-only/plan.md#decisions)）: `qa`（ブラウザを使う。画面の確認は Playwright MCP に寄せた）、`plan-ceo-review`、`plan-eng-review`（技術設計の案の比較は `/pstack:architect` と Codex の challenge が受け持つ）。
 
-それより前から off の 31 件: `ios-qa`、`ios-fix`、`ios-design-review`、`ios-sync`、`ios-clean`、`gstack-ship`（commit・`git push`・PR 作成。1.104.0.0 で `ship` から改名した。Claude Code 2.1.331 の組み込みのスキルと名前がぶつかり、読み込まれなくなったため。`skillOverrides` のキーも改名に合わせた）、`land-and-deploy`（PR のマージとデプロイの見守り）、`setup-deploy`、`landing-report`、`modernize`（rebase と `git push --force-with-lease`）、`connect-chrome`、`open-gstack-browser`、`setup-browser-cookies`、`pair-agent`、`scrape`、`skillify`、`autoplan`（CEO・デザイン・DX・エンジニアリングのレビューを続けて流す）、`plan-devex-review`、`devex-review`、`setup-gbrain`、`sync-gbrain`、`ubicloud`、`benchmark-models`、`eval-plan`、`gstack`（ルート）、`_gstack-command`、`plan-tune`、`learn`、`runaway-stopper`、`write-skill`、`design-motion`。
+それより前から off のもの: `gstack-ship`（commit・`git push`・PR 作成。1.104.0.0 で `ship` から改名した。Claude Code 2.1.331 の組み込みのスキルと名前がぶつかり、読み込まれなくなったため。`skillOverrides` のキーも改名に合わせた）、`autoplan`（CEO・デザイン・DX・エンジニアリングのレビューを続けて流す）、`gstack`（ルート）、`_gstack-command`。
+
+<a name="gstack-not-installed"></a>
+
+### 入っていない（50。1.106.4.0 から）
+
+1.106.4.0 から、setup は既定のパック（core）のスキルと `gstack-upgrade` だけを `~/.claude/skills` にリンクする。`skill_packs` を設定していなかったので、更新で core に移り、それまで off か明示だけだった次の 50 件がリンクされなくなった（フォルダは gstack の中に残る）。2026-12-04 に、`skillOverrides` からも消した（off は名前だけで照合し、全プロジェクトの同じ名前のスキルを隠すため）。足すと `on` で入る（`./setup --pack <パック>`・`--include <名前>`。パックの一覧は `packs/skill-packs.json`）ので、足すときは `skillOverrides` も足す。
+
+- design: `design-consultation`、`design-html`、`design-motion`、`design-review`、`design-shotgun`、`plan-design-review`
+- ios: `ios-clean`、`ios-design-review`、`ios-fix`、`ios-qa`、`ios-sync`
+- browser: `browse`、`open-gstack-browser`（別名 `connect-chrome`）、`pair-agent`、`scrape`、`setup-browser-cookies`、`skillify`
+- release: `build-check`、`canary`、`document-release`（commit・`git push`・PR の編集まで行う）、`land-and-deploy`（PR のマージとデプロイの見守り）、`landing-report`、`modernize`（rebase と `git push --force-with-lease`）、`setup-deploy`
+- ops: `benchmark`、`benchmark-models`、`context-restore`、`context-save`、`eval-plan`、`health`、`learn`、`retro`、`runaway-stopper`、`ubicloud`
+- dev-tools: `codex`（`/codex-handoff` に置き換えた）、`deslop-shared-libs`、`devex-review`、`diagram`、`document-generate`（`document-release` と同じく push・PR の編集まで行う）、`guard`（`careful` と `freeze` を合わせたもの）、`make-pdf`、`plan-devex-review`、`plan-tune`、`qa-only`、`spec`（GitHub Issue を作り、`git worktree add` と `claude -p` を使う）、`test-audit`、`write-skill`
+- gbrain: `setup-gbrain`、`sync-gbrain`
+
+1.107.0.0 で足された `digital-twin`（dev-tools）も入っていない。gstack で廃止されたものは次のとおり。
 
 - `/investigate` は gstack で廃止された（CHANGELOG）。
 - `cso`（セキュリティ監査）は 1.104.0.0 で廃止された。公開された脆弱性 52 件の比較で、素直にセキュリティの監査を頼んだほうが多く見つけたため（CHANGELOG）。セキュリティのレビューは `/security-review` を使う。2026-12-01 に、保存先 `~/.gstack/security/cso` を sandbox の書き込み許可から外した。前の監査の報告はそこに残る（秘密ファイルをマスキングした写しを含みうる）。要らなければ、ユーザーが sandbox の外で消す。
 
 <a name="pstack"></a>
 
-## pstack（59）
+## pstack（60）
 
-呼び出しは `/pstack:<名前>`。`setup-pstack` 以外の 58 件は `disable-model-invocation: true` で、Claude からは起動できず、説明文も Claude に見えない。Claude Code ではすべて Claude のモデルで動く（Cursor の別モデルの指定は、セッションのモデルに置き換わる）。
+呼び出しは `/pstack:<名前>`。`setup-pstack` 以外の 59 件は `disable-model-invocation: true` で、Claude からは起動できず、説明文も Claude に見えない。Claude Code ではすべて Claude のモデルで動く（Cursor の別モデルの指定は、セッションのモデルに置き換わる）。
 
 | スキル | 機能 | 起動 | 状態 | 依存・制約 |
 | --- | --- | --- | --- | --- |
@@ -126,10 +141,11 @@
 | `setup-pstack` | pstack が使うモデルを設定する（`~/.claude/rules/pstack-models.md` を書く） | 自動 | 制限（`Skill(pstack:setup-pstack)` を deny） | 書き込み先が公開リポジトリの `claude/rules/` になる |
 
 - 依存（16。重点スキルが読む。直接は使わない）: `poteto-mode`、`in-your-own-words`、`unslop`、`principle-boundary-discipline`、`principle-encode-lessons-in-structure`、`principle-exhaust-the-design-space`、`principle-fix-root-causes`、`principle-foundational-thinking`、`principle-laziness-protocol`、`principle-make-operations-idempotent`、`principle-minimize-reader-load`、`principle-outcome-oriented-execution`、`principle-prove-it-works`、`principle-redesign-from-first-principles`、`principle-separate-before-serializing-shared-state`、`principle-subtract-before-you-add`。
-- 方針で使わない（36）: `automate-me`、`benchmark-checklist`、`bro`、`correct`、`create-formal-verification-skill`、`create-verification-skill`、`figure-it-out`、`ketchup`、`ketchup-video`、`maintain-formal-verification-skill`、`maintain-verification-skill`、`make-bot-ui`、`no-comments`、`poteto-help`、`recall`、`reflect`、`reframe`、`sharpen`、`show-me-your-work`、`statechart`、`swarm`、`tdd`、`teach`、`technical-writing`、`typescript-best-practices`、`principle-attack-the-premise`、`principle-build-the-lever`、`principle-experience-first`、`principle-explain-the-number`、`principle-guard-the-context-window`、`principle-migrate-callers-then-delete-legacy-apis`、`principle-model-the-domain`、`principle-never-block-on-the-human`、`principle-sequence-verifiable-units`、`principle-test-behavior-not-implementation`、`principle-type-system-discipline`。入力すれば動く（deny はスラッシュコマンドを止めない）。
+- 方針で使わない（37）: `automate-me`、`benchmark-checklist`、`bro`、`correct`、`create-formal-verification-skill`、`create-verification-skill`、`figure-it-out`、`ketchup`、`ketchup-video`、`maintain-formal-verification-skill`、`maintain-verification-skill`、`make-bot-ui`、`no-comments`、`no-prose`、`poteto-help`、`recall`、`reflect`、`reframe`、`sharpen`、`show-me-your-work`、`statechart`、`swarm`、`tdd`、`teach`、`technical-writing`、`typescript-best-practices`、`principle-attack-the-premise`、`principle-build-the-lever`、`principle-experience-first`、`principle-explain-the-number`、`principle-guard-the-context-window`、`principle-migrate-callers-then-delete-legacy-apis`、`principle-model-the-domain`、`principle-never-block-on-the-human`、`principle-sequence-verifiable-units`、`principle-test-behavior-not-implementation`、`principle-type-system-discipline`。入力すれば動く（deny はスラッシュコマンドを止めない）。
 - 分類の理由は [pstack の導入の plan](../docs/work/20261114_pstack-skill-routing/plan.md#decisions) にある。
 - `reframe`（0.15.47 で追加）は、作りたいものの説明から専門用語を 8〜12 個挙げ、隣の分野の用語も借りて、説明を書き直す。リンクを開いて確かめる（WebFetch）。何を作るかは `/office-hours`、要件の整理は `brainstorming` が主担当なので、`sharpen`・`teach` と同じく方針で使わない。依存のスキルを読まず、重点スキルからも読まれない。0.15.48 で、説明が 2〜3 個の別の問題に読めるときは、先に候補と見分け方を挙げ、いちばん見込みのあるものを選んでから用語を挙げるようになった。
 - `statechart`（方針で使わない）は 0.15.50 で、TLA+ のモデルに加えて Lean 4 の証明も図にするようになり、説明文が変わった。Lean のツールチェーンを mise で探し、Lake のパッケージでは `.lake/` を書く。
+- `no-prose`（0.15.51 で追加）は、エージェント向けの文章（`AGENTS.md`・`CLAUDE.md`・rules・スキル・設計の文書）を主張ごとに分け、強制できるものを型・lint・テストに置き換えて文章を消し、残りを目隠しの比較（3 つの条件を 3 回ずつ独立に動かし、別のベンダーの採点モデルで比べる）で削る。強制できる規則を仕組みに移す考え方は [INSTRUCTION_PLACEMENT.md](rules/INSTRUCTION_PLACEMENT.md) と同じだが、Claude Code ではすべて Claude のモデルで動くので採点を別のベンダーにできず、比べる実行も重い。Claude Code の改善は `claude-automation-recommender` と直接の編集が主担当なので、`correct`・`automate-me`・`reflect` と同じく方針で使わない。重点スキルからは読まれない。
 
 <a name="understand-anything"></a>
 
@@ -164,7 +180,7 @@
 | `code-style`（個人） | 命名・品質・スタイルの規則 | 自動 | 有効 | 全リポジトリに当たる個人の既定。リポジトリの規約・formatter・linter を優先する |
 | `salesforce-help`（個人） | help.salesforce.com の記事を読む | 自動 | 有効 | — |
 | `/socratic-tutor`（個人） | 1 つのテーマを、診断・習熟度の表（0〜5）・1 問ずつの問答・最終試験で教える | 明示 | 有効 | janestreet/agent_skills の `7c6715c`（2026-11-03）の写し。MIT なので `LICENSE.md` を同梱した。frontmatter に `disable-model-invocation: true` だけを足した（日本語の「〜について教えて」での誤起動を避けるため）。規則に載せていないので、Claude は起動も提案もしない。pstack `teach`（説明型。方針で使わない）とは役割が別 |
-| `modern-web-guidance`（個人） | Web 標準の書き方のガイド（HTML・CSS・クライアントの JS）を、CLI で検索・取得する。既存のコードの古い書き方の検出（`legacy-scan`）もある | 自動 | 有効 | npm の `modern-web-guidance` の SKILL.md を、`claude/scripts/update-modern-web-guidance.py` が変換した写し（Apache-2.0。`LICENSE.md` を同梱）。手で編集しない。CLI は mise で版を固定する（`mise/mise_config.toml`）。コマンドに `DISABLE_TELEMETRY=1` を付けてテレメトリを止める（`settings.json` の `env` に置くと Claude Code の機能フラグも止まるため）。npx 系（`npx`・`pnpx`・`pnpm`・`bunx`・`bun`・`yarn`・`npm`・`deno`）での実行は `permissions.deny` で拒否する（`check-repo.py` の `modern-web-guidance` が確かめる。絶対パスや `sh -c` で包んだ形には当たらない）。説明文は「MANDATORY: Execute FIRST for all HTML/CSS and clientside JS tasks」で、応答の末尾に `### Modern Web Guidance` の節を付ける（どちらも原文のまま）。計画は [作業文書](../docs/work/20261123_modern-web-guidance/plan.md) |
+| `modern-web-guidance`（個人） | Web 標準の書き方のガイド（HTML・CSS・クライアントの JS）を、CLI で検索・取得する。既存のコードの古い書き方の検出（`legacy-scan`）もある | 自動 | 有効 | npm の `modern-web-guidance` の SKILL.md を、`claude/scripts/update-modern-web-guidance.py` が変換した写し（Apache-2.0。`LICENSE.md` を同梱）。手で編集しない。CLI は mise で版を固定する（`mise/mise_config.toml`）。コマンドに `DISABLE_TELEMETRY=1` を付けてテレメトリを止める（`settings.json` の `env` に置くと Claude Code の機能フラグも止まるため）。npx 系（`npx`・`pnpx`・`pnpm`・`bunx`・`bun`・`yarn`・`npm`・`deno`）での実行は `permissions.deny` で拒否する（`check-repo.py` の `modern-web-guidance` が確かめる。絶対パスや `sh -c` で包んだ形には当たらない）。説明文は「MANDATORY: Execute FIRST for all HTML/CSS and clientside JS tasks」で、ガイドがコードに効いたときは、応答の要約に Modern Web Guidance への 1 行の言及を入れる（どちらも原文のまま。1.0.2 までは、応答の末尾に `### Modern Web Guidance` の節を付けた）。計画は [作業文書](../docs/work/20261123_modern-web-guidance/plan.md) |
 | `chrome-extensions`（個人） | Chrome 拡張機能（Manifest V3）の開発と、Chrome Web Store への公開のガイド | 自動 | 有効 | 同じ npm の配布物から、手を加えずに写す（`LICENSE.md` を同梱）。参照ファイルは上流の名前のまま置く（`check-repo.py` の `markdown-names` の例外）。CLI とネットワークは使わない |
 | `/pm-assist`（個人） | ゴールと期限のあるプロジェクトの現状・進め方・タスク・リスク・判断事項を整理する | 自動 | 有効 | 既定では書き込まない（保存は頼まれたときだけ。置き場所は DOCUMENTS.md の作業文書）。他の dotfiles の同名スキル（LICENSE なし）の考え方をもとに、文面は自分の言葉で書いた。起動の境界は description に書いた。起動テストの記録は [test-report.md](../docs/work/20261126_pm-assist-skill/test-report.md) にある |
 | `security-plan`（個人） | セキュリティの境界に触れる design・plan に「セキュリティの確かめ」の節（方式の関門、入口・信頼境界・失敗の表、前提の実測、否定テスト）を足し、落とし穴リスト（`PITFALLS.md`）を当てる。レビューで採用した指摘を、分類を付けて test-report に記録する（dotfiles の作業では落とし穴リストに戻し、ほかのリポジトリの記録は月に 1 回集める） | 自動 | 有効 | `writing-plans`・`brainstorming` に添えて使い、主担当にはしない。高リスクでは、実装の前に plan の challenge（`/codex-handoff challenge`）を提案する（Codex の 5 回に数える。Plan Mode と、外部のモデルに渡さない材料がある作業では、新しいサブエージェントで行う）。落とし穴リストは自分のレビュー指摘から作り、項目 50 個までにする。計画は [作業文書](../docs/work/20261201_KAD-88_security-plan/plan.md) |
@@ -232,7 +248,7 @@
 | SessionStart | understand-anything | `config.json` の `autoUpdate` が true のリポジトリだけ、グラフの更新を指示する |
 | PermissionRequest（ExitPlanMode） | crit | `crit plan-hook` |
 | Notification・Stop | settings | 通知音 |
-| PreToolUse（Bash） | gstack のスキル | `careful`・`guard`・`freeze` を起動したセッションだけ |
+| PreToolUse（Bash） | gstack のスキル | `careful`・`freeze` を起動したセッションだけ |
 
 - understand-anything や superpowers の一部の手順（一時ファイルの削除など）は、`validate-command.sh` で止まることがある。
 
@@ -255,18 +271,18 @@
 | TDD・デバッグ・実装計画 | superpowers | `/pstack:how`・`/pstack:why`（原因が設計の意図に関わるとき） | pstack `tdd` |
 | 何を作るか | `/office-hours`（明示だけ。Claude は提案する） | — | 同じ要件に `brainstorming` を重ねない |
 | プロジェクトの運営 | `/pm-assist` | — | チケットや 1 日のタスクの分解、開発中の変更や設計のリスク（スキルなし）。何を作るかは `/office-hours`、機能の要件は `brainstorming`、実装の計画は `writing-plans` |
-| 機能の要件・設計 | `brainstorming` → `writing-plans` | `security-plan`（セキュリティの境界に触れる plan）、`/pstack:architect with checkpoint`（複雑か高リスク） | `/spec`・`/plan-eng-review`・`/autoplan`（無効） |
+| 機能の要件・設計 | `brainstorming` → `writing-plans` | `security-plan`（セキュリティの境界に触れる plan）、`/pstack:architect with checkpoint`（複雑か高リスク） | `/plan-eng-review`・`/autoplan`（無効）、`spec`（入っていない） |
 | 変更の影響 | Claude 自身の読解 | `/pstack:blast-radius`（高リスク） | `understand-diff`（グラフが前提） |
 | 差分のレビュー（今のブランチ） | `/review` | `/pstack:interrogate`（高リスクで実行による証明が要るとき） | 同じ差分に `/code-review`、`requesting-code-review` |
 | 今のブランチ以外の PR のレビュー | `/code-review medium <PR の URL>`（チェックアウトしない。作者を問わない） | 全体が要るときは人間が読む | gstack の `/review`（チェックアウトして書き換える）、`/security-review`・`codex review`・`interrogate`（今のブランチを見る）、`--comment`・`--fix`、手元への取り込み、`ultra`（Claude のアカウントに GitHub をつなぐ） |
-| 独立したモデルのレビュー | `/codex-handoff`（ユーザーが通常のターミナルで `codex review` を実行する） | challenge（`/codex-handoff full`・`challenge`。セキュリティの境界・設計判断を含む変更） | `/codex`（無効。Bash から拒否される）、`interrogate`・`arena`（Claude 同士） |
+| 独立したモデルのレビュー | `/codex-handoff`（ユーザーが通常のターミナルで `codex review` を実行する） | challenge（`/codex-handoff full`・`challenge`。セキュリティの境界・設計判断を含む変更） | gstack の `codex`（入っていない）、`interrogate`・`arena`（Claude 同士） |
 | 計画の人間レビュー | `/crit-review` | — | `/crit:crit`（sandbox で動かない） |
 | セキュリティ | `/security-review`（実装の後） | `security-plan`（plan の段階）、plan の challenge（`/codex-handoff challenge`。高リスク、実装の前） | — |
 | コードの理解 | 通常の読解・Explore | `understand-chat`（グラフがあるとき）、`/pstack:how` | `/understand-anything:understand` を自分で起動しない |
-| E2E・ブラウザ | Playwright MCP（Claude が操作して調べるとき） | `@playwright/test`（繰り返す確認。人間か CI が実行する） | `/qa`・`/qa-only`・`/browse`（無効）、`claude-in-chrome` |
-| PR・リリース | CLAUDE.md の Git 節、`/commit-staged-pr` | — | `/gstack-ship`・`/document-release`（無効）、finishing の push |
-| 文脈の保存 | 自動の圧縮 | `claude --resume`（別のセッションで続ける） | pstack `recall`・`ketchup`、`/context-save`・`/context-restore`（無効） |
-| Claude Code の改善 | `claude-automation-recommender`、直接の編集 | `writing-skills` | pstack `correct`・`automate-me`・`reflect` |
+| E2E・ブラウザ | Playwright MCP（Claude が操作して調べるとき） | `@playwright/test`（繰り返す確認。人間か CI が実行する） | `/qa`（無効）、`qa-only`・`browse`（入っていない）、`claude-in-chrome` |
+| PR・リリース | CLAUDE.md の Git 節、`/commit-staged-pr` | — | `/gstack-ship`（無効）、`document-release`（入っていない）、finishing の push |
+| 文脈の保存 | 自動の圧縮 | `claude --resume`（別のセッションで続ける） | pstack `recall`・`ketchup`、`context-save`・`context-restore`（入っていない） |
+| Claude Code の改善 | `claude-automation-recommender`、直接の編集 | `writing-skills` | pstack `correct`・`automate-me`・`reflect`・`no-prose` |
 
 <a name="upgrade"></a>
 
@@ -308,7 +324,7 @@
 | pstack | [README の「スキル・プラグインのアップデート」](README.md#setup-update)の手順で、hooks・スキルの一覧・依存を見直す。新しいスキルが増えても deny は広がらない |
 | superpowers | SessionStart で注入する `using-superpowers` の変化を見る。とくに、ユーザーの指示を優先するという一文が残っているか |
 | 個人スキル `socratic-tutor` | `update-skills.sh` の対象外。上流の変更は `gh api 'repos/janestreet/agent_skills/commits?path=socratic-tutor/SKILL.md&per_page=1' --jq '.[0].sha'` で、[個人スキルの表](#crit)のコミットと比べる。写し直すときは `disable-model-invocation: true` を残し、`LICENSE.md` も比べる |
-| 個人スキル `modern-web-guidance`・`chrome-extensions` | `update-skills.sh` の手順 `modern-web-guidance`（`claude/scripts/update-modern-web-guidance.py`）は、npm に新しい版があると、最後に「取り込みを待つ更新」と表示する。何も書かないので、取り込むまで毎回出る。取り込むときは、(1) 中身を確かめる: Claude のセッションでも動く `--out <dir> --latest` で一時ディレクトリに書き、取り込み済みのスキルと比べて、SkillSpector（`--no-llm`）の要約を見る。(2) 作業ブランチで、通常のターミナルから `/usr/bin/python3 -I -B ~/dotfiles/claude/scripts/update-modern-web-guidance.py --apply` を実行する。2 つのスキルと `mise/mise_config.toml` の版を書き（両方そろって書けたときだけ残す）、パス付きの戻し方を表示する。書いた時点で有効になり、mise は足りない版を自動で入れうる。`check-repo.py` は `.github/scripts` が sandbox から書けるので、`--apply` からは実行せず、Claude のセッション（sandbox の中）で実行する。(3) PR にし、マージしてから `mise install` を実行する。次のどれかがあると、何も書かずに失敗する: frontmatter のキー（`name`・`description`・`license`・`metadata` 以外）、SKILL.md の LF 以外の改行、読み込み時に実行する書き方（`` !`…` ``・` ```! `）、package.json の依存・インストール時のスクリプト・`modern-web-guidance` 以外の `bin`・tarball にない `bin` の参照先、変換できない npx 系の指示、`package/` の外のエントリー・`binding.gyp`、正規でないパス・ドットで始まる名前・大文字小文字だけが違う名前、`chrome-extensions` の `SKILL.md`・`skill-version.txt`・`references/**/*.md` 以外のファイル。中身を確かめてから、スクリプトの規則を直すか手で取り込む |
+| 個人スキル `modern-web-guidance`・`chrome-extensions` | `update-skills.sh` の手順 `modern-web-guidance`（`claude/scripts/update-modern-web-guidance.py`）は、npm に新しい版があると、最後に「取り込みを待つ更新」と表示する。何も書かないので、取り込むまで毎回出る。取り込むときは、(1) 中身を確かめる: Claude のセッションでも動く `--out <dir> --latest` で一時ディレクトリに書き、取り込み済みのスキルと比べて、SkillSpector（`--no-llm`）の要約を見る。SkillSpector 2.13.8 は sandbox の中では import に失敗し、要約が出ない（依存の anthropic SDK の `anthropic/lib/credentials/` が denyRead の `**/credentials` に当たる。2026-12-04 に確かめた）ので、通常のターミナルで `skillspector scan <dir>/modern-web-guidance --no-llm` を実行する。(2) 作業ブランチで、通常のターミナルから `/usr/bin/python3 -I -B ~/dotfiles/claude/scripts/update-modern-web-guidance.py --apply` を実行する。2 つのスキルと `mise/mise_config.toml` の版を書き（両方そろって書けたときだけ残す）、パス付きの戻し方を表示する。書いた時点で有効になり、mise は足りない版を自動で入れうる。`check-repo.py` は `.github/scripts` が sandbox から書けるので、`--apply` からは実行せず、Claude のセッション（sandbox の中）で実行する。(3) PR にし、マージしてから `mise install` を実行する。次のどれかがあると、何も書かずに失敗する: frontmatter のキー（`name`・`description`・`license`・`metadata` 以外）、SKILL.md の LF 以外の改行、読み込み時に実行する書き方（`` !`…` ``・` ```! `）、package.json の依存・インストール時のスクリプト・`modern-web-guidance` 以外の `bin`・tarball にない `bin` の参照先、変換できない npx 系の指示、`package/` の外のエントリー・`binding.gyp`、正規でないパス・ドットで始まる名前・大文字小文字だけが違う名前、`chrome-extensions` の `SKILL.md`・`skill-version.txt`・`references/**/*.md` 以外のファイル。中身を確かめてから、スクリプトの規則を直すか手で取り込む |
 
 <a name="measurement"></a>
 

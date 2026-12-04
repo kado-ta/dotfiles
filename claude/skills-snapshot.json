@@ -15,7 +15,7 @@
     "understand-anything:tour-builder"
   ],
   "gstack": {
-    "version": "1.105.4.0"
+    "version": "1.107.0.0"
   },
   "plugin_hooks": {
     "crit@crit": [
@@ -49,7 +49,7 @@
       "scopes": [
         "user"
       ],
-      "version": "0.15.50"
+      "version": "0.15.51"
     },
     "ruby-lsp@claude-plugins-official": {
       "enabled": true,
@@ -90,46 +90,6 @@
       "provider": "gstack",
       "user_invocable": true
     },
-    "benchmark": {
-      "description": "sha256:dce21f2b56c2c439",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
-    "benchmark-models": {
-      "description": "sha256:128c8959ede9cbe6",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
-    "browse": {
-      "description": "sha256:ff34f439f758ff9b",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
-    "build-check": {
-      "description": "sha256:5a39a9a1e59ddafb",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
-    "canary": {
-      "description": "sha256:609000f2c4e97884",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
     "careful": {
       "description": "sha256:5a7d5e48d2887962",
       "dmi": false,
@@ -162,14 +122,6 @@
       "provider": "personal",
       "user_invocable": true
     },
-    "codex": {
-      "description": "sha256:fe1e26c7cd74cd68",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
     "codex-handoff": {
       "description": "sha256:56d449f3ab7b59ac",
       "dmi": false,
@@ -184,30 +136,6 @@
       "hooks": null,
       "override": "on",
       "provider": "personal",
-      "user_invocable": true
-    },
-    "connect-chrome": {
-      "description": "sha256:63fe6cce977a5b6b",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
-    "context-restore": {
-      "description": "sha256:a4bdae4a4d25b6fa",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
-    "context-save": {
-      "description": "sha256:c4b4eb5cdd768091",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
       "user_invocable": true
     },
     "crit-review": {
@@ -242,94 +170,6 @@
       "provider": "crit",
       "user_invocable": true
     },
-    "design-consultation": {
-      "description": "sha256:992f651462b3ff37",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
-    "design-html": {
-      "description": "sha256:c47222328b5f5a94",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
-    "design-motion": {
-      "description": "sha256:1d307339acf94b67",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
-    "design-review": {
-      "description": "sha256:659a157fae28aaac",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
-    "design-shotgun": {
-      "description": "sha256:cf10b4a89e7c26f8",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
-    "deslop-shared-libs": {
-      "description": "sha256:045a93e0291e3674",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
-    "devex-review": {
-      "description": "sha256:0eb9784580ad190f",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
-    "diagram": {
-      "description": "sha256:b4ea81ed9b23c52d",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
-    "document-generate": {
-      "description": "sha256:047690f3eca44b03",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
-    "document-release": {
-      "description": "sha256:5fd5be4f888ea664",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
-    "eval-plan": {
-      "description": "sha256:a362b90f137484c2",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
     "freeze": {
       "description": "sha256:d45e207a0bfb3d8d",
       "dmi": false,
@@ -362,94 +202,6 @@
       "provider": "gstack",
       "user_invocable": true
     },
-    "guard": {
-      "description": "sha256:f36c03bf70b81d8a",
-      "dmi": false,
-      "hooks": "sha256:3cea7982471bd8d1",
-      "override": "user-invocable-only",
-      "provider": "gstack",
-      "user_invocable": true
-    },
-    "health": {
-      "description": "sha256:e71e7acd4d50277b",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
-    "ios-clean": {
-      "description": "sha256:5f7313dd5fb35d2f",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
-    "ios-design-review": {
-      "description": "sha256:5bbcf7610467f0d6",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
-    "ios-fix": {
-      "description": "sha256:0d2282f38483049b",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
-    "ios-qa": {
-      "description": "sha256:a4864948814d1adf",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
-    "ios-sync": {
-      "description": "sha256:52306480f6ff0e34",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
-    "land-and-deploy": {
-      "description": "sha256:a67806f4bf8c848f",
-      "dmi": true,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
-    "landing-report": {
-      "description": "sha256:2feb11c4d15baa79",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
-    "learn": {
-      "description": "sha256:3a2d60076fb23bc1",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
-    "make-pdf": {
-      "description": "sha256:a7e0b598f058f25e",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
     "modern-web-guidance": {
       "description": "sha256:9d6677815983e05b",
       "dmi": false,
@@ -458,35 +210,11 @@
       "provider": "personal",
       "user_invocable": true
     },
-    "modernize": {
-      "description": "sha256:0af712620c26e5a0",
-      "dmi": true,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
     "office-hours": {
       "description": "sha256:33d38d115f39722b",
       "dmi": false,
       "hooks": null,
       "override": "user-invocable-only",
-      "provider": "gstack",
-      "user_invocable": true
-    },
-    "open-gstack-browser": {
-      "description": "sha256:63fe6cce977a5b6b",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
-    "pair-agent": {
-      "description": "sha256:73d7e8bdee906e73",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
       "provider": "gstack",
       "user_invocable": true
     },
@@ -498,32 +226,8 @@
       "provider": "gstack",
       "user_invocable": true
     },
-    "plan-design-review": {
-      "description": "sha256:a6adb9b631202902",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
-    "plan-devex-review": {
-      "description": "sha256:0310dcd3034fc564",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
     "plan-eng-review": {
-      "description": "sha256:97b8b4a999ef6774",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
-    "plan-tune": {
-      "description": "sha256:81fad45d3aaa62b3",
+      "description": "sha256:03b0531f343f6764",
       "dmi": false,
       "hooks": null,
       "override": "off",
@@ -684,6 +388,14 @@
     },
     "pstack:no-comments": {
       "description": "sha256:9efba35040913bc3",
+      "dmi": true,
+      "hooks": null,
+      "override": null,
+      "provider": "pstack",
+      "user_invocable": true
+    },
+    "pstack:no-prose": {
+      "description": "sha256:b7f73997cf0cf285",
       "dmi": true,
       "hooks": null,
       "override": null,
@@ -1018,35 +730,11 @@
       "provider": "gstack",
       "user_invocable": true
     },
-    "qa-only": {
-      "description": "sha256:457f8c1d86fd63b5",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
-    "retro": {
-      "description": "sha256:92ea98595f6063cd",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
     "review": {
       "description": "sha256:0d3a172d7880482f",
       "dmi": false,
       "hooks": null,
       "override": "on",
-      "provider": "gstack",
-      "user_invocable": true
-    },
-    "runaway-stopper": {
-      "description": "sha256:620c12309c0667ed",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
       "provider": "gstack",
       "user_invocable": true
     },
@@ -1058,14 +746,6 @@
       "provider": "personal",
       "user_invocable": true
     },
-    "scrape": {
-      "description": "sha256:f417d2d0ca7bb0b5",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
     "security-plan": {
       "description": "sha256:77e238ae33fa91f3",
       "dmi": false,
@@ -1074,52 +754,12 @@
       "provider": "personal",
       "user_invocable": true
     },
-    "setup-browser-cookies": {
-      "description": "sha256:8aa6200947d1e197",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
-    "setup-deploy": {
-      "description": "sha256:b52c1a4434e33a77",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
-    "setup-gbrain": {
-      "description": "sha256:c1bdbc036a0c0b00",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
-    "skillify": {
-      "description": "sha256:8c4e02a1bd408cb8",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
     "socratic-tutor": {
       "description": "sha256:41b0c4b8d0328ca9",
       "dmi": true,
       "hooks": null,
       "override": "on",
       "provider": "personal",
-      "user_invocable": true
-    },
-    "spec": {
-      "description": "sha256:12ead099ad73756e",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
       "user_invocable": true
     },
     "superpowers:brainstorming": {
@@ -1242,36 +882,12 @@
       "provider": "superpowers",
       "user_invocable": true
     },
-    "sync-gbrain": {
-      "description": "sha256:b81eff8213ec7a7f",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
     "sync-skill-docs": {
       "description": "sha256:dce40737b1a63f0f",
       "dmi": false,
       "hooks": null,
       "override": "on",
       "provider": "project",
-      "user_invocable": true
-    },
-    "test-audit": {
-      "description": "sha256:c0d9f87de07fe632",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
-      "user_invocable": true
-    },
-    "ubicloud": {
-      "description": "sha256:a429a7294b589554",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
       "user_invocable": true
     },
     "understand-anything:understand": {
@@ -1351,14 +967,6 @@
       "dmi": false,
       "hooks": null,
       "override": "user-invocable-only",
-      "provider": "gstack",
-      "user_invocable": true
-    },
-    "write-skill": {
-      "description": "sha256:9d8597df063829bc",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
       "provider": "gstack",
       "user_invocable": true
     }
