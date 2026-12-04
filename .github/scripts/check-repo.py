@@ -1,5 +1,5 @@
-"""公開リポジトリとして守る不変条件、設定ファイルの構文、Markdown の規約、手元と CI の検査ツールの版、CI の hook-tests の
-実行条件を検査する。
+"""公開リポジトリとして守る不変条件、設定ファイルの構文、設定どうしが黙って食い違わないこと（Ghostty と zsh のキー、
+herdr のサイドバーの幅、リンク元）、Markdown の規約、手元と CI の検査ツールの版、CI の hook-tests の実行条件を検査する。
 
 使い方: python3 -B .github/scripts/check-repo.py [ROOT]
 検査ごとに PASS / FAIL を出し、1 件でも失敗すれば終了コード 1 を返す。
@@ -181,6 +181,22 @@ LINK_GUARD_PRELUDE = (
 # 前置きの if の深さを数えるための fi と、1 行で閉じる if（…; fi）。
 SHELL_FI = re.compile(r"\s*fi\b")
 SHELL_ONE_LINE_FI = re.compile(r";\s*fi\b")
+# リンク用のスクリプトのリンク元が、リポジトリにあること（link-guard と同じ範囲）。リンク元を消したり名前を変えたりしても、
+# ln -snf は切れたリンクを黙って作る。最初の語が ln・link（ラッパーの関数）の行（字下げも可）の、"$SCRIPT_DIR/<パス>" の
+# 形のリンク元を確かめる。
+LINK_SOURCE = re.compile(r"\$(?:SCRIPT_DIR|\{SCRIPT_DIR\})/([^$`*?\[\]~]*)")
+LINK_VARIABLE = re.compile(r"\$(?:(\w+)|\{(\w+)\})")
+# ラッパーの関数の定義の行（link () {。link() { は最初の語が link でないので、もともと見ない）。呼ぶ側の行で確かめる。
+LINK_DEFINITION = re.compile(r"[ \t]*link[ \t]*\([ \t]*\)[ \t]*\{?[ \t]*(?:#.*)?")
+# リンク元を変数で渡すので、確かめない ln・link（スクリプト → 変数の名前）。ほかの変数や形は FAIL にする。
+LINK_SOURCE_VARIABLES = {
+    # link() の中（呼ぶ側の行で確かめる）と、スクリプトが作る gitignore 済みのファイル（aws/config・aws/credentials）。
+    "aws/link.sh": {"src", "AWS_CONFIG_FILE", "AWS_CREDS_FILE"},
+    # bin/.??* のループ。あるものだけをリンクする。
+    "bin/link.sh": {"dotfile"},
+    # link() の中と、skills/*/ のループ。
+    "claude/setup.sh": {"src", "skill_dir"},
+}
 # Ghostty で unbind にした修飾キー＋矢印はシェルに届く。zsh に割り当てがないと、列の残り（;11A など）が入力行に入る
 # （35a6783）。ほかの割り当てが同じ頭の部分（^[[1;11 など）を持つあいだは、列ごと捨てられて隠れるが、その割り当てを
 # 外すと漏れ出すので、それぞれの列に割り当てを求める（KAD-106 の試験記録）。zsh を動かさずに zsh/bindkey.zsh を読む
@@ -1198,6 +1214,70 @@ def check_link_guard(root):
     return errors
 
 
+def link_source_error(rel, n, root_files, root_dirs, line):
+    """1 行の ln・link のリンク元を確かめ、問題があればメッセージを、なければ None を返す。"""
+    unreadable = (f'{rel}:{n}: cannot tell the link source; start the line with ln or link and write the source as '
+                  '"$SCRIPT_DIR/<path>", or add the variable to LINK_SOURCE_VARIABLES with the reason')
+    if line.split()[:1] not in (["ln"], ["link"]):
+        return unreadable
+    # '…' と \$ の中の $ を bash は展開しないが、shlex で引用を外すと区別できないので、元の行で止める（コメントの中も）。
+    if "'" in line or "\\" in line:
+        return f"{rel}:{n}: the link line contains ' or \\, which this check cannot read; remove them, comments included"
+    try:
+        args = shlex.split(line, comments=True)
+    except ValueError:
+        return unreadable
+    operands = [arg for arg in args[1:] if not arg.startswith("-")]
+    if len(operands) != 2:
+        return unreadable
+    source = operands[0]
+    m = LINK_SOURCE.fullmatch(source)
+    if m:
+        sub = m.group(1)
+        # . と .. は normpath で消えるが、bash では途中がファイルやないディレクトリだと解決できない（config/. など）。
+        # リンク元を書き直させ、外を指す値もログに出さない。
+        if {".", ".."} & set(sub.split("/")):
+            return f"{rel}:{n}: link source must not contain . or .. (write the path below $SCRIPT_DIR without them)"
+        # bash の $SCRIPT_DIR//x は $SCRIPT_DIR/x。join は / で始まる側の前を捨てるので、先頭の / を外してからつなぐ。
+        path = posixpath.normpath(posixpath.join(posixpath.dirname(rel), sub.lstrip("/")))
+        # CI のログは公開されるので、ユーザー名を含むパスは出さない（local-paths と同じ）。
+        shown = "" if has_real_user_path("/" + path) else f" {path}"
+        # 末尾の / はディレクトリだけを指す（ファイルなら ln は切れたリンクを作る）。normpath が / を消すので先に見る。
+        if sub.endswith("/") and path not in root_dirs:
+            return f"{rel}:{n}: link source{shown} ends with / but is not a directory in the repository"
+        if path not in root_files and path not in root_dirs:
+            return f"{rel}:{n}: link source{shown} is not in the repository"
+        return None
+    m = LINK_VARIABLE.fullmatch(source)
+    if m and (m.group(1) or m.group(2)) in LINK_SOURCE_VARIABLES.get(rel, ()):
+        return None
+    return unreadable
+
+
+def check_link_sources(root):
+    files = repo_files(root)
+    root_files = set(files)
+    root_dirs = {str(p) for f in files for p in PurePosixPath(f).parents} - {"."}
+    errors = []
+    for rel in files:
+        if not rel.endswith(".sh") or rel.startswith(LINK_GUARD_EXEMPT):
+            continue
+        try:
+            lines = (root / rel).read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeDecodeError) as e:
+            # link-guard と同じく、1 本読めないだけでほかのスクリプトの結果を隠さず、絶対パスも出さない。
+            errors.append(f"{rel}: cannot read ({type(e).__name__}), so the link sources are not checked")
+            continue
+        for n, line in enumerate(lines, 1):
+            if SHELL_BLANK_OR_COMMENT.fullmatch(line) or LINK_DEFINITION.fullmatch(line):
+                continue
+            if line.split()[:1] in (["ln"], ["link"]) or LN_COMMAND.search(line):
+                error = link_source_error(rel, n, root_files, root_dirs, line)
+                if error:
+                    errors.append(error)
+    return errors
+
+
 def ghostty_arrow(part):
     """Ghostty 1.4.0 が矢印のキーとして受け付ける綴りなら CSI の最後の文字（A〜D）を、ほかは None を返す。"""
     for name, final in GHOSTTY_ARROWS.items():
@@ -1503,6 +1583,7 @@ CHECKS = (
     ("mise-paranoid", check_mise_paranoid),
     ("rerere", check_rerere),
     ("link-guard", check_link_guard),
+    ("link-sources", check_link_sources),
     ("ghostty-zsh-keys", check_ghostty_zsh_keys),
     ("herdr-sidebar", check_herdr_sidebar),
     ("syntax", check_syntax),
