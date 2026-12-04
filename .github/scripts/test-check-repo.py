@@ -2079,6 +2079,41 @@ class CheckRepoTests(unittest.TestCase):
         self.write_keys("keybind = super+alt+t=unbind\nkeybind = super+alt+arrow_up=goto_split:up\n", None)
         self.assert_passes()
 
+    def test_herdr_sidebar_out_of_bounds_fails(self):
+        # herdr は sidebar_width を [sidebar_min_width, sidebar_max_width] に切り詰め、下限が上限を超えると [ui] を丸ごと
+        # 捨てる（幅を書いていなくても）。キーがなければ既定値（18・36）。
+        for ui, fragment in (("sidebar_width = 40\n", "ui.sidebar_width (40)"),
+                             ("sidebar_width = 10\n", "ui.sidebar_width (10)"),
+                             ("sidebar_width = 50\nsidebar_max_width = 40\n", "ui.sidebar_width (50)"),
+                             ("sidebar_width = 20\nsidebar_min_width = 30\nsidebar_max_width = 40\n",
+                              "ui.sidebar_width (20)"),
+                             ("sidebar_min_width = 30\nsidebar_max_width = 20\n",
+                              "ui.sidebar_min_width (30) must not exceed sidebar_max_width (20)"),
+                             ("sidebar_max_width = 10\n", "ui.sidebar_min_width (18) must not exceed sidebar_max_width (10)"),
+                             ("sidebar_width = 35\nsidebar_min_width = 40\nsidebar_max_width = 30\n",
+                              "ui.sidebar_min_width (40) must not exceed")):
+            with self.subTest(ui=ui):
+                self.write("config/herdr/config.toml", "[ui]\n" + ui)
+                self.assert_fails("FAIL herdr-sidebar", "config/herdr/config.toml:", fragment)
+
+    def test_herdr_sidebar_values_not_u16_fail(self):
+        # herdr は 3 つを u16 で読み、型や範囲が合わなければ設定全体を捨てる（幅を書いていなくても）。
+        for ui in ('sidebar_width = "40"\n', "sidebar_width = true\n", "sidebar_width = 40.0\n",
+                   'sidebar_width = 30\nsidebar_max_width = "40"\n', 'sidebar_max_width = "40"\n',
+                   "sidebar_max_width = 70000\n", "sidebar_max_width = 65536\n", "sidebar_min_width = -1\n",
+                   "sidebar_width = 70000\nsidebar_max_width = 70000\n"):
+            with self.subTest(ui=ui):
+                self.write("config/herdr/config.toml", "[ui]\n" + ui)
+                self.assert_fails("FAIL herdr-sidebar", "must be an integer")
+
+    def test_herdr_sidebar_within_bounds_passes(self):
+        # u16 の端（0・65535）も通す。
+        for ui in ("sidebar_width = 40\nsidebar_max_width = 40\n", "sidebar_width = 18\n", "sidebar_max_width = 20\n", "",
+                   "sidebar_max_width = 65535\n", "sidebar_width = 0\nsidebar_min_width = 0\n"):
+            with self.subTest(ui=ui):
+                self.write("config/herdr/config.toml", "[ui]\n" + ui)
+                self.assert_passes()
+
     def test_unexpected_additional_directory_fails(self):
         # 作業ディレクトリとして数えられ、blockWritesOutsideWorkingDirectories がそこでは効かなくなる。
         data = settings()

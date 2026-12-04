@@ -219,6 +219,13 @@ ZSH_BINDKEY_LINE = re.compile(
     r"""bindkey[ \t]+(['"])((?:(?!['"\\$`])[!-~])+)\1[ \t]+([A-Za-z0-9_.-]+)(?:[ \t]+(?:#.*)?)?""")
 # 主のキーマップを emacs に選び直す。それまでの割り当てが効かなくなることがあるので、数え直す。
 ZSH_EMACS_LINE = re.compile(r"bindkey[ \t]+-e(?:[ \t]+(?:#.*)?)?")
+# herdr は描画のときに sidebar_width を [sidebar_min_width, sidebar_max_width] に切り詰め、範囲の外の値は黙って効かない
+# （herdr config check も検出しない）。下限が上限を超えると [ui] を丸ごと捨て、3 つのどれかが u16 でなければ設定全体を
+# 捨てる。キーがないときの既定値は herdr 0.9.5 のもの（src/config/model.rs）。
+HERDR_CONFIG = "config/herdr/config.toml"
+HERDR_SIDEBAR_KEYS = ("sidebar_width", "sidebar_min_width", "sidebar_max_width")
+HERDR_SIDEBAR_DEFAULTS = {"sidebar_min_width": 18, "sidebar_max_width": 36}
+U16_MAX = 65535
 # ユーザー設定のこれらのリストは、~/ でも / でも始まらないパスが ~/.claude を起点にし、黙って効かない。
 SANDBOX_PATH_LISTS = ("denyRead", "denyWrite", "allowWrite", "allowRead")
 # additionalDirectories は作業ディレクトリとして数えられ、そこでは WRITE_BLOCK が効かない。
@@ -1302,6 +1309,28 @@ def check_ghostty_zsh_keys(root):
     return errors
 
 
+def check_herdr_sidebar(root):
+    path = root / HERDR_CONFIG
+    if not path.is_file():
+        return []
+    ui = tomllib.loads(path.read_text(encoding="utf-8")).get("ui", {})
+    # TOML の true も Python では int なので、bool を除く。
+    wrong = [key for key in HERDR_SIDEBAR_KEYS if key in ui and
+             (not isinstance(ui[key], int) or isinstance(ui[key], bool) or not 0 <= ui[key] <= U16_MAX)]
+    if wrong:
+        return [f"{HERDR_CONFIG}: ui.{key} must be an integer from 0 to {U16_MAX}; herdr ignores the whole config "
+                "otherwise" for key in wrong]
+    low, high = (ui.get(key, default) for key, default in HERDR_SIDEBAR_DEFAULTS.items())
+    if low > high:
+        return [f"{HERDR_CONFIG}: ui.sidebar_min_width ({low}) must not exceed sidebar_max_width ({high}); "
+                "herdr ignores the whole [ui] table otherwise"]
+    width = ui.get("sidebar_width")
+    if width is not None and not low <= width <= high:
+        return [f"{HERDR_CONFIG}: ui.sidebar_width ({width}) must be between sidebar_min_width ({low}) and "
+                f"sidebar_max_width ({high}); herdr clamps it to that range"]
+    return []
+
+
 def strip_jsonc(text):
     """JSONC のコメントと、閉じ括弧の直前の末尾のカンマを空白に替える。改行は残すので、行番号はずれない。
 
@@ -1475,6 +1504,7 @@ CHECKS = (
     ("rerere", check_rerere),
     ("link-guard", check_link_guard),
     ("ghostty-zsh-keys", check_ghostty_zsh_keys),
+    ("herdr-sidebar", check_herdr_sidebar),
     ("syntax", check_syntax),
     ("markdown-names", check_markdown_names),
     ("markdown-links", check_markdown_links),
