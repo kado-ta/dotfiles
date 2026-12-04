@@ -181,6 +181,44 @@ LINK_GUARD_PRELUDE = (
 # 前置きの if の深さを数えるための fi と、1 行で閉じる if（…; fi）。
 SHELL_FI = re.compile(r"\s*fi\b")
 SHELL_ONE_LINE_FI = re.compile(r";\s*fi\b")
+# Ghostty で unbind にした修飾キー＋矢印はシェルに届く。zsh に割り当てがないと、列の残り（;11A など）が入力行に入る
+# （35a6783）。ほかの割り当てが同じ頭の部分（^[[1;11 など）を持つあいだは、列ごと捨てられて隠れるが、その割り当てを
+# 外すと漏れ出すので、それぞれの列に割り当てを求める（KAD-106 の試験記録）。zsh を動かさずに zsh/bindkey.zsh を読む
+# （CI に zsh がない）。
+GHOSTTY_CONFIG = "ghostty/config"
+GHOSTTY_LINK = "ghostty/link.sh"
+ZSH_BINDKEY = "zsh/bindkey.zsh"
+# Ghostty は空白とタブだけで区切り、全角空白などを含む行を拒否する（前の行の割り当てが残る）ので、そうした keybind の行は
+# 読まずに FAIL にする。
+GHOSTTY_KEYBIND = re.compile(r"[ \t]*keybind[ \t]*=[ \t]*(.*?)[ \t]*")
+# 矢印の向きと、CSI 1;<n><文字> の最後の文字。Ghostty 1.4.0 が受け付ける綴りは arrow_<向き>（大文字・小文字を問わない）、
+# Arrow<向き>（ArrowUp）、<向き>（小文字だけ）で、Up・arrowup などは拒否する（+validate-config で確かめた）。
+GHOSTTY_ARROWS = {"up": "A", "down": "B", "right": "C", "left": "D"}
+# 修飾キーは小文字だけを受け付ける（Super・Alt は拒否する）。
+GHOSTTY_MODIFIERS = {"shift": "shift", "ctrl": "ctrl", "control": "ctrl", "alt": "alt", "opt": "alt", "option": "alt",
+                     "super": "super", "cmd": "super", "command": "super"}
+# 矢印を含む行かの判定。拒否される綴りや、接頭辞（:）・続けて押すキー（>）・キーテーブル（/）の中の矢印も拾う。
+GHOSTTY_ARROW_WORD = re.compile(r"(?i)(?:arrow_?)?(?:up|down|left|right)")
+GHOSTTY_TRIGGER_SEPARATOR = re.compile(r"[+:>/=\s]")
+# unbind でなくてもキーをシェルに送る接頭辞（Ghostty の +show-config --docs）。ほかの接頭辞（global:・all:）は扱わない。
+GHOSTTY_PASSING_PREFIXES = {"unconsumed", "performable"}
+# 矢印の行の action として読むもの（Ghostty 1.4.0 の +validate-config で確かめた）。綴りを誤った action（goto_splt・
+# Unbind）は行ごと拒否され、前の unbind が残るので、ほかの action の行は読めない行にする。足すときは +validate-config で
+# 確かめてから足す。action の前の空白と行末のコメント（Ghostty が拒否する）も、この形に合わないので止まる。
+GHOSTTY_ARROW_ACTIONS = re.compile(r"unbind|previous_tab|next_tab|goto_split:(?:up|down|left|right)")
+# Ghostty が送る CSI 1;<n><文字> の n。Ghostty で確かめた組だけを置く（super+alt は 35a6783 で左右の ;11D・;11C を観測）。
+# 表にない組を unbind にしたら FAIL にするので、足すときは Ghostty が送る列を確かめてから足す。
+GHOSTTY_ARROW_PARAMS = {frozenset({"super", "alt"}): 11}
+# zsh/bindkey.zsh で読む行は、空行・コメントと、行頭の bindkey '<列>' <ウィジェット>（" の引用も可）・bindkey -e
+# （行末のコメントも可）だけ。ほかの行（-M・-r・-v などの付いた bindkey、setopt vi、字下げした行、if や関数、全角空白を
+# 含む行）は、割り当てを外したりキーマップを変えたりしうるので、読めない行として FAIL にする。外す形を並べる作りでは、
+# 並べ忘れた形が黙って通った（KAD-106 の /review）。
+# 列は、引用符・\・$・` を除く表示できる ASCII だけ（生の ESC などは読まない）。- で始まる列は、zsh が引用を外して
+# オプションと読むので、数えない。
+ZSH_BINDKEY_LINE = re.compile(
+    r"""bindkey[ \t]+(['"])((?:(?!['"\\$`])[!-~])+)\1[ \t]+([A-Za-z0-9_.-]+)(?:[ \t]+(?:#.*)?)?""")
+# 主のキーマップを emacs に選び直す。それまでの割り当てが効かなくなることがあるので、数え直す。
+ZSH_EMACS_LINE = re.compile(r"bindkey[ \t]+-e(?:[ \t]+(?:#.*)?)?")
 # ユーザー設定のこれらのリストは、~/ でも / でも始まらないパスが ~/.claude を起点にし、黙って効かない。
 SANDBOX_PATH_LISTS = ("denyRead", "denyWrite", "allowWrite", "allowRead")
 # additionalDirectories は作業ディレクトリとして数えられ、そこでは WRITE_BLOCK が効かない。
@@ -1153,6 +1191,117 @@ def check_link_guard(root):
     return errors
 
 
+def ghostty_arrow(part):
+    """Ghostty 1.4.0 が矢印のキーとして受け付ける綴りなら CSI の最後の文字（A〜D）を、ほかは None を返す。"""
+    for name, final in GHOSTTY_ARROWS.items():
+        if part.lower() == f"arrow_{name}" or part in (name, f"Arrow{name.capitalize()}"):
+            return final
+    return None
+
+
+def zsh_key_sequence(text):
+    """bindkey の列の ^ の書き方を、zsh と同じく制御文字に直す（^? は DEL、ほかは文字 & 0x9f。^[ も ^{ も ESC）。"""
+    out, i = [], 0
+    while i < len(text):
+        if text[i] == "^" and i + 1 < len(text):
+            out.append("\x7f" if text[i + 1] == "?" else chr(ord(text[i + 1]) & 0x9f))
+            i += 2
+        else:
+            out.append(text[i])
+            i += 1
+    return "".join(out)
+
+
+def check_ghostty_zsh_keys(root):
+    path = root / GHOSTTY_CONFIG
+    if not path.is_file():
+        # 設定の名前を変えて（config.ghostty など）ここを直さないと、検査が空の PASS になり続ける。
+        if (root / GHOSTTY_LINK).is_file():
+            return [f"{GHOSTTY_CONFIG} is missing but {GHOSTTY_LINK} exists; update GHOSTTY_CONFIG if the config moved"]
+        return []
+    errors, last = [], {}
+    # Ghostty が拒否する綴り（前の unbind が残る）、修飾キーの重複（super+cmd も）、扱わない接頭辞、> で続けるキー、
+    # キーテーブル、= のキー、知らない修飾キー、表にない action は、どの列がシェルに届くかを決められない。CI のログは
+    # 公開されるので、行の中身は出さない。
+    unreadable = ("cannot tell whether this keybind sends a modifier+arrow key to the shell; use lowercase modifiers "
+                  "joined with + (each once), one arrow key (arrow_up, ArrowUp or up), at most the unconsumed: or "
+                  "performable: prefix, no spaces around = or trailing comment, and an action in GHOSTTY_ARROW_ACTIONS "
+                  "(add one after checking it with ghostty +validate-config)")
+    # Ghostty と zsh は \n だけで行を分ける（read_text と splitlines は CR や U+2028 でも分け、行の中身がずれる）。
+    # Ghostty は、ファイル先頭の BOM を読み飛ばし、行末の CR を外す（Ghostty 1.4.0 で確かめた）。
+    text = path.read_bytes().decode("utf-8").removeprefix(chr(0xFEFF))
+    for n, line in enumerate(text.split("\n"), 1):
+        line = line.removesuffix("\r")
+        if ("keybind" in line and not line.lstrip(" \t").startswith("#")
+                and any(c.isspace() and c not in " \t" for c in line)):
+            errors.append(f"{GHOSTTY_CONFIG}:{n}: the keybind line contains whitespace other than spaces and tabs "
+                          "(such as a full-width space), which Ghostty rejects; use spaces or tabs")
+            continue
+        m = GHOSTTY_KEYBIND.fullmatch(line)
+        if not m:
+            continue
+        value = m.group(1)
+        # Ghostty は値を " で囲んでも受け付ける。
+        if len(value) >= 2 and value[0] == value[-1] == '"':
+            value = value[1:-1]
+        if value == "clear":
+            errors.append(f"{GHOSTTY_CONFIG}:{n}: keybind = clear removes Ghostty's default bindings, so this check "
+                          "cannot tell which modifier+arrow keys reach the shell")
+            continue
+        if "=" not in value:
+            continue
+        trigger, action = value.split("=", 1)
+        if not trigger or trigger[-1] in "+>:":
+            # Ghostty は、先頭と +・>・: の直後の = をキーとして読むので、最初の = では trigger を分けられない。
+            if any(GHOSTTY_ARROW_WORD.fullmatch(word) for word in GHOSTTY_TRIGGER_SEPARATOR.split(value)):
+                errors.append(f"{GHOSTTY_CONFIG}:{n}: {unreadable}")
+            continue
+        if not any(GHOSTTY_ARROW_WORD.fullmatch(word) for word in GHOSTTY_TRIGGER_SEPARATOR.split(trigger)):
+            continue
+        *prefixes, keys = trigger.split(":")
+        parts = keys.split("+")
+        mods = [GHOSTTY_MODIFIERS[part] for part in parts if part in GHOSTTY_MODIFIERS]
+        finals = [ghostty_arrow(part) for part in parts if part not in GHOSTTY_MODIFIERS]
+        if (not set(prefixes) <= GHOSTTY_PASSING_PREFIXES or len(finals) != 1 or finals[0] is None
+                or len(set(mods)) != len(mods) or not GHOSTTY_ARROW_ACTIONS.fullmatch(action)):
+            errors.append(f"{GHOSTTY_CONFIG}:{n}: {unreadable}")
+            continue
+        # Ghostty と同じく、同じキーは最後の行が勝つ。キーがシェルに届くのは、unbind と、届く接頭辞の付いた行。
+        last[(frozenset(mods), finals[0])] = (n, trigger, action == "unbind" or bool(prefixes))
+    widgets = {}
+    bindkey = root / ZSH_BINDKEY
+    if bindkey.is_file():
+        for n, line in enumerate(bindkey.read_bytes().decode("utf-8").split("\n"), 1):
+            if SHELL_BLANK_OR_COMMENT.fullmatch(line):
+                continue
+            m = ZSH_BINDKEY_LINE.fullmatch(line)
+            if m and not m.group(2).startswith("-"):
+                # zsh と同じく、同じ列は後の行が勝つ（^[ と ^{ のように書き方が違っても、同じ列は同じに数える）。
+                widgets[zsh_key_sequence(m.group(2))] = m.group(3)
+                continue
+            if not ZSH_EMACS_LINE.fullmatch(line):
+                # CI のログは公開されるので、行の中身は出さない。
+                errors.append(f"{ZSH_BINDKEY}:{n}: cannot tell whether this line changes the key bindings; write only "
+                              "blank lines, comments, bindkey -e and bindkey '<sequence>' <widget> lines, unindented")
+            # キーマップを選び直す行と読めない行の後は、それまでの割り当てが効かないことがあるので数え直す。
+            widgets.clear()
+    bound = {sequence for sequence, widget in widgets.items() if widget != "undefined-key"}
+    # trigger は、ここまでで修飾キー・矢印・届く接頭辞だけと確かめた（action はユーザー名を含みうるので出さない）。
+    for (mods, final), (n, trigger, reaches) in sorted(last.items(), key=lambda item: item[1][0]):
+        if not reaches:
+            continue
+        param = GHOSTTY_ARROW_PARAMS.get(mods)
+        if param is None:
+            errors.append(f"{GHOSTTY_CONFIG}:{n}: {trigger} sends an escape sequence this check has not confirmed; "
+                          "check what Ghostty sends and add it to GHOSTTY_ARROW_PARAMS")
+            continue
+        sequence = f"^[[1;{param}{final}"
+        if zsh_key_sequence(sequence) not in bound:
+            errors.append(f"{GHOSTTY_CONFIG}:{n}: {trigger} passes {sequence} to the shell, but {ZSH_BINDKEY} "
+                          "does not bind it at the top level, so zsh may type the rest of the sequence into the command line")
+    return errors
+
+
 def strip_jsonc(text):
     """JSONC のコメントと、閉じ括弧の直前の末尾のカンマを空白に替える。改行は残すので、行番号はずれない。
 
@@ -1325,6 +1474,7 @@ CHECKS = (
     ("mise-paranoid", check_mise_paranoid),
     ("rerere", check_rerere),
     ("link-guard", check_link_guard),
+    ("ghostty-zsh-keys", check_ghostty_zsh_keys),
     ("syntax", check_syntax),
     ("markdown-names", check_markdown_names),
     ("markdown-links", check_markdown_links),

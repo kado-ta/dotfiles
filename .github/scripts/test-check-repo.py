@@ -272,8 +272,9 @@ def workbook_settings():
     return data
 
 
-def link_script(before="", guard=GUARD):
-    return "#!/bin/bash -e\n\n" + before + SCRIPT_DIR_LINE + "\n" + guard + "\n" + LINK_BODY
+def link_script(before="", guard=GUARD, body=LINK_BODY):
+    """before がなければ、body は 10 行目から始まる。"""
+    return "#!/bin/bash -e\n\n" + before + SCRIPT_DIR_LINE + "\n" + guard + "\n" + body
 
 
 def project_settings():
@@ -370,6 +371,13 @@ class CheckRepoTests(unittest.TestCase):
 
     def write_playwright_args(self, args):
         self.write("claude/mcp/playwright.json", json.dumps({"args": args}, indent=2))
+
+    def write_keys(self, ghostty, bindkey):
+        """ghostty/config と zsh/bindkey.zsh を書く。None のファイルは書かない。"""
+        if ghostty is not None:
+            self.write("ghostty/config", ghostty)
+        if bindkey is not None:
+            self.write("zsh/bindkey.zsh", bindkey)
 
     def check(self, env=None):
         if env is None:
@@ -1925,6 +1933,151 @@ class CheckRepoTests(unittest.TestCase):
                 self.write(rel, link_script())
                 self.assert_fails("FAIL link-guard", f"{rel}: runs ln but is not directly under a top-level directory")
                 self.git("rm", "-q", "-f", "--", rel)
+
+    def test_ghostty_unbound_arrow_without_zsh_binding_fails(self):
+        # unbind にしたキーはシェルに届き、zsh に割り当てがないと列の残り（;11A）が入力行に入る。Ghostty 1.4.0 が受け付ける
+        # 引用符付きの値、矢印の綴り（arrow_up は大文字・小文字を問わず、ArrowUp、up）、修飾キーを後ろに書いた形も同じ。
+        # unconsumed:・performable: を付けた行は、unbind でなくてもキーをシェルに送る。
+        for line in ("keybind = super+alt+arrow_up=unbind", 'keybind = "super+alt+arrow_up=unbind"',
+                     "keybind = super+alt+ArrowUp=unbind", "keybind = super+alt+Arrow_Up=unbind",
+                     "keybind = super+alt+ARROW_UP=unbind", "keybind = super+alt+up=unbind",
+                     "keybind = alt+arrow_up+super=unbind", "keybind = performable:super+alt+arrow_up=goto_split:up",
+                     "keybind = unconsumed:super+alt+arrow_up=goto_split:up",
+                     "keybind = unconsumed:alt+arrow_up+super=unbind"):
+            with self.subTest(line=line):
+                self.write_keys(line + "\n", "bindkey -e\n")
+                self.assert_fails("FAIL ghostty-zsh-keys", "ghostty/config:1:", "^[[1;11A", "zsh/bindkey.zsh")
+
+    def test_ghostty_rejected_rebind_does_not_count(self):
+        # Ghostty 1.4.0 が拒否する行（大文字の修飾キー、Up・arrowup、= の前後の空白、行末のコメント、綴りを誤った action、
+        # 修飾キーの重複。super+cmd は同じ super）は、前の unbind を打ち消さない。割り当て直しと数えると黙って PASS するので、
+        # 読めない行として止める。
+        for line in ("keybind = Super+alt+arrow_up=goto_split:up", "keybind = super+alt+Up=goto_split:up",
+                     "keybind = super+alt+arrowup=goto_split:up", "keybind = super+alt+arrow_up = goto_split:up",
+                     "keybind = super+alt+arrow_up=goto_split:up # c", "keybind = super+alt+arrow_up=goto_splt:up",
+                     "keybind = super+alt+arrow_up=Unbind", "keybind = super+cmd+alt+arrow_up=goto_split:up",
+                     "keybind = super+alt+alt+arrow_up=goto_split:up"):
+            with self.subTest(line=line):
+                self.write_keys("keybind = super+alt+arrow_up=unbind\n" + line + "\n", None)
+                self.assert_fails("FAIL ghostty-zsh-keys", "ghostty/config:2: cannot tell whether")
+
+    def test_ghostty_other_whitespace_fails(self):
+        # Ghostty は空白とタブだけで区切り、全角空白などを含む行を拒否する（前の unbind が残る）。割り当て直しと数えない。
+        for space in (chr(0x3000), chr(0xA0), "\r"):
+            with self.subTest(space=hex(ord(space))):
+                self.write_keys(f"keybind = super+alt+arrow_up=unbind\nkeybind{space}= super+alt+arrow_up=goto_split:up\n",
+                                None)
+                self.assert_fails("FAIL ghostty-zsh-keys", "ghostty/config:2:", "whitespace other than")
+
+    def test_ghostty_bom_and_crlf_are_read_like_ghostty(self):
+        # Ghostty はファイル先頭の BOM を読み飛ばし、行末の CR を外す。BOM の付いた unbind も見落とさず、CRLF の行も読む。
+        self.write_keys(chr(0xFEFF) + "keybind = super+alt+arrow_up=unbind\n", "bindkey -e\n")
+        self.assert_fails("FAIL ghostty-zsh-keys", "ghostty/config:1:", "^[[1;11A")
+        self.write_keys("keybind = super+alt+arrow_up=unbind\r\nkeybind = super+left=previous_tab\r\n",
+                        "bindkey '^[[1;11A' redisplay\n")
+        self.assert_passes()
+
+    def test_ghostty_unconfirmed_action_fails(self):
+        # 矢印の行の action は、Ghostty で確かめたものだけを読む。Ghostty が受け付ける action（text:a b など）も、表に
+        # なければ止める。
+        for action in ("new_window", "text:a b"):
+            with self.subTest(action=action):
+                self.write_keys(f"keybind = super+alt+arrow_up={action}\n", "bindkey '^[[1;11A' redisplay\n")
+                self.assert_fails("FAIL ghostty-zsh-keys", "ghostty/config:1: cannot tell whether", "GHOSTTY_ARROW_ACTIONS")
+
+    def test_ghostty_messages_hide_user_paths(self):
+        # CI のログは公開されるので、読めない行の中身（ユーザー名を含みうる）は出さない。
+        self.write_keys("keybind = /Users/" + "alice/x+up=unbind\n", "bindkey -e\n")
+        code, out = self.check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL ghostty-zsh-keys", out)
+        self.assertNotIn("alice", out)
+
+    def test_ghostty_keybind_clear_fails(self):
+        # clear は既定の割り当てをすべて消すので、unbind の行がなくても矢印がシェルに届きうる。
+        for line in ("keybind = clear", 'keybind = "clear"'):
+            with self.subTest(line=line):
+                self.write_keys(line + "\n", "bindkey -e\n")
+                self.assert_fails("FAIL ghostty-zsh-keys", "ghostty/config:1:", "keybind = clear")
+
+    def test_ghostty_config_missing_with_link_script_fails(self):
+        # 設定の名前を変えて（config.ghostty など）GHOSTTY_CONFIG を直さないと、検査が空の PASS になり続ける。
+        self.write("ghostty/config.ghostty", "font-size = 12\n")
+        self.write("ghostty/link.sh", link_script(body='ln -snfv "$SCRIPT_DIR/config.ghostty" "$HOME/.config/ghostty/"\n'))
+        self.assert_fails("FAIL ghostty-zsh-keys", "ghostty/config is missing")
+
+    def test_ghostty_unbound_arrows_with_zsh_bindings_pass(self):
+        # 修飾キーとキー名の別名、= の前後の空白なし、" の引用、行末のコメントも対象にする。
+        # zsh/bindkey.zsh の空行・字下げしたコメント・ほかの列の割り当ても読める。
+        self.write_keys("keybind = super+alt+arrow_up=unbind\nkeybind=cmd+opt+down=unbind\n"
+                        "keybind = command+option+arrow_left=unbind\nkeybind = alt+super+right=unbind\n"
+                        "keybind = super+left=previous_tab\nkeybind = super+right=next_tab\n",
+                        "# c\nbindkey -e\n\n  # c\nbindkey '^R' history-incremental-search-backward\n"
+                        "bindkey '^[[1;11A' redisplay\nbindkey \"^[[1;11B\" redisplay # x\n"
+                        "bindkey '^[[1;11D' redisplay\nbindkey '^[[1;11C' redisplay\n")
+        self.assert_passes()
+
+    def test_ghostty_arrow_bound_again_after_unbind_passes(self):
+        # Ghostty と同じく、同じキーは最後の行が勝つ（別の書き方の同じキーも）。
+        for rebind in ("super+alt+arrow_up", "cmd+opt+ArrowUp"):
+            with self.subTest(rebind=rebind):
+                self.write_keys(f"keybind = super+alt+arrow_up=unbind\nkeybind = {rebind}=goto_split:up\n", None)
+                self.assert_passes()
+
+    def test_ghostty_unconfirmed_modifiers_fail(self):
+        # Ghostty が送る列を確かめていない組は、zsh に割り当てがありそうでも通さない。
+        self.write_keys("keybind = ctrl+shift+arrow_up=unbind\n", "bindkey '^[[1;6A' redisplay\n")
+        self.assert_fails("FAIL ghostty-zsh-keys", "ghostty/config:1:", "GHOSTTY_ARROW_PARAMS")
+
+    def test_ghostty_unreadable_trigger_fails(self):
+        # 扱わない接頭辞（global: など。キーを先に書いた形も）、> で続けるキー、キーテーブル（<名前>/。矢印を先に書いた形も）、
+        # = をキーにした行（Ghostty は先頭と +・>・: の直後の = をキーとして読む）、知らない修飾キーは、action を問わず止める。
+        for trigger in ("global:super+alt+arrow_up", "global:alt+arrow_up+super", "ctrl+a>super+alt+arrow_up",
+                        "super+alt+arrow_up>a", "mytable/super+alt+arrow_up", "mytable/arrow_up+super+alt",
+                        "unconsumed:=+ctrl>super+alt+arrow_up", "=+ctrl>super+alt+arrow_up", "hyper+arrow_up"):
+            for action in ("unbind", "new_window"):
+                with self.subTest(trigger=trigger, action=action):
+                    self.write_keys(f"keybind = {trigger}={action}\n", "bindkey '^[[1;11A' redisplay\n")
+                    self.assert_fails("FAIL ghostty-zsh-keys", "ghostty/config:1: cannot tell whether")
+
+    def test_zsh_binding_forms_not_counted_fail(self):
+        # 字下げした行（if や関数の中）、文字列の割り当て、引用のない列、ほかの keymap は読めない行として止め、undefined-key は
+        # 割り当てと数えない。
+        for line in ("  bindkey '^[[1;11A' redisplay", "bindkey -s '^[[1;11A' ''", "bindkey '^[[1;11A' undefined-key",
+                     "bindkey ^[[1;11A redisplay", "bindkey -M vicmd '^[[1;11A' redisplay"):
+            with self.subTest(line=line):
+                self.write_keys("keybind = super+alt+arrow_up=unbind\n", line + "\n")
+                self.assert_fails("FAIL ghostty-zsh-keys", "^[[1;11A")
+
+    def test_zsh_binding_overridden_by_later_line_fails(self):
+        # zsh と同じく、同じ列は後の行が勝つ。zsh は ^{ も ESC と読むので同じ列になる。生の ESC で書いた列は読まない。
+        for sequence in ("^[[1;11A", "^{[1;11A", chr(27) + "[1;11A"):
+            with self.subTest(sequence=repr(sequence)):
+                self.write_keys("keybind = super+alt+arrow_up=unbind\n",
+                                f"bindkey '^[[1;11A' redisplay\nbindkey '{sequence}' undefined-key\n")
+                self.assert_fails("FAIL ghostty-zsh-keys", "ghostty/config:1:", "^[[1;11A")
+
+    def test_zsh_keymap_changed_after_binding_fails(self):
+        # 主のキーマップを選び直す・初期化する行や、割り当てを外す行の後では、それまでの割り当てが効かないことがある。
+        for line in ("bindkey -v", "bindkey -A viins main", "bindkey -d", "bindkey -r '^[[1;11A'", "bindkey -e"):
+            with self.subTest(line=line):
+                self.write_keys("keybind = super+alt+arrow_up=unbind\n", f"bindkey '^[[1;11A' redisplay\n{line}\n")
+                self.assert_fails("FAIL ghostty-zsh-keys", "ghostty/config:1:", "^[[1;11A")
+
+    def test_zsh_unreadable_line_fails(self):
+        # zsh/bindkey.zsh は、空行・コメント・bindkey -e・bindkey '<列>' <ウィジェット> の行だけを読む。ほかの行（-M を先に
+        # 書いた -r、setopt vi、&& の後の bindkey -v、引用した -v（zsh はオプションと読む）、全角空白、語の途中の #、if）は
+        # 割り当てを外しうるので、読めない行として止め、それまでの割り当ても数えない。
+        for line in ("bindkey -M emacs -r '^[[1;11A'", "setopt vi", "[[ -n x ]] && bindkey -v", "bindkey '-v' redisplay",
+                     f"bindkey{chr(0x3000)}'^[[1;11A' redisplay", "bindkey '^[[1;11A' redisplay#x", "if true; then"):
+            with self.subTest(line=line):
+                self.write_keys("keybind = super+alt+arrow_up=unbind\n",
+                                f"bindkey -e\nbindkey '^[[1;11A' redisplay\n{line}\n")
+                self.assert_fails("FAIL ghostty-zsh-keys", "zsh/bindkey.zsh:3: cannot tell whether", "ghostty/config:1:")
+
+    def test_ghostty_unbind_other_than_arrows_passes(self):
+        self.write_keys("keybind = super+alt+t=unbind\nkeybind = super+alt+arrow_up=goto_split:up\n", None)
+        self.assert_passes()
 
     def test_unexpected_additional_directory_fails(self):
         # 作業ディレクトリとして数えられ、blockWritesOutsideWorkingDirectories がそこでは効かなくなる。
