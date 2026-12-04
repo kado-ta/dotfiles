@@ -77,6 +77,7 @@ worktree は `claude -w <name>` で始める。この設定では EnterWorktree�
 - worktree（`claude -w`）のセッションでは、名前に git を含むパス（`.github/` など）を引数にとる複合コマンド（`&&`・`;`・パイプ・リダイレクト・`cd`・`$(...)`）を Claude Code の worktree のガードが止める。1 つずつ実行するか、scratchpad のスクリプトにまとめて絶対パスで呼ぶ。
 - コマンドが sandbox・フック・権限のルールで拒否されたら、回避策を探さない。報告し、私が自分のターミナルで実行する正確なコマンドを伝える。
 - エージェントが Bash で書き込めないパス: `claude/`（プロジェクト設定の denyWrite。Edit・Write ツールは承認で書ける）。`claude/` に書くスクリプト（スナップショットの作り直しの `mise run claude:skills-snapshot` など）は、手順を私に渡す。
+- git の fetch は HTTPS の URL で行う（例: `git fetch https://github.com/<owner>/<repo>.git +refs/heads/main:refs/remotes/origin/main`）。SSH は `~/.ssh/known_hosts` を読めずに失敗する。`cc-safe-push` は SSH の origin を求めるので、origin の URL は変えない。
 
 <a name="issue-tracking"></a>
 
