@@ -243,7 +243,8 @@
 | PreToolUse（Edit・Write・MultiEdit・NotebookEdit） | settings | `guard-additional-dirs.sh`（`~/.gstack/projects` が symlink のあいだ、Edit・Write 系をすべて止める） |
 | PostToolUse（Bash） | settings | PR の URL を表示する |
 | PostToolUse（Bash） | understand-anything | commit・merge などの後にグラフの更新を指示する |
-| SessionStart | settings | `herdr-agent-state.sh`、`gh-read-token.sh`（読み取り専用のトークン。git の HTTPS にも） |
+| PreCompact | settings | `compact-language.sh`（要約を日本語で書かせ、Compaction policy の項目を残させる） |
+| SessionStart | settings | `herdr-agent-state.sh`、`gh-read-token.sh`（読み取り専用のトークン。git の HTTPS にも）、`compact-language.sh`（compact のときだけ。返答の言語の要点を入れ直す） |
 | SessionStart | superpowers | `using-superpowers` を注入する（startup・clear・compact） |
 | SessionStart | understand-anything | `config.json` の `autoUpdate` が true のリポジトリだけ、グラフの更新を指示する |
 | PermissionRequest（ExitPlanMode） | crit | `crit plan-hook` |

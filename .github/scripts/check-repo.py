@@ -308,6 +308,14 @@ SECURITY_PLAN_EVIDENCE = re.compile(r"\d{8}_[A-Za-z0-9_-]+")
 SECURITY_PLAN_OTHER_EVIDENCE = ("ADR ", "CLAUDE_CONFIG.md")
 SECURITY_PLAN_CODE_SPAN = re.compile(r"`[^`]*`")
 SECURITY_PLAN_OTHER_BULLET = re.compile(r"[*+] ")
+# 圧縮のフックの precompact の文は、グローバルの CLAUDE.md の Compaction policy の項目を写している（KAD-105）。
+# 片方だけを変えるとずれるので、節の決まった形の行を ` / ` で分け、各項目が「- <項目>」の行としてフックにあるかを照らす。
+# 照らすのは CLAUDE.md からフックへの一方向だけ（フックにだけある項目と、フックの中の行の位置は見ない）。
+# フックがなければ照らさない（戻したとき）。行の形を変えたら、この定数も直す。
+COMPACTION_HOOK = "claude/hooks/compact-language.sh"
+GLOBAL_CLAUDE_MD = "claude/CLAUDE.md"
+COMPACTION_SECTION = "## Compaction policy"
+COMPACTION_PREFIX = "- コンテキスト圧縮時は、次を要約に必ず残す: "
 JSONC_FILES = {"vscode/settings.json", "vscode/keybindings.json"}
 SETTINGS = "claude/settings.json"
 PROJECT_SETTINGS = ".claude/settings.json"
@@ -1033,6 +1041,29 @@ def check_security_plan(root):
     return errors
 
 
+def check_compaction_policy(root):
+    hook = root / COMPACTION_HOOK
+    if not hook.exists():
+        return []
+    md = root / GLOBAL_CLAUDE_MD
+    policy, section = None, False
+    for line in md.read_text(encoding="utf-8").splitlines() if md.is_file() else []:
+        if line.startswith("## "):
+            section = line.rstrip() == COMPACTION_SECTION
+        elif section and line.startswith(COMPACTION_PREFIX):
+            policy = line
+            break
+    items = [] if policy is None else [
+        item.strip() for item in policy[len(COMPACTION_PREFIX):].strip().removesuffix("。").split(" / ") if item.strip()
+    ]
+    if not items:
+        return [f"{GLOBAL_CLAUDE_MD}: no '{COMPACTION_PREFIX.strip()} <items>' line under {COMPACTION_SECTION}, so "
+                f"{COMPACTION_HOOK} cannot be compared (update COMPACTION_PREFIX in check-repo.py when changing its form)"]
+    hook_lines = set(hook.read_text(encoding="utf-8").splitlines())
+    return [f"{COMPACTION_HOOK}: lacks the line '- {item}' (the {COMPACTION_SECTION} of {GLOBAL_CLAUDE_MD} lists it)"
+            for item in items if f"- {item}" not in hook_lines]
+
+
 def key_paths(value, prefix=""):
     """dict を末端のキーのパス（a.b.c）に展開する。空の dict も末端として返す。"""
     if isinstance(value, dict) and value:
@@ -1321,6 +1352,7 @@ CHECKS = (
     ("workbook-intake", check_workbook_intake),
     ("modern-web-guidance", check_modern_web_guidance),
     ("security-plan", check_security_plan),
+    ("compaction-policy", check_compaction_policy),
     ("project-permissions", check_project_permissions),
     ("mise-paranoid", check_mise_paranoid),
     ("rerere", check_rerere),

@@ -137,6 +137,12 @@ MWG_DENY = [
     "Bash(deno *modern-web-guidance*)",
 ]
 SECURITY_PLAN_PITFALLS = "claude/skills/security-plan/PITFALLS.md"
+# 圧縮のフックの文と、グローバルの CLAUDE.md の Compaction policy の照合（compaction-policy）。
+COMPACTION_HOOK = "claude/hooks/compact-language.sh"
+GLOBAL_CLAUDE_MD = "claude/CLAUDE.md"
+COMPACTION_MD = ("# x\n\n## Compaction policy\n\n- コンテキスト圧縮時は、次を要約に必ず残す: 項目 A / 項目 B（補足）。\n\n"
+                 "## Other\n\n- コンテキスト圧縮時は、次を要約に必ず残す: 別の節の項目。\n")
+COMPACTION_HOOK_TEXT = "#!/bin/bash\ntext='見出し\n- 項目 A\n- 項目 B（補足）\n- ほかの項目'\n"
 README = "## Foo Bar\n\n[x](#foo-bar)\n\n"
 PARANOID_CONFIG = '[settings]\nparanoid = ["config", "env_files"]\n'
 GITCONFIG = "[merge]\n\tff = false\n[rerere]\n\tenabled = false\n"
@@ -2147,6 +2153,33 @@ class CheckRepoTests(unittest.TestCase):
     def test_security_plan_pitfalls_over_item_limit_fails(self):
         self.write(SECURITY_PLAN_PITFALLS, "# x\n\n" + "".join(f"- 項目 {i}\n" for i in range(51)))
         self.assert_fails("FAIL security-plan", "51 items")
+
+    def test_compaction_policy_matching_hook_passes(self):
+        # ほかの節の同じ形の行は見ない。
+        self.write(GLOBAL_CLAUDE_MD, COMPACTION_MD)
+        self.write(COMPACTION_HOOK, COMPACTION_HOOK_TEXT)
+        self.assert_passes()
+
+    def test_compaction_policy_missing_item_fails(self):
+        self.write(GLOBAL_CLAUDE_MD, COMPACTION_MD)
+        self.write(COMPACTION_HOOK, COMPACTION_HOOK_TEXT.replace("- 項目 B（補足）\n", "- 項目 B\n"))
+        self.assert_fails("FAIL compaction-policy", "- 項目 B（補足）")
+
+    def test_compaction_policy_without_policy_line_fails(self):
+        # CLAUDE.md がない・節がない・節に行がない、のどれでも、照らせないので失敗にする。
+        # CLAUDE.md がないケースは、まだ書いていない最初に試す（消すと index に残って local-paths が失敗する）。
+        for text in (None, "# x\n\n## Other\n\n- コンテキスト圧縮時は、次を要約に必ず残す: 項目 A。\n",
+                     "# x\n\n## Compaction policy\n\n- 要約に残す: 項目 A。\n"):
+            with self.subTest(text=text):
+                if text is not None:
+                    self.write(GLOBAL_CLAUDE_MD, text)
+                self.write(COMPACTION_HOOK, COMPACTION_HOOK_TEXT)
+                self.assert_fails("FAIL compaction-policy", GLOBAL_CLAUDE_MD)
+
+    def test_compaction_policy_without_hook_passes(self):
+        # フックを戻したとき（ファイルを消したとき）は照らさない。
+        self.write(GLOBAL_CLAUDE_MD, "# x\n\n## Compaction policy\n\n- 要約に残す: 項目 A。\n")
+        self.assert_passes()
 
     def test_security_plan_pitfalls_at_item_limit_passes(self):
         self.write(SECURITY_PLAN_PITFALLS, "# x\n\n" + "".join(f"- 項目 {i}（根拠: ほかのリポジトリ（集計 2026-12-01））\n"

@@ -111,6 +111,7 @@ mise run claude:update
 | `hooks/check-vault-note.sh`      | PostToolUse（Edit・Write・MultiEdit）              | Vault（`~/Obsidian/main`）の `.md` を Edit・Write したとき、dotfiles の写しを Seatbelt の中で実行し、誤りを Claude に伝える。Vault の点検スクリプトが写しと違えば実行しない（[詳細](#vault-note-check)）                                  |
 | `hooks/herdr-agent-state.sh`     | SessionStart                                       | herdr 上で起動したセッションの開始を herdr に通知する。herdr が生成・管理するため、直接編集しない                                                                                                                                         |
 | `hooks/gh-read-token.sh`         | SessionStart                                       | sandbox 内の Bash に、作業中のリポジトリの owner 用の読み取り専用トークンを `GH_TOKEN` として渡す。git の資格情報ヘルパー（`gh-read-credential.sh`）も設定する                                                                                                                                      |
+| `hooks/compact-language.sh`      | PreCompact・SessionStart（compact）                | 圧縮の要約を日本語で書かせ（PreCompact）、圧縮の後に返答の言語の要点を入れ直す（SessionStart）。決まった文だけを出し、入力と git を使わない。登録は `\|\| true` で、失敗しても圧縮を止めない。PreCompact の文の項目は `CLAUDE.md` の Compaction policy の写しで、`check-repo.py` の `compaction-policy` が照らす。main を取り込んだら、新しいセッションで確かめる（動いているセッションにも効きうる） |
 
 このほか、入力待ちや応答完了の通知、PR 作成時の URL 表示などのフックを `settings.json` に直接記述している。ステータスライン（`scripts/statusline.sh`）は、カレントディレクトリ・ブランチ・コンテキスト使用率・利用上限の使用率・モデル・effort を表示する。
 
@@ -128,6 +129,7 @@ bash claude/hooks/tests/test-guard-additional-dirs.sh
 bash claude/hooks/tests/test-guard-playwright-mcp.sh
 bash claude/hooks/tests/test-guard-linear-mcp.sh
 bash claude/hooks/tests/test-check-vault-note.sh
+bash claude/hooks/tests/test-compact-language.sh
 /usr/bin/python3 -B claude/hooks/tests/test-judge-gh-api.py
 /usr/bin/python3 -B claude/hooks/tests/test-cc-safe-push.py
 /usr/bin/python3 -B claude/hooks/tests/test-cc-safe-pr.py
