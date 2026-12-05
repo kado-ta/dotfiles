@@ -67,3 +67,10 @@ for f in "$HOME"/.config/cc-gh-read/*.token; do
 done
 [ "$found" = 1 ] || { echo "トークンがない: ~/.config/cc-gh-read" >&2; exit 1; }
 '''
+
+# 手元の状態（Ghostty と herdr の設定の検証、リンク、コピーで入れたファイル）を、main のチェックアウトと比べる。
+# 設定の変更やセットアップの後に、通常のターミナルで実行する。sandbox の中では読めない場所（~/.aws など）が UNKNOWN になる。
+# 違い（1）も確かめられない項目（2）も、mise の失敗として返す。worktree では何も調べずに 2 で終わる。
+[tasks."local:check"]
+description = "手元のリンク・コピーで入れたファイル・Ghostty と herdr の設定を確かめる（終了コード 0: すべて OK、1: 違いあり、2: 確かめられない項目あり。通常のターミナルで実行する）"
+run = "/usr/bin/python3 -I -B bin/check-local.py"
