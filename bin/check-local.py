@@ -49,6 +49,17 @@ LOOP_END = re.compile(r"[ \t]*done[ \t]*(?:#.*)?")
 SCRIPT_DIR_VAR = r"\$(?:SCRIPT_DIR|\{SCRIPT_DIR\})"
 GLOB_CHARACTERS = set("*?[]~$`")
 
+# リンクではなくコピーで入れるファイル（リポジトリの相対パス、入れた先。~/ は HOME の下）。codex/setup.sh の install と、
+# claude/README.md の sudo install で入れる。並行したセッションの入れ直しで古い版に戻ったことがあるので、中身のバイトを
+# 比べる（所有者と権限は見ない）。
+COPIES = (
+    ("codex/rules/dotfiles.rules", "~/.codex/rules/dotfiles.rules"),
+    ("claude/bin/cc-crit", "/usr/local/libexec/claude-crit/cc-crit"),
+    ("claude/bin/cc-crit.sb", "/usr/local/libexec/claude-crit/cc-crit.sb"),
+    ("claude/bin/cc-safe-push", "/usr/local/libexec/claude-push/cc-safe-push"),
+    ("claude/bin/cc-safe-pr", "/usr/local/libexec/claude-push/cc-safe-pr"),
+)
+
 Env = Dict[str, Union[str, Unexpanded]]
 
 
@@ -362,13 +373,41 @@ def check_links(root: Path, home: Path) -> List[Result]:
     return unknowns + [check_link(root, home, rel, dest) for rel, dest in pairs]
 
 
+def installed_copies(home: Path) -> List[Tuple[str, Path]]:
+    return [(rel, home / dest[2:] if dest.startswith("~/") else Path(dest)) for rel, dest in COPIES]
+
+
+def check_copies(root: Path, copies) -> List[Result]:
+    results = []
+    for rel, dest in copies:
+        label = f"copy {display(dest, Path.home())}"
+        try:
+            expected = (root / rel).read_bytes()
+        except OSError as e:
+            results.append(Result("UNKNOWN", label, f"cannot read {rel} in the repository ({type(e).__name__})"))
+            continue
+        try:
+            actual = dest.read_bytes()
+        except (FileNotFoundError, NotADirectoryError):
+            results.append(Result("DIFF", label, f"not installed; install {rel}"))
+            continue
+        except OSError as e:
+            results.append(Result("UNKNOWN", label, f"cannot read ({type(e).__name__})"))
+            continue
+        results.append(Result("OK", label, "") if actual == expected
+                       else Result("DIFF", label, f"differs from {rel}; install it again"))
+    return results
+
+
 def main(argv: List[str]) -> int:
     root = Path(argv[1]).resolve() if len(argv) > 1 else Path(__file__).resolve().parents[1]
     # worktree のリンク元は main のチェックアウトと別の場所なので、比べても意味がない。
     if (root / ".git").is_file():
         print(f"UNKNOWN checkout: {root} is a git worktree; run this in the main checkout (~/dotfiles)")
         return 2
-    results = check_configs(root, find_ghostty(), shutil.which("herdr")) + check_links(root, Path.home())
+    home = Path.home()
+    results = (check_configs(root, find_ghostty(), shutil.which("herdr")) + check_links(root, home)
+               + check_copies(root, installed_copies(home)))
     for r in results:
         print(f"{r.status} {r.label}" + (f": {r.detail}" if r.detail else ""))
     return exit_code(results)

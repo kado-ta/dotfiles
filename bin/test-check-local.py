@@ -281,6 +281,40 @@ class CheckLocalTest(unittest.TestCase):
         results = cl.check_links(self.root, self.home)
         self.assertEqual([(r.status, r.label) for r in results], [("UNKNOWN", "link ghostty/link.sh line 4")])
 
+    # コピーで入れるファイル
+
+    def test_check_copies_compares_the_bytes(self):
+        self.write("codex/rules/dotfiles.rules", "rule\n")
+        self.write("claude/bin/cc-crit", "new\n")
+        self.write("claude/bin/cc-safe-push", "push\n")
+        installed = self.tmp / "installed"
+        installed.mkdir()
+        (installed / "dotfiles.rules").write_text("rule\n", encoding="utf-8")
+        (installed / "cc-crit").write_text("old\n", encoding="utf-8")
+        (installed / "cc-safe-pr").write_text("pr\n", encoding="utf-8")
+        results = cl.check_copies(self.root, [
+            ("codex/rules/dotfiles.rules", installed / "dotfiles.rules"),
+            ("claude/bin/cc-crit", installed / "cc-crit"),
+            ("claude/bin/cc-safe-push", installed / "cc-safe-push"),
+            ("claude/bin/cc-safe-pr", installed / "cc-safe-pr")])
+        self.assertEqual([(r.status, r.label) for r in results], [
+            ("OK", f"copy {installed / 'dotfiles.rules'}"), ("DIFF", f"copy {installed / 'cc-crit'}"),
+            ("DIFF", f"copy {installed / 'cc-safe-push'}"), ("UNKNOWN", f"copy {installed / 'cc-safe-pr'}")])
+        self.assertIn("claude/bin/cc-crit", results[1].detail)
+        self.assertIn("not installed", results[2].detail)
+        # リポジトリの側がなければ、比べられない。
+        self.assertIn("claude/bin/cc-safe-pr", results[3].detail)
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads files without permission")
+    def test_check_copies_unreadable_installed_file_is_unknown(self):
+        self.write("claude/bin/cc-crit.sb", "profile\n")
+        installed = self.tmp / "cc-crit.sb"
+        installed.write_text("profile\n", encoding="utf-8")
+        installed.chmod(0)
+        results = cl.check_copies(self.root, [("claude/bin/cc-crit.sb", installed)])
+        self.assertEqual([r.status for r in results], ["UNKNOWN"])
+        self.assertIn("PermissionError", results[0].detail)
+
     # main
 
     def run_main(self, *args):
@@ -293,12 +327,16 @@ class CheckLocalTest(unittest.TestCase):
     def test_main_prints_one_line_per_result_and_returns_the_exit_code(self):
         self.write_configs()
         self.script("ghostty/link.sh", 'ln -snfv "$SCRIPT_DIR/config" "$HOME/.ghostty-config"\n')
+        self.write("codex/rules/dotfiles.rules", "rule\n")
         self.fake_tool("ghostty")
         self.fake_tool("herdr", 1, "bad value\n")
         code, lines = self.run_main(str(self.root))
         self.assertIn("OK ghostty +validate-config", lines)
         self.assertIn("DIFF herdr config check: bad value", lines)
         self.assertTrue(any(line.startswith("DIFF link ~/.ghostty-config: ") for line in lines), lines)
+        # ~ で始まる入れた先は、HOME の下で探す。
+        self.assertTrue(any(line.startswith("DIFF copy ~/.codex/rules/dotfiles.rules: not installed")
+                            for line in lines), lines)
         for line in lines:
             self.assertRegex(line, r"^(OK [^:]+|(DIFF|UNKNOWN) [^:]+: .+)$")
         self.assertEqual(code, expected_exit(lines))
