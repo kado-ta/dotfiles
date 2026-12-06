@@ -137,6 +137,16 @@ MWG_DENY = [
     "Bash(deno *modern-web-guidance*)",
 ]
 SECURITY_PLAN_PITFALLS = "claude/skills/security-plan/PITFALLS.md"
+# 圧縮のフックの文と、グローバルの CLAUDE.md の Compaction policy の照合（compaction-policy）。
+COMPACTION_HOOK = "claude/hooks/compact-language.sh"
+GLOBAL_CLAUDE_MD = "claude/CLAUDE.md"
+COMPACTION_MD = ("# x\n\n## Compaction policy\n\n- コンテキスト圧縮時は、次を要約に必ず残す: 項目 A / 項目 B（補足）。\n\n"
+                 "## Other\n\n- コンテキスト圧縮時は、次を要約に必ず残す: 別の節の項目。\n")
+COMPACTION_HOOK_TEXT = "#!/bin/bash\ntext='見出し\n- 項目 A\n- 項目 B（補足）\n- ほかの項目'\n"
+# ユーザーレベルのサブエージェントの定義（agent-definitions）。ファイル名は markdown-names に合わせる。
+AGENT_FILE = "claude/agents/EXAMPLE.md"
+AGENT_DEF = ("---\nname: docs-researcher\ndescription: Use for official docs.\n"
+             "tools: Read, Grep, Glob, WebFetch, WebSearch\nmodel: inherit\n---\n\n本文\n")
 README = "## Foo Bar\n\n[x](#foo-bar)\n\n"
 PARANOID_CONFIG = '[settings]\nparanoid = ["config", "env_files"]\n'
 GITCONFIG = "[merge]\n\tff = false\n[rerere]\n\tenabled = false\n"
@@ -2418,6 +2428,155 @@ class CheckRepoTests(unittest.TestCase):
     def test_security_plan_pitfalls_over_item_limit_fails(self):
         self.write(SECURITY_PLAN_PITFALLS, "# x\n\n" + "".join(f"- 項目 {i}\n" for i in range(51)))
         self.assert_fails("FAIL security-plan", "51 items")
+
+    def test_compaction_policy_matching_hook_passes(self):
+        # ほかの節の同じ形の行は見ない。
+        self.write(GLOBAL_CLAUDE_MD, COMPACTION_MD)
+        self.write(COMPACTION_HOOK, COMPACTION_HOOK_TEXT)
+        self.assert_passes()
+
+    def test_compaction_policy_missing_item_fails(self):
+        self.write(GLOBAL_CLAUDE_MD, COMPACTION_MD)
+        self.write(COMPACTION_HOOK, COMPACTION_HOOK_TEXT.replace("- 項目 B（補足）\n", "- 項目 B\n"))
+        self.assert_fails("FAIL compaction-policy", "- 項目 B（補足）")
+
+    def test_compaction_policy_without_policy_line_fails(self):
+        # CLAUDE.md がない・節がない・節に行がない、のどれでも、照らせないので失敗にする。
+        # CLAUDE.md がないケースは、まだ書いていない最初に試す（消すと index に残って local-paths が失敗する）。
+        for text in (None, "# x\n\n## Other\n\n- コンテキスト圧縮時は、次を要約に必ず残す: 項目 A。\n",
+                     "# x\n\n## Compaction policy\n\n- 要約に残す: 項目 A。\n"):
+            with self.subTest(text=text):
+                if text is not None:
+                    self.write(GLOBAL_CLAUDE_MD, text)
+                self.write(COMPACTION_HOOK, COMPACTION_HOOK_TEXT)
+                self.assert_fails("FAIL compaction-policy", GLOBAL_CLAUDE_MD)
+
+    def test_compaction_policy_without_hook_passes(self):
+        # フックを戻したとき（ファイルを消したとき）は照らさない。
+        self.write(GLOBAL_CLAUDE_MD, "# x\n\n## Compaction policy\n\n- 要約に残す: 項目 A。\n")
+        self.assert_passes()
+
+    def test_agent_definition_passes(self):
+        # model は省いてもよい。値の途中の引用符・括弧・「;」・空白のない「:」は、YAML でも同じ文字列に読まれる。
+        for text in (AGENT_DEF, AGENT_DEF.replace("model: inherit\n", ""),
+                     AGENT_DEF.replace("Use for official docs.", 'Use for "docs" (a, b); cite file:line and URLs.')):
+            with self.subTest(text=text):
+                self.write(AGENT_FILE, text)
+                self.assert_passes()
+
+    def test_agent_definition_unknown_key_fails(self):
+        # permissionMode などは権限を変える。許可リストにないキーはすべて止める。
+        for line in ("permissionMode: bypassPermissions\n", "disallowedTools: Bash\n", "mcpServers: x\n"):
+            with self.subTest(line=line):
+                self.write(AGENT_FILE, AGENT_DEF.replace("model: inherit\n", "model: inherit\n" + line))
+                self.assert_fails("FAIL agent-definitions", line.split(":")[0])
+
+    def test_agent_definition_other_tools_fail(self):
+        # Skill は、読み込むスキル次第で読むだけという前提を確かめられないので外した。
+        for tools in ("Read, Bash", "Read, Edit", "Read, Skill", "Read,Grep", "Read, mcp__x__y", "[Read, Grep]",
+                      "Read # , Bash", "Read, Read"):
+            with self.subTest(tools=tools):
+                self.write(AGENT_FILE, AGENT_DEF.replace("Read, Grep, Glob, WebFetch, WebSearch", tools))
+                self.assert_fails("FAIL agent-definitions", "tools")
+
+    def test_agent_definition_missing_tools_fails(self):
+        # tools を省くと、使えるツールをすべて引き継ぐ。
+        self.write(AGENT_FILE, AGENT_DEF.replace("tools: Read, Grep, Glob, WebFetch, WebSearch\n", ""))
+        self.assert_fails("FAIL agent-definitions", "tools")
+
+    def test_agent_definition_duplicate_key_fails(self):
+        self.write(AGENT_FILE, AGENT_DEF.replace("model: inherit\n", "model: inherit\ntools: Read\n"))
+        self.assert_fails("FAIL agent-definitions", "duplicate")
+
+    def test_agent_definition_other_forms_fail(self):
+        cases = {
+            "list": AGENT_DEF.replace("tools: Read, Grep, Glob, WebFetch, WebSearch\n", "tools:\n  - Read\n"),
+            "continuation": AGENT_DEF.replace("description: Use for official docs.\n",
+                                              "description: Use for\n  official docs.\n"),
+            "no frontmatter": "# x\n\n本文\n",
+            "not closed": AGENT_DEF.replace("---\n\n本文\n", "\n本文\n"),
+            "bad name": AGENT_DEF.replace("name: docs-researcher", "name: Docs_Researcher"),
+            "longer closing line": AGENT_DEF.replace("---\n\n本文\n", "----\n\n本文\n"),
+        }
+        for case, text in cases.items():
+            with self.subTest(case=case):
+                self.write(AGENT_FILE, text)
+                self.assert_fails("FAIL agent-definitions", AGENT_FILE)
+
+    def test_agent_definition_read_differently_by_claude_code_fails(self):
+        # Claude Code は最初の「---」（行の途中でも）で frontmatter を閉じ、中を YAML で読む。検査と違う範囲・値に
+        # 読まれる定義（tools が読まれずに全ツールを引き継ぐもの、description が文字列でなく読み込まれないもの）を止める。
+        description = "description: Use for official docs.\n"
+        cases = {
+            "dashes in a value": AGENT_DEF.replace(description, "description: Use for --- official docs.\n"),
+            "single-quoted value over lines": AGENT_DEF.replace(description, "description: 'Use for official docs.\n")
+                                                       .replace("model: inherit\n", "model: inherit'\n"),
+            "double-quoted value over lines": AGENT_DEF.replace(description, 'description: "Use for official docs.\n')
+                                                       .replace("model: inherit\n", 'model: inherit"\n'),
+            "flow sequence": AGENT_DEF.replace(description, "description: []\n"),
+            "null": AGENT_DEF.replace(description, "description: null\n"),
+            "boolean": AGENT_DEF.replace(description, "description: Yes\n"),
+            "number": AGENT_DEF.replace(description, "description: 1.5\n"),
+            "block scalar": AGENT_DEF.replace(description, "description: >\n"),
+            "comment": AGENT_DEF.replace(description, "description: Use for # official docs.\n"),
+            "nested mapping": AGENT_DEF.replace(description, "description: Use for: official docs.\n"),
+            "trailing colon": AGENT_DEF.replace(description, "description: Use for official docs:\n"),
+            "trailing space": AGENT_DEF.replace("model: inherit\n", "model: inherit \n"),
+        }
+        # YAML が行の区切りとみなしうる文字と、見えない文字（split() と YAML で行の数が変わる）。
+        for code in (0x0C, 0x0D, 0x0B, 0x85, 0x2028, 0x2029, 0x200B, 0xFEFF, 0x09):
+            cases[f"U+{code:04X}"] = AGENT_DEF.replace(description, f"description: Use for{chr(code)}official docs.\n")
+        for case, text in cases.items():
+            with self.subTest(case=case):
+                self.write(AGENT_FILE, text)
+                self.assert_fails("FAIL agent-definitions", AGENT_FILE)
+
+    def test_agent_definition_newlines_read_as_written(self):
+        # Claude Code は frontmatter の区切りに LF を求める。改行を変えずに読み、CR だけの改行と CRLF を止める
+        # （read_text() は CR を LF に直すので、直した後の文字列では照らせない）。
+        for case, newline in (("CR", chr(0x0D)), ("CRLF", chr(0x0D) + chr(0x0A))):
+            with self.subTest(case=case):
+                self.write(AGENT_FILE, AGENT_DEF.replace("\n", newline))
+                self.assert_fails("FAIL agent-definitions", AGENT_FILE)
+
+    def test_agent_directory_spelled_differently_is_checked(self):
+        # 大文字・小文字を区別しない macOS では、claude/Agents/ も claude/agents として読み込まれる。Linux の CI でも
+        # 見落とさないよう、大小を問わずに探し、実際の名前で出す。
+        rel = "claude/Agents/EXAMPLE.md"
+        self.write(rel, AGENT_DEF.replace("tools: Read, Grep, Glob, WebFetch, WebSearch\n", ""))
+        self.assert_fails("FAIL agent-definitions", f"{rel}: tools is required")
+
+    def test_agent_directory_symlink_fails(self):
+        # ディレクトリ自体の symlink は、照らした中身と setup.sh がリンクする先が食い違いうるので置かせない。
+        self.write("claude/other/EXAMPLE.md", AGENT_DEF)
+        os.symlink("other", self.root / "claude/agents")
+        self.assert_fails("FAIL agent-definitions", "claude/agents: must be a directory, not a symlink")
+
+    def test_agent_directory_other_files_fail(self):
+        # Claude Code が読むかを確かめていない形（.md 以外、下のディレクトリ、symlink）は置かせない。
+        for rel in ("claude/agents/notes.txt", "claude/agents/SUB/EXAMPLE.md"):
+            with self.subTest(rel=rel):
+                self.write(rel, AGENT_DEF)
+                self.assert_fails("FAIL agent-definitions", rel.rsplit("/", 1)[0] if "SUB" in rel else rel)
+                (self.root / rel).unlink()
+                self.git("rm", "-q", "--cached", "--", rel)
+        self.write(AGENT_FILE, AGENT_DEF)
+        os.symlink("EXAMPLE.md", self.root / "claude/agents/LINK.md")
+        self.assert_fails("FAIL agent-definitions", "claude/agents/LINK.md")
+
+    def test_agent_directory_ignored_files(self):
+        # git が無視する .md 以外のファイル（Finder の .DS_Store など）は飛ばす。無視される .md と下のディレクトリは、
+        # Claude Code が読みうるので照らす。
+        self.write(".gitignore", ".DS_Store\nclaude/agents/LOCAL.md\nclaude/agents/SUB/\n")
+        self.write(AGENT_FILE, AGENT_DEF)
+        self.write("claude/agents/.DS_Store", "x", add=False)
+        self.assert_passes()
+        self.write("claude/agents/LOCAL.md", AGENT_DEF.replace("tools: Read, Grep, Glob, WebFetch, WebSearch\n", ""),
+                   add=False)
+        self.assert_fails("FAIL agent-definitions", "claude/agents/LOCAL.md")
+        (self.root / "claude/agents/LOCAL.md").unlink()
+        self.write("claude/agents/SUB/EXAMPLE.md", AGENT_DEF, add=False)
+        self.assert_fails("FAIL agent-definitions", "claude/agents/SUB")
 
     def test_security_plan_pitfalls_at_item_limit_passes(self):
         self.write(SECURITY_PLAN_PITFALLS, "# x\n\n" + "".join(f"- 項目 {i}（根拠: ほかのリポジトリ（集計 2026-12-01））\n"

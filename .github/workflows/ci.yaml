@@ -85,6 +85,7 @@ jobs:
         run: |
           python3 -B claude/scripts/test-skills-check.py
           python3 -B claude/scripts/test-skill-usage.py
+          python3 -B claude/scripts/test-language-drift-stats.py
           python3 -B claude/scripts/test-trust-audit.py
 
       # 手元の状態の検査（bin/check-local.py）そのものは動かさず、偽の HOME と偽の ghostty・herdr を使う単体テストだけを実行する。

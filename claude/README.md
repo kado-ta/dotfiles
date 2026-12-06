@@ -11,6 +11,7 @@ Claude Code の設定を管理するディレクトリ。`setup.sh` で `~/.clau
   - [スキル・プラグインのアップデート](#setup-update)
 - [フック](#hooks)
   - [Vault のノートの点検](#vault-note-check)
+- [サブエージェント](#agents)
 - [MCP サーバー](#mcp)
   - [Playwright MCP](#playwright-mcp)
   - [Linear のコネクタ](#linear-mcp)
@@ -57,6 +58,7 @@ Claude Code の設定を管理するディレクトリ。`setup.sh` で `~/.clau
 - `skills/*/` の個人スキルを `~/.claude/skills/` にリンクする（全プロジェクトで使える）。
 - プラグイン `superpowers`・`claude-code-setup`・`ruby-lsp`・`crit`・`understand-anything`・`pstack` と、スキル集 [gstack](https://github.com/garrytan/gstack) をインストールする（インストール済みならスキップする）。`ruby-lsp` プラグインは LSP サーバーを含まないので、`ruby-lsp` gem を別途入れて PATH に通す。
 - `mcp/*.json` の MCP サーバーを、`scripts/register-mcp.sh` で user スコープに登録する（登録済みなら置き換える。[MCP サーバー](#mcp)）。ネットワークや npm が使えずに失敗したときは、警告を出して先に進む。
+- 最後に、`agents/` を `~/.claude/agents` にリンクする（[サブエージェント](#agents)）。`~/.claude/agents` が実ディレクトリか、ほかの場所へのリンクの場合は、警告を出して、そのまま残す。実ディレクトリなら、中のファイルをほかの場所へ移してから `~/.claude/agents/` を消し、もう一度実行する。`claude/agents/` へ移すのは、公開してよく、`check-repo.py` の `agent-definitions` を通る定義だけにする（このリポジトリは公開している）。ほかの場所へのリンクなら、リンクを消して（リンク先は残る）もう一度実行する。
 
 `settings.json` のセキュリティ設定は、[【2026年最新版】Claude Codeで行うべきセキュリティ設定 10選 - Qiita](https://qiita.com/miruky/items/51db293a7a7d0d277a5d) を参考にしている。
 
@@ -111,6 +113,7 @@ mise run claude:update
 | `hooks/check-vault-note.sh`      | PostToolUse（Edit・Write・MultiEdit）              | Vault（`~/Obsidian/main`）の `.md` を Edit・Write したとき、dotfiles の写しを Seatbelt の中で実行し、誤りを Claude に伝える。Vault の点検スクリプトが写しと違えば実行しない（[詳細](#vault-note-check)）                                  |
 | `hooks/herdr-agent-state.sh`     | SessionStart                                       | herdr 上で起動したセッションの開始を herdr に通知する。herdr が生成・管理するため、直接編集しない                                                                                                                                         |
 | `hooks/gh-read-token.sh`         | SessionStart                                       | sandbox 内の Bash に、作業中のリポジトリの owner 用の読み取り専用トークンを `GH_TOKEN` として渡す。git の資格情報ヘルパー（`gh-read-credential.sh`）も設定する                                                                                                                                      |
+| `hooks/compact-language.sh`      | PreCompact・SessionStart（compact）                | 圧縮の要約を日本語で書かせ（PreCompact）、圧縮の後に返答の言語の要点を入れ直す（SessionStart）。決まった文だけを出し、入力と git を使わない。登録は `\|\| true` で、失敗しても圧縮を止めない。PreCompact の文の項目は `CLAUDE.md` の Compaction policy の写しで、`check-repo.py` の `compaction-policy` が照らす。main を取り込んだら、新しいセッションで確かめる（動いているセッションにも効きうる） |
 
 このほか、入力待ちや応答完了の通知、PR 作成時の URL 表示などのフックを `settings.json` に直接記述している。ステータスライン（`scripts/statusline.sh`）は、カレントディレクトリ・ブランチ・コンテキスト使用率・利用上限の使用率・モデル・effort を表示する。
 
@@ -128,6 +131,7 @@ bash claude/hooks/tests/test-guard-additional-dirs.sh
 bash claude/hooks/tests/test-guard-playwright-mcp.sh
 bash claude/hooks/tests/test-guard-linear-mcp.sh
 bash claude/hooks/tests/test-check-vault-note.sh
+bash claude/hooks/tests/test-compact-language.sh
 /usr/bin/python3 -B claude/hooks/tests/test-judge-gh-api.py
 /usr/bin/python3 -B claude/hooks/tests/test-cc-safe-push.py
 /usr/bin/python3 -B claude/hooks/tests/test-cc-safe-pr.py
@@ -160,6 +164,22 @@ git diff --no-index -- claude/hooks/vault/check_note.py "$new"
 ```
 
 `tests/test-check-vault-note.sh` の Seatbelt の部分は、Claude Code の sandbox の中では `sandbox-exec` を入れ子にできないのでスキップされる。フックを変えたら、通常のターミナルで `CHECK_VAULT_NOTE_SEATBELT_REQUIRED=1 bash claude/hooks/tests/test-check-vault-note.sh` も実行する（スキップを失敗として扱う。CI も同じ設定で実行する）。
+
+[目次に戻る](#toc)
+
+<a name="agents"></a>
+
+## サブエージェント
+
+`agents/*.md` は、全プロジェクトで使えるユーザーレベルのサブエージェントの定義で、`setup.sh` が `agents/` を `~/.claude/agents` にリンクする。Claude Code は `~/.claude/agents/` を監視していて、変更は再起動しなくても読み込まれる。`~/.claude/agents/` に置いたファイルは、この `agents/` に入る。
+
+| ファイル             | 名前              | 役割                                                                                                                                                                                       |
+| -------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `DOCS_RESEARCHER.md` | `docs-researcher` | 公式ドキュメントを 2 件以上か長い文書で確かめる調査を、日本語で、項目ごとの出典と記載の有無を付けて返す。ツールは読み取り系だけ。振り分けは [rules/SKILL_ROUTING.md](rules/SKILL_ROUTING.md) |
+
+- ファイル名は、リポジトリの Markdown の規則（英大文字と `_`）に合わせる。Claude Code は frontmatter の `name` で区別するので、ファイル名と一致しなくてよい。
+- `check-repo.py` の `agent-definitions` が、frontmatter のキー（`name`・`description`・`tools`・`model` だけ）と、`tools` が読み取り系の 5 つ（`Read`・`Grep`・`Glob`・`WebFetch`・`WebSearch`）からであることを確かめる。`Skill` は入れない（読み込むスキル次第で、読むだけという前提を確かめられないため。`salesforce-help` の手順は `Read` で読む）。値は、YAML が書いたとおりの文字列に読む 1 行の平文だけを通す。`tools` を省くと、使えるツールをすべて引き継ぐので止める。ツールを足すときは、検査の `AGENT_TOOLS` も変える。
+- プロジェクトの `.claude/agents/` に同じ名前の定義があると、そちらが優先される。
 
 [目次に戻る](#toc)
 

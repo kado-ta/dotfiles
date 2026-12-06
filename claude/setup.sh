@@ -179,4 +179,17 @@ if ! /bin/bash "${SCRIPT_DIR}/scripts/register-mcp.sh"; then
   echo "Warning: MCP servers were not registered. Rerun: /bin/bash ${SCRIPT_DIR}/scripts/register-mcp.sh" >&2
 fi
 
+# ユーザーレベルのサブエージェントの定義（agents/*.md）をリンクする。
+# ~/.claude/agents が実体か、ほかの場所へのリンクの Mac でも、ほかの手順（setup.command の後の Codex・VS Code も）を
+# 止めないよう、最後に置き、そのときは警告だけを出して、そのまま残す。agents/ は公開のリポジトリにあるので、
+# 中身を移すのは、公開してよく、check-repo.py の agent-definitions を通る定義だけにする。
+agents_dest="${CLAUDE_DIR}/agents"
+if [ -L "${agents_dest}" ] && [ "$(readlink "${agents_dest}")" != "${SCRIPT_DIR}/agents" ]; then
+  echo "Warning: ${agents_dest} links to $(readlink "${agents_dest}"), not ${SCRIPT_DIR}/agents, so it was left as is. To use agents/, remove the link (its target stays), then rerun." >&2
+elif [ -e "${agents_dest}" ] && [ ! -L "${agents_dest}" ]; then
+  echo "Warning: ${agents_dest} is not a symlink, so agents/ was not linked. Move its files out (into ${SCRIPT_DIR}/agents only those that may be published and pass check-repo.py agent-definitions), remove it, then rerun." >&2
+else
+  link "${SCRIPT_DIR}/agents" "${agents_dest}"
+fi
+
 echo "Success!"

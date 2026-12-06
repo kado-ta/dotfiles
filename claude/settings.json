@@ -399,6 +399,18 @@
         ]
       }
     ],
+    "PreCompact": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/bash ~/.claude/hooks/compact-language.sh precompact || true",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
     "SessionStart": [
       {
         "matcher": "^(startup|resume|clear|compact|fork)$",
@@ -416,6 +428,16 @@
           {
             "type": "command",
             "command": "/bin/bash ~/.claude/hooks/gh-read-token.sh install",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "^compact$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/bash ~/.claude/hooks/compact-language.sh session-start || true",
             "timeout": 10
           }
         ]
