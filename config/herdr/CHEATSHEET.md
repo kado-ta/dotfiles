@@ -75,11 +75,11 @@ herdr の主なキーと、[config.toml](config.toml) で足した prefix なし
 | 新しいタブ | `cmd+option+t` | `prefix+c` |
 | 次のタブへ | `cmd+option+→` | `prefix+n` |
 | 前のタブへ | `cmd+option+←` | `prefix+p` |
+| タブの名前を変える | `cmd+option+r` | `prefix+shift+t` |
 
 | 操作 | prefix のキー |
 | --- | --- |
 | 1〜9 番目のタブへ | `prefix+1` 〜 `prefix+9` |
-| タブの名前を変える | `prefix+shift+t` |
 | タブを閉じる | `prefix+shift+x` |
 
 新しいタブを作ると、名前を聞かれる（`ui.prompt_new_tab_name` の既定が `true`）。
