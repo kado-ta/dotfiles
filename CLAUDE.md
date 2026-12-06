@@ -89,6 +89,7 @@ Issue は Linear の dotfiles プロジェクト（チーム KAD）で管理す�
 - 作業ディレクトリとブランチの ID は `KAD-<番号>` にする（例: `docs/work/20261126_KAD-11_env-zsh/`、`fix/KAD-11-env-zsh`）。
 - リポジトリ（文書・コミット・PR の本文）には Linear の ID だけを書き、URL は書かない。Linear の URL にはタイトルが入るため。
 - 公開リポジトリなので、直す前のセキュリティの穴の詳細（再現の手順、迂回の経路、狙える設定やパス）は Linear の Issue にだけ書く。`docs/work`・コミットメッセージ・PR の本文には、直した後に要点だけを書く。
+- セキュリティの弱点を扱う Issue には、CVSS 4.0 の基本値を付ける。タイトルの先頭に `[CVSS x.x]` を書き、優先度を深刻度で決め（Critical → Urgent、High → High、Medium → Medium、Low → Low）、Security ラベルを付け、ベクトルと根拠をコメントに書く。直して弱点が変わったら付け直す。基準と手順は [docs/runbooks/cvss-scoring.md](docs/runbooks/cvss-scoring.md) にある。
 
 <a name="pr-workflow"></a>
 
