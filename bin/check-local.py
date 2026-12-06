@@ -6,9 +6,10 @@
 使い方: /usr/bin/python3 -I -B bin/check-local.py [<リポジトリのルート>]
 
 sandbox の外で動くので、sandbox から書ける場所（.github/scripts/ など）のファイルを実行も import もしない。
-ghostty と herdr は PATH から探さず、決まった場所のものだけを使う。リンク用のスクリプトは、sandbox から書けない
-ディレクトリ（プロジェクト設定の denyWrite）のものだけを読む。リポジトリの git も実行しない（git は .git/config の
-core.fsmonitor などでコードを動かすため）。出力の制御文字はエスケープする。
+ghostty と herdr は PATH から探さず、決まった場所のものだけを使う。herdr に渡す写しは、sandbox から書けないユーザー
+専用の一時ディレクトリに置く。リンク用のスクリプトは、sandbox から書けないディレクトリ（プロジェクト設定の
+denyWrite）の通常のファイルだけを読む。リポジトリの git も実行しない（git は .git/config の core.fsmonitor などで
+コードを動かすため）。出力の制御文字はエスケープする。
 /usr/bin/python3（3.9）で動く書き方にする。
 """
 import errno
@@ -51,31 +52,54 @@ TOP_DIR_ENTRY = re.compile(r"\./([^/]+)/?")
 # link-sources の解析の一部を写す（sandbox から書ける場所のファイルを import しないため）。読めない形は UNKNOWN にする。
 SHELL_BLANK_OR_COMMENT = re.compile(r"\s*(?:#.*)?")
 LN_COMMAND = re.compile(r"(?:^|[\s;&|(`\"'=\\])(?:\S*/)?ln(?:[\s;&|()<>`\"']|$)")
+# 行頭以外の link の呼び出し（[ -e x ] && link …、if link … など）。link は英語の語でもあるので、コマンドの位置だけを見る。
+LINK_CALL = re.compile(r"(?:^|[;&|(`{!]|\b(?:if|elif|then|do|else|while|until|command|builtin|exec|time))[ \t]*"
+                       r"(?:\S*/)?link(?=[ \t;&|)]|$)", re.ASCII)
 SCRIPT_DIR_LINE = re.compile(r'SCRIPT_DIR=\$\(cd "\$\(dirname "\$0"\)" && pwd\)[ \t]*')
-ASSIGNMENT = re.compile(r"([ \t]*)([A-Za-z_]\w*)=(.*)")
-VARIABLE = re.compile(r"\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})")
-# ラッパーの関数 link() の定義。中の ln は引数を渡すだけなので読まず、呼ぶ側の行で読む。
+# 変数名は、bash と同じく ASCII の英数字と _ だけ（re.ASCII）。
+ASSIGNMENT = re.compile(r"([ \t]*)([A-Za-z_]\w*)=(.*)", re.ASCII)
+VARIABLE = re.compile(r"\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})", re.ASCII)
+# ln のオプション（macOS の ln の文字）。s のない ln はハードリンクを作る。
+LN_OPTIONS = re.compile(r"-[FLPfhinsvw]+")
+# ラッパーの関数 link() の定義と、受け付ける本体（aws/link.sh と claude/setup.sh の形）。本体がこの形なら、呼び出しの
+# 引数を ln -snfv に渡すとして読む。違えば呼び出しを読まない（本体が cp や別のリンク先かもしれないため）。
 LINK_FUNCTION = re.compile(r"link[ \t]*\([ \t]*\)[ \t]*\{[ \t]*(?:#.*)?")
-# 関数の終わり。字下げした } と }; も終わりとみなす（見落とすと、次の } の行までを黙って飛ばす）。
+LINK_BODY_LINES = {
+    "local": re.compile(r'[ \t]+local src="\$1" dest="\$2"[ \t]*'),
+    "if": re.compile(r'[ \t]+if \[ -e "\$\{dest\}" \] && \[ ! -L "\$\{dest\}" \]; then[ \t]*'),
+    "echo": re.compile(r'[ \t]+echo "(?:[^"`$\\]|\$\{(?:src|dest)\})*" >&2[ \t]*'),
+    "exit": re.compile(r"[ \t]+exit 1[ \t]*"),
+    "fi": re.compile(r"[ \t]+fi[ \t]*"),
+    "ln": re.compile(r'[ \t]+ln -snfv "\$\{src\}" "\$\{dest\}"[ \t]*'),
+}
+LINK_BODIES = (["local", "ln"], ["local", "if", "echo", "exit", "fi", "ln"])
+# 関数の終わりは、行頭（空白の後）が } の最初の行。} と、字下げした } と }; だけを、そのまま読める終わりとする
+# （} >/dev/null などは、本体を読まない）。
+BRACE_LINE = re.compile(r"[ \t]*\}")
 FUNCTION_END = re.compile(r"[ \t]*\}[ \t]*;?[ \t]*(?:#.*)?")
 # 展開するループは 2 つの形だけ（bin/link.sh の "${SCRIPT_DIR}"/.??* と、claude/setup.sh の "${SCRIPT_DIR}/skills"/*/）。
-LOOP = re.compile(r'for ([A-Za-z_]\w*) in "\$(?:SCRIPT_DIR|\{SCRIPT_DIR\})((?:/[\w.-]+)*)"/(\.\?\?\*|\*/)[ \t]*;[ \t]*do[ \t]*')
+LOOP = re.compile(r'for ([A-Za-z_]\w*) in "\$(?:SCRIPT_DIR|\{SCRIPT_DIR\})((?:/[\w.-]+)*)"/(\.\?\?\*|\*/)[ \t]*;[ \t]*do[ \t]*',
+                  re.ASCII)
 LOOP_END = re.compile(r"[ \t]*done[ \t]*(?:#.*)?")
 SCRIPT_DIR_VAR = r"\$(?:SCRIPT_DIR|\{SCRIPT_DIR\})"
-GLOB_CHARACTERS = set("*?[]~$`")
+# 展開した後のパスにあれば読まない文字（glob と波括弧の展開、残った展開）。
+GLOB_CHARACTERS = set("*?[]{}~$`")
 # bash と shlex で語の区切りが違う書き方。引用符の中かを区別せずに、読めない形にする。bash は語の途中の # を
 # コメントとみなさないが、shlex はみなす。
 SEPARATORS = set(";&|<>()")
-MID_WORD_HASH = re.compile(r"\S#")
+MID_WORD_HASH = re.compile(r"\S#", re.ASCII)
+# 閉じた二重引用符の直後にあると、shlex で引用符を外した後に前の変数名とつながる文字（"$D"x を $Dx と読む）。
+QUOTE_FOLLOWER = re.compile(r'[A-Za-z0-9_"]')
 # 行頭の単純な代入のほかに、変数を変えうる書き方。見つけたら、その変数を前の値で展開しない。
-CHANGED_NAME = re.compile(r"(?:^|[\s;&|({])([A-Za-z_]\w*)(?:\[[^\]]*\])?\+?=")
-DEFAULT_ASSIGNMENT = re.compile(r"\$\{([A-Za-z_]\w*):?=")
+CHANGED_NAME = re.compile(r"(?:^|[\s;&|({])([A-Za-z_]\w*)(?:\[[^\]]*\])?\+?=", re.ASCII)
+DEFAULT_ASSIGNMENT = re.compile(r"\$\{([A-Za-z_]\w*):?=", re.ASCII)
 # 引数の名前の変数を変えるコマンド。行の素の名前（$ の付かない名前）を、すべて変わりうるとみなす。
 NAME_COMMAND = re.compile(r"(?:^|[\s;&|({])(?:read|unset|export|declare|typeset|local|readonly|mapfile|readarray"
                           r"|getopts|let|for|select|printf[ \t]+-v)(?=[\s;]|$)|\(\(")
-BARE_NAME = re.compile(r"(?<![\w$])(?<!\$\{)[A-Za-z_]\w*")
-# ほかのファイルやコードを読み込むコマンド。すべての変数が変わりうるとみなす。
-SOURCE_COMMAND = re.compile(r"(?:^|[;&|({]|\b(?:then|do|else))[ \t]*(?:source|\.|eval)(?=[ \t])")
+BARE_NAME = re.compile(r"(?<![\w$])(?<!\$\{)[A-Za-z_]\w*", re.ASCII)
+# ほかのファイルやコードを読み込むコマンド（source・eval・.）。行のどこにあっても（if source、command . など）、
+# すべての変数が変わりうるとみなす。
+SOURCE_COMMAND = re.compile(r"(?<![\w$./-])(?:source|eval)(?![\w./-])|(?:^|[\s;&|({!`])\.(?=[ \t]+[^ \t#])", re.ASCII)
 
 # リンクではなくコピーで入れるファイル（リポジトリの相対パス、入れた先。~/ は HOME の下）。codex/setup.sh の install と、
 # claude/README.md の sudo install で入れる。並行したセッションの入れ直しで古い版に戻ったことがあるので、中身のバイトを
@@ -149,14 +173,28 @@ def run_tool(label: str, args: List[str], **kwargs) -> Result:
 
 
 def repository_file(root: Path, rel: str) -> Optional[str]:
-    """リポジトリの rel が通常のファイルなら None、違えば理由。リンクなら、指す先のファイルをツールに読ませない。"""
+    """リポジトリの rel が読める通常のファイルなら None、違えば理由。リンクなら、指す先のファイルをツールに読ませない。"""
     try:
         mode = os.lstat(root / rel).st_mode
     except FileNotFoundError:
         return f"{rel} is not in the repository"
     except OSError as e:
         return f"cannot read {rel} ({type(e).__name__})"
-    return None if stat.S_ISREG(mode) else f"{rel} is not a regular file ({file_kind(mode)})"
+    if not stat.S_ISREG(mode):
+        return f"{rel} is not a regular file ({file_kind(mode)})"
+    # ツールは読めない設定にも 1 を返す（設定の誤りの DIFF と区別できない）。
+    return None if os.access(root / rel, os.R_OK) else f"cannot read {rel} (PermissionError)"
+
+
+def private_temp_dir() -> Path:
+    """ユーザー専用の一時ディレクトリ。$TMPDIR（Claude Code のシェルでは sandbox から書ける）と違い、sandbox から
+    書けない（cc-safe-push と同じ）。"""
+    out = subprocess.run(["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"], env={}, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=TOOL_TIMEOUT,
+                         check=True).stdout.strip()
+    if not out.startswith("/"):
+        raise OSError("getconf did not print an absolute path")
+    return Path(out)
 
 
 def check_ghostty(root: Path, ghostty: Optional[str]) -> Result:
@@ -178,7 +216,11 @@ def check_herdr(root: Path, herdr: Optional[str]) -> Result:
         return Result("UNKNOWN", label, problem)
     # herdr config check はパスを取らない。写しを一時ディレクトリに置き、どの変数を読んでも写しに向くように 3 つとも向ける。
     try:
-        with tempfile.TemporaryDirectory(prefix="check-local-herdr.") as tmp:
+        base = private_temp_dir()
+    except (OSError, subprocess.SubprocessError) as e:
+        return Result("UNKNOWN", label, f"cannot find the per-user temporary directory ({type(e).__name__})")
+    try:
+        with tempfile.TemporaryDirectory(prefix="check-local-herdr.", dir=base) as tmp:
             copy = Path(tmp, ".config", "herdr", "config.toml")
             copy.parent.mkdir(parents=True)
             env = dict(os.environ, HOME=tmp, XDG_CONFIG_HOME=str(copy.parents[1]), HERDR_CONFIG_PATH=str(copy))
@@ -212,20 +254,49 @@ def expand(word: str, env: Env) -> Union[str, Unexpanded]:
     return VARIABLE.sub(lambda m: env[m.group(1) or m.group(2)], word)
 
 
+def quoting_problem(text: str, expansions_need_quotes: bool) -> Optional[str]:
+    """shlex で引用符を外すと、bash と読み方が変わる書き方の理由（なければ None）。
+
+    閉じた二重引用符の直後の英数字・_・引用符と、expansions_need_quotes なら二重引用符の外の $（bash は値を語に分け、
+    glob として展開する）。コメント（引用の外の、空白の後の #）の中は見ない。
+    """
+    quoted = False
+    for i, c in enumerate(text):
+        if c == '"':
+            if quoted and QUOTE_FOLLOWER.match(text, i + 1):
+                return 'a closing " is followed by a name character or a quote'
+            quoted = not quoted
+        elif c == "#" and not quoted and (i == 0 or text[i - 1] in " \t"):
+            break
+        elif c == "$" and not quoted and expansions_need_quotes:
+            return "uses $ outside double quotes"
+    return None
+
+
 def assigned_value(raw: str, env: Env) -> Union[str, Unexpanded]:
-    """行頭の NAME=<raw> の値。コマンド置換・引用符・エスケープ・複数の語・語の区切りの記号は展開しない。"""
+    """行頭の NAME=<raw> の値。二重引用符は外す。コマンド置換・単引用符・バックスラッシュ・制御文字・語の途中の #・
+    複数の語・語の区切りの記号・コマンドだけに渡す代入（NAME= cmd）と、quoting_problem の書き方は展開しない。"""
     if "$(" in raw or "`" in raw:
         return Unexpanded("is set by a command substitution")
     if "'" in raw or "\\" in raw:
         return Unexpanded("is assigned with ' or \\")
-    if MID_WORD_HASH.search(raw):
+    if has_control(raw):
+        return Unexpanded("is assigned with a control character")
+    # bash は = の直後の # もコメントにしない。
+    if MID_WORD_HASH.search("=" + raw):
         return Unexpanded("has # in a word")
+    problem = quoting_problem(raw, expansions_need_quotes=False)
+    if problem:
+        return Unexpanded(f"is assigned with a value that {problem}")
     try:
         words = shlex.split(raw, comments=True)
     except ValueError:
         return Unexpanded("has an unreadable value")
     if len(words) > 1 or any(SEPARATORS & set(word) for word in words):
         return Unexpanded("has an unreadable value")
+    # NAME= cmd は、cmd を動かすあいだだけの代入で、変数は変わらない。
+    if words and raw[:1] in (" ", "\t"):
+        return Unexpanded("is set only for a command")
     return expand(words[0] if words else "", env)
 
 
@@ -244,19 +315,42 @@ def mark_changed(line: str, n: int, env: Env) -> None:
 
 
 def link_operands(line: str) -> List[str]:
-    """ln・link の行のリンク元とリンク先（展開する前）。読めなければ ValueError。"""
+    """ln・link の行のリンク元とリンク先（展開する前）。読めなければ ValueError。
+
+    ln は s を含むオプションを引数の前に置くこと、link（ラッパー）はオプションを付けないことを求める。
+    """
     # '…' と \$ の中の $ を bash は展開しないが、shlex で引用を外すと区別できない（check-repo.py の link-sources と同じ）。
     if "'" in line or "\\" in line:
         raise ValueError("the line contains ' or \\")
+    # shlex は CR を空白として落とすが、bash は行末の CR を引数の一部にする。
+    if has_control(line):
+        raise ValueError("the line contains a control character")
     if MID_WORD_HASH.search(line):
         raise ValueError("the line contains # in a word")
+    problem = quoting_problem(line, expansions_need_quotes=True)
+    if problem:
+        raise ValueError(f"the line {problem}")
     try:
         args = shlex.split(line, comments=True)
     except ValueError:
         raise ValueError("cannot split the line") from None
     if any(SEPARATORS & set(arg) for arg in args):
         raise ValueError("the line contains ; & | < > ( or )")
-    operands = [arg for arg in args[1:] if not arg.startswith("-")]
+    # bash は空白とタブだけで語を分ける（ln の後ろが NBSP なら、別のコマンド名）。
+    if args[0] not in ("ln", "link"):
+        raise ValueError("the command is not ln or link")
+    options, operands = [], []
+    for arg in args[1:]:
+        if arg.startswith("-") and not operands:
+            options.append(arg)
+        elif arg.startswith("-"):
+            raise ValueError("an option comes after the source or the destination")
+        else:
+            operands.append(arg)
+    if args[0] == "ln" and not (all(LN_OPTIONS.fullmatch(o) for o in options) and "s" in "".join(options)):
+        raise ValueError("ln does not have -s with only known options")
+    if args[0] == "link" and options:
+        raise ValueError("link has an option")
     if len(operands) != 2:
         raise ValueError("expected exactly a source and a destination")
     return operands
@@ -309,13 +403,14 @@ def loop_items(root: Path, script_dir_rel: str, sub: str, glob: str) -> List[str
 
 
 def loop_links(root: Path, home: Path, script_dir_rel: str, script_dir: str, env: Env, m,
-               body: List[Tuple[int, str]], unknown) -> List[Tuple[str, Path]]:
+               body: List[Tuple[int, str]], unknown, link_problem: Optional[str]) -> List[Tuple[str, Path]]:
     """決まった形のループ（LOOP）を展開する。本体は、除外・ディレクトリだけ・basename の行と、1 つの ln・link の行だけを読む。"""
     var, sub, glob = m.group(1), m.group(2).lstrip("/"), m.group(3)
     v = rf"\$(?:{var}|\{{{var}\}})"
-    exclude_line = re.compile(rf'[ \t]*\[\[ "{v}" == "{SCRIPT_DIR_VAR}/([\w.-][\w./-]*)" \]\] && continue[ \t]*')
+    exclude_line = re.compile(rf'[ \t]*\[\[ "{v}" == "{SCRIPT_DIR_VAR}/([\w.-][\w./-]*)" \]\] && continue[ \t]*',
+                              re.ASCII)
     dir_only_line = re.compile(rf'[ \t]*\[ -d "{v}" \] \|\| continue[ \t]*')
-    basename_line = re.compile(rf'[ \t]*([A-Za-z_]\w*)=\$\(basename "{v}"\)[ \t]*')
+    basename_line = re.compile(rf'[ \t]*([A-Za-z_]\w*)=\$\(basename "{v}"\)[ \t]*', re.ASCII)
     excluded, dir_only, basename_var, link = set(), False, None, None
     for n, line in body:
         e = exclude_line.fullmatch(line)
@@ -337,6 +432,8 @@ def loop_links(root: Path, home: Path, script_dir_rel: str, script_dir: str, env
         return []
     n, line = link
     try:
+        if line.split()[:1] == ["link"] and link_problem:
+            raise ValueError(link_problem)
         source, dest = link_operands(line)
         s = VARIABLE.fullmatch(source)
         if s is None or (s.group(1) or s.group(2)) != var:
@@ -371,6 +468,12 @@ def loop_links(root: Path, home: Path, script_dir_rel: str, script_dir: str, env
     return []
 
 
+def link_body_kinds(body: List[str]) -> List[Optional[str]]:
+    """link() の本体の各行（空行とコメントを除く）が LINK_BODY_LINES のどれか。当たらない行は None。"""
+    return [next((kind for kind, p in LINK_BODY_LINES.items() if p.fullmatch(line)), None)
+            for line in body if not SHELL_BLANK_OR_COMMENT.fullmatch(line)]
+
+
 def script_links(root: Path, home: Path, rel: str) -> Tuple[List[Tuple[str, Path]], List[Result]]:
     """1 本のスクリプトの、期待するリンク（リポジトリの相対パス、リンク先）と、読めなかった行の UNKNOWN。"""
     pairs: List[Tuple[str, Path]] = []
@@ -380,13 +483,15 @@ def script_links(root: Path, home: Path, rel: str) -> Tuple[List[Tuple[str, Path
         unknowns.append(Result("UNKNOWN", f"link {rel} line {n}", reason))
 
     try:
-        # bash と同じく、行は改行（\n）だけで分ける。
-        lines = (root / rel).read_text(encoding="utf-8").split("\n")
+        # bash と同じく、行は改行（\n）だけで分ける（read_text は CR も改行に変えるので、バイトで読む）。
+        lines = (root / rel).read_bytes().decode("utf-8").split("\n")
     except (OSError, UnicodeDecodeError) as e:
         return [], [Result("UNKNOWN", f"link {rel}", f"cannot read ({type(e).__name__})")]
     script_dir_rel = posixpath.dirname(rel)
     script_dir = str(root / script_dir_rel)
     env: Env = {"HOME": str(home)}
+    # link の呼び出しを読めない理由。今の形の link() を定義した後だけ None。
+    link_problem: Optional[str] = "link() is not defined before this line"
     i = 0
     while i < len(lines):
         n, line = i + 1, lines[i]
@@ -394,10 +499,19 @@ def script_links(root: Path, home: Path, rel: str) -> Tuple[List[Tuple[str, Path
         if SHELL_BLANK_OR_COMMENT.fullmatch(line):
             continue
         if LINK_FUNCTION.fullmatch(line):
-            end = next((j for j in range(i, len(lines)) if FUNCTION_END.fullmatch(lines[j])), None)
+            end = next((j for j in range(i, len(lines)) if BRACE_LINE.match(lines[j])), None)
             if end is None:
                 unknown(n, "link() is not closed by a } line, so the rest of the script is not read")
                 break
+            body = lines[i:end]
+            if FUNCTION_END.fullmatch(lines[end]) and link_body_kinds(body) in LINK_BODIES:
+                link_problem = None
+            else:
+                link_problem = f"link() on line {n} is not the known wrapper"
+                unknown(n, "link() is not the known wrapper, so its calls are not read")
+                # 呼ぶと、本体の代入が効く。
+                for j, body_line in enumerate(body, i + 1):
+                    mark_changed(body_line, j, env)
             i = end + 1
             continue
         m = LOOP.fullmatch(line)
@@ -406,15 +520,18 @@ def script_links(root: Path, home: Path, rel: str) -> Tuple[List[Tuple[str, Path
             if end is None:
                 unknown(n, "the loop is not closed by a done line, so the rest of the script is not read")
                 break
-            body = [(j + 1, lines[j]) for j in range(i, end)]
-            pairs += loop_links(root, home, script_dir_rel, script_dir, env, m, body, unknown)
+            loop_body = [(j + 1, lines[j]) for j in range(i, end)]
+            pairs += loop_links(root, home, script_dir_rel, script_dir, env, m, loop_body, unknown, link_problem)
             # ループの変数と、本体で代入した変数は、ループの後は値が分からない。
-            for j, body_line in [(n, line)] + body:
+            for j, body_line in [(n, line)] + loop_body:
                 mark_changed(body_line, j, env)
             i = end + 1
             continue
-        if line.split()[:1] in (["ln"], ["link"]):
+        first = line.split()[:1]
+        if first in (["ln"], ["link"]):
             try:
+                if first == ["link"] and link_problem:
+                    raise ValueError(link_problem)
                 source, dest = (expand(word, env) for word in link_operands(line))
                 for word in (source, dest):
                     if isinstance(word, Unexpanded):
@@ -423,14 +540,16 @@ def script_links(root: Path, home: Path, rel: str) -> Tuple[List[Tuple[str, Path
                 pairs.append((link_rel, link_dest(dest, link_rel, home)))
             except ValueError as e:
                 unknown(n, str(e))
+            # 読めなかった行の代入（ln …; D=… など）も、後ろの行に効く。
+            mark_changed(line, n, env)
         elif SCRIPT_DIR_LINE.fullmatch(line):
             env["SCRIPT_DIR"] = script_dir
         else:
             a = ASSIGNMENT.fullmatch(line)
             value = assigned_value(a.group(3), env) if a and not a.group(1) else None
             mark_changed(line, n, env)
-            if LN_COMMAND.search(line):
-                unknown(n, "runs ln, but the line does not start with ln or link")
+            if LN_COMMAND.search(line) or LINK_CALL.search(line):
+                unknown(n, "runs ln or link, but the line does not start with it")
             elif a and a.group(1):
                 env[a.group(2)] = Unexpanded("is assigned inside a block")
             elif a:
@@ -466,16 +585,22 @@ def expected_links(root: Path, home: Path) -> Tuple[List[Tuple[str, Path]], List
             # 最上位のリンク（ディレクトリを指すものも）は、リポジトリのディレクトリではないので見ない。
             if top.startswith(".") or not stat.S_ISDIR(os.lstat(root / top).st_mode):
                 continue
-            names = [name for name in sorted(os.listdir(root / top))
-                     if name.endswith(".sh") and (root / top / name).is_file()]
+            # 名前が .sh のディレクトリは、スクリプトではない。
+            scripts = [(name, mode) for name, mode in ((name, os.lstat(root / top / name).st_mode)
+                                                       for name in sorted(os.listdir(root / top)) if name.endswith(".sh"))
+                       if not stat.S_ISDIR(mode)]
         except OSError as e:
             unknowns.append(Result("UNKNOWN", f"link scripts in {top}/", f"cannot list ({type(e).__name__})"))
             continue
-        if names and top not in allowed:
+        if scripts and top not in allowed:
             unknowns.append(Result("UNKNOWN", f"link scripts in {top}/",
                                    f"not read, because {top}/ is not in the denyWrite of {PROJECT_SETTINGS}"))
             continue
-        for name in names:
+        for name, mode in scripts:
+            # リンクの指す先は、sandbox から書ける場所かもしれないので読まない。
+            if not stat.S_ISREG(mode):
+                unknowns.append(Result("UNKNOWN", f"link {top}/{name}", f"not a regular file ({file_kind(mode)})"))
+                continue
             p, u = script_links(root, home, f"{top}/{name}")
             pairs += p
             unknowns += u
@@ -503,10 +628,10 @@ def check_link(root: Path, home: Path, rel: str, dest: Path) -> Result:
     except OSError as e:
         return Result("UNKNOWN", label, f"cannot read ({type(e).__name__})")
     shown = display(Path(target), home)
-    # リンクをたどって、指す先が実在するか（切れたリンクは DIFF）と、リンク元と同じファイルか（綴りではなく、デバイスと
-    # inode）を見る。
+    # リンクをたどって、指す先が実在するか（切れたリンクは DIFF）と、リンク元と同じパスか（たどった先の綴り）を見る。
+    # ハードリンクの別名は、リンク元を置き換えると古い中身に残るので、同じファイルでも違いとする。
     try:
-        actual = os.stat(dest)
+        os.stat(dest)
     except (FileNotFoundError, NotADirectoryError):
         return Result("DIFF", label, f"broken link to {shown}; {expected}")
     except OSError as e:
@@ -514,12 +639,12 @@ def check_link(root: Path, home: Path, rel: str, dest: Path) -> Result:
             return Result("DIFF", label, f"broken link to {shown} (a loop); {expected}")
         return Result("UNKNOWN", label, f"cannot follow the link to {shown} ({type(e).__name__})")
     try:
-        wanted = os.stat(source)
-    except FileNotFoundError:
+        os.stat(source)
+    except (FileNotFoundError, NotADirectoryError):
         return Result("DIFF", label, f"points to {shown}; {expected}, which is not in the repository")
     except OSError as e:
         return Result("UNKNOWN", label, f"cannot read the link source ({type(e).__name__})")
-    if (actual.st_dev, actual.st_ino) == (wanted.st_dev, wanted.st_ino):
+    if os.path.realpath(dest) == os.path.realpath(source):
         return Result("OK", label, "")
     return Result("DIFF", label, f"points to {shown}; {expected}")
 
