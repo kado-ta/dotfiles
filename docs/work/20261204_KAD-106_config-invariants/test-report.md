@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-04
 ---
 
@@ -285,3 +285,15 @@ Codex の 2 回目の review の指摘は 5 件だった。denyWrite の外を�
 - `.git/HEAD` が `feat/x` のチェックアウトと worktree は、UNKNOWN の 1 行で止まる。
 
 gstack の判定は fail だった。前の版で CLI から herdr を動かした撮り方を、最後の版で同じコマンドで撮り直していないため（sandbox の中の CLI では、herdr の行は UNKNOWN にしかならない）。herdr の行が OK になることは、マージの後に通常のターミナルの `mise run local:check` で確かめる（plan の [Task 9](plan.md#task-9) の Step 5）。
+
+<a name="pr-2-after-merge"></a>
+
+### マージの後の手元の実行
+
+2026-12-06、PR 2 のマージ（82b755d）の後に、ユーザーが通常のターミナルの `~/dotfiles`（main）で実行した（plan の [Task 9](plan.md#task-9) の Step 5）。
+
+| コマンド | 結果 |
+| --- | --- |
+| `mise run local:check` | 55 行すべて OK（設定 2・リンク 48・コピー 5）。sandbox の中では UNKNOWN だった `herdr config check` と `~/.aws` の 2 つのリンクも OK。mise の失敗の表示はなかった（終了コードそのものは出力にない） |
+
+paranoid の mise は信頼していない設定を読み込まないので、タスクが動いたことから、変わった `mise.toml` は信頼し直されていたと見られる（`mise trust` の出力は受け取っていない）。
