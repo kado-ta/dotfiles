@@ -22,6 +22,7 @@ skill_sessions = collections.defaultdict(set)
 slash = collections.Counter()
 pstack_suggestions = 0
 sessions = set()
+sdk_cli_sessions = set()
 reviews_by_session = collections.defaultdict(set)
 planning_sessions = set()
 
@@ -39,7 +40,14 @@ for path in glob.glob(os.path.expanduser("~/.claude/projects/*/*.jsonl")):
         if not (since <= ts < until):
             continue
         sid = d.get("sessionId")
+        # sessionId のない行（file-history-delta など）は、どのセッションにも数えない。
+        if not sid:
+            continue
         sessions.add(sid)
+        # claude -p（起動テストなど）のセッション。先頭の内部の行には entrypoint がないので、
+        # 期間内の行に 1 つでも sdk-cli があれば、そのセッションを sdk-cli とみなす。
+        if d.get("entrypoint") == "sdk-cli":
+            sdk_cli_sessions.add(sid)
         content = (d.get("message") or {}).get("content")
         if d.get("type") == "assistant" and isinstance(content, list):
             for c in content:
@@ -63,8 +71,14 @@ for path in glob.glob(os.path.expanduser("~/.claude/projects/*/*.jsonl")):
                 if name in REVIEW:
                     reviews_by_session[sid].add(name)
 
+
+def ratio(n, total):
+    return f"{n / total:.1%}" if total else "-"
+
+
+other_sessions = sessions - sdk_cli_sessions
 print(f"period: {since} .. {until} (until is exclusive)")
-print(f"sessions: {len(sessions)}")
+print(f"sessions: {len(sessions)} (sdk-cli: {len(sdk_cli_sessions)}, other: {len(other_sessions)})")
 print("skill tool calls (calls / sessions):")
 for name, n in skill_calls.most_common():
     print(f"  {name}: {n} / {len(skill_sessions[name])}")
@@ -74,8 +88,13 @@ for name, n in slash.most_common():
 review_dup_sessions = sorted(sid for sid, s in reviews_by_session.items() if len(s) >= 2)
 print(f"sessions with 2+ review skills: {len(review_dup_sessions)}")
 for sid in review_dup_sessions:
-    print(f"  {sid}")
+    print(f"  {sid} (sdk-cli)" if sid in sdk_cli_sessions else f"  {sid}")
 print(f"assistant messages suggesting /pstack: {pstack_suggestions}")
-print("sessions that started brainstorming or writing-plans (check these by hand):")
+planning_other = planning_sessions - sdk_cli_sessions
+planning_sdk_cli = planning_sessions & sdk_cli_sessions
+print("sessions that started brainstorming or writing-plans (check these by hand): "
+      f"other {len(planning_other)} / {len(other_sessions)} ({ratio(len(planning_other), len(other_sessions))}), "
+      f"sdk-cli {len(planning_sdk_cli)} / {len(sdk_cli_sessions)} "
+      f"({ratio(len(planning_sdk_cli), len(sdk_cli_sessions))})")
 for sid in sorted(planning_sessions):
-    print(f"  {sid}")
+    print(f"  {sid} (sdk-cli)" if sid in sdk_cli_sessions else f"  {sid}")
