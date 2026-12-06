@@ -7,6 +7,7 @@
 """
 import importlib.util
 import io
+import json
 import os
 import shutil
 import tempfile
@@ -21,11 +22,9 @@ _spec = importlib.util.spec_from_file_location("check_local", SCRIPT)
 cl = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(cl)
 
-
-def expected_exit(lines):
-    """出力の行の先頭の語から、出力と終了コードの約束どおりの終了コードを求める。"""
-    statuses = {line.split(" ", 1)[0] for line in lines}
-    return 2 if "UNKNOWN" in statuses else 1 if "DIFF" in statuses else 0
+# 偽のリポジトリのプロジェクト設定。リンク用のスクリプトは、ここにあるディレクトリのものだけを読む。
+DENY_WRITE = ["./aws", "./bin", "./claude", "./config", "./ghostty", "./mise.toml", "./.claude/rules"]
+ESC = chr(0x1b)
 
 
 class CheckLocalTest(unittest.TestCase):
@@ -36,6 +35,8 @@ class CheckLocalTest(unittest.TestCase):
         self.tools = self.tmp / "tools"
         for d in (self.root, self.home, self.tools):
             d.mkdir()
+        self.write(".claude/settings.json",
+                   json.dumps({"sandbox": {"filesystem": {"denyWrite": DENY_WRITE}}}))
 
     def tearDown(self):
         # 権限を外したディレクトリには降りられないので、降りる前に戻す。
@@ -54,13 +55,18 @@ class CheckLocalTest(unittest.TestCase):
         self.write("ghostty/config", "font-size = 14\n")
         self.write("config/herdr/config.toml", "[ui]\nsidebar_width = 30\n")
 
-    def fake_tool(self, name, code=0, output=""):
-        """引数・環境変数・HERDR_CONFIG_PATH の中身を <name>.log.* に記録し、output を出して code で終わる偽のコマンド。"""
+    def fake_tool(self, name, code=0, output="", reads_copy=True, directory=None):
+        """引数・環境変数・HERDR_CONFIG_PATH の中身を <name>.log.* に記録し、output を出して code で終わる偽のコマンド。
+
+        reads_copy なら、本物の herdr と同じく、HERDR_CONFIG_PATH の写しが壊れていれば（確認用の写し）1 で終わる。
+        """
         log = self.tmp / f"{name}.log"
-        path = self.tools / name
+        path = (directory or self.tools) / name
         path.write_text(
             "#!/bin/sh\n"
-            f"log='{log}'\n"
+            + ('if [ -f "$HERDR_CONFIG_PATH" ] && /usr/bin/grep -q canary "$HERDR_CONFIG_PATH"; then\n'
+               '  echo "config: issues found"; exit 1\nfi\n' if reads_copy else "")
+            + f"log='{log}'\n"
             'printf "%s\\n" "$@" > "$log.args"\n'
             'printf "%s\\n" "$HOME" "$XDG_CONFIG_HOME" "$HERDR_CONFIG_PATH" "$PWD" > "$log.env"\n'
             'if [ -f "$HERDR_CONFIG_PATH" ]; then /bin/cp "$HERDR_CONFIG_PATH" "$log.config"; fi\n'
@@ -123,6 +129,21 @@ class CheckLocalTest(unittest.TestCase):
         self.assertFalse((self.tmp / "ghostty.log.args").exists())
         self.assertFalse((self.tmp / "herdr.log.args").exists())
 
+    def test_repository_configs_that_are_not_regular_files_are_unknown_without_running_the_tools(self):
+        # 設定がほかのファイルへのリンクだと、ツールの出力にそのファイルの行が出うる。
+        other = self.tmp / "other"
+        other.write_text("x = 1\n", encoding="utf-8")
+        (self.root / "ghostty").mkdir()
+        (self.root / "ghostty/config").symlink_to(other)
+        (self.root / "config/herdr").mkdir(parents=True)
+        (self.root / "config/herdr/config.toml").mkdir()
+        results = cl.check_configs(self.root, self.fake_tool("ghostty"), self.fake_tool("herdr"))
+        self.assertEqual([r.status for r in results], ["UNKNOWN", "UNKNOWN"])
+        self.assertIn("not a regular file", results[0].detail)
+        self.assertIn("not a regular file", results[1].detail)
+        self.assertFalse((self.tmp / "ghostty.log.args").exists())
+        self.assertFalse((self.tmp / "herdr.log.args").exists())
+
     def test_herdr_checks_a_copy_of_the_repository_config(self):
         self.write_configs()
         cl.check_configs(self.root, None, self.fake_tool("herdr"))
@@ -136,18 +157,59 @@ class CheckLocalTest(unittest.TestCase):
         self.assertFalse(home.startswith(str(self.root)))
         self.assertFalse(Path(home).exists())
 
-    def test_ghostty_falls_back_to_the_app_bundle(self):
-        app = self.fake_tool("Ghostty")
-        empty = self.tmp / "empty"
-        empty.mkdir()
-        with mock.patch.dict(os.environ, {"PATH": str(empty)}), mock.patch.object(cl, "GHOSTTY_APP", app):
-            self.assertEqual(cl.find_ghostty(), app)
-        with mock.patch.dict(os.environ, {"PATH": str(empty)}), \
-                mock.patch.object(cl, "GHOSTTY_APP", str(self.tmp / "missing")):
-            self.assertIsNone(cl.find_ghostty())
-        ghostty = self.fake_tool("ghostty")
-        with mock.patch.dict(os.environ, {"PATH": str(self.tools)}), mock.patch.object(cl, "GHOSTTY_APP", app):
-            self.assertEqual(cl.find_ghostty(), ghostty)
+    def test_herdr_that_does_not_report_a_broken_copy_is_unknown(self):
+        # herdr は設定が見つからないと 0 で終わる。壊した写しで 1 にならなければ、写しを読んでいない。
+        self.write_configs()
+        results = cl.check_configs(self.root, None, self.fake_tool("herdr", reads_copy=False))
+        self.assertEqual(results[1].status, "UNKNOWN")
+        self.assertIn("broken copy", results[1].detail)
+
+    def test_herdr_without_a_temporary_directory_is_unknown(self):
+        self.write_configs()
+        with mock.patch.object(cl.tempfile, "TemporaryDirectory", side_effect=OSError(28, "No space left")):
+            results = cl.check_configs(self.root, None, self.fake_tool("herdr"))
+        self.assertEqual(results[1].status, "UNKNOWN")
+        self.assertIn("OSError", results[1].detail)
+
+    def test_tools_are_found_only_at_their_install_locations(self):
+        # PATH は見ない（sandbox から書ける場所の同名のファイルを、sandbox の外で動かさないため）。
+        self.fake_tool("herdr")
+        installed = self.tmp / "installed"
+        installed.mkdir()
+        herdr = self.fake_tool("herdr", directory=installed)
+        plain = installed / "plain"
+        plain.write_text("#!/bin/sh\n", encoding="utf-8")
+        plain.chmod(0o644)
+        with mock.patch.dict(os.environ, {"PATH": str(self.tools)}):
+            self.assertIsNone(cl.find_tool([str(self.tmp / "missing")]))
+            self.assertIsNone(cl.find_tool([str(plain)]))
+            self.assertEqual(cl.find_tool([str(self.tmp / "missing"), herdr]), herdr)
+
+    # ツールの実行
+
+    def test_run_tool_reads_output_that_is_not_utf_8(self):
+        tool = self.tools / "bytes"
+        tool.write_bytes(b"#!/bin/sh\nprintf 'bad\\377key\\n'\nexit 1\n")
+        tool.chmod(0o755)
+        result = cl.run_tool("x", [str(tool)])
+        self.assertEqual(result.status, "DIFF")
+        self.assertIn("bad", result.detail)
+
+    def test_run_tool_timeout_and_failure_to_start_are_unknown(self):
+        slow = self.tools / "slow"
+        # exec にしないと、残った sleep がパイプを開いたままにし、時間切れの後も待ち続ける。
+        slow.write_text("#!/bin/sh\nexec sleep 5\n", encoding="utf-8")
+        slow.chmod(0o755)
+        with mock.patch.object(cl, "TOOL_TIMEOUT", 0.5):
+            result = cl.run_tool("x", [str(slow)])
+        self.assertEqual(result.status, "UNKNOWN")
+        self.assertIn("timed out", result.detail)
+        plain = self.tools / "plain"
+        plain.write_text("#!/bin/sh\n", encoding="utf-8")
+        plain.chmod(0o644)
+        result = cl.run_tool("x", [str(plain)])
+        self.assertEqual(result.status, "UNKNOWN")
+        self.assertIn("PermissionError", result.detail)
 
     # 期待するリンク
 
@@ -164,13 +226,15 @@ class CheckLocalTest(unittest.TestCase):
                     'APP_DIR="$HOME/Library/Application Support/app"\n'
                     'if [ -n "$X" ]; then\n'
                     '  ln -snfv "$SCRIPT_DIR/app.json"  "${APP_DIR}/settings.json" # 行末のコメント\n'
-                    'fi\n')
+                    'fi\n'
+                    'ln -snfv "$SCRIPT_DIR//double" "$HOME/double"\n')
         pairs, unknowns = cl.expected_links(self.root, self.home)
         self.assertEqual(unknowns, [])
         self.assertEqual(pairs, [
             ("config/starship/starship.toml", self.home / ".config/starship.toml"),
             ("config/sheldon/plugins.toml", self.home / ".config/sheldon/plugins.toml"),
-            ("config/app.json", self.home / "Library/Application Support/app/settings.json")])
+            ("config/app.json", self.home / "Library/Application Support/app/settings.json"),
+            ("config/double", self.home / "double")])
 
     def test_expected_links_read_link_calls_and_skip_the_wrapper(self):
         self.script("aws/link.sh",
@@ -183,6 +247,17 @@ class CheckLocalTest(unittest.TestCase):
         self.assertEqual(unknowns, [])
         self.assertEqual(pairs, [("aws/config", self.home / ".aws/config"),
                                  ("aws/other", self.home / ".aws/other")])
+
+    def test_expected_links_end_the_wrapper_at_an_indented_or_semicolon_brace(self):
+        # 閉じ括弧を見落とすと、次の関数の } までのリンクを黙って飛ばす。
+        for close in ("  }", "};", "}"):
+            with self.subTest(close=close):
+                self.script("ghostty/link.sh",
+                            f'link () {{\n  ln -snfv "$1" "$2"\n{close}\n'
+                            'link "$SCRIPT_DIR/a" "$HOME/a"\n'
+                            'other() {\n  :\n}\n')
+                self.assertEqual(cl.expected_links(self.root, self.home),
+                                 ([("ghostty/a", self.home / "a")], []))
 
     def test_expected_links_expand_the_dotfile_loop(self):
         self.script("bin/link.sh",
@@ -221,21 +296,53 @@ class CheckLocalTest(unittest.TestCase):
                                          ("claude/skills/b", self.home / ".claude/skills/b")])
 
     def test_expected_links_unreadable_forms_are_unknown(self):
+        loop = 'for dotfile in "${SCRIPT_DIR}"/.??* ; do\n  ln -snfv "$dotfile" "$HOME"\ndone\n'
         for body in ('X_DIR=$(mktemp -d)\nln -snfv "$SCRIPT_DIR/a" "$X_DIR/a"\n',
                      'ln -snfv "$SCRIPT_DIR/a" "$NOPE/a"\n',
                      'if true; then\n  X_DIR="$HOME/x"\nfi\nln -snfv "$SCRIPT_DIR/a" "$X_DIR/a"\n',
                      'ln -snfv "$SCRIPT_DIR/a" "${HOME:-/x}/a"\n',
                      "ln -snfv '$SCRIPT_DIR/a' \"$HOME/a\"\n",
+                     'ln -snfv "$SCRIPT_DIR/a" "$HOME/a\\ b"\n',
+                     # 末尾が / なのにディレクトリでないリンク元から、ln は切れたリンクを作る（D4 の追記）。
+                     'ln -snfv "$SCRIPT_DIR/a/" "$HOME/a"\n',
                      '[ -e x ] && ln -s "$SCRIPT_DIR/a" "$HOME/a"\n',
                      'ln -s "$SCRIPT_DIR/a" "$SCRIPT_DIR/b" "$HOME/"\n',
                      'ln -s "$SCRIPT_DIR/../x" "$HOME/x"\n',
+                     'ln -s "$SCRIPT_DIR/./a" "$HOME/a"\n',
+                     'ln -s "$SCRIPT_DIR/a" a\n',
                      'ln -s "$SCRIPT_DIR/a\n',
                      'OTHER="$HOME/elsewhere"\nln -s "$OTHER" "$HOME/x"\n',
                      'for f in "$SCRIPT_DIR"/*.toml; do\n  ln -s "$f" "$HOME/"\ndone\n',
                      'for dotfile in "${SCRIPT_DIR}"/.??* ; do\n  echo "$dotfile"\n  ln -snfv "$dotfile" "$HOME"\ndone\n',
-                     'link() {\n  ln -s "$1" "$2"\n'):
+                     'link() {\n  ln -s "$1" "$2"\n',
+                     # 関数の本体を早く閉じたら、残りの本体を上の段で読む（展開できない変数で止まる）。
+                     'link() {\n  local src="$1" dest="$2"\n  {\n    :\n  }\n  ln -snfv "${src}" "${dest}"\n}\n',
+                     # 読まない形の代入の後は、前の値を使わない。
+                     'D="$HOME/a"\nexport D="$HOME/b"\nln -s "$SCRIPT_DIR/a" "$D/a"\n',
+                     'D="$HOME/a"\n[ -n "$X" ] && D="$HOME/b"\nln -s "$SCRIPT_DIR/a" "$D/a"\n',
+                     'D="$HOME/a"\nif true; then D="$HOME/b"; fi\nln -s "$SCRIPT_DIR/a" "$D/a"\n',
+                     'D="$HOME/a"\nD+="/b"\nln -s "$SCRIPT_DIR/a" "$D/a"\n',
+                     'D="$HOME/a"\nread -r D\nln -s "$SCRIPT_DIR/a" "$D/a"\n',
+                     'D="$HOME/a"\nunset D\nln -s "$SCRIPT_DIR/a" "$D/a"\n',
+                     'D="$HOME/a"\nsource "$SCRIPT_DIR/env.sh"\nln -s "$SCRIPT_DIR/a" "$D/a"\n',
+                     'E="$HOME/x"\nD="$HOME/a" E="$HOME/b"\nln -s "$SCRIPT_DIR/a" "$E/a"\n',
+                     'D="$HOME/a"\nfor D in "${SCRIPT_DIR}/skills"/*/; do\n  [ -d "$D" ] || continue\ndone\n'
+                     'ln -s "$SCRIPT_DIR/a" "$D/a"\n',
+                     'D=$HOME/a#bak\nln -s "$SCRIPT_DIR/a" "$D"\n',
+                     # bash と語の区切りが違う形。
+                     'ln -s "$SCRIPT_DIR/a" "$HOME/a";\n',
+                     'ln -s "$SCRIPT_DIR/a" "$HOME/a">log\n',
+                     'ln -s "$SCRIPT_DIR/a" $HOME/a#bak\n',
+                     # リポジトリの外やリンク先の . と ..、制御文字。
+                     'ln -s "$SCRIPT_DIR/a" "$HOME/x/../a"\n',
+                     'ln -s "$SCRIPT_DIR/a" "$HOME/./a"\n',
+                     f'ln -s "$SCRIPT_DIR/a" "$HOME/a{chr(0)}b"\n',
+                     f'ln -s "$SCRIPT_DIR/a" "$HOME/a{ESC}b"\n',
+                     'for d in "$SCRIPT_DIR/../.."/*/; do\n  ln -snfv "$d" "$HOME/"\ndone\n',
+                     'SCRIPT_DIR="$HOME"\n' + loop):
             with self.subTest(body=body):
                 self.script("ghostty/link.sh", body)
+                (self.root / "ghostty/.dotfile").write_text("", encoding="utf-8")
                 pairs, unknowns = cl.expected_links(self.root, self.home)
                 self.assertEqual(pairs, [])
                 self.assertEqual([r.status for r in unknowns], ["UNKNOWN"])
@@ -243,34 +350,110 @@ class CheckLocalTest(unittest.TestCase):
         self.script("ghostty/link.sh", 'X_DIR=$(mktemp -d)\nln -snfv "$SCRIPT_DIR/a" "$X_DIR/a"\n')
         self.assertIn("X_DIR", cl.expected_links(self.root, self.home)[1][0].detail)
 
+    def test_expected_links_do_not_list_a_loop_directory_outside_the_repository(self):
+        outside = self.tmp / "outside"
+        (outside / "secret").mkdir(parents=True)
+        (self.root / "ghostty").mkdir()
+        (self.root / "ghostty/sub").symlink_to(outside)
+        self.script("ghostty/link.sh", 'for d in "$SCRIPT_DIR/sub"/*/; do\n  ln -snfv "$d" "$HOME/"\ndone\n')
+        pairs, unknowns = cl.expected_links(self.root, self.home)
+        self.assertEqual(pairs, [])
+        self.assertEqual([r.status for r in unknowns], ["UNKNOWN"])
+        self.assertNotIn("secret", unknowns[0].detail)
+
+    def test_expected_links_read_only_the_directories_the_sandbox_cannot_write(self):
+        # sandbox から書けるディレクトリのスクリプトは読まない（リンク先を sandbox の外で調べさせないため）。
+        self.script("zz/x.sh", 'ln -snfv "$SCRIPT_DIR/a" "$HOME/probe"\n')
+        self.write("docs/notes.md", "")
+        (self.root / "linked").symlink_to(self.root / "zz")
+        (self.home / "probe").symlink_to(self.root / "zz/a")
+        results = cl.check_links(self.root, self.home)
+        self.assertEqual([(r.status, r.label) for r in results], [("UNKNOWN", "link scripts in zz/")])
+        self.assertIn("denyWrite", results[0].detail)
+
+    def test_expected_links_without_the_project_settings_are_unknown(self):
+        self.script("ghostty/link.sh", 'ln -snfv "$SCRIPT_DIR/a" "$HOME/a"\n')
+        for text in (None, "{", '{"sandbox": {}}'):
+            with self.subTest(text=text):
+                settings = self.root / ".claude/settings.json"
+                if text is None:
+                    settings.unlink()
+                else:
+                    settings.write_text(text, encoding="utf-8")
+                pairs, unknowns = cl.expected_links(self.root, self.home)
+                self.assertEqual(pairs, [])
+                self.assertEqual([(r.status, r.label) for r in unknowns], [("UNKNOWN", "link scripts")])
+
+    def test_the_repository_link_scripts_are_read_without_unknown(self):
+        # 本物のスクリプトを読めない形に書き換えたら、ここで気づく（手元の状態は見ない）。
+        pairs, unknowns = cl.expected_links(SCRIPT.parents[1], self.home)
+        # Git 管理外の作業用ディレクトリ（tmp/ など）のスクリプトは、読まずに UNKNOWN になる。
+        self.assertEqual([r for r in unknowns if not r.label.startswith("link scripts in ")], [])
+        self.assertIn(("ghostty/config", self.home / ".config/ghostty/config"), pairs)
+        self.assertIn(("claude/settings.json", self.home / ".claude/settings.json"), pairs)
+
     def test_check_links_compares_the_home_with_the_expected_links(self):
-        names = ("ok", "relative", "missing", "file", "elsewhere")
+        names = ("ok", "relative", "alias", "missing", "file", "elsewhere", "worktree", "broken", "loop")
         self.script("ghostty/link.sh", 'D="$HOME/.config/ghostty"\n'
                     + "".join(f'ln -snfv "$SCRIPT_DIR/{name}" "$D/{name}"\n' for name in names))
         for name in names:
-            self.write(f"ghostty/{name}", "")
+            if name != "broken":
+                self.write(f"ghostty/{name}", "")
         d = self.home / ".config/ghostty"
         d.mkdir(parents=True)
         (d / "ok").symlink_to(self.root / "ghostty/ok")
         (d / "relative").symlink_to(os.path.relpath(self.root / "ghostty/relative", d))
+        # 綴りが違っても、同じファイルなら OK。
+        alias = self.tmp / "alias"
+        alias.symlink_to(self.root)
+        (d / "alias").symlink_to(alias / "ghostty/alias")
         (d / "file").write_text("", encoding="utf-8")
         worktree = self.tmp / "worktree/ghostty"
         worktree.mkdir(parents=True)
         (d / "elsewhere").symlink_to(worktree / "elsewhere")
-        results = {r.label: r for r in cl.check_links(self.root, self.home)}
+        (worktree / "worktree").write_text("", encoding="utf-8")
+        (d / "worktree").symlink_to(worktree / "worktree")
+        # リポジトリにないリンク元を指すリンクは、指す先が期待どおりでも切れている。
+        (d / "broken").symlink_to(self.root / "ghostty/broken")
+        (d / "loop").symlink_to(d / "loop")
+        results = cl.check_links(self.root, self.home)
+        self.assertEqual(len(results), len(names))
+        results = {r.label: r for r in results}
         self.assertEqual({label: r.status for label, r in results.items()}, {
             "link ~/.config/ghostty/ok": "OK", "link ~/.config/ghostty/relative": "OK",
+            "link ~/.config/ghostty/alias": "OK",
             "link ~/.config/ghostty/missing": "DIFF", "link ~/.config/ghostty/file": "DIFF",
-            "link ~/.config/ghostty/elsewhere": "DIFF"})
+            "link ~/.config/ghostty/elsewhere": "DIFF", "link ~/.config/ghostty/worktree": "DIFF",
+            "link ~/.config/ghostty/broken": "DIFF", "link ~/.config/ghostty/loop": "DIFF"})
         self.assertIn("missing", results["link ~/.config/ghostty/missing"].detail)
         self.assertIn("not a symlink", results["link ~/.config/ghostty/file"].detail)
         self.assertIn(str(worktree / "elsewhere"), results["link ~/.config/ghostty/elsewhere"].detail)
+        self.assertIn(str(worktree / "worktree"), results["link ~/.config/ghostty/worktree"].detail)
+        self.assertIn("broken", results["link ~/.config/ghostty/broken"].detail)
+
+    def test_check_link_details_show_paths_under_home_with_a_tilde(self):
+        root = self.home / "dotfiles"
+        result = cl.check_link(root, self.home, "ghostty/x", self.home / ".x")
+        self.assertEqual(result, cl.Result("DIFF", "link ~/.x", "missing; expected a link to ~/dotfiles/ghostty/x"))
 
     @unittest.skipIf(os.geteuid() == 0, "root can look into a directory without permission")
     def test_check_links_unreadable_destination_is_unknown(self):
         self.script("aws/link.sh", 'ln -snfv "$SCRIPT_DIR/config" "$HOME/.aws/config"\n')
         locked = self.home / ".aws"
         locked.mkdir()
+        locked.chmod(0)
+        results = cl.check_links(self.root, self.home)
+        self.assertEqual([(r.status, r.label) for r in results], [("UNKNOWN", "link ~/.aws/config")])
+        self.assertIn("PermissionError", results[0].detail)
+
+    @unittest.skipIf(os.geteuid() == 0, "root can look into a directory without permission")
+    def test_check_links_unreachable_link_target_is_unknown(self):
+        self.script("aws/link.sh", 'ln -snfv "$SCRIPT_DIR/config" "$HOME/.aws/config"\n')
+        self.write("aws/config", "")
+        locked = self.tmp / "locked"
+        locked.mkdir()
+        (self.home / ".aws").mkdir()
+        (self.home / ".aws/config").symlink_to(locked / "config")
         locked.chmod(0)
         results = cl.check_links(self.root, self.home)
         self.assertEqual([(r.status, r.label) for r in results], [("UNKNOWN", "link ~/.aws/config")])
@@ -296,7 +479,7 @@ class CheckLocalTest(unittest.TestCase):
             ("codex/rules/dotfiles.rules", installed / "dotfiles.rules"),
             ("claude/bin/cc-crit", installed / "cc-crit"),
             ("claude/bin/cc-safe-push", installed / "cc-safe-push"),
-            ("claude/bin/cc-safe-pr", installed / "cc-safe-pr")])
+            ("claude/bin/cc-safe-pr", installed / "cc-safe-pr")], self.home)
         self.assertEqual([(r.status, r.label) for r in results], [
             ("OK", f"copy {installed / 'dotfiles.rules'}"), ("DIFF", f"copy {installed / 'cc-crit'}"),
             ("DIFF", f"copy {installed / 'cc-safe-push'}"), ("UNKNOWN", f"copy {installed / 'cc-safe-pr'}")])
@@ -305,13 +488,37 @@ class CheckLocalTest(unittest.TestCase):
         # リポジトリの側がなければ、比べられない。
         self.assertIn("claude/bin/cc-safe-pr", results[3].detail)
 
+    def test_check_copies_installed_files_must_be_regular_files(self):
+        # Codex はリンクの規則を読まない。リンクは中身が同じでも入れ直す。特殊なファイルは読み始めない。
+        source = self.write("codex/rules/dotfiles.rules", "rule\n")
+        installed = self.tmp / "installed"
+        installed.mkdir()
+        (installed / "link").symlink_to(source)
+        (installed / "dir").mkdir()
+        os.mkfifo(installed / "fifo")
+        results = cl.check_copies(self.root, [("codex/rules/dotfiles.rules", installed / name)
+                                              for name in ("link", "dir", "fifo")], self.home)
+        self.assertEqual([r.status for r in results], ["DIFF", "DIFF", "DIFF"])
+        self.assertIn("not a regular file (a symlink)", results[0].detail)
+        self.assertIn("not a regular file (a directory)", results[1].detail)
+        self.assertIn("not a regular file", results[2].detail)
+
+    def test_check_copies_labels_use_the_given_home(self):
+        self.write("codex/rules/dotfiles.rules", "rule\n")
+        dest = self.home / ".codex/rules/dotfiles.rules"
+        dest.parent.mkdir(parents=True)
+        dest.write_text("rule\n", encoding="utf-8")
+        with mock.patch.dict(os.environ, {"HOME": str(self.tmp)}):
+            results = cl.check_copies(self.root, [("codex/rules/dotfiles.rules", dest)], self.home)
+        self.assertEqual(results, [cl.Result("OK", "copy ~/.codex/rules/dotfiles.rules", "")])
+
     @unittest.skipIf(os.geteuid() == 0, "root reads files without permission")
     def test_check_copies_unreadable_installed_file_is_unknown(self):
         self.write("claude/bin/cc-crit.sb", "profile\n")
         installed = self.tmp / "cc-crit.sb"
         installed.write_text("profile\n", encoding="utf-8")
         installed.chmod(0)
-        results = cl.check_copies(self.root, [("claude/bin/cc-crit.sb", installed)])
+        results = cl.check_copies(self.root, [("claude/bin/cc-crit.sb", installed)], self.home)
         self.assertEqual([r.status for r in results], ["UNKNOWN"])
         self.assertIn("PermissionError", results[0].detail)
 
@@ -319,8 +526,13 @@ class CheckLocalTest(unittest.TestCase):
 
     def run_main(self, *args):
         out = io.StringIO()
-        with mock.patch.dict(os.environ, {"PATH": str(self.tools), "HOME": str(self.home)}), \
-                mock.patch.object(cl, "GHOSTTY_APP", str(self.tmp / "missing")), redirect_stdout(out):
+        path = self.tmp / "path"
+        path.mkdir(exist_ok=True)
+        with mock.patch.dict(os.environ, {"PATH": str(path), "HOME": str(self.home)}), \
+                mock.patch.object(cl, "GHOSTTY_PATHS", (str(self.tools / "ghostty"),)), \
+                mock.patch.object(cl, "HERDR_PATHS", (str(self.tools / "herdr"),)), \
+                mock.patch.object(cl, "COPIES", (("codex/rules/dotfiles.rules", "~/.codex/rules/dotfiles.rules"),)), \
+                redirect_stdout(out):
             code = cl.main(["check-local.py", *args])
         return code, out.getvalue().splitlines()
 
@@ -330,16 +542,43 @@ class CheckLocalTest(unittest.TestCase):
         self.write("codex/rules/dotfiles.rules", "rule\n")
         self.fake_tool("ghostty")
         self.fake_tool("herdr", 1, "bad value\n")
+        # PATH の同名のコマンドは使わない。
+        (self.tmp / "path").mkdir()
+        self.fake_tool("ghostty", 1, "from PATH\n", directory=self.tmp / "path")
         code, lines = self.run_main(str(self.root))
-        self.assertIn("OK ghostty +validate-config", lines)
-        self.assertIn("DIFF herdr config check: bad value", lines)
-        self.assertTrue(any(line.startswith("DIFF link ~/.ghostty-config: ") for line in lines), lines)
-        # ~ で始まる入れた先は、HOME の下で探す。
-        self.assertTrue(any(line.startswith("DIFF copy ~/.codex/rules/dotfiles.rules: not installed")
+        self.assertEqual(lines, [
+            "OK ghostty +validate-config",
+            "DIFF herdr config check: bad value",
+            # main はリポジトリのパスを resolve する（macOS の /tmp は /private/tmp へのリンク）。
+            f"DIFF link ~/.ghostty-config: missing; expected a link to {self.root.resolve() / 'ghostty/config'}",
+            # ~ で始まる入れた先は、HOME の下で探す。
+            "DIFF copy ~/.codex/rules/dotfiles.rules: not installed; install codex/rules/dotfiles.rules"])
+        self.assertEqual(code, 1)
+
+    def test_main_reports_a_failed_check_and_continues(self):
+        self.write_configs()
+        self.fake_tool("ghostty")
+        self.fake_tool("herdr")
+        self.write("codex/rules/dotfiles.rules", "rule\n")
+        with mock.patch.object(cl, "check_links", side_effect=RuntimeError("boom")):
+            code, lines = self.run_main(str(self.root))
+        self.assertIn("UNKNOWN links check: stopped by RuntimeError: boom", lines)
+        self.assertTrue(lines[-1].startswith("DIFF copy ~/.codex/rules/dotfiles.rules"), lines)
+        self.assertEqual(code, 2)
+
+    def test_main_escapes_control_characters(self):
+        # ファイル名の ESC や改行で、端末の表示を変えたり、行を足したりさせない。
+        self.write_configs()
+        self.fake_tool("ghostty")
+        self.fake_tool("herdr")
+        name = f"li{ESC}]0;T{chr(7)}nk\nOK fake.sh"
+        self.script(f"ghostty/{name}", 'X=$(mktemp -d)\nln -snfv "$SCRIPT_DIR/a" "$X/a"\n')
+        code, lines = self.run_main(str(self.root))
+        self.assertTrue(all(ESC not in line and chr(7) not in line for line in lines), lines)
+        self.assertFalse(any(line.startswith("OK fake.sh") for line in lines), lines)
+        self.assertTrue(any(line.startswith("UNKNOWN link ghostty/li\\x1b]0;T\\x07nk\\nOK fake.sh line 4")
                             for line in lines), lines)
-        for line in lines:
-            self.assertRegex(line, r"^(OK [^:]+|(DIFF|UNKNOWN) [^:]+: .+)$")
-        self.assertEqual(code, expected_exit(lines))
+        self.assertEqual(code, 2)
 
     def test_main_refuses_a_worktree(self):
         self.write_configs()
@@ -352,6 +591,7 @@ class CheckLocalTest(unittest.TestCase):
         self.assertTrue(lines[0].startswith("UNKNOWN "), lines)
         self.assertIn("worktree", lines[0])
         self.assertFalse((self.tmp / "ghostty.log.args").exists())
+        self.assertFalse((self.tmp / "herdr.log.args").exists())
 
 
 if __name__ == "__main__":

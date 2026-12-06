@@ -6,9 +6,13 @@
 使い方: /usr/bin/python3 -I -B bin/check-local.py [<リポジトリのルート>]
 
 sandbox の外で動くので、sandbox から書ける場所（.github/scripts/ など）のファイルを実行も import もしない。
-リポジトリの git も実行しない（git は .git/config の core.fsmonitor などでコードを動かすため）。
+ghostty と herdr は PATH から探さず、決まった場所のものだけを使う。リンク用のスクリプトは、sandbox から書けない
+ディレクトリ（プロジェクト設定の denyWrite）のものだけを読む。リポジトリの git も実行しない（git は .git/config の
+core.fsmonitor などでコードを動かすため）。出力の制御文字はエスケープする。
 /usr/bin/python3（3.9）で動く書き方にする。
 """
+import errno
+import json
 import os
 import posixpath
 import re
@@ -18,9 +22,10 @@ import stat
 import subprocess
 import sys
 import tempfile
+import unicodedata
 from collections import namedtuple
 from pathlib import Path, PurePosixPath
-from typing import Dict, List, Optional, Tuple, Union
+from typing import Dict, List, Optional, Sequence, Set, Tuple, Union
 
 Result = namedtuple("Result", "status label detail")
 # 展開できない変数の値（理由を持つ）。
@@ -28,26 +33,49 @@ Unexpanded = namedtuple("Unexpanded", "reason")
 
 GHOSTTY_CONFIG = "ghostty/config"
 HERDR_CONFIG = "config/herdr/config.toml"
-# PATH に ghostty がないときに使う、アプリの中の CLI。
-GHOSTTY_APP = "/Applications/Ghostty.app/Contents/MacOS/ghostty"
+# ghostty と herdr は、入れ方（bin/.Brewfile の cask と brew）で決まる場所のものだけを使う。PATH から探すと、
+# sandbox から書ける場所に置かれた同じ名前のファイルを、sandbox の外で動かしうるため。
+GHOSTTY_PATHS = ("/Applications/Ghostty.app/Contents/MacOS/ghostty",)
+HERDR_PATHS = ("/opt/homebrew/bin/herdr", "/usr/local/bin/herdr")
+# herdr は設定のファイルが見つからなくても 0 で終わる。先にこの壊れた写しで 1 になるのを見て、写しを読むと確かめる。
+HERDR_CANARY = "[check-local canary\n"
 TOOL_TIMEOUT = 60
 
-# リンク用のスクリプト（ルートの 1 つ下の *.sh）から、期待するリンクを読む。.github/scripts/check-repo.py の
+# リンク用のスクリプトは、プロジェクト設定の sandbox.filesystem.denyWrite にある最上位のディレクトリ（./claude など）
+# のものだけを読む。sandbox から書けるディレクトリ（docs/、tmp/ など）のスクリプトを読むと、そこに書かれた任意の
+# パスを sandbox の外で調べて出力することになるため。
+PROJECT_SETTINGS = ".claude/settings.json"
+TOP_DIR_ENTRY = re.compile(r"\./([^/]+)/?")
+
+# リンク用のスクリプト（denyWrite のディレクトリの *.sh）から、期待するリンクを読む。.github/scripts/check-repo.py の
 # link-sources の解析の一部を写す（sandbox から書ける場所のファイルを import しないため）。読めない形は UNKNOWN にする。
 SHELL_BLANK_OR_COMMENT = re.compile(r"\s*(?:#.*)?")
 LN_COMMAND = re.compile(r"(?:^|[\s;&|(`\"'=\\])(?:\S*/)?ln(?:[\s;&|()<>`\"']|$)")
 SCRIPT_DIR_LINE = re.compile(r'SCRIPT_DIR=\$\(cd "\$\(dirname "\$0"\)" && pwd\)[ \t]*')
 ASSIGNMENT = re.compile(r"([ \t]*)([A-Za-z_]\w*)=(.*)")
 VARIABLE = re.compile(r"\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})")
-# ラッパーの関数 link() の定義。中の ln は引数を渡すだけなので読まず、呼ぶ側の行で読む。行頭の } で閉じる。
+# ラッパーの関数 link() の定義。中の ln は引数を渡すだけなので読まず、呼ぶ側の行で読む。
 LINK_FUNCTION = re.compile(r"link[ \t]*\([ \t]*\)[ \t]*\{[ \t]*(?:#.*)?")
-FUNCTION_END = re.compile(r"\}[ \t]*(?:#.*)?")
-FOR_LINE = re.compile(r"[ \t]*for[ \t]+([A-Za-z_]\w*)[ \t]+in\b.*")
+# 関数の終わり。字下げした } と }; も終わりとみなす（見落とすと、次の } の行までを黙って飛ばす）。
+FUNCTION_END = re.compile(r"[ \t]*\}[ \t]*;?[ \t]*(?:#.*)?")
 # 展開するループは 2 つの形だけ（bin/link.sh の "${SCRIPT_DIR}"/.??* と、claude/setup.sh の "${SCRIPT_DIR}/skills"/*/）。
 LOOP = re.compile(r'for ([A-Za-z_]\w*) in "\$(?:SCRIPT_DIR|\{SCRIPT_DIR\})((?:/[\w.-]+)*)"/(\.\?\?\*|\*/)[ \t]*;[ \t]*do[ \t]*')
 LOOP_END = re.compile(r"[ \t]*done[ \t]*(?:#.*)?")
 SCRIPT_DIR_VAR = r"\$(?:SCRIPT_DIR|\{SCRIPT_DIR\})"
 GLOB_CHARACTERS = set("*?[]~$`")
+# bash と shlex で語の区切りが違う書き方。引用符の中かを区別せずに、読めない形にする。bash は語の途中の # を
+# コメントとみなさないが、shlex はみなす。
+SEPARATORS = set(";&|<>()")
+MID_WORD_HASH = re.compile(r"\S#")
+# 行頭の単純な代入のほかに、変数を変えうる書き方。見つけたら、その変数を前の値で展開しない。
+CHANGED_NAME = re.compile(r"(?:^|[\s;&|({])([A-Za-z_]\w*)(?:\[[^\]]*\])?\+?=")
+DEFAULT_ASSIGNMENT = re.compile(r"\$\{([A-Za-z_]\w*):?=")
+# 引数の名前の変数を変えるコマンド。行の素の名前（$ の付かない名前）を、すべて変わりうるとみなす。
+NAME_COMMAND = re.compile(r"(?:^|[\s;&|({])(?:read|unset|export|declare|typeset|local|readonly|mapfile|readarray"
+                          r"|getopts|let|for|select|printf[ \t]+-v)(?=[\s;]|$)|\(\(")
+BARE_NAME = re.compile(r"(?<![\w$])(?<!\$\{)[A-Za-z_]\w*")
+# ほかのファイルやコードを読み込むコマンド。すべての変数が変わりうるとみなす。
+SOURCE_COMMAND = re.compile(r"(?:^|[;&|({]|\b(?:then|do|else))[ \t]*(?:source|\.|eval)(?=[ \t])")
 
 # リンクではなくコピーで入れるファイル（リポジトリの相対パス、入れた先。~/ は HOME の下）。codex/setup.sh の install と、
 # claude/README.md の sudo install で入れる。並行したセッションの入れ直しで古い版に戻ったことがあるので、中身のバイトを
@@ -60,6 +88,11 @@ COPIES = (
     ("claude/bin/cc-safe-pr", "/usr/local/libexec/claude-push/cc-safe-pr"),
 )
 
+# 出力でエスケープする文字（制御文字・書式文字・行の区切り・解読できないバイト）。端末の表示を変えたり、行を足したり
+# させないため。
+ESCAPED_CATEGORIES = ("Cc", "Cf", "Cs", "Zl", "Zp")
+SHORT_ESCAPES = {chr(9): "\\t", chr(10): "\\n", chr(13): "\\r"}
+
 Env = Dict[str, Union[str, Unexpanded]]
 
 
@@ -70,21 +103,42 @@ def exit_code(results: List[Result]) -> int:
     return 1 if "DIFF" in statuses else 0
 
 
-def find_ghostty() -> Optional[str]:
-    found = shutil.which("ghostty")
-    if found:
-        return found
-    return GHOSTTY_APP if os.access(GHOSTTY_APP, os.X_OK) else None
+def escape(text: str) -> str:
+    """ESCAPED_CATEGORIES の文字を、\\n や \\x1b の形にする。"""
+    return "".join(
+        SHORT_ESCAPES.get(c, f"\\x{ord(c):02x}" if ord(c) < 0x100 else f"\\u{ord(c):04x}")
+        if unicodedata.category(c) in ESCAPED_CATEGORIES else c
+        for c in text)
+
+
+def has_control(text: str) -> bool:
+    """タブのほかの制御文字（NUL・ESC・改行など）があるか。"""
+    return any(unicodedata.category(c) == "Cc" and c != chr(9) for c in text)
+
+
+def find_tool(paths: Sequence[str]) -> Optional[str]:
+    return next((p for p in paths if os.path.isfile(p) and os.access(p, os.X_OK)), None)
+
+
+def file_kind(mode: int) -> str:
+    if stat.S_ISLNK(mode):
+        return "a symlink"
+    if stat.S_ISDIR(mode):
+        return "a directory"
+    return "a file" if stat.S_ISREG(mode) else "a special file"
 
 
 def run_tool(label: str, args: List[str], **kwargs) -> Result:
-    """終了コード 0 なら OK、1 なら出力を添えて DIFF、ほか（シグナル・時間切れを含む）は UNKNOWN。"""
+    """終了コード 0 なら OK、1 なら出力を添えて DIFF、ほか（シグナル・時間切れ・起動できない）は UNKNOWN。"""
     try:
-        proc = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                              timeout=TOOL_TIMEOUT, check=False, **kwargs)
+        # 解読できないバイトは \xff の形で読む（UnicodeDecodeError で止まらないため）。入力は渡さない。
+        proc = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              encoding="utf-8", errors="backslashreplace", timeout=TOOL_TIMEOUT, check=False,
+                              **kwargs)
     except subprocess.TimeoutExpired:
         return Result("UNKNOWN", label, f"timed out after {TOOL_TIMEOUT} seconds")
-    except OSError as e:
+    except (OSError, ValueError) as e:
+        # ValueError: 引数か環境変数に NUL がある。
         return Result("UNKNOWN", label, f"cannot run ({type(e).__name__})")
     output = "; ".join(line.strip() for line in proc.stdout.splitlines() if line.strip())
     if proc.returncode == 0:
@@ -94,30 +148,50 @@ def run_tool(label: str, args: List[str], **kwargs) -> Result:
     return Result("UNKNOWN", label, f"exit {proc.returncode}" + (f": {output}" if output else ""))
 
 
+def repository_file(root: Path, rel: str) -> Optional[str]:
+    """リポジトリの rel が通常のファイルなら None、違えば理由。リンクなら、指す先のファイルをツールに読ませない。"""
+    try:
+        mode = os.lstat(root / rel).st_mode
+    except FileNotFoundError:
+        return f"{rel} is not in the repository"
+    except OSError as e:
+        return f"cannot read {rel} ({type(e).__name__})"
+    return None if stat.S_ISREG(mode) else f"{rel} is not a regular file ({file_kind(mode)})"
+
+
 def check_ghostty(root: Path, ghostty: Optional[str]) -> Result:
     label = "ghostty +validate-config"
-    config = root / GHOSTTY_CONFIG
     if ghostty is None:
-        return Result("UNKNOWN", label, "ghostty not found in PATH or the app bundle")
-    if not config.is_file():
-        return Result("UNKNOWN", label, f"{GHOSTTY_CONFIG} is not in the repository")
-    return run_tool(label, [ghostty, "+validate-config", f"--config-file={config}"])
+        return Result("UNKNOWN", label, f"ghostty not found at {' or '.join(GHOSTTY_PATHS)}")
+    problem = repository_file(root, GHOSTTY_CONFIG)
+    if problem:
+        return Result("UNKNOWN", label, problem)
+    return run_tool(label, [ghostty, "+validate-config", f"--config-file={root / GHOSTTY_CONFIG}"])
 
 
 def check_herdr(root: Path, herdr: Optional[str]) -> Result:
     label = "herdr config check"
     if herdr is None:
-        return Result("UNKNOWN", label, "herdr not found in PATH")
+        return Result("UNKNOWN", label, f"herdr not found at {' or '.join(HERDR_PATHS)}")
+    problem = repository_file(root, HERDR_CONFIG)
+    if problem:
+        return Result("UNKNOWN", label, problem)
     # herdr config check はパスを取らない。写しを一時ディレクトリに置き、どの変数を読んでも写しに向くように 3 つとも向ける。
-    with tempfile.TemporaryDirectory(prefix="check-local-herdr.") as tmp:
-        copy = Path(tmp, ".config", "herdr", "config.toml")
-        try:
+    try:
+        with tempfile.TemporaryDirectory(prefix="check-local-herdr.") as tmp:
+            copy = Path(tmp, ".config", "herdr", "config.toml")
             copy.parent.mkdir(parents=True)
+            env = dict(os.environ, HOME=tmp, XDG_CONFIG_HOME=str(copy.parents[1]), HERDR_CONFIG_PATH=str(copy))
+            args = [herdr, "config", "check"]
+            copy.write_text(HERDR_CANARY, encoding="utf-8")
+            canary = run_tool(label, args, env=env, cwd=tmp)
+            if canary.status != "DIFF":
+                return Result("UNKNOWN", label, "herdr did not report a broken copy of the config, so it may not read"
+                              " the copy" + (f" ({canary.detail})" if canary.detail else ""))
             shutil.copyfile(root / HERDR_CONFIG, copy)
-        except OSError as e:
-            return Result("UNKNOWN", label, f"cannot copy {HERDR_CONFIG} ({type(e).__name__})")
-        env = dict(os.environ, HOME=tmp, XDG_CONFIG_HOME=str(Path(tmp, ".config")), HERDR_CONFIG_PATH=str(copy))
-        return run_tool(label, [herdr, "config", "check"], env=env, cwd=tmp)
+            return run_tool(label, args, env=env, cwd=tmp)
+    except OSError as e:
+        return Result("UNKNOWN", label, f"cannot prepare a copy of {HERDR_CONFIG} ({type(e).__name__})")
 
 
 def check_configs(root: Path, ghostty: Optional[str], herdr: Optional[str]) -> List[Result]:
@@ -139,18 +213,34 @@ def expand(word: str, env: Env) -> Union[str, Unexpanded]:
 
 
 def assigned_value(raw: str, env: Env) -> Union[str, Unexpanded]:
-    """行頭の NAME=<raw> の値。コマンド置換・引用符・エスケープ・複数の語は展開しない。"""
+    """行頭の NAME=<raw> の値。コマンド置換・引用符・エスケープ・複数の語・語の区切りの記号は展開しない。"""
     if "$(" in raw or "`" in raw:
         return Unexpanded("is set by a command substitution")
     if "'" in raw or "\\" in raw:
         return Unexpanded("is assigned with ' or \\")
+    if MID_WORD_HASH.search(raw):
+        return Unexpanded("has # in a word")
     try:
         words = shlex.split(raw, comments=True)
     except ValueError:
         return Unexpanded("has an unreadable value")
-    if len(words) > 1:
+    if len(words) > 1 or any(SEPARATORS & set(word) for word in words):
         return Unexpanded("has an unreadable value")
     return expand(words[0] if words else "", env)
+
+
+def mark_changed(line: str, n: int, env: Env) -> None:
+    """行頭の単純な代入のほかに変数を変えうる書き方があれば、その変数を（source・eval ならすべてを）展開できなくする。"""
+    if SOURCE_COMMAND.search(line):
+        for name in list(env):
+            env[name] = Unexpanded(f"may be changed by source or eval on line {n}")
+        return
+    names = set(CHANGED_NAME.findall(line)) | set(DEFAULT_ASSIGNMENT.findall(line))
+    if NAME_COMMAND.search(line):
+        names |= set(BARE_NAME.findall(line))
+    # 代入していない名前は、もともと展開できない。
+    for name in names & set(env):
+        env[name] = Unexpanded(f"may be changed on line {n}")
 
 
 def link_operands(line: str) -> List[str]:
@@ -158,25 +248,35 @@ def link_operands(line: str) -> List[str]:
     # '…' と \$ の中の $ を bash は展開しないが、shlex で引用を外すと区別できない（check-repo.py の link-sources と同じ）。
     if "'" in line or "\\" in line:
         raise ValueError("the line contains ' or \\")
+    if MID_WORD_HASH.search(line):
+        raise ValueError("the line contains # in a word")
     try:
         args = shlex.split(line, comments=True)
     except ValueError:
         raise ValueError("cannot split the line") from None
+    if any(SEPARATORS & set(arg) for arg in args):
+        raise ValueError("the line contains ; & | < > ( or )")
     operands = [arg for arg in args[1:] if not arg.startswith("-")]
     if len(operands) != 2:
         raise ValueError("expected exactly a source and a destination")
     return operands
 
 
-def source_rel(script_dir_rel: str, script_dir: str, source: str) -> str:
+def source_rel(root: Path, script_dir_rel: str, script_dir: str, source: str) -> str:
     """展開したリンク元を、リポジトリの相対パスにする。$SCRIPT_DIR の下でなければ ValueError。"""
     if not source.startswith(script_dir + "/"):
         raise ValueError("the link source is not under $SCRIPT_DIR")
     sub = source[len(script_dir) + 1:]
     if {".", ".."} & set(sub.split("/")) or GLOB_CHARACTERS & set(sub):
         raise ValueError("the link source contains . or .. or a glob character")
+    if has_control(sub):
+        raise ValueError("the link source contains a control character")
     # bash の $SCRIPT_DIR//x は $SCRIPT_DIR/x。
-    return posixpath.normpath(posixpath.join(script_dir_rel, sub.lstrip("/")))
+    rel = posixpath.normpath(posixpath.join(script_dir_rel, sub.lstrip("/")))
+    # 末尾が / なのにディレクトリでないリンク元から、ln は切れたリンクを作る（D4 の追記）。
+    if source.endswith("/") and not (root / rel).is_dir():
+        raise ValueError("the link source ends with / but is not a directory")
+    return rel
 
 
 def link_dest(dest: str, rel: str, home: Path) -> Path:
@@ -185,6 +285,11 @@ def link_dest(dest: str, rel: str, home: Path) -> Path:
         raise ValueError("the destination is not an absolute path")
     if GLOB_CHARACTERS & set(dest):
         raise ValueError("the destination contains a glob character")
+    # 途中がリンクやファイルだと、bash の解決は正規化と違う。
+    if {".", ".."} & set(dest.split("/")):
+        raise ValueError("the destination contains . or ..")
+    if has_control(dest):
+        raise ValueError("the destination contains a control character")
     path = Path(os.path.normpath(dest))
     if dest.endswith("/") or path == Path(os.path.normpath(str(home))):
         return path / PurePosixPath(rel).name
@@ -203,8 +308,8 @@ def loop_items(root: Path, script_dir_rel: str, sub: str, glob: str) -> List[str
     return items
 
 
-def loop_links(root: Path, home: Path, script_dir_rel: str, env: Env, m, body: List[str],
-               unknown) -> List[Tuple[str, Path]]:
+def loop_links(root: Path, home: Path, script_dir_rel: str, script_dir: str, env: Env, m,
+               body: List[Tuple[int, str]], unknown) -> List[Tuple[str, Path]]:
     """決まった形のループ（LOOP）を展開する。本体は、除外・ディレクトリだけ・basename の行と、1 つの ln・link の行だけを読む。"""
     var, sub, glob = m.group(1), m.group(2).lstrip("/"), m.group(3)
     v = rf"\$(?:{var}|\{{{var}\}})"
@@ -236,9 +341,16 @@ def loop_links(root: Path, home: Path, script_dir_rel: str, env: Env, m, body: L
         s = VARIABLE.fullmatch(source)
         if s is None or (s.group(1) or s.group(2)) != var:
             raise ValueError(f"the link source in the loop is not ${var}")
-        script_dir = env.get("SCRIPT_DIR")
-        if not isinstance(script_dir, str):
+        if not isinstance(env.get("SCRIPT_DIR"), str):
             raise ValueError("$SCRIPT_DIR is not assigned before the loop")
+        if env["SCRIPT_DIR"] != script_dir:
+            raise ValueError("$SCRIPT_DIR is changed before the loop")
+        # リポジトリの外のディレクトリの中身の名前を、出力に出さない。
+        if {".", ".."} & set(sub.split("/")):
+            raise ValueError("the loop's directory contains . or ..")
+        top, base = os.path.realpath(root), os.path.realpath(root / script_dir_rel / sub)
+        if base != top and not base.startswith(top + os.sep):
+            raise ValueError("the loop's directory is outside the repository")
         pairs = []
         for item in loop_items(root, script_dir_rel, sub, glob):
             if item in excluded or (dir_only and not (root / script_dir_rel / item).is_dir()):
@@ -268,7 +380,8 @@ def script_links(root: Path, home: Path, rel: str) -> Tuple[List[Tuple[str, Path
         unknowns.append(Result("UNKNOWN", f"link {rel} line {n}", reason))
 
     try:
-        lines = (root / rel).read_text(encoding="utf-8").splitlines()
+        # bash と同じく、行は改行（\n）だけで分ける。
+        lines = (root / rel).read_text(encoding="utf-8").split("\n")
     except (OSError, UnicodeDecodeError) as e:
         return [], [Result("UNKNOWN", f"link {rel}", f"cannot read ({type(e).__name__})")]
     script_dir_rel = posixpath.dirname(rel)
@@ -293,51 +406,79 @@ def script_links(root: Path, home: Path, rel: str) -> Tuple[List[Tuple[str, Path
             if end is None:
                 unknown(n, "the loop is not closed by a done line, so the rest of the script is not read")
                 break
-            pairs += loop_links(root, home, script_dir_rel, env, m,
-                                [(j + 1, lines[j]) for j in range(i, end)], unknown)
+            body = [(j + 1, lines[j]) for j in range(i, end)]
+            pairs += loop_links(root, home, script_dir_rel, script_dir, env, m, body, unknown)
+            # ループの変数と、本体で代入した変数は、ループの後は値が分からない。
+            for j, body_line in [(n, line)] + body:
+                mark_changed(body_line, j, env)
             i = end + 1
             continue
-        f = FOR_LINE.fullmatch(line)
-        if f:
-            env[f.group(1)] = Unexpanded("is set by a loop this tool cannot expand")
         if line.split()[:1] in (["ln"], ["link"]):
             try:
                 source, dest = (expand(word, env) for word in link_operands(line))
                 for word in (source, dest):
                     if isinstance(word, Unexpanded):
                         raise ValueError(f"cannot expand: {word.reason}")
-                link_rel = source_rel(script_dir_rel, script_dir, source)
+                link_rel = source_rel(root, script_dir_rel, script_dir, source)
                 pairs.append((link_rel, link_dest(dest, link_rel, home)))
             except ValueError as e:
                 unknown(n, str(e))
-        elif LN_COMMAND.search(line):
-            unknown(n, "runs ln, but the line does not start with ln or link")
         elif SCRIPT_DIR_LINE.fullmatch(line):
             env["SCRIPT_DIR"] = script_dir
         else:
             a = ASSIGNMENT.fullmatch(line)
-            if a and a.group(1):
+            value = assigned_value(a.group(3), env) if a and not a.group(1) else None
+            mark_changed(line, n, env)
+            if LN_COMMAND.search(line):
+                unknown(n, "runs ln, but the line does not start with ln or link")
+            elif a and a.group(1):
                 env[a.group(2)] = Unexpanded("is assigned inside a block")
             elif a:
-                env[a.group(2)] = assigned_value(a.group(3), env)
+                env[a.group(2)] = value
     return pairs, unknowns
 
 
+def link_script_dirs(root: Path) -> Set[str]:
+    """リンク用のスクリプトを読む最上位のディレクトリ（プロジェクト設定の denyWrite の ./<名前>）。読めなければ ValueError。"""
+    try:
+        settings = json.loads((root / PROJECT_SETTINGS).read_text(encoding="utf-8"))
+        deny_write = settings["sandbox"]["filesystem"]["denyWrite"]
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise ValueError(f"cannot read sandbox.filesystem.denyWrite in {PROJECT_SETTINGS} ({type(e).__name__})") from None
+    if not isinstance(deny_write, list):
+        raise ValueError(f"sandbox.filesystem.denyWrite in {PROJECT_SETTINGS} is not a list")
+    return {m.group(1) for m in (TOP_DIR_ENTRY.fullmatch(e) for e in deny_write if isinstance(e, str)) if m}
+
+
 def expected_links(root: Path, home: Path) -> Tuple[List[Tuple[str, Path]], List[Result]]:
-    """リンク用のスクリプトから、期待するリンクと、読めなかった行の UNKNOWN を集める。"""
+    """リンク用のスクリプトから、期待するリンクと、読めなかった行・ディレクトリの UNKNOWN を集める。"""
     pairs: List[Tuple[str, Path]] = []
     unknowns: List[Result] = []
     try:
-        scripts = [f"{top}/{name}" for top in sorted(os.listdir(root))
-                   if not top.startswith(".") and (root / top).is_dir()
-                   for name in sorted(os.listdir(root / top))
-                   if name.endswith(".sh") and (root / top / name).is_file()]
+        allowed = link_script_dirs(root)
+        tops = sorted(os.listdir(root))
+    except ValueError as e:
+        return [], [Result("UNKNOWN", "link scripts", str(e))]
     except OSError as e:
         return [], [Result("UNKNOWN", "link scripts", f"cannot list the repository ({type(e).__name__})")]
-    for rel in scripts:
-        p, u = script_links(root, home, rel)
-        pairs += p
-        unknowns += u
+    for top in tops:
+        try:
+            # 最上位のリンク（ディレクトリを指すものも）は、リポジトリのディレクトリではないので見ない。
+            if top.startswith(".") or not stat.S_ISDIR(os.lstat(root / top).st_mode):
+                continue
+            names = [name for name in sorted(os.listdir(root / top))
+                     if name.endswith(".sh") and (root / top / name).is_file()]
+        except OSError as e:
+            unknowns.append(Result("UNKNOWN", f"link scripts in {top}/", f"cannot list ({type(e).__name__})"))
+            continue
+        if names and top not in allowed:
+            unknowns.append(Result("UNKNOWN", f"link scripts in {top}/",
+                                   f"not read, because {top}/ is not in the denyWrite of {PROJECT_SETTINGS}"))
+            continue
+        for name in names:
+            p, u = script_links(root, home, f"{top}/{name}")
+            pairs += p
+            unknowns += u
     return pairs, unknowns
 
 
@@ -351,21 +492,36 @@ def display(path: Path, home: Path) -> str:
 def check_link(root: Path, home: Path, rel: str, dest: Path) -> Result:
     label = f"link {display(dest, home)}"
     source = root / rel
+    expected = f"expected a link to {display(source, home)}"
     try:
-        st = os.lstat(dest)
-        if not stat.S_ISLNK(st.st_mode):
-            kind = "directory" if stat.S_ISDIR(st.st_mode) else "file"
-            return Result("DIFF", label, f"not a symlink (a {kind}); expected a link to {source}")
+        mode = os.lstat(dest).st_mode
+        if not stat.S_ISLNK(mode):
+            return Result("DIFF", label, f"not a symlink ({file_kind(mode)}); {expected}")
         target = os.readlink(dest)
     except (FileNotFoundError, NotADirectoryError):
-        return Result("DIFF", label, f"missing; expected a link to {source}")
+        return Result("DIFF", label, f"missing; {expected}")
     except OSError as e:
         return Result("UNKNOWN", label, f"cannot read ({type(e).__name__})")
-    # 相対のリンクはリンクのあるディレクトリから解決する。途中の symlink も解決して、同じ場所を指すかで比べる。
-    resolved = os.path.realpath(os.path.join(str(dest.parent), target))
-    if resolved == os.path.realpath(str(source)):
+    shown = display(Path(target), home)
+    # リンクをたどって、指す先が実在するか（切れたリンクは DIFF）と、リンク元と同じファイルか（綴りではなく、デバイスと
+    # inode）を見る。
+    try:
+        actual = os.stat(dest)
+    except (FileNotFoundError, NotADirectoryError):
+        return Result("DIFF", label, f"broken link to {shown}; {expected}")
+    except OSError as e:
+        if e.errno == errno.ELOOP:
+            return Result("DIFF", label, f"broken link to {shown} (a loop); {expected}")
+        return Result("UNKNOWN", label, f"cannot follow the link to {shown} ({type(e).__name__})")
+    try:
+        wanted = os.stat(source)
+    except FileNotFoundError:
+        return Result("DIFF", label, f"points to {shown}; {expected}, which is not in the repository")
+    except OSError as e:
+        return Result("UNKNOWN", label, f"cannot read the link source ({type(e).__name__})")
+    if (actual.st_dev, actual.st_ino) == (wanted.st_dev, wanted.st_ino):
         return Result("OK", label, "")
-    return Result("DIFF", label, f"points to {target}; expected {source}")
+    return Result("DIFF", label, f"points to {shown}; {expected}")
 
 
 def check_links(root: Path, home: Path) -> List[Result]:
@@ -377,16 +533,21 @@ def installed_copies(home: Path) -> List[Tuple[str, Path]]:
     return [(rel, home / dest[2:] if dest.startswith("~/") else Path(dest)) for rel, dest in COPIES]
 
 
-def check_copies(root: Path, copies) -> List[Result]:
+def check_copies(root: Path, copies: List[Tuple[str, Path]], home: Path) -> List[Result]:
     results = []
     for rel, dest in copies:
-        label = f"copy {display(dest, Path.home())}"
+        label = f"copy {display(dest, home)}"
         try:
             expected = (root / rel).read_bytes()
         except OSError as e:
             results.append(Result("UNKNOWN", label, f"cannot read {rel} in the repository ({type(e).__name__})"))
             continue
         try:
+            mode = os.lstat(dest).st_mode
+            # Codex はリンクの規則を読まない（codex/setup.sh）。リンクと特殊なファイルは、中身を読まずに DIFF にする。
+            if not stat.S_ISREG(mode):
+                results.append(Result("DIFF", label, f"not a regular file ({file_kind(mode)}); install {rel}"))
+                continue
             actual = dest.read_bytes()
         except (FileNotFoundError, NotADirectoryError):
             results.append(Result("DIFF", label, f"not installed; install {rel}"))
@@ -401,15 +562,26 @@ def check_copies(root: Path, copies) -> List[Result]:
 
 def main(argv: List[str]) -> int:
     root = Path(argv[1]).resolve() if len(argv) > 1 else Path(__file__).resolve().parents[1]
+    home = Path.home()
     # worktree のリンク元は main のチェックアウトと別の場所なので、比べても意味がない。
     if (root / ".git").is_file():
-        print(f"UNKNOWN checkout: {root} is a git worktree; run this in the main checkout (~/dotfiles)")
+        print(escape(f"UNKNOWN checkout: {display(root, home)} is a git worktree;"
+                     " run this in the main checkout (~/dotfiles)"))
         return 2
-    home = Path.home()
-    results = (check_configs(root, find_ghostty(), shutil.which("herdr")) + check_links(root, home)
-               + check_copies(root, installed_copies(home)))
+    stages = (
+        ("configs check", lambda: check_configs(root, find_tool(GHOSTTY_PATHS), find_tool(HERDR_PATHS))),
+        ("links check", lambda: check_links(root, home)),
+        ("copies check", lambda: check_copies(root, installed_copies(home), home)),
+    )
+    results: List[Result] = []
+    for label, stage in stages:
+        # 1 つの段の思わぬ失敗で、ほかの段の結果を失わない。
+        try:
+            results += stage()
+        except Exception as e:
+            results.append(Result("UNKNOWN", label, f"stopped by {type(e).__name__}: {e}"))
     for r in results:
-        print(f"{r.status} {r.label}" + (f": {r.detail}" if r.detail else ""))
+        print(escape(f"{r.status} {r.label}" + (f": {r.detail}" if r.detail else "")))
     return exit_code(results)
 
 
