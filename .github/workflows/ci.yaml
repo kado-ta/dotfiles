@@ -88,6 +88,10 @@ jobs:
           python3 -B claude/scripts/test-language-drift-stats.py
           python3 -B claude/scripts/test-trust-audit.py
 
+      # 手元の状態の検査（bin/check-local.py）そのものは動かさず、偽の HOME と偽の ghostty・herdr を使う単体テストだけを実行する。
+      - name: Tests for the local check
+        run: /usr/bin/python3 -I -B bin/test-check-local.py
+
       # herdr-agent-state.sh は herdr が生成・上書きするので対象外。
       - name: shellcheck
         run: git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' | xargs -0 shellcheck -S warning

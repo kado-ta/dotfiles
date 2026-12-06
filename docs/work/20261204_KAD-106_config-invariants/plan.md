@@ -458,6 +458,7 @@ PR 1 のマージの後に、main から `feat/KAD-106-local-check` を切る。
 - 1 項目 1 行で `OK <項目>`・`DIFF <項目>: <違い>`・`UNKNOWN <項目>: <理由>` を出す。
 - 終了コードは、UNKNOWN が 1 つでもあれば 2、なければ DIFF が 1 つでもあれば 1、すべて OK なら 0。
 - main のチェックアウトでだけ動く。`<root>/.git` がファイル（worktree）なら、何も調べずに終了コード 2（リンク先は main のチェックアウトを指すため）。
+- （2026-12-06、/review の 3 回目で足した）チェックアウトが main ブランチでなければ（`.git/HEAD` をテキストとして読む）、何も調べずに終了コード 2。比べる相手はチェックアウトしているブランチなので、作業ブランチと比べた DIFF に従って、マージ前のラッパーを入れないため。
 - sandbox の中で読めない場所（`~/.aws` など）は、`PermissionError` を UNKNOWN にする。成功にはしない。
 
 <a name="task-6"></a>
@@ -472,7 +473,7 @@ PR 1 のマージの後に、main から `feat/KAD-106-local-check` を切る。
 
 - Produces: `Result = namedtuple("Result", "status label detail")`（`status` は `"OK"`・`"DIFF"`・`"UNKNOWN"`）、`exit_code(results: list[Result]) -> int`、`check_configs(root: Path, ghostty: str | None, herdr: str | None) -> list[Result]`、`main(argv: list[str]) -> int`。型の注釈は 3.9 で動く `typing.Optional` の形で書く。
 - `main` のリポジトリのルートは、check-repo.py と同じく `argv[1]` があればそれ、なければスクリプトの 2 つ上。人がタスクで動かすときは引数を付けない。Claude が sandbox の中で main のチェックアウトを調べるときだけ、`~/dotfiles` を渡す（[Task 9](#task-9)）。
-- ghostty の場所: `PATH` の `ghostty`、なければ `/Applications/Ghostty.app/Contents/MacOS/ghostty`。herdr: `PATH` の `herdr`。見つからなければ UNKNOWN。
+- ghostty の場所: `PATH` の `ghostty`、なければ `/Applications/Ghostty.app/Contents/MacOS/ghostty`。herdr: `PATH` の `herdr`。見つからなければ UNKNOWN。（/review で、PATH から探さないように変えた。[PR 2 の追記](#pr-2-addendum)）
 
 - [ ] **Step 1: 失敗するテストを書く**: 偽の ghostty・herdr（引数を記録し、決めた終了コードと出力を返すシェルスクリプト）で、exit 0 → OK、exit 1 → DIFF（出力の行を detail に入れる）、見つからない → UNKNOWN。herdr は、`config/herdr/config.toml` の写しを一時ディレクトリの `.config/herdr/config.toml` に置き、`HOME`・`XDG_CONFIG_HOME`・`HERDR_CONFIG_PATH` の 3 つがその写しを指して呼ばれることを確かめる（どの変数を herdr が読むかは確かめていないため、3 つとも写しに向ける）。`exit_code` の 3 つの場合。
 - [ ] **Step 2: 落ちることを確かめる**: `/usr/bin/python3 -I -B bin/test-check-local.py` → ImportError などで落ちる
@@ -526,6 +527,19 @@ PR 1 のマージの後に、main から `feat/KAD-106-local-check` を切る。
 - [ ] **Step 4: コミットと PR**: `/review`、Codex のレビューの提案（設計の判断を含むため）、`/crit-review` の push のレビュー、`cc-safe-push`、`cc-safe-pr`、`gh pr checks`
 - [ ] **Step 5: マージの後に、通常のターミナルで実行してもらう**: `mise.toml` の全体を確かめてからの `mise trust ~/dotfiles/mise.toml` と、`mise run local:check`。結果を `test-report.md` に記録する（PR 2 のクローズアウトのコミットで）。
 
+<a name="pr-2-addendum"></a>
+
+### PR 2 の追記（2026-12-05〜06、/review と Codex のレビューで変えた設計）
+
+経緯と採否は `test-report.md` の [PR 2](test-report.md#pr-2) にある。どれもユーザーの判断で推奨案に決めた。
+
+- ghostty と herdr は PATH から探さず、入れ方で決まる場所（`/Applications/Ghostty.app/Contents/MacOS/ghostty`、`/opt/homebrew/bin/herdr`・`/usr/local/bin/herdr`）のものだけを使う。PATH の同じ名前のファイルは sandbox から置けるため。
+- リンク用のスクリプトは、プロジェクト設定の denyWrite にある最上位のディレクトリの直下の、通常のファイルの `*.sh` だけを読む。sandbox から書けるスクリプトに書かれたパスを、sandbox の外で調べて出力しないため。
+- herdr は設定のファイルが見つからなくても 0 で終わるので、先に壊れた写しで 1 になることを確かめてから、本物の写しを調べる。写しは、sandbox から書けないユーザー専用の一時ディレクトリ（`getconf DARWIN_USER_TEMP_DIR`）に置く。
+- 同じファイルかは、たどった先のパスで比べる。inode では、ハードリンクの別名を OK にした。
+- `link()` は今の形の本体だけを受け付け、違えば呼び出しを UNKNOWN にする。
+- チェックアウトが main ブランチでなければ動かない（[出力と終了コード](#pr-2-contract)）。
+
 <a name="non-goals"></a>
 
 ## 非目標と残るリスク
@@ -548,6 +562,16 @@ PR 1 のマージの後に、main から `feat/KAD-106-local-check` を切る。
   - `link-sources` は、リンク元がリポジトリの一覧にあることだけを見る。追跡している symlink のリンク元が切れていても見落とす。今は追跡している symlink がなく、リポジトリの外を指す先は CI では確かめられない。
   - 空の `keybind =` の後は、Ghostty は既定の割り当てに戻すが、検査は前の unbind を残したまま zsh の割り当てを求める。誤って FAIL になる側にだけ倒れる。
 - PR 2 の解析は check-repo.py の解析の一部を写す。sandbox の外で動くツールに `.github/scripts/` を import させないため（[D6](#d6)）。
+- （2026-12-05〜06、PR 2 の /review と Codex のレビューで見つかり、記録だけにした。今のスクリプトはどれにも当たらない。main のチェックアウトで、リンク用のスクリプトの UNKNOWN は 0 件）
+  - 解析は 1 行ずつで、bash の構文の一部だけを読む。ヒアドキュメント、継続行（行末の `\`）、字下げしない if や関数の中の代入、`printf -vD`（`-v` に名前を続けた形）、`D=$E"x"`（bash は `$E` の後に `x` を続ける。ツールは `$Ex` と読む）、1 行の定義や `function link` での `link()` の書き直しは、誤って読みうる。読めない形として UNKNOWN にするのは、見つけた形（`source`・`eval`、引用の外の `$`、制御文字など）だけ。
+  - 読むスクリプトは、denyWrite の最上位のディレクトリの直下の `*.sh` だけ。深い階層のスクリプトのリンクは期待に入らない。
+  - リンクは、たどった先が同じなら OK にする。途中の symlink（sandbox から書ける場所を通るもの、親のディレクトリが symlink のもの）を通っても OK になる。
+  - コピーは中身のバイトだけを比べ、所有者と権限は見ない（[D7](#d7)）。
+  - herdr の写しは設定のファイル 1 つだけなので、相対パスの読み込みがあると、写しの隣を探す。herdr には今の環境変数を引き継ぐ。
+  - main ブランチかは `.git/HEAD` で見る目安。`.git` は sandbox から書け、コミットしていない変更と、手元の main が古いことは見ない。
+  - 段の外の例外（出力の BrokenPipeError など）は、終了コード 1（DIFF と同じ）になる。
+  - CI は単体テストを Linux の Python 3.12 で動かす。3.9 にない書き方と Unicode の版の違い（`escape` の書式文字）は、手元の `/usr/bin/python3` の実行（CLAUDE.md の規約のコマンド）で見る。
+  - mise が終了コードをそのまま返すことと、paranoid での `mise.toml` の再 trust は、マージの後の手元の実行（[Task 9](#task-9) の Step 5）で確かめる。
 - 戻し方: どの変更も、コミットを revert すれば戻る。検査が誤って FAIL を出し、ほかの PR の CI を止めたときは、その検査のコミットを revert する。
 
 <a name="blocked-steps"></a>
@@ -567,7 +591,8 @@ PR 1 のマージの後に、main から `feat/KAD-106-local-check` を切る。
 1. Task 2 の Step 1（直す前）: herdr の外の Ghostty のタブで cmd+option+↑/↓ を押し、入力行に入る文字を見る。
 2. Task 2 の Step 4（直した後）: herdr の外の Ghostty で `zsh -f`、`bindkey -e`、`bindkey '^[[1;11A' redisplay; bindkey '^[[1;11B' redisplay` を実行してから同じキーを押す。
 3. PR 1 のマージの後、PR 2 を始める前: main のチェックアウト（`~/dotfiles`）を更新し、新しい worktree のセッションを `claude -w kad-106-local-check` で始める。ほかの Mac は、main を取り込めば新しいシェルから効く（リンクの張り直しは要らない）。
-4. PR 2 のマージの後: main のチェックアウトを更新し、`mise.toml` の全体を確かめてから `mise trust ~/dotfiles/mise.toml`、続けて `mise run local:check`（[Task 9](#task-9) の Step 5）。ほかの Mac でも同じ。
+4. （2026-12-06 に足した）PR 2 の push の前: worktree で `git merge origin/main`。main が先に `CLAUDE.md` の規約の行を変えて衝突し、sandbox の中の git は `CLAUDE.md`（denyWrite）を書けないため。衝突は、Claude が Edit ツールで解いてコミットする。
+5. PR 2 のマージの後: main のチェックアウトを更新し、`mise.toml` の全体を確かめてから `mise trust ~/dotfiles/mise.toml`、続けて `mise run local:check`（[Task 9](#task-9) の Step 5）。ほかの Mac でも同じ。
 
 <a name="process"></a>
 

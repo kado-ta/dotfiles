@@ -193,3 +193,95 @@ plan: [plan.md](plan.md)
 | 見えない文字の書き直しの後 | 対象のテスト（上と同じ）、`python3 -B .github/scripts/check-repo.py` | 27 件 OK、すべて PASS（終了コード 0） |
 
 `check-repo.py` の BOM を外す処理に、見えない文字（U+FEFF）がそのまま入っていたので、`chr(0xFEFF)` に書き直した（編集のツールがエスケープを文字に変えたため）。変えたファイルに、ほかの制御文字・書式文字がないことも確かめた。
+
+<a name="pr-2"></a>
+
+## PR 2
+
+2026-12-05〜06、worktree（`feat/KAD-106-local-check`）で実行した。`/usr/bin/python3` は 3.9.6。
+
+<a name="task-6-9"></a>
+
+### Task 6〜9
+
+| 手順 | コマンド | 結果 |
+| --- | --- | --- |
+| Task 6〜8 の TDD | `/usr/bin/python3 -I -B bin/test-check-local.py` | タスクごとに、テストが落ちることを確かめてから実装し、通った（ab377f3・bd6aed0・e0a2b2c） |
+| Task 9 の検証 | Task 5 のコマンドと `python3 -B .github/scripts/test-detect-hook-test-changes.py` | check-repo はすべて PASS、test-check-repo は 248 件 OK、test-check-local は 20 件 OK、test-detect は 13 件 OK、shellcheck・actionlint・zizmor は終了コード 0 |
+| Task 9 の Step 3（sandbox の中で main のチェックアウト） | `/usr/bin/python3 -I -B bin/check-local.py ~/dotfiles` | OK 52 件、UNKNOWN 2 件（sandbox が読ませない `~/.aws` の 2 つ）、終了コード 2 |
+| 同（worktree） | 引数なし | UNKNOWN 1 行、終了コード 2 |
+
+<a name="pr-2-review"></a>
+
+### /review（gstack）と Codex のレビュー
+
+構成は PR 1 と同じ（specialists 5 つ、red-team、Claude の敵対的レビュー）に、QA（CLI と偽の設定）を足した。gstack の Codex は無効なので、Codex は `/codex-handoff full` で /review と並行して 2 回動かした。このブランチの Codex の実行は、上限の 5 回に達した。
+
+<a name="pr-2-review-1"></a>
+
+#### 1 回目（76e0295）
+
+Codex の 1 回目（review と challenge）の指摘は 6 件だった。PATH から ghostty・herdr を探すこと（P1）、コピー先の Codex の規則が symlink のこと、作業用のディレクトリ（`tmp/` など）のスクリプトを読むこと、切れたリンクを OK にすること、一時ディレクトリの例外で止まること（以上 P2）、`;` などの区切り記号（P3）。/review の指摘と合わせて、すべて採用し、直した（5578631）。読む範囲・ツールの場所・herdr の確かめ方は、ユーザーの判断で推奨案に決めた。
+
+- ghostty と herdr は PATH から探さず、決まった場所のものだけを使う。
+- リンク用のスクリプトは、プロジェクト設定の denyWrite にある最上位のディレクトリのものだけを読む。
+- herdr は設定が見つからなくても 0 で終わるので、先に壊れた写しで 1 になることを確かめる。
+- コピー先と設定が通常のファイルでなければ DIFF・UNKNOWN にする。切れたリンクは DIFF にする。
+- 段の例外と一時ディレクトリの失敗で止まらず、UNKNOWN にして続ける。出力の制御文字をエスケープする。
+- 解析: 字下げした `}`、認識しない代入の後の変数、`;` などの記号と語の途中の `#`、`.`・`..` のリンク先、リポジトリの外を指すループ。
+
+<a name="pr-2-review-2"></a>
+
+#### 2 回目（5578631）
+
+Codex の 2 回目の review の指摘は 5 件だった。denyWrite の外を指すリンクのスクリプト、行頭以外の `link` の呼び出し、引用の外の変数の展開、CR を消して読むこと（以上 P2）、読めない Ghostty の設定（P3）。challenge は、76e0295 からの後退、bash と食い違う入力、例外と終了コード、直しを戻しても通るテストを挙げた。/review の指摘と合わせて 12 項目にまとめ、ユーザーの判断で推奨どおり直した（e21d696）。
+
+- herdr の写しを、`$TMPDIR` ではなく、sandbox から書けないユーザー専用の一時ディレクトリ（`getconf DARWIN_USER_TEMP_DIR`）に置く。
+- denyWrite のディレクトリの `.sh` がリンクなどなら読まない。
+- `link()` の本体が今の形でなければ、呼び出しを UNKNOWN にする。定義の前の呼び出しも UNKNOWN にする。
+- `source`・`eval`・`.` は、行のどこにあっても変数を展開しない。
+- `ln`・`link` の行の変数の変更を見る。`ln` は `s` を含む既知のオプションだけを読む（`s` がなければハードリンク）。
+- 行頭以外の `link` の呼び出し、CR などの制御文字、引用の外の `$` と閉じた引用符の直後の名前の文字を読まない。
+- 同じファイルかは、たどった先のパスで比べる（inode では、ハードリンクの別名を OK にした）。読めない設定は UNKNOWN にする。
+- テスト: 実際のリポジトリのスクリプトを読むテストが、UNKNOWN をすべて許していた。直しを戻しても通るテストを直した。
+
+記録だけにした（ユーザーの判断）: ヒアドキュメント・継続行・ブロックの中の代入などの bash の構文の違い、CI が Python 3.12 だけで動くこと、コピーの所有者と権限（D7）、途中の symlink を通る OK。plan の[非目標](plan.md#non-goals)に書いた。
+
+<a name="pr-2-review-3"></a>
+
+#### 3 回目（e21d696、最後）
+
+指摘は 11 件で、すべて INFORMATIONAL だった。4 項目を、ユーザーの判断で推奨どおり直した（7dcbd92）。
+
+- A: 比べる相手は `~/dotfiles` でチェックアウトしているブランチなのに、それを見ていなかった。作業ブランチのときに、コピーの DIFF の「install it again」に従うと、マージ前のラッパーを入れうる（red-team と敵対的レビューが別々に指摘した）。`.git/HEAD` を git を動かさずに読み、main ブランチでなければ、ほかの検査を動かさずに UNKNOWN（終了コード 2）にした。
+- B: ループの中の 2 つの守り（ラッパーの確かめ、リンク元がループの変数であること）に、テストがなかった。
+- C: herdr の確認用の写しの実行が、時間切れや異常終了のときも「写しを読まない」と出していた。
+- D: CLAUDE.md が、Ghostty と herdr の設定も「main のチェックアウトと比べる」と書いていた（実際はツールで確かめる）。
+
+記録だけにした: `printf -vD` の形、`D=$E"x"` を `$Ex` と読むこと（QA で再現した）、1 行や `function link` での `link()` の書き直し、段の外の例外で終了コード 1 になること、途中の symlink を通る OK、CI の Python の版、字下げしない if の中の代入、`LINK_BODIES` のコメント。
+
+/review は 3 回とも直しが出たので、決まり（直しは 3 回まで）により「収束しなかった」として終えた。3 回目の直しは /review で見直していない。テストが直す前に落ちることと、直しを戻した写しでテストが落ちることで確かめた。
+
+| 手順 | コマンド | 結果 |
+| --- | --- | --- |
+| 3 回目の直しのテストが、直す前に落ちる | `/usr/bin/python3 -I -B bin/test-check-local.py` | 51 件中、2 件のテストで 6 件（subTest を含む）が FAIL。B のテストは今の守りのテストなので通った |
+| 直した後 | 同じ | 51 件 OK。`python3`（3.15.2）でも OK |
+| 直しを戻した写し | scratchpad の変異のスクリプト | 9 つの戻し（A・B の 2 つの守り・C を含む）で、どれも該当するテストが落ちた |
+| 全体 | `python3 -B .github/scripts/check-repo.py` | すべて PASS（26 件）、終了コード 0 |
+| 全体 | `python3 -B .github/scripts/test-check-repo.py` | 248 件 OK（129 秒） |
+| 全体 | `python3 -B .github/scripts/test-detect-hook-test-changes.py` | 13 件 OK |
+| 全体 | shellcheck・`actionlint`・`zizmor --offline .`（Task 5 と同じ） | すべて終了コード 0。zizmor は No findings |
+| main のチェックアウト（sandbox の中） | `/usr/bin/python3 -I -B bin/check-local.py ~/dotfiles` | OK 52 件、UNKNOWN 3 件（herdr の写しを置けない PermissionError と、`~/.aws` の 2 つ。どれも sandbox による）、終了コード 2 |
+
+<a name="pr-2-qa"></a>
+
+### QA（gstack の証跡、Git の管理外）
+
+最後の版（7dcbd92）で、次を確かめた。
+
+- herdr: 不正な設定は DIFF、正しい設定は OK。sandbox の中の CLI では写しを置けないので、ユーザー専用の一時ディレクトリだけを差し替えた harness で、本物の herdr を動かした。
+- Ghostty の不正なキーは DIFF。1 回は sandbox の中で Ghostty が異常終了した（ツールは UNKNOWN と出し、OK にはしなかった）。撮り直すと DIFF だった。
+- `..` を含むループは UNKNOWN で、リポジトリの外の名前を出さない。
+- `.git/HEAD` が `feat/x` のチェックアウトと worktree は、UNKNOWN の 1 行で止まる。
+
+gstack の判定は fail だった。前の版で CLI から herdr を動かした撮り方を、最後の版で同じコマンドで撮り直していないため（sandbox の中の CLI では、herdr の行は UNKNOWN にしかならない）。herdr の行が OK になることは、マージの後に通常のターミナルの `mise run local:check` で確かめる（plan の [Task 9](plan.md#task-9) の Step 5）。
