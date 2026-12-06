@@ -18,12 +18,14 @@ SCRIPT = Path(__file__).resolve().parent / "skill-usage.py"
 SECRET = "do-not-print-this-message-body"
 
 
-def assistant(session, ts, content):
-    return {"type": "assistant", "sessionId": session, "timestamp": ts, "message": {"content": content}}
+def assistant(session, ts, content, entrypoint="cli"):
+    return {"type": "assistant", "sessionId": session, "timestamp": ts, "entrypoint": entrypoint,
+            "message": {"content": content}}
 
 
-def user(session, ts, text):
-    return {"type": "user", "sessionId": session, "timestamp": ts, "message": {"content": text}}
+def user(session, ts, text, entrypoint="cli"):
+    return {"type": "user", "sessionId": session, "timestamp": ts, "entrypoint": entrypoint,
+            "message": {"content": text}}
 
 
 def skill(name):
@@ -49,6 +51,10 @@ class SkillUsageTest(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.home)
 
+    def add_transcript(self, name, events):
+        path = self.home / ".claude" / "projects" / "-repo" / name
+        path.write_text("\n".join(json.dumps(e) for e in events) + "\n", encoding="utf-8")
+
     def run_script(self, *args):
         env = dict(os.environ, HOME=str(self.home))
         return subprocess.run([sys.executable, "-B", str(SCRIPT), *args],
@@ -58,7 +64,7 @@ class SkillUsageTest(unittest.TestCase):
         result = self.run_script("2026-11-16", "2026-12-07")
         self.assertEqual(result.returncode, 0, result.stderr)
         out = result.stdout
-        self.assertIn("sessions: 2", out)
+        self.assertIn("sessions: 2 (sdk-cli: 0, other: 2)", out)
         self.assertIn("  superpowers:brainstorming: 1 / 1", out)
         self.assertIn("  review: 1 / 1", out)
         self.assertNotIn("superpowers:writing-plans", out)  # 期間の外
@@ -66,7 +72,43 @@ class SkillUsageTest(unittest.TestCase):
         self.assertIn("  code-review: 1", out)
         self.assertIn("sessions with 2+ review skills: 1", out)
         self.assertIn("assistant messages suggesting /pstack: 1", out)
+        # sdk-cli のセッションがなければ、割合は 0 で割らずに - と出す。
+        self.assertIn("sessions that started brainstorming or writing-plans (check these by hand): "
+                      "other 1 / 2 (50.0%), sdk-cli 0 / 0 (-)", out)
         self.assertIn("  s1", out)
+
+    def test_does_not_count_lines_without_session_id_as_a_session(self):
+        # file-history-delta の行は timestamp を持つが sessionId がない（2026-12-07 に実データで確かめた）。
+        self.add_transcript("t.jsonl", [{
+            "type": "file-history-delta", "timestamp": "2026-11-20T02:00:00Z", "messageId": "m1",
+            "snapshotMessageId": "m0", "trackingPath": "a.txt", "backup": None}])
+        out = self.run_script("2026-11-16", "2026-12-07").stdout
+        self.assertRegex(out, r"(?m)^sessions: 2\b")
+
+    def test_splits_sdk_cli_sessions_from_the_others(self):
+        # claude -p（起動テスト）のセッションは entrypoint が sdk-cli。先頭の queue-operation の行には
+        # entrypoint がない（2026-12-07 に実データで確かめた）。
+        self.add_transcript("t.jsonl", [
+            {"type": "queue-operation", "sessionId": "s4", "timestamp": "2026-11-22T01:00:00Z",
+             "operation": "enqueue"},
+            assistant("s4", "2026-11-22T01:00:01Z", [skill("superpowers:writing-plans")], entrypoint="sdk-cli"),
+            assistant("s5", "2026-11-22T02:00:00Z", [{"type": "text", "text": "ok"}], entrypoint="sdk-cli"),
+        ])
+        out = self.run_script("2026-11-16", "2026-12-07").stdout.splitlines()
+        self.assertIn("sessions: 4 (sdk-cli: 2, other: 2)", out)
+        i = out.index("sessions that started brainstorming or writing-plans (check these by hand): "
+                      "other 1 / 2 (50.0%), sdk-cli 1 / 2 (50.0%)")
+        self.assertEqual(out[i + 1:], ["  s1", "  s4 (sdk-cli)"])
+
+    def test_marks_sdk_cli_sessions_in_the_review_duplicates(self):
+        # レビュー系のスキルの起動テスト（claude -p）が、本物の重複と見分けられるようにする。
+        self.add_transcript("t.jsonl", [
+            assistant("s6", "2026-11-23T01:00:00Z", [skill("review")], entrypoint="sdk-cli"),
+            user("s6", "2026-11-23T01:01:00Z", "<command-name>/code-review</command-name>", entrypoint="sdk-cli"),
+        ])
+        out = self.run_script("2026-11-16", "2026-12-07").stdout.splitlines()
+        i = out.index("sessions with 2+ review skills: 2")
+        self.assertEqual(out[i + 1:i + 3], ["  s2", "  s6 (sdk-cli)"])
 
     def test_lists_sessions_with_two_review_skills(self):
         # 計測の日に、重複に数えたセッションを手で確かめられるように、ID を件数の下に並べる。
