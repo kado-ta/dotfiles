@@ -54,6 +54,7 @@ class CheckLocalTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.write(".claude/settings.json",
                    json.dumps({"sandbox": {"filesystem": {"denyWrite": DENY_WRITE}}}))
+        self.write(".git/HEAD", "ref: refs/heads/main\n")
 
     def tearDown(self):
         # 権限を外したディレクトリには降りられないので、降りる前に戻す。
@@ -180,6 +181,12 @@ class CheckLocalTest(unittest.TestCase):
         results = cl.check_configs(self.root, None, self.fake_tool("herdr", reads_copy=False))
         self.assertEqual(results[1].status, "UNKNOWN")
         self.assertIn("broken copy", results[1].detail)
+
+    def test_herdr_canary_that_does_not_finish_is_unknown_with_its_own_reason(self):
+        # 時間切れ・異常終了・起動できないときは、写しを読まないこととは別の理由なので、そのまま出す。
+        self.write_configs()
+        results = cl.check_configs(self.root, None, self.fake_tool("herdr", 139, "crashed\n", reads_copy=False))
+        self.assertEqual(results[1], cl.Result("UNKNOWN", "herdr config check", "exit 139: crashed"))
 
     def test_herdr_without_a_temporary_directory_is_unknown(self):
         self.write_configs()
@@ -451,6 +458,9 @@ class CheckLocalTest(unittest.TestCase):
                      'for f in "$SCRIPT_DIR"/*.toml; do\n  ln -s "$f" "$HOME/"\ndone\n',
                      'for dotfile in "${SCRIPT_DIR}"/.??* ; do\n  echo "$dotfile"\n  ln -snfv "$dotfile" "$HOME"\ndone\n',
                      'link() {\n  ln -s "$1" "$2"\n',
+                     # ループの中の link もラッパーを確かめてから読み、リンク元はループの変数のものだけを読む。
+                     'for dotfile in "${SCRIPT_DIR}"/.??* ; do\n  link "$dotfile" "$HOME"\ndone\n',
+                     'for dotfile in "${SCRIPT_DIR}"/.??* ; do\n  ln -snfv "$SCRIPT_DIR/a" "$HOME"\ndone\n',
                      # 読まない形の代入の後は、前の値を使わない。
                      'D="$HOME/a"\nexport D="$HOME/b"\nln -s "$SCRIPT_DIR/a" "$D/a"\n',
                      'D="$HOME/a"\n[ -n "$X" ] && D="$HOME/b"\nln -s "$SCRIPT_DIR/a" "$D/a"\n',
@@ -764,8 +774,38 @@ class CheckLocalTest(unittest.TestCase):
         self.assertEqual(cl.escape(f"a\rb{chr(0x200e)}c{chr(0x2028)}d{chr(0x85)}e\tf"),
                          "a\\rb\\u200ec\\u2028d\\x85e\\tf")
 
+    def test_main_refuses_a_checkout_that_is_not_on_main(self):
+        # 比べる相手はチェックアウトしているブランチ。main でなければ、コピーの DIFF に従ってマージ前のラッパーを
+        # 入れうるので、ほかの検査を動かさない。.git/HEAD は git を動かさずに読み、ブランチ名の形でなければ中身を出さない。
+        self.write_configs()
+        self.fake_tool("ghostty")
+        self.fake_tool("herdr")
+        secret = self.tmp / "secret"
+        secret.write_text("ref: refs/heads/main\n", encoding="utf-8")
+        head = self.root / ".git/HEAD"
+        cases = (
+            (lambda: head.write_text("ref: refs/heads/feat/x\n", encoding="utf-8"), "is on branch feat/x, not main"),
+            (lambda: head.write_text("0123456789abcdef0123456789abcdef01234567\n", encoding="utf-8"),
+             "is not on a branch"),
+            (lambda: head.write_text(f"ref: refs/heads/a{ESC}b\n", encoding="utf-8"), "is not on a branch"),
+            (lambda: None, "has no readable .git/HEAD (FileNotFoundError)"),
+            (lambda: head.symlink_to(secret), "has a .git/HEAD that is not a regular file (a symlink)"),
+        )
+        for prepare, detail in cases:
+            with self.subTest(detail=detail):
+                if head.is_symlink() or head.exists():
+                    head.unlink()
+                prepare()
+                code, lines = self.run_main(str(self.root))
+                self.assertEqual(code, 2)
+                self.assertEqual(lines, [f"UNKNOWN checkout: {self.root.resolve()} {detail};"
+                                         " check out main and run this again"])
+                self.assertFalse((self.tmp / "ghostty.log.args").exists())
+                self.assertFalse((self.tmp / "herdr.log.args").exists())
+
     def test_main_refuses_a_worktree(self):
         self.write_configs()
+        shutil.rmtree(self.root / ".git")
         (self.root / ".git").write_text("gitdir: /elsewhere/.git/worktrees/x\n", encoding="utf-8")
         self.fake_tool("ghostty")
         self.fake_tool("herdr")

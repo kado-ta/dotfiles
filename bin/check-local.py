@@ -10,6 +10,8 @@ ghostty と herdr は PATH から探さず、決まった場所のものだけ�
 専用の一時ディレクトリに置く。リンク用のスクリプトは、sandbox から書けないディレクトリ（プロジェクト設定の
 denyWrite）の通常のファイルだけを読む。リポジトリの git も実行しない（git は .git/config の core.fsmonitor などで
 コードを動かすため）。出力の制御文字はエスケープする。
+比べる相手はチェックアウトしているブランチなので、main ブランチでなければ（.git/HEAD をテキストとして読む）ほかの検査を
+動かさない。.git は sandbox から書け、コミットしていない変更も見ないので、この確かめは目安にとどまる。
 /usr/bin/python3（3.9）で動く書き方にする。
 """
 import errno
@@ -41,6 +43,8 @@ HERDR_PATHS = ("/opt/homebrew/bin/herdr", "/usr/local/bin/herdr")
 # herdr は設定のファイルが見つからなくても 0 で終わる。先にこの壊れた写しで 1 になるのを見て、写しを読むと確かめる。
 HERDR_CANARY = "[check-local canary\n"
 TOOL_TIMEOUT = 60
+# .git/HEAD のブランチの参照（git が書く形）。
+BRANCH_HEAD = re.compile(r"ref: refs/heads/([\w./-]+)\n?", re.ASCII)
 
 # リンク用のスクリプトは、プロジェクト設定の sandbox.filesystem.denyWrite にある最上位のディレクトリ（./claude など）
 # のものだけを読む。sandbox から書けるディレクトリ（docs/、tmp/ など）のスクリプトを読むと、そこに書かれた任意の
@@ -227,6 +231,9 @@ def check_herdr(root: Path, herdr: Optional[str]) -> Result:
             args = [herdr, "config", "check"]
             copy.write_text(HERDR_CANARY, encoding="utf-8")
             canary = run_tool(label, args, env=env, cwd=tmp)
+            # 時間切れ・異常終了・起動できないときは、その理由をそのまま出す。
+            if canary.status == "UNKNOWN":
+                return canary
             if canary.status != "DIFF":
                 return Result("UNKNOWN", label, "herdr did not report a broken copy of the config, so it may not read"
                               " the copy" + (f" ({canary.detail})" if canary.detail else ""))
@@ -685,6 +692,23 @@ def check_copies(root: Path, copies: List[Tuple[str, Path]], home: Path) -> List
     return results
 
 
+def branch_problem(root: Path) -> Optional[str]:
+    """チェックアウトが main ブランチなら None、違えば理由。.git/HEAD を git を動かさずに読み、ブランチ名の形でない
+    中身は出さない（リンクの指す先のファイルの中身を出力に出さないため）。"""
+    head = root / ".git" / "HEAD"
+    try:
+        mode = os.lstat(head).st_mode
+        if not stat.S_ISREG(mode):
+            return f"has a .git/HEAD that is not a regular file ({file_kind(mode)})"
+        text = head.read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        return f"has no readable .git/HEAD ({type(e).__name__})"
+    m = BRANCH_HEAD.fullmatch(text)
+    if m is None:
+        return "is not on a branch"
+    return None if m.group(1) == "main" else f"is on branch {m.group(1)}, not main"
+
+
 def main(argv: List[str]) -> int:
     root = Path(argv[1]).resolve() if len(argv) > 1 else Path(__file__).resolve().parents[1]
     home = Path.home()
@@ -692,6 +716,11 @@ def main(argv: List[str]) -> int:
     if (root / ".git").is_file():
         print(escape(f"UNKNOWN checkout: {display(root, home)} is a git worktree;"
                      " run this in the main checkout (~/dotfiles)"))
+        return 2
+    # ほかのブランチと比べると、コピーの DIFF に従って、マージ前のラッパーを root で入れうる。
+    problem = branch_problem(root)
+    if problem:
+        print(escape(f"UNKNOWN checkout: {display(root, home)} {problem}; check out main and run this again"))
         return 2
     stages = (
         ("configs check", lambda: check_configs(root, find_tool(GHOSTTY_PATHS), find_tool(HERDR_PATHS))),

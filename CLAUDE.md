@@ -10,7 +10,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## mise タスク
 
-リポジトリ保守用のタスクはリポジトリルートの `mise.toml` に定義する。どのディレクトリからでも使うタスクは `mise/mise_config.toml` にグローバルタスクとして定義する。`mise tasks` で一覧を表示する。`mise run crit:profile-test` は sandbox の外で、crit・git・macOS を更新した後に実行する。`mise run local:check`（`bin/check-local.py`。手元のリンク・コピーで入れたファイル・Ghostty と herdr の設定を、main のチェックアウトと比べる）は、設定の変更やセットアップの後に通常のターミナルで実行する。
+リポジトリ保守用のタスクはリポジトリルートの `mise.toml` に定義する。どのディレクトリからでも使うタスクは `mise/mise_config.toml` にグローバルタスクとして定義する。`mise tasks` で一覧を表示する。`mise run crit:profile-test` は sandbox の外で、crit・git・macOS を更新した後に実行する。`mise run local:check`（`bin/check-local.py`。手元のリンクとコピーで入れたファイルを main のチェックアウトと比べ、Ghostty と herdr の設定をそれぞれのツールで確かめる。チェックアウトが main ブランチでなければ動かない）は、設定の変更やセットアップの後に通常のターミナルで実行する。
 
 ## Claude Code 設定（`claude/`）
 
