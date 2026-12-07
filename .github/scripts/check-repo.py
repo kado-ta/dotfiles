@@ -394,8 +394,20 @@ WORKBOOK_UV_DIRS = ("~/.cache/uv", "~/.local/share/uv")
 EGM_MARKETPLACE = "egm"
 EGM_REPO = "google/elephant-goldfish-model"
 EGM_DENY = "Agent(egm:egm-bootstrap-orchestrator)"
-# 固定したマーケットプレイス（workbook-intake・egm）の ref。ブランチやタグは取得のたびに新しいコミットへ動くので、SHA だけを認める。
+# マーケットプレイスの ref（すべてのマーケットプレイスを固定する）。ブランチやタグは取得のたびに新しいコミットへ動くので、SHA だけを認める。
 MARKETPLACE_REF = re.compile(r"[0-9a-f]{40}")
+# user 設定のマーケットプレイスの固定（KAD-95）。プラグインのフック・MCP・LSP などは sandbox の外でユーザーの権限で動くので、
+# 宣言したマーケットプレイスはすべて、取得元を GitHub に限り、確かめたコミットに固定して、自動で更新しない。照らしていない
+# 項目で取得先や更新の仕方を変えさせないよう、項目と取得元のキーは許可リストで照らす。宣言のないマーケットプレイスから
+# 有効にしたプラグインは固定されないので、宣言なしで認める出どころは公式の 1 つだけにする。別名の additionalMarketplaces も
+# 本体が読むので使わせない。名前の規則は公式ドキュメントのマーケットプレイスとプラグインの名前の規則。
+# 経緯は docs/work/20261207_KAD-95_pin-marketplaces/plan.md。
+OFFICIAL_MARKETPLACE = "claude-plugins-official"
+MARKETPLACE_ALIAS = "additionalMarketplaces"
+MARKETPLACE_KEYS = ("source", "autoUpdate")
+MARKETPLACE_SOURCE_KEYS = ("source", "repo", "ref")
+GITHUB_REPO = re.compile(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+")
+PLUGIN_NAME = re.compile(r"(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._-]*")
 # 上流から取り込んだスキル。claude/scripts/update-modern-web-guidance.py が npm の配布物から書く。
 # SKILL.md が参照ファイルを名前で指すので、上流の名前のまま置き、markdown-names の対象から外す。
 VENDORED_SKILLS = ("claude/skills/modern-web-guidance/", "claude/skills/chrome-extensions/")
@@ -1144,6 +1156,12 @@ def marketplace_pin_errors(markets, key, repo):
     errors = []
     if source.get("source") != "github" or source.get("repo") != repo:
         errors.append(f"{SETTINGS}: {name}.source must be the GitHub repository {repo}")
+    return errors + marketplace_ref_errors(name, marketplace, source)
+
+
+def marketplace_ref_errors(name, marketplace, source):
+    """宣言の ref（40 文字のコミット SHA）と autoUpdate（false）の誤り。marketplace と source は辞書に直したもの。"""
+    errors = []
     if not (isinstance(source.get("ref"), str) and MARKETPLACE_REF.fullmatch(source["ref"])):
         errors.append(f"{SETTINGS}: {name}.source.ref must be a 40-character commit SHA")
     if marketplace.get("autoUpdate") is not False:
@@ -1186,6 +1204,49 @@ def check_egm(root):
     errors = marketplace_pin_errors(markets, EGM_MARKETPLACE, EGM_REPO)
     if EGM_DENY not in set(settings.get("permissions", {}).get("deny", [])):
         errors.append(f"{SETTINGS}: permissions.deny lacks {EGM_DENY} (required while egm is declared or enabled)")
+    return errors
+
+
+def check_marketplace_pins(root):
+    settings = load_settings(root)
+    errors = []
+    if MARKETPLACE_ALIAS in settings:
+        errors.append(f"{SETTINGS}: {MARKETPLACE_ALIAS} must not be used (write extraKnownMarketplaces)")
+    markets = settings.get("extraKnownMarketplaces", {})
+    if not isinstance(markets, dict):
+        errors.append(f"{SETTINGS}: extraKnownMarketplaces must be an object")
+        markets = {}
+    plugins = settings.get("enabledPlugins", {})
+    if not isinstance(plugins, dict):
+        errors.append(f"{SETTINGS}: enabledPlugins must be an object")
+        plugins = {}
+    for key, value in markets.items():
+        # null などの壊れた宣言も、消したのではなく固定のない宣言として扱う。
+        name = f"extraKnownMarketplaces.{key}"
+        marketplace = value if isinstance(value, dict) else {}
+        source = marketplace.get("source") if isinstance(marketplace.get("source"), dict) else {}
+        extra = sorted(set(marketplace) - set(MARKETPLACE_KEYS))
+        if extra:
+            errors.append(f"{SETTINGS}: {name} has keys other than source and autoUpdate: {', '.join(extra)}")
+        extra = sorted(set(source) - set(MARKETPLACE_SOURCE_KEYS))
+        if extra:
+            errors.append(f"{SETTINGS}: {name}.source has keys other than source, repo and ref: {', '.join(extra)}")
+        repo = source.get("repo")
+        if source.get("source") != "github" or not (isinstance(repo, str) and GITHUB_REPO.fullmatch(repo)):
+            errors.append(f"{SETTINGS}: {name}.source must be a GitHub repository (owner/name)")
+        errors += marketplace_ref_errors(name, marketplace, source)
+    for plugin, on in plugins.items():
+        if not isinstance(on, bool):
+            errors.append(f"{SETTINGS}: enabledPlugins.{plugin} must be true or false")
+            continue
+        if not on:
+            continue
+        parts = plugin.split("@")
+        if len(parts) != 2 or not all(PLUGIN_NAME.fullmatch(part) for part in parts):
+            errors.append(f"{SETTINGS}: enabledPlugins key {plugin} must be <plugin>@<marketplace>")
+        elif parts[1] != OFFICIAL_MARKETPLACE and parts[1] not in markets:
+            errors.append(f"{SETTINGS}: enabledPlugins enables {plugin}, "
+                          f"but extraKnownMarketplaces does not declare {parts[1]}")
     return errors
 
 
@@ -1877,6 +1938,7 @@ CHECKS = (
     ("codex-dir", check_codex_dir),
     ("workbook-intake", check_workbook_intake),
     ("egm", check_egm),
+    ("marketplace-pins", check_marketplace_pins),
     ("modern-web-guidance", check_modern_web_guidance),
     ("security-plan", check_security_plan),
     ("compaction-policy", check_compaction_policy),

@@ -99,6 +99,7 @@ WORKBOOK_DENY_WRITE = [WORKBOOK_DIR] + WORKBOOK_UV_DIRS
 WORKBOOK_DENY = [f"Read({WORKBOOK_DIR}/**)", f"Edit({WORKBOOK_DIR}/**)"] + [f"Edit({d}/**)" for d in WORKBOOK_UV_DIRS]
 EGM_SHA = "fedcba9876543210fedcba9876543210fedcba98"
 EGM_DENY = "Agent(egm:egm-bootstrap-orchestrator)"
+EXAMPLE_SHA = "00112233445566778899aabbccddeeff00112233"
 PROJECT_ASK = [
     "Edit(/claude/**)",
     "Edit(/zsh/**)",
@@ -317,6 +318,19 @@ def egm_settings():
     return data
 
 
+def pinned_settings():
+    """名前を決めていないマーケットプレイスを固定して宣言し、そのプラグインを有効にした設定（marketplace-pins の土台）。"""
+    data = settings()
+    data["enabledPlugins"] = {"tool@example-market": True}
+    data["extraKnownMarketplaces"] = {
+        "example-market": {
+            "source": {"source": "github", "repo": "example-owner/example-market", "ref": EXAMPLE_SHA},
+            "autoUpdate": False,
+        },
+    }
+    return data
+
+
 def link_script(before="", guard=GUARD, body=LINK_BODY):
     """before がなければ、body は 15 行目から始まる。"""
     return "#!/bin/bash -e\n\n" + SOURCE_GUARD + "\n" + before + SCRIPT_DIR_LINE + "\n" + guard + "\n" + body
@@ -446,6 +460,7 @@ class CheckRepoTests(unittest.TestCase):
         code, out = self.check()
         self.assertEqual(code, 0, out)
         self.assertNotIn("FAIL", out)
+        return out
 
     def assert_fails(self, *fragments, env=None):
         code, out = self.check(env)
@@ -1584,6 +1599,155 @@ class CheckRepoTests(unittest.TestCase):
         data["permissions"]["deny"].remove(EGM_DENY)
         self.write_settings(data)
         self.assert_passes()
+
+    def test_pinned_marketplaces_pass(self):
+        self.write_settings(pinned_settings())
+        self.assertIn("PASS marketplace-pins", self.assert_passes())
+
+    def test_official_and_disabled_plugins_pass(self):
+        # 公式のマーケットプレイスは宣言なしで認める。無効にしただけの名残は、宣言がなくても止めない。
+        data = pinned_settings()
+        data["enabledPlugins"].update({"superpowers@claude-plugins-official": True, "tool@undeclared": False})
+        self.write_settings(data)
+        self.assertIn("PASS marketplace-pins", self.assert_passes())
+        # どちらの節もない設定も止めない。
+        self.write_settings(settings())
+        self.assertIn("PASS marketplace-pins", self.assert_passes())
+
+    def test_unpinned_marketplace_fails(self):
+        # 名前を決めていないマーケットプレイスでも、固定を求める。ブランチ・タグ・短い SHA は動く。大文字の SHA も認めない。
+        refs = ("main", "v1.0.0", EXAMPLE_SHA[:7], EXAMPLE_SHA + "0", EXAMPLE_SHA.upper(), None, int("1" * 40))
+        for ref in refs:
+            with self.subTest(ref=ref):
+                data = pinned_settings()
+                source = data["extraKnownMarketplaces"]["example-market"]["source"]
+                if ref is None:
+                    del source["ref"]
+                else:
+                    source["ref"] = ref
+                self.write_settings(data)
+                self.assert_fails("FAIL marketplace-pins",
+                                  "extraKnownMarketplaces.example-market.source.ref must be a 40-character commit SHA")
+
+    def test_every_declared_marketplace_is_checked(self):
+        # 2 件目以降の宣言も、プラグインを有効にしていない宣言も照らす。
+        data = pinned_settings()
+        data["extraKnownMarketplaces"]["second-market"] = {
+            "source": {"source": "github", "repo": "example-owner/second-market", "ref": "main"},
+            "autoUpdate": False,
+        }
+        self.write_settings(data)
+        self.assert_fails("FAIL marketplace-pins",
+                          "extraKnownMarketplaces.second-market.source.ref must be a 40-character commit SHA")
+
+    def test_marketplace_auto_update_fails(self):
+        # サードパーティの既定も false だが、リポジトリの規則として明示を求める。
+        for value in (True, None, "false", 0):
+            with self.subTest(value=value):
+                data = pinned_settings()
+                marketplace = data["extraKnownMarketplaces"]["example-market"]
+                if value is None:
+                    del marketplace["autoUpdate"]
+                else:
+                    marketplace["autoUpdate"] = value
+                self.write_settings(data)
+                self.assert_fails("FAIL marketplace-pins", "extraKnownMarketplaces.example-market.autoUpdate must be false")
+
+    def test_marketplace_source_shape_fails(self):
+        # 取得元は GitHub の owner/name だけを認める。
+        message = "extraKnownMarketplaces.example-market.source must be a GitHub repository (owner/name)"
+        sources = (None,
+                   {"source": "url", "url": "https://example.com/marketplace.json"},
+                   {"source": "git", "url": "https://example.com/example-market.git", "ref": EXAMPLE_SHA},
+                   {"source": "git", "repo": "example-owner/example-market", "ref": EXAMPLE_SHA},
+                   {"source": "directory", "path": "/opt/example-market"},
+                   {"source": "github", "ref": EXAMPLE_SHA},
+                   {"source": "github", "repo": "example-owner", "ref": EXAMPLE_SHA},
+                   {"source": "github", "repo": None, "ref": EXAMPLE_SHA},
+                   {"source": "github", "repo": "example-owner/example-market/extra", "ref": EXAMPLE_SHA},
+                   {"source": "github", "repo": "example owner/example-market", "ref": EXAMPLE_SHA},
+                   {"source": "github", "repo": "example-owner/example-market#x", "ref": EXAMPLE_SHA})
+        for source in sources:
+            with self.subTest(source=source):
+                data = pinned_settings()
+                data["extraKnownMarketplaces"]["example-market"]["source"] = source
+                self.write_settings(data)
+                self.assert_fails("FAIL marketplace-pins", message)
+
+    def test_marketplace_extra_keys_fail(self):
+        # 照らしていない項目で取得先や更新の仕方を変えさせない。null の宣言は、消したのと違って検査を飛ばさない。
+        data = pinned_settings()
+        data["extraKnownMarketplaces"]["example-market"]["source"]["path"] = "plugins"
+        self.write_settings(data)
+        self.assert_fails("FAIL marketplace-pins",
+                          "extraKnownMarketplaces.example-market.source has keys other than source, repo and ref: path")
+        data = pinned_settings()
+        data["extraKnownMarketplaces"]["example-market"]["foo"] = True
+        self.write_settings(data)
+        self.assert_fails("FAIL marketplace-pins",
+                          "extraKnownMarketplaces.example-market has keys other than source and autoUpdate: foo")
+        data = pinned_settings()
+        data["extraKnownMarketplaces"]["example-market"] = None
+        self.write_settings(data)
+        self.assert_fails("FAIL marketplace-pins",
+                          "extraKnownMarketplaces.example-market.source must be a GitHub repository (owner/name)",
+                          "extraKnownMarketplaces.example-market.autoUpdate must be false")
+
+    def test_marketplace_alias_fails(self):
+        # 別名も本体が読む（正式名があればそちらが効くが、別名だけの宣言は照らされずに読み込まれる）。
+        message = "additionalMarketplaces must not be used (write extraKnownMarketplaces)"
+        data = pinned_settings()
+        data["additionalMarketplaces"] = data.pop("extraKnownMarketplaces")
+        self.write_settings(data)
+        self.assert_fails("FAIL marketplace-pins", message)
+        data = pinned_settings()
+        data["additionalMarketplaces"] = json.loads(json.dumps(data["extraKnownMarketplaces"]))
+        self.write_settings(data)
+        self.assert_fails("FAIL marketplace-pins", message)
+
+    def test_enabled_plugin_from_undeclared_marketplace_fails(self):
+        # 宣言のないマーケットプレイスの登録は固定されない。名前は完全一致で照らし、公式以外の予約名も認めない。
+        for plugin, market in (("tool@other-market", "other-market"), ("tool@Example-Market", "Example-Market"),
+                               ("x@builtin", "builtin"),
+                               ("x@claude-plugins-official-fork", "claude-plugins-official-fork"),
+                               ("x@Claude-Plugins-Official", "Claude-Plugins-Official")):
+            with self.subTest(plugin=plugin):
+                data = pinned_settings()
+                data["enabledPlugins"][plugin] = True
+                self.write_settings(data)
+                self.assert_fails("FAIL marketplace-pins",
+                                  f"enabledPlugins enables {plugin}, but extraKnownMarketplaces does not declare {market}")
+
+    def test_enabled_plugin_id_shape_fails(self):
+        # @ がちょうど 1 つで、両側が名前の規則（英数字で始まり、英数字・.・_・- だけ、.. を含まない）に合うものだけを認める。
+        for plugin in ("a@b@claude-plugins-official", "noat", "@x", "x@", "my plugin@claude-plugins-official",
+                       "x@..", "x@a..b"):
+            with self.subTest(plugin=plugin):
+                data = pinned_settings()
+                data["enabledPlugins"][plugin] = True
+                self.write_settings(data)
+                self.assert_fails("FAIL marketplace-pins", f"enabledPlugins key {plugin} must be <plugin>@<marketplace>")
+
+    def test_enabled_plugin_value_fails(self):
+        for value in ("true", 1, None, []):
+            with self.subTest(value=value):
+                data = pinned_settings()
+                data["enabledPlugins"]["superpowers@claude-plugins-official"] = value
+                self.write_settings(data)
+                self.assert_fails("FAIL marketplace-pins",
+                                  "enabledPlugins.superpowers@claude-plugins-official must be true or false")
+
+    def test_marketplace_sections_not_objects_fail(self):
+        for value in ([], None):
+            with self.subTest(extraKnownMarketplaces=value):
+                data = pinned_settings()
+                data["extraKnownMarketplaces"] = value
+                self.write_settings(data)
+                self.assert_fails("FAIL marketplace-pins", "extraKnownMarketplaces must be an object")
+        data = pinned_settings()
+        data["enabledPlugins"] = []
+        self.write_settings(data)
+        self.assert_fails("FAIL marketplace-pins", "enabledPlugins must be an object")
 
     def playwright_group(self, data):
         return next(g for g in data["hooks"]["PreToolUse"] if g["matcher"] == "mcp__playwright__.*")
