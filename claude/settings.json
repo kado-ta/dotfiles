@@ -462,20 +462,26 @@
     "understand-anything": {
       "source": {
         "source": "github",
-        "repo": "Egonex-AI/Understand-Anything"
-      }
+        "repo": "Egonex-AI/Understand-Anything",
+        "ref": "b861852dda79273bd9d2e01c3160d42e2df510d2"
+      },
+      "autoUpdate": false
     },
     "crit": {
       "source": {
         "source": "github",
-        "repo": "tomasz-tomczyk/crit"
-      }
+        "repo": "tomasz-tomczyk/crit",
+        "ref": "8d65a5f55a6d1fc05903f6b17a7d09a3da891303"
+      },
+      "autoUpdate": false
     },
     "cursor-plugins": {
       "source": {
         "source": "github",
-        "repo": "cursor/plugins"
-      }
+        "repo": "cursor/plugins",
+        "ref": "aa9d1dfec8a1e0a24e6cd71fb4f85d8ce66e75cb"
+      },
+      "autoUpdate": false
     },
     "workbook-intake": {
       "source": {

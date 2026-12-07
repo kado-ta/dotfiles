@@ -64,17 +64,6 @@ sys.exit(not any(p.get("id") == sys.argv[1] and p.get("scope") == "user" for p i
 ' "$1"
 }
 
-# マーケットプレイスが追加済みかを返す。
-# grep -q は一致した時点で読むのをやめるので、pipefail の下では claude が SIGPIPE で失敗し、
-# 追加済みでも未追加と判定して marketplace add を実行しうる。JSON を最後まで読んで判定する。
-marketplace_added() {
-  claude plugins marketplace list --json 2>/dev/null | /usr/bin/python3 -c '
-import json, sys
-marketplaces = json.load(sys.stdin)
-sys.exit(not any(m.get("name") == sys.argv[1] for m in marketplaces))
-' "$1"
-}
-
 # Install Superpowers
 if plugin_installed_for_user superpowers@claude-plugins-official; then
   echo "superpowers plugin already installed, skipping"
@@ -97,32 +86,10 @@ else
   claude plugins install ruby-lsp@claude-plugins-official
 fi
 
-# Install crit
-# settings.json の extraKnownMarketplaces だけではマーケットプレイスが取得されず、install が失敗する。
-if plugin_installed_for_user crit@crit; then
-  echo "crit plugin already installed, skipping"
-else
-  marketplace_added crit || claude plugins marketplace add tomasz-tomczyk/crit
-  claude plugins install crit@crit
-fi
-
-# Install understand-anything
-# crit と同じく、マーケットプレイスを先に追加しないと install が失敗する。
-if plugin_installed_for_user understand-anything@understand-anything; then
-  echo "understand-anything plugin already installed, skipping"
-else
-  marketplace_added understand-anything || claude plugins marketplace add Egonex-AI/Understand-Anything
-  claude plugins install understand-anything@understand-anything
-fi
-
-# Install pstack
-# crit と同じく、マーケットプレイスを先に追加しないと install が失敗する。
-if plugin_installed_for_user pstack@cursor-plugins; then
-  echo "pstack plugin already installed, skipping"
-else
-  marketplace_added cursor-plugins || claude plugins marketplace add cursor/plugins
-  claude plugins install pstack@cursor-plugins
-fi
+# crit・understand-anything・pstack・egm は入れない。settings.json でマーケットプレイスをコミットの SHA に固定して
+# 宣言し、有効にしているので、セッションの開始の後に Claude Code が裏で入れる。ref を渡さない marketplace add は、
+# 宣言と違う取得元として拒否される。
+echo "crit・understand-anything・pstack・egm は、Claude Code を起動した後に裏で入る。確かめ方は claude/README.md の「サードパーティのマーケットプレイスの固定」"
 
 # Install gstack
 GSTACK_DIR="${CLAUDE_DIR}/skills/gstack"
