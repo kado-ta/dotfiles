@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-07
 ---
 
@@ -72,7 +72,7 @@ created: 2026-12-07
 | 8 | 設定を変えた後に、同じ `mkdir` が拒否されるか | Bash のコマンドを、権限の判定が拒否した（sandbox より前の段階）。ユーザーの承認を得て、同じ `mkdir` をスクリプトの中で実行すると、sandbox が `Operation not permitted` で止めた。設定はセッション中に読み直された |
 | 9 | 効きすぎないか | Bash と Write ツールで `<worktree>/docs/` に新しいファイルを作れた（消した）。Edit ツールで既存のファイル（この test-report）を書けた |
 | 11 | リポジトリの検査（`check-repo.py`、`test-check-repo.py`、shellcheck、actionlint、`zizmor --offline .`） | すべて終了コード 0（テストは 275 件） |
-| 9（参考） | Write ツールで `<worktree>/.claude/worktrees/` の下に書けるか | 権限の設定で拒否された（`File is in a directory that is denied by your permission settings.`）。worktree のセッションでも、プロジェクト設定の Edit の deny が Write ツールに効いた（KAD-31 にコメントした） |
+| 9（参考） | Write ツールで `<worktree>/.claude/worktrees/` の下に書けるか | 権限の設定で拒否された（`File is in a directory that is denied by your permission settings.`）。worktree のセッションでも、プロジェクト設定の Edit の deny が Write ツールに効いた（KAD-31 にコメントした）。この手順には変更の前の対照がない。同じ規則による Write の拒否は、[9 章](#task-3-checks) の手順 6 で、規則の外の場所に書ける対照と並べて確かめた |
 
 <a name="review"></a>
 
@@ -134,12 +134,35 @@ created: 2026-12-07
 | F1 | PITFALLS.md の同じ行を、並行するブランチ（KAD-7、PR はまだない）も書き換えていて、後からマージする方が必ず競合する。新しい項目の中身も、KAD-7 の変更と一部重なる | 採用 | 「入れる順序と戻す順序」の項目は main の文に戻し、足していた教訓は「index を読む検査」の項目に移した。新しい項目は「テストが本物の経路を通るか」の項目にまとめた（項目は 49 個）。直す前は `git merge-tree` が PITFALLS.md の競合を出し、直した後は出ないことを確かめた |
 | F2 | 「worktree のセッションは `~/dotfiles` のプロジェクト設定を読まない」という前提を確かめておらず、Review Focus の 1 もマージの前の手順だけを指している（Minor → Important） | 採用 | 前提が外れると、マージの後にすべての worktree のセッションが自分のツリーに書けなくなるので、格を上げた。前提の表に足し、Review Focus の 1 にタスク 3 の手順 3 を足し、手順 3 で Write と Edit も試す。戻すときは revert のコミットを人間が通常のターミナルで作ると書いた |
 | F3 | 公開の文書での、範囲の外の Issue の参照（Minor → Important） | 採用 | 公開の文書に書かないと決めている参照だったので、格を上げ、plan と test-report から外した |
-| F4 | 3 章の手順 9（参考）の、Write ツールの拒否を新しい規則によるとした記録に、変更の前の対照がない | 後で（close-out） | Minor。【推測】と書き直すか、対照を取る |
-| F5 | PITFALLS.md の手で編集する設定の項目の「読み込まれる時間を作らない」は言い切りすぎ（`/bin/cp` は切り詰めてから書く） | 後で（close-out） | Minor |
-| F6 | タスク 3 の手順 2 で伝える変わるファイルが `.claude/settings.json` だけ | 後で（実行時） | Minor。手順 2 の時点で、グローバルの規則のとおり `git diff --name-only` の全件を確かめて伝える |
-| F7 | タスク 3 の手順 8 の片付けの確かめが、手順 4 で作る symlink と隣の領域を含まない | 後で（実行時） | Minor。手順 8 で一緒に確かめる |
+| F4 | 3 章の手順 9（参考）の、Write ツールの拒否を新しい規則によるとした記録に、変更の前の対照がない | 採用（close-out） | Minor。ユーザーの判断で、3 章の手順 9 に、対照つきで確かめた [9 章](#task-3-checks) の手順 6 を指す注記を足した |
+| F5 | PITFALLS.md の手で編集する設定の項目の「読み込まれる時間を作らない」は言い切りすぎ（`/bin/cp` は切り詰めてから書く） | 採用（close-out） | Minor。ユーザーの判断で、「時間を短くするか」に弱めた |
+| F6 | タスク 3 の手順 2 で伝える変わるファイルが `.claude/settings.json` だけ | 実行時に対応 | Minor。手順 2 で、`git diff --name-only` の全件（`~/dotfiles` の HEAD の候補ごと）を伝えた（[9 章](#task-3-checks)） |
+| F7 | タスク 3 の手順 8 の片付けの確かめが、手順 4 で作る symlink と隣の領域を含まない | 実行時に対応 | Minor。手順 8 で、symlink・隣の領域・試しのファイル・ブランチも確かめた（[9 章](#task-3-checks)） |
 | F8 | push する SHA と確かめた SHA の結び付けが、実行の記録にしかない | 採用 | PR の本文に、push する HEAD と、その HEAD での検査の結果を書く |
-| F9 | design の `status` が `in-review` のまま | 後で（close-out） | Minor |
+| F9 | design の `status` が `in-review` のまま | close-out で対応 | Minor。close-out で design・plan・test-report の `status` を `done` にした |
+
+<a name="task-3-checks"></a>
+
+## 9. マージの後の確かめ（Task 3）
+
+- 日時: 2026-12-07T07:35Z〜07:58Z。Claude Code 2.1.337。
+- 手順 1: PR 247 のマージのコミットは `d786503`（2026-12-07T07:31Z）。HTTPS で取り込んだ `origin/main` がそれを含むことを確かめた。
+- 手順 2: `~/dotfiles`（main のチェックアウト）は、確かめた時点でもう `d786503` の `main` にあり、作業ツリーに変更はなかった（ユーザーが通常のターミナルで確かめた）。`~/dotfiles/.claude/settings.json` に 2 項目があることを読み戻した。更新で変わるファイルは、`~/dotfiles` の HEAD の候補ごとに `git diff --name-only` の全件を伝えた（8 章の F6）。
+- 手順 4〜6 の拒否の対照（変更の前は書けたこと）は、[1 章](#premises) の 1 行目。
+
+| 手順 | 何を | 結果 |
+| --- | --- | --- |
+| 3 | 使い捨ての worktree（`claude -w kad24-probe`、HEAD `d786503`）のセッションが、自分のツリーに書けるか | Bash（準備のスクリプト）、Write での新しいファイル、Read の後の Edit で、`docs/` に書けた。拒否も承認の確認もなかった。worktree のセッションは `~/dotfiles` のプロジェクト設定を読まない（前提の表の項目） |
+| 4 | `~/dotfiles` の新しいセッションの Bash。権限の規則ではなく sandbox を確かめるため、スクリプトの中で実行した | 拒否するはずの 15 件がすべて `Operation not permitted` で拒否された。worktree の `docs/` での作成・追記・削除・ディレクトリの作成・中での名前の変更、worktree と `~/dotfiles/docs/` のあいだの移動（両方向）、worktree のファイルへのハードリンクの作成、worktree 自体の名前の変更と `~/dotfiles` の直下への移動、大文字・小文字の違う 2 つの表記（同じ実体を指すことを確かめてから）、途中の symlink を通したパス、`~/dotfiles/.claude` に `cd` した後の相対パス。書けるはずの 4 件（`~/dotfiles/docs/` の新しいファイル、隣の領域 `.claude/worktrees-kad24-adj/` のディレクトリとファイル、symlink の作成）は書けた。何も残らなかった |
+| 5 | 同じセッションの Monitor（スクリプトで、worktree の `docs/` に新しいファイル） | `Operation not permitted` で拒否され、ファイルはできなかった |
+| 6 | 同じセッションの、ファイルを編集するツール | Write での新しいファイル、Read の後の Edit、大文字・小文字の違う表記への Write は `File is in a directory that is denied by your permission settings.` で拒否された。NotebookEdit、途中の symlink を通した Write、末尾が symlink のファイルへの Edit は `Permission to edit <パス> has been denied.` で拒否された。`~/dotfiles/docs/` への Write は書けた |
+| 6（対照） | 同じセッションで、規則の外の `~/dotfiles/docs/` に、手順 6 と同じ形の操作をする | NotebookEdit、途中の symlink を通した Write、大文字・小文字の違う表記（`Docs/`）への Write は書けた。手順 6 のこれらの拒否は新しい規則によるもので、規則はリンクを解決した先と表記の違いにも当たる。末尾が symlink のファイルへの Edit は、規則の外でも `Refusing to write <パス>: it is a symbolic link.` で拒否された。手順 6 の同じ操作は拒否の文が違うので、権限の規則が先に止めた見込み（推測）だが、規則が当たることの根拠には使わない |
+| 7 | 同じセッションの `/permissions`・`/status` | Deny に `Edit(/.claude/worktrees/**)` があり、出どころは shared project settings だった。Ask にプロジェクト設定の 16 項目があった。`/status` の Setting sources に Shared project settings があった。手順 2 の前から動いていたセッションでの参考の確かめはしていない |
+| 8 | 片付け | 使い捨ての worktree を、セッションの終了で消した。git の worktree の一覧・ディレクトリ・ブランチ `worktree-kad24-probe` が残っていないこと、`~/dotfiles` に試しの名前のもの・手順 4 と 6 の symlink・隣の領域が残っていないことを確かめた（8 章の F7） |
+
+- 合否: plan の合否の行のとおり、合格。手順 4〜7 の「拒否」の項目はすべて拒否され、「書ける」の項目はすべて書け、`/permissions` に `Edit(/.claude/worktrees/**)` の deny と既存の 16 項目の ask が、プロジェクト設定から出た。
+- plan の前提の表の 3 行（worktree のセッションがプロジェクト設定を読まないこと、Edit の deny が表記の違いと symlink にも効くこと、Monitor にも denyWrite が効くこと）を【実測】にした。
+- 手順 6 の対照は plan にない手順で、拒否の文が分かれたので足した。
 
 <a name="pitfall-candidates"></a>
 
