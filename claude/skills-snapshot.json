@@ -1,29 +1,121 @@
 {
-  "agents": [
-    "egm:bootstrap_orchestrator",
-    "egm:codebase_details",
-    "egm:comprehension",
-    "egm:design_critic",
-    "egm:implementation_readiness",
-    "egm:inventive_catalyst",
-    "egm:structural",
-    "egm:style",
-    "egm:synthesizer",
-    "egm:zoom_out",
-    "pstack:comment-sicko",
-    "pstack:poteto-agent",
-    "understand-anything:architecture-analyzer",
-    "understand-anything:article-analyzer",
-    "understand-anything:assemble-reviewer",
-    "understand-anything:code-lesson-writer",
-    "understand-anything:design-analyzer",
-    "understand-anything:domain-analyzer",
-    "understand-anything:file-analyzer",
-    "understand-anything:graph-reviewer",
-    "understand-anything:knowledge-graph-guide",
-    "understand-anything:project-scanner",
-    "understand-anything:tour-builder"
-  ],
+  "agents": {
+    "egm:egm-bootstrap-orchestrator": {
+      "disallowed_tools": null,
+      "frontmatter": "sha256:3338423f12a766f1",
+      "tools": "sha256:45d5d9819519fabc"
+    },
+    "egm:egm-codebase-details": {
+      "disallowed_tools": null,
+      "frontmatter": "sha256:7446937563879247",
+      "tools": "sha256:ceef6be9880b83a4"
+    },
+    "egm:egm-comprehension": {
+      "disallowed_tools": null,
+      "frontmatter": "sha256:af49f30acfcd4e9e",
+      "tools": "sha256:ceef6be9880b83a4"
+    },
+    "egm:egm-design": {
+      "disallowed_tools": null,
+      "frontmatter": "sha256:611f53421dd7a245",
+      "tools": "sha256:ceef6be9880b83a4"
+    },
+    "egm:egm-implementation-readiness": {
+      "disallowed_tools": null,
+      "frontmatter": "sha256:b58c4941e3cb6052",
+      "tools": "sha256:ceef6be9880b83a4"
+    },
+    "egm:egm-inventive-catalyst": {
+      "disallowed_tools": null,
+      "frontmatter": "sha256:0ea982d0ba87cdba",
+      "tools": "sha256:ceef6be9880b83a4"
+    },
+    "egm:egm-structural": {
+      "disallowed_tools": null,
+      "frontmatter": "sha256:cc892bb7dcd23b8c",
+      "tools": "sha256:ceef6be9880b83a4"
+    },
+    "egm:egm-style": {
+      "disallowed_tools": null,
+      "frontmatter": "sha256:a973351900de56c2",
+      "tools": "sha256:ceef6be9880b83a4"
+    },
+    "egm:egm-synthesizer": {
+      "disallowed_tools": null,
+      "frontmatter": "sha256:6b536f2600ceb48c",
+      "tools": "sha256:27355b631ef87732"
+    },
+    "egm:egm-zoom-out": {
+      "disallowed_tools": null,
+      "frontmatter": "sha256:8510820700bda71d",
+      "tools": "sha256:ceef6be9880b83a4"
+    },
+    "pstack:comment-sicko": {
+      "disallowed_tools": null,
+      "frontmatter": "sha256:8c266a3824ecc75b",
+      "tools": null
+    },
+    "pstack:poteto-agent": {
+      "disallowed_tools": null,
+      "frontmatter": "sha256:5b0f3a98a39c17a8",
+      "tools": null
+    },
+    "understand-anything:architecture-analyzer": {
+      "disallowed_tools": null,
+      "frontmatter": "sha256:8e835773b92b989c",
+      "tools": null
+    },
+    "understand-anything:article-analyzer": {
+      "disallowed_tools": null,
+      "frontmatter": "sha256:202cf81a69647abd",
+      "tools": null
+    },
+    "understand-anything:assemble-reviewer": {
+      "disallowed_tools": null,
+      "frontmatter": "sha256:98c37cf2a5c55535",
+      "tools": null
+    },
+    "understand-anything:code-lesson-writer": {
+      "disallowed_tools": null,
+      "frontmatter": "sha256:e59cad86fccb184a",
+      "tools": null
+    },
+    "understand-anything:design-analyzer": {
+      "disallowed_tools": null,
+      "frontmatter": "sha256:161a61a9f2af4aab",
+      "tools": null
+    },
+    "understand-anything:domain-analyzer": {
+      "disallowed_tools": null,
+      "frontmatter": "sha256:9ce4d75fced4dea3",
+      "tools": null
+    },
+    "understand-anything:file-analyzer": {
+      "disallowed_tools": null,
+      "frontmatter": "sha256:3267bc367ce03194",
+      "tools": null
+    },
+    "understand-anything:graph-reviewer": {
+      "disallowed_tools": null,
+      "frontmatter": "sha256:c7ed40580a07be06",
+      "tools": null
+    },
+    "understand-anything:knowledge-graph-guide": {
+      "disallowed_tools": null,
+      "frontmatter": "sha256:625e850ee97bc300",
+      "tools": null
+    },
+    "understand-anything:project-scanner": {
+      "disallowed_tools": null,
+      "frontmatter": "sha256:1af568eac82923c7",
+      "tools": null
+    },
+    "understand-anything:tour-builder": {
+      "disallowed_tools": null,
+      "frontmatter": "sha256:a0529168da21e973",
+      "tools": null
+    }
+  },
   "gstack": {
     "version": "1.109.0.0"
   },
@@ -249,6 +341,14 @@
       "hooks": null,
       "override": null,
       "provider": "egm",
+      "user_invocable": true
+    },
+    "epic-slicing": {
+      "description": "sha256:92df70785a1e4f70",
+      "dmi": true,
+      "hooks": null,
+      "override": "on",
+      "provider": "personal",
       "user_invocable": true
     },
     "freeze": {
@@ -1052,5 +1152,5 @@
       "user_invocable": true
     }
   },
-  "version": 1
+  "version": 2
 }
