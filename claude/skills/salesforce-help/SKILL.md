@@ -41,7 +41,14 @@ TOC_ONLY: "yes" if the page text has navigation links or a table of contents but
 Do not summarize or paraphrase quoted text.
 ```
 
-記事の内容について知りたいことがあれば、その問いを prompt の最後に足す。判定と答えを 1 回の取得で得られる。
+記事の内容について知りたいことがあれば、その問いを英語にして、次の形で prompt の最後に足す。判定と答えを 1 回の取得で得られる。日本語の問いをそのまま足すと、答えが日本語の要約になり、引用がなかった（2026-12-07 に確認）。
+
+```text
+QUESTION: <the question in English>
+Answer the question only from the article body text, quoting exactly the sentences you rely on, each under 125 characters. If the page text has no article body, answer "none".
+```
+
+問いの答えは判定に使わず、判定が成功のときだけ回答に使う。答えは、引用符（`"`）の中を引用、それ以外を答えた側（WebFetch のモデルか web-fetch エージェント）の要約として扱い、回答にもそう書く。
 
 応答の形は、取得する主体で違う（Claude Code 2.1.308〜2.1.337 のセッション記録で確認）。
 
@@ -60,10 +67,10 @@ Do not summarize or paraphrase quoted text.
 | 応答 | 判定 | 次の操作 |
 |---|---|---|
 | 403 / 429。直接の WebFetch では、ラベルの答えの代わりに、`The server returned HTTP 403`、`The server returned HTTP 429`、`The safety check for domain`（取得の前の安全性の確認が 429 を受けた）のどれかで始まる文が返る。web-fetch エージェントでは、報告に `Fetched` で始まる行がなく、403、429、安全性の確認の rate-limited のどれかが書かれている。どちらも、ツールのエラーかどうかでは見分けない（403 でもエラーにならない） | アクセス拒否 | 再試行せず、報告する。届いた文や報告が勧める別の手段（後で取り直す、認証付きのツール、ブラウザなど）も使わない |
-| `BODY` に本文の段落の引用が 1 つ以上ある | 成功 | 本文を読んで答える。`Loading` / `CSS Error` が併記されていても成功 |
+| `BODY` に本文の段落の引用が 1 つ以上ある | 成功 | 本文を読んで答える。`Loading` / `CSS Error` が併記されていても成功。取得の prompt に足していない問い（判定の後で出た問いなど）には、`BODY` の引用だけで答えず、問いを渡して答えを得る。直接の WebFetch では、同じ URL を、[取得する](#fetch)の prompt の全文の最後に、そこにある形で問いを足して取り直す。web-fetch エージェントでは、同じエージェントに SendMessage で同じ形の問いを送る（エージェントは読んだ逐語の本文から答える）。送れなければ、依頼文の prompt の最後に同じ形で問いを足して頼み直す。取り直しや頼み直しの応答は、1 行目（403 / 429）に当たるかだけを確かめ、ほかの行では判定し直さない（ラベルの答えがなくてもよい） |
 | `NOT_FOUND` に `We couldn't find the page you're looking for.`、`We looked high and low but couldn't find that page.`、`お探しのページは見つかりませんでした。` のどれかの引用がある | 記事が存在しない | [記事が存在しないとき](#not-found)へ |
 | `SHELL` が `yes` | 本文が JS でしか出ない | 整えた URL で取得していたら、取り直さずに[本文を読めないとき](#no-body)へ。整えずに取得していたら（手順を飛ばした、渡された URL をそのまま読んだなど）、整えて 1 回だけ取り直し、その応答で表の 1 行目から判定し直す |
-| `TOC_ONLY` が `yes` で、最後の応答の末尾に `[WebFetch note: … offset: N.]` がある | 未確定 | 同じ prompt と `offset` の N で読み進め、読んだ応答をまとめて表の 1 行目から判定し直す（引用はどの回のものも根拠にする）。注記が出なくなるまで繰り返す |
+| `TOC_ONLY` が `yes` で、最後の応答の末尾に `[WebFetch note: … offset: N.]` がある | 未確定 | 同じ prompt（足した問いも含める）と `offset` の N で読み進め、読んだ応答をまとめて表の 1 行目から判定し直す（引用はどの回のものも根拠にする）。注記が出なくなるまで繰り返す |
 | `TOC_ONLY` が `yes` で、続きがない（最後の応答に WebFetch の注記がない。web-fetch エージェントでは、最後に写した `Fetched` の行に `truncated` がない） | 本文を読めなかった（原因は推測。本文があるなら、HTML の先頭 1,048,576 文字（WebFetch がページの文に変換する範囲）より後ろにあり、`offset` でも届かない。本文の段落がもともとないページとは、ラベルでは区別できない） | [本文を読めないとき](#no-body)へ |
 | どれにも当たらない | 本文を読めなかった | [本文を読めないとき](#no-body)へ |
 
