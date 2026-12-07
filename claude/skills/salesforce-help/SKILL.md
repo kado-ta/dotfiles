@@ -64,7 +64,7 @@ Do not summarize or paraphrase quoted text.
 | `NOT_FOUND` に `We couldn't find the page you're looking for.`、`We looked high and low but couldn't find that page.`、`お探しのページは見つかりませんでした。` のどれかの引用がある | 記事が存在しない | [記事が存在しないとき](#not-found)へ |
 | `SHELL` が `yes` | 本文が JS でしか出ない | 整えた URL で取得していたら、取り直さずに[本文を読めないとき](#no-body)へ。整えずに取得していたら（手順を飛ばした、渡された URL をそのまま読んだなど）、整えて 1 回だけ取り直し、その応答で表の 1 行目から判定し直す |
 | `TOC_ONLY` が `yes` で、最後の応答の末尾に `[WebFetch note: … offset: N.]` がある | 未確定 | 同じ prompt と `offset` の N で読み進め、読んだ応答をまとめて表の 1 行目から判定し直す（引用はどの回のものも根拠にする）。注記が出なくなるまで繰り返す |
-| `TOC_ONLY` が `yes` で、続きがない（最後の応答に WebFetch の注記がない。web-fetch エージェントでは、最後に写した `Fetched` の行に `truncated` がない） | 本文が HTML の先頭 1,048,576 文字（WebFetch がページの文に変換する範囲）より後ろにあり、`offset` でも届かない（JS の問題ではない） | [本文を読めないとき](#no-body)へ |
+| `TOC_ONLY` が `yes` で、続きがない（最後の応答に WebFetch の注記がない。web-fetch エージェントでは、最後に写した `Fetched` の行に `truncated` がない） | 本文を読めなかった（原因は推測。本文があるなら、HTML の先頭 1,048,576 文字（WebFetch がページの文に変換する範囲）より後ろにあり、`offset` でも届かない。本文の段落がもともとないページとは、ラベルでは区別できない） | [本文を読めないとき](#no-body)へ |
 | どれにも当たらない | 本文を読めなかった | [本文を読めないとき](#no-body)へ |
 
 <a name="not-found"></a>
@@ -103,7 +103,7 @@ Do not summarize or paraphrase quoted text.
 - 記事の URL
 - 読み方（WebFetch の引用（直接か web-fetch エージェントか）、Playwright MCP で描画した本文、検索の要約、ユーザーが貼った本文のいずれか）
 - 確認した日付
-- 本文を読めなかった場合は、読めなかった範囲
+- 本文を読めなかった場合は、読めなかった範囲。原因を書くときは、判定表で推測としたものは推測と書く
 
 <a name="do-not"></a>
 ## やらないこと
