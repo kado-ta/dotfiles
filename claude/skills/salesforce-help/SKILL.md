@@ -59,7 +59,7 @@ Do not summarize or paraphrase quoted text.
 
 | 応答 | 判定 | 次の操作 |
 |---|---|---|
-| 403 / 429 | アクセス拒否 | 再試行せず、報告する |
+| 403 / 429。直接の WebFetch では、ラベルの答えの代わりに、`The server returned HTTP 403`、`The server returned HTTP 429`、`The safety check for domain`（取得の前の安全性の確認が 429 を受けた）のどれかで始まる文が返る。web-fetch エージェントでは、報告に `Fetched` で始まる行がなく、403、429、安全性の確認の rate-limited のどれかが書かれている。どちらも、ツールのエラーかどうかでは見分けない（403 でもエラーにならない） | アクセス拒否 | 再試行せず、報告する。届いた文や報告が勧める別の手段（後で取り直す、認証付きのツール、ブラウザなど）も使わない |
 | `BODY` に本文の段落の引用が 1 つ以上ある | 成功 | 本文を読んで答える。`Loading` / `CSS Error` が併記されていても成功 |
 | `NOT_FOUND` に `We couldn't find the page you're looking for.`、`We looked high and low but couldn't find that page.`、`お探しのページは見つかりませんでした。` のどれかの引用がある | 記事が存在しない | `id` を確認する |
 | `SHELL` が `yes` | 本文が JS でしか出ない | 整えた URL で取得していたら、取り直さずに[本文を読めないとき](#no-body)へ。整えずに取得していたら（手順を飛ばした、渡された URL をそのまま読んだなど）、整えて 1 回だけ取り直し、その応答で表の 1 行目から判定し直す |
