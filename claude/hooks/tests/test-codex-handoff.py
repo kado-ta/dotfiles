@@ -1,11 +1,13 @@
 """codex-handoff（claude/skills/codex-handoff/scripts/codex-handoff）の単体テスト。
 
-偽の HOME（一時ディレクトリ）に Codex の記録（~/.codex/sessions）を作り、一時ディレクトリの git リポジトリの中で
+偽の HOME（一時ディレクトリ）の下の CODEX_HOME（`.codex` ではない名前）に Codex の記録（sessions）を作り、一時ディレクトリの git リポジトリの中で
 スクリプトを動かす。state の場所（$TMPDIR）とセッション ID も一時のものにする。目印は偽の HOME の
 Library/Caches の下にできる。テストと同じインタプリタで動かすため、スクリプトはインタプリタから起動する。
 
 実行: /usr/bin/python3 -B claude/hooks/tests/test-codex-handoff.py
 """
+import importlib.machinery
+import importlib.util
 import json
 import os
 import re
@@ -17,6 +19,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parents[2] / "skills" / "codex-handoff" / "scripts" / "codex-handoff"
 SECRET = "do-not-print-this-record-body"
@@ -56,13 +59,16 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="codex-handoff-test.")).resolve()
         self.home = self.tmp / "home"
-        self.sessions = self.home / ".codex" / "sessions" / "2026" / "11" / "28"
+        # `.codex` という名前のディレクトリは sandbox が作らせないので、CODEX_HOME を別の名前にする。
+        self.codex_home = self.home / "codex-home"
+        self.sessions = self.codex_home / "sessions" / "2026" / "11" / "28"
         self.sessions.mkdir(parents=True)
         self.tmpdir = self.tmp / "t"
         self.tmpdir.mkdir()
-        self.env = {k: v for k, v in os.environ.items() if k != "CODEX_HOME"}
+        self.env = dict(os.environ)
         # 手元の git の設定（署名など）に左右されないようにする。
-        self.env.update(HOME=str(self.home), TMPDIR=str(self.tmpdir), CLAUDE_CODE_SESSION_ID=SESSION_ID,
+        self.env.update(HOME=str(self.home), CODEX_HOME=str(self.codex_home), TMPDIR=str(self.tmpdir),
+                        CLAUDE_CODE_SESSION_ID=SESSION_ID,
                         GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1",
                         GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com",
                         GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com")
@@ -384,12 +390,24 @@ class ResultTest(Base):
 
     def test_result_uses_codex_home(self):
         self.write_session("2026-11-28T10:00:00.000Z", "HOME-MSG")
-        moved = self.tmp / "codex-home"
-        shutil.move(str(self.home / ".codex"), str(moved))
+        moved = self.tmp / "moved-codex-home"
+        shutil.move(str(self.codex_home), str(moved))
         out = self.run_script("result", env=dict(self.env, CODEX_HOME=str(moved)))
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("HOME-MSG", out.stdout)
         self.assertIn("codex runs on this branch: 1 of 5", out.stdout)
+
+    def test_codex_home_defaults_to_dot_codex(self):
+        # CODEX_HOME がないときの既定（~/.codex）は、ディレクトリを作らずに値で確かめる。
+        loader = importlib.machinery.SourceFileLoader("codex_handoff_under_test", str(SCRIPT))
+        module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(module)
+        env = {k: v for k, v in os.environ.items() if k != "CODEX_HOME"}
+        with mock.patch.dict(os.environ, dict(env, HOME=str(self.home)), clear=True):
+            self.assertEqual(module.codex_home(), self.home / ".codex")
+        with mock.patch.dict(os.environ, dict(env, HOME=str(self.home), CODEX_HOME=str(self.codex_home)),
+                             clear=True):
+            self.assertEqual(module.codex_home(), self.codex_home)
 
 
 class PrepareTest(Base):
