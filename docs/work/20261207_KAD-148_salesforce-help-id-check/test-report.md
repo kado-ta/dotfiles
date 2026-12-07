@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-07
 ---
 
@@ -117,3 +117,5 @@ Playwright MCP で描画した本文が「記事が存在しない」の文言�
 | 検査のテスト | `python3 -B .github/scripts/test-check-repo.py` | 272 件 OK |
 | シェルスクリプト | `git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' \| xargs -0 shellcheck -S warning` | 終了コード 0 |
 | GitHub Actions | `actionlint`、`zizmor --offline .` | どちらも終了コード 0。zizmor は指摘なし |
+| main との統合の後 | 上の 4 つ | KAD-149（PR 240）が判定表の隣の行を変えて競合したので、main をマージして解消した。その後も同じ結果（29 件 PASS、272 件 OK、終了コード 0、zizmor は指摘なし） |
+| CI | `gh pr checks`、`gh run list --commit <マージコミット>` | PR 241 では、Repository checks と Detect hook test changes が pass。Hook regression tests は、フックを変えていないので skip。マージの後の main の CI（4114a23）も success |
