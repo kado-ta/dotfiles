@@ -1,6 +1,6 @@
 ---
 name: codex-handoff
-description: Use when a Codex review or challenge of the current branch is due — before starting /review on a complex or high-risk change (to run alongside it), before completing a complex or high-risk change, before opening the branch diff with /crit-review, when the user invokes /codex-handoff [review|full|challenge], or when asked for a Codex review (e.g. 「Codex でレビューして」「challenge をやり直して」). Hands the user a command to run in a normal terminal, waits in the background for its completion marker, and reads the results, so the user does not have to report back.
+description: Use when a Codex review or challenge of the current branch is due — for a change that meets the conditions in the Cross-model review (Codex) section of the global CLAUDE.md, before starting /review on it (to run alongside it), before completing it, or before opening its branch diff with /crit-review; when the user invokes /codex-handoff [review|full|challenge]; or when asked for a Codex review (e.g. 「Codex でレビューして」「challenge をやり直して」). Hands the user a command to run in a normal terminal, waits in the background for its completion marker, and reads the results, so the user does not have to report back.
 argument-hint: "[review|full|challenge]"
 ---
 

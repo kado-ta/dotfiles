@@ -100,7 +100,7 @@ https://x.com/ai_database/status/2114184481951330365?s=12
 
 ## Cross-model review (Codex)
 
-- Codex はレビュワーとして使う。設計判断を含む変更、大規模変更、セキュリティ関連の変更では、完了前（ブランチの差分を `/crit-review` で開くときは、その前）に Codex レビューを提案する。その場合に Claude が `/review` を始めるときは、始める前に `/codex-handoff` でコマンドを作り、それを示して提案し、`/review` と並行して動かす。
+- Codex はレビュワーとして使う。複雑か高リスクの変更と、セキュリティの境界に触れる変更（区分は `~/.claude/rules/SKILL_ROUTING.md` の Size and risk）では、完了前（ブランチの差分を `/crit-review` で開くときは、その前）に Codex レビューを提案する。その場合に Claude が `/review` を始めるときは、始める前に `/codex-handoff` でコマンドを作り、それを示して提案し、`/review` と並行して動かす。
 - Codex の指摘は鵜呑みにせず、採用/不採用と理由を整理して提示する。
 - Codex レビューは 1 タスク（PR）あたり最大 5 回までとする。5 回を超えて必要な場合は判断を仰ぐ。
 
