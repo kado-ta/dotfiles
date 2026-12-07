@@ -157,3 +157,21 @@ workbook-intake プラグインは、使う Mac の使うプロジェクトで�
 - denyRead を変えたら、cc-crit の `COVERED_DENY_READ` と `cc-crit.sb` も直し、全 Mac で入れ直す（[Crit のレビュー](#cc-crit)）。
 
 MCP サーバーは sandbox の外で動き、上の拒否は効かない。プラグインを使わないプロジェクトの `env` に、本物のフォルダを書かない。
+
+<a name="marketplace-pins"></a>
+
+## マーケットプレイスの固定
+
+プラグインのフック・MCP・LSP・monitors・`bin/` は、sandbox の外でユーザーの権限で動く。user 設定（`claude/settings.json`）で宣言したマーケットプレイスは、すべて確かめたコミットに固定し、自動で更新しない（KAD-95）。`check-repo.py` の `marketplace-pins` が次を確かめる。固定先の上げ方と、各 Mac で入ったコミットを確かめる手順は [claude/README.md](../../claude/README.md#marketplace-pins) にある。
+
+- 取得元は GitHub の `owner/name`、`ref` は 40 文字のコミット SHA、`autoUpdate` は `false`: ブランチやタグの `ref` は、取得のたびに新しいコミットへ動く。版（`plugin.json` の `version`）が同じならキャッシュは入れ替わらないので、版の文字列では中身を区別できない。サードパーティの既定も false だが、省略を認めない。取得元を GitHub に絞るのは、今の宣言がすべて GitHub で、git の URL の検証を足さずに済むため。
+- 宣言の項目は `source` と `autoUpdate`、取得元のキーは `source`・`repo`・`ref` だけ: 照らしていない項目で、取得先や更新の仕方を変えさせない。
+- 別名の `additionalMarketplaces` を使わない: 本体は別名も読む（両方あれば正式名の値が効く）。
+- `enabledPlugins` で有効にするのは、公式の `claude-plugins-official` か宣言したマーケットプレイスのプラグインだけで、値は真偽値: 宣言のないマーケットプレイスの登録（`/plugin` で足したものなど）は固定されない。名前は完全一致で照らし、ID は `@` がちょうど 1 つで、両側が公式ドキュメントの名前の規則に合うものだけを認める。公式のマーケットプレイスは固定しない（KAD-95 の範囲外）。公式のカタログには外部のリポジトリから取るプラグインもあり、公式から新しく有効にするプラグインも、この検査では止まらない（Linear の KAD-157）。
+- workbook-intake と egm の検査（取得元のリポジトリの一致、deny、env など）は別に残る。固定の誤りは、両方の検査に出ることがある。
+
+検査は PR の時点で止める見張りで、入れた時点では止めない。手元で `/plugin` で足すと、Claude Code は `ref` のない宣言を `settings.json` に書き、コミットする前から動く。`~/dotfiles` のチェックアウトの `claude/settings.json` も、書いた時点で全セッションに効く（`~/.claude/settings.json` はそのリンク）。新しいマーケットプレイスは、中身を読んでから、worktree（`claude -w`）の作業ブランチで固定した宣言を書く。CI は取得しないので、SHA が確かめたコミットか、カタログの名前、プラグインの取得元（`./…` か）、依存の宣言（カタログの項目と `plugin.json` の `dependencies`・`optionalDependencies`）は判定しない。版の上げ方の手順と PR のレビューで確かめる。スキルやフックが実行時に入れる依存も、固定の外にある（同じく手順で見る）。
+
+固定したマーケットプレイスは、`claude plugin marketplace update`（名前あり・なし）でも `claude plugin update` でも動かない（2026-12-07 に、使い捨ての設定ディレクトリに同じ固定から入れた crit で確かめた。前のコミットのキャッシュが残る場合と、プラグインの版が変わる場合は試していない）。`mise run claude:update`（`update-skills.sh`）が実行するのもこの 2 つなので、固定したプラグインは上がらず、crit は CLI だけが上がる（スクリプトそのものでは試していない）。固定先は、`ref` を変える PR で上げる。user スコープの `claude plugin uninstall` は `claude/settings.json` の `enabledPlugins` からキーを消すので、入れ直しの後は差分を確かめる。
+
+この検査の外に残るもの（設定のスコープ）は、Linear の KAD-95 に記録している。宣言を通らずにプラグインを読み込む経路（読み込みの経路）は、Linear の KAD-164 で扱う。経緯は [docs/work/20261207_KAD-95_pin-marketplaces/plan.md](../../docs/work/20261207_KAD-95_pin-marketplaces/plan.md) を参照する。

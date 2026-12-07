@@ -9,6 +9,7 @@ Claude Code の設定を管理するディレクトリ。`setup.sh` で `~/.clau
 - [セットアップと更新](#setup)
   - [新規セットアップ（`setup.sh`）](#setup-new)
   - [スキル・プラグインのアップデート](#setup-update)
+  - [サードパーティのマーケットプレイスの固定](#marketplace-pins)
 - [フック](#hooks)
   - [Vault のノートの点検](#vault-note-check)
 - [サブエージェント](#agents)
@@ -46,7 +47,7 @@ Claude Code の設定を管理するディレクトリ。`setup.sh` で `~/.clau
 
 ## セットアップと更新
 
-最初に入れるときは `setup.sh`、入れた後に gstack・プラグイン・crit の CLI を新しくするときは `update-skills.sh` を使う。`setup.sh` はインストール済みのプラグインと gstack をスキップするので、更新には使えない。
+最初に入れるときは `setup.sh`、入れた後に gstack・プラグイン・crit の CLI を新しくするときは `update-skills.sh` を使う。`setup.sh` はインストール済みのプラグインと gstack をスキップするので、更新には使えない。サードパーティのマーケットプレイスのプラグインは、コミットに固定しているので、どちらでも入れ替わらない（[サードパーティのマーケットプレイスの固定](#marketplace-pins)）。
 
 <a name="setup-new"></a>
 
@@ -56,7 +57,7 @@ Claude Code の設定を管理するディレクトリ。`setup.sh` で `~/.clau
 
 - `settings.json`・`CLAUDE.md`・`rules/`・`themes/`・`hooks/`・`scripts/statusline.sh` を `~/.claude/` にリンクする。`~/.claude/hooks/` が実ディレクトリの場合は、削除してからリンクに置き換える。`~/.claude/themes/` が実ディレクトリの場合は、`/theme` で作ったテーマを消さないように止まるので、中のテーマを `claude/themes/` に移してから `~/.claude/themes/` を消し、もう一度実行する。
 - `skills/*/` の個人スキルを `~/.claude/skills/` にリンクする（全プロジェクトで使える）。
-- プラグイン `superpowers`・`claude-code-setup`・`ruby-lsp`・`crit`・`understand-anything`・`pstack` と、スキル集 [gstack](https://github.com/garrytan/gstack) をインストールする（インストール済みならスキップする）。`ruby-lsp` プラグインは LSP サーバーを含まないので、`ruby-lsp` gem を別途入れて PATH に通す。egm（試行中。[KAD-6 の plan](../docs/work/20261207_KAD-6_egm-review/plan.md)）は入れない。`settings.json` でマーケットプレイスをコミットの SHA に固定して宣言し、`enabledPlugins` で有効にしているので、セッションの開始の後に Claude Code が clone して入れる見込み（公式ドキュメントの記載）。`ref` を渡さない `claude plugin marketplace add` は、宣言と違う取得元とみなされて拒否されるので、ほかのプラグインと同じ形では足さない。
+- 公式のマーケットプレイスのプラグイン `superpowers`・`claude-code-setup`・`ruby-lsp` と、スキル集 [gstack](https://github.com/garrytan/gstack) をインストールする（インストール済みならスキップする）。`ruby-lsp` プラグインは LSP サーバーを含まないので、`ruby-lsp` gem を別途入れて PATH に通す。サードパーティのマーケットプレイスのプラグイン `crit`・`understand-anything`・`pstack`・egm（試行中。[KAD-6 の plan](../docs/work/20261207_KAD-6_egm-review/plan.md)）は入れない。`settings.json` でマーケットプレイスをコミットの SHA に固定して宣言し、`enabledPlugins` で有効にしているので、セッションの開始の後に Claude Code が clone して入れる見込み（公式ドキュメントの記載。新しい Mac では確かめていない）。`ref` を渡さない `claude plugin marketplace add` は、宣言と違う取得元とみなされて拒否される。`setup.sh` の後、[入ったコミットの確かめ方](#marketplace-pins-verify)で確かめる。
 - `mcp/*.json` の MCP サーバーを、`scripts/register-mcp.sh` で user スコープに登録する（登録済みなら置き換える。[MCP サーバー](#mcp)）。ネットワークや npm が使えずに失敗したときは、警告を出して先に進む。
 - 最後に、`agents/` を `~/.claude/agents` にリンクする（[サブエージェント](#agents)）。`~/.claude/agents` が実ディレクトリか、ほかの場所へのリンクの場合は、警告を出して、そのまま残す。実ディレクトリなら、中のファイルをほかの場所へ移してから `~/.claude/agents/` を消し、もう一度実行する。`claude/agents/` へ移すのは、公開してよく、`check-repo.py` の `agent-definitions` を通る定義だけにする（このリポジトリは公開している）。ほかの場所へのリンクなら、リンクを消して（リンク先は残る）もう一度実行する。
 
@@ -81,7 +82,7 @@ mise run claude:update
 ```
 
 - gstack の新しい版があるかを確かめるだけなら、zsh の `gstack-upgrade --check` を使う。
-- pstack はサードパーティのマーケットプレイスなので自動更新されない。`update-skills.sh` か `claude plugin update pstack@cursor-plugins` で更新する。
+- サードパーティのマーケットプレイスのプラグイン（crit・understand-anything・pstack・egm）は、コミットに固定している。`update-skills.sh` が実行する `claude plugin marketplace update`・`claude plugin update` では入れ替わらない（[固定と検査](#marketplace-pins-check)）。新しくするときは、[固定先のコミットを上げる](#marketplace-pins-bump)。`ref` を変えた PR をマージした後は、[入ったコミットの確かめ方](#marketplace-pins-verify)を終えるまで `update-skills.sh` を実行しない。crit の CLI は `update-skills.sh` で上がるので、プラグインとの組み合わせが崩れたら、crit の `ref` を上げる。
 - 個人スキル `modern-web-guidance`・`chrome-extensions` は版を固定している。`update-skills.sh` は、npm に新しい版があれば、最後に「取り込みを待つ更新」と表示する（何も書かない）。取り込みは、作業ブランチで `claude/scripts/update-modern-web-guidance.py --apply` を明示して行う。続きは [SKILL_INVENTORY.md の提供元ごとの注意](SKILL_INVENTORY.md#upgrade-source) にある。
 
 > [!WARNING]
@@ -94,6 +95,110 @@ mise run claude:update
 - [rules/SKILL_ROUTING.md](rules/SKILL_ROUTING.md): Claude がスキルを選ぶときの規則。全プロジェクトの全セッションで読み込まれる。
 - [SKILL_INVENTORY.md](SKILL_INVENTORY.md): 全スキルの棚卸し（状態・制約・重複の裁定・更新したときの見直し・規則の効果の確認）。
 - [SKILL_CHEATSHEET.md](SKILL_CHEATSHEET.md): タスク別の早見表（人間向け）。
+
+<a name="marketplace-pins"></a>
+
+### サードパーティのマーケットプレイスの固定
+
+`settings.json` の `extraKnownMarketplaces` で宣言したマーケットプレイス（understand-anything・crit・cursor-plugins（pstack）・egm・workbook-intake）は、すべて `ref` でコミットの SHA に固定し、`autoUpdate: false` にしている。プラグインのフックや MCP は sandbox の外で動くので、確かめていないコミットを取り込まないため（KAD-95）。理由と検査の中身は [.claude/rules/CLAUDE_CONFIG.md](../.claude/rules/CLAUDE_CONFIG.md#marketplace-pins) にある。
+
+<a name="marketplace-pins-check"></a>
+
+#### 固定と検査
+
+- `check-repo.py` の `marketplace-pins` が、すべての宣言の固定（GitHub の取得元、SHA の `ref`、`autoUpdate: false`）と、有効にしたプラグインの出どころ（公式か、宣言したマーケットプレイス）を確かめる。固定が外れた設定は CI で止まる。
+- SHA の `ref` には Claude Code 2.1.324 以上が要る。各 Mac で `claude --version` を確かめる。
+- 固定したマーケットプレイスは、`claude plugin marketplace update`（名前あり・なし）でも `claude plugin update` でも動かない（2026-12-07 に、Claude Code 2.1.337 で、使い捨ての設定ディレクトリに同じ固定から入れた crit で、1 つずつ実行して確かめた。`update-skills.sh` そのものと、前のコミットのキャッシュが残る Mac と、プラグインの版が変わる場合は試していない）。
+- workbook-intake は使うプロジェクトでだけ local スコープで入れるので、版の上げ方は [プラグインの版を上げる](#workbook-intake-update) に従う。
+
+<a name="marketplace-pins-verify"></a>
+
+#### 入ったコミットの確かめ方
+
+新しい Mac で `setup.sh` を実行した後と、`ref` を変えた PR をマージした後と、`~/dotfiles` で固定の前のコミットやブランチを checkout した後に、各 Mac で行う（`~/.claude/settings.json` はそのチェックアウトのリンクなので、固定のない宣言が効き、上流の最新から取り直されうる）。対象は user スコープで有効にしたプラグインのマーケットプレイス（crit・understand-anything・cursor-plugins・egm）。workbook-intake は [プラグインの版を上げる](#workbook-intake-update) に従い、下の add・install も実行しない（使うプロジェクトでだけ local スコープで入れるため）。`ref` を変えると、settings の宣言と登録の記録（`~/.claude/plugins/known_marketplaces.json`）が食い違い、取り直すまで、そのマーケットプレイスのプラグインは読み込まれない（"added but ignored"）。版（`plugin.json` の `version`）が同じなら、取り直してもキャッシュは入れ替わらないので、版の文字列ではなく `gitCommitSha` で確かめる。
+
+1. `claude --version` が 2.1.324 以上であることを確かめる（下回るなら、先に Claude Code を更新する。SHA の `ref` を読めない版での扱いは確かめていない）。Claude Code のセッションと IDE をすべて閉じる。`ref` を変えた後なら、通常のターミナルで `git -C ~/dotfiles pull` と、`~/dotfiles` で `mise run local:check` を実行する。そのうえで、4 の 1 行目で登録を見る。登録が既に `ref` と同じマーケットプレイス（やり直しのときなど）は、2・3 を飛ばして 4 から行い、4 が合うまでセッションを起動しない。登録が `ref` と同じなら、セッションの開始の時点でキャッシュから読み込まれ、照らす前の中身のフックが動くため（登録が違えば、取り直すまで読み込まれない）。
+2. 空のフォルダ（そこにも親のフォルダにも `.mcp.json` がない）で Claude Code を 1 つだけ対話で起動し、メッセージを 1 つ送って、1 分以上開いておく。セッションが始まった後に、Claude Code が裏で、宣言した `ref` から取り直す（新しい Mac では clone して入れる）。
+3. 通常のターミナルで次を実行し、各マーケットプレイスが `<repo>@<SHA>`（SHA は `settings.json` の `ref`）で出るまで待つ。全部出たら、もう 1 分待ってからセッションを閉じる（一覧への登録とプラグインの取得は別の段階なので、一覧に出た後も取得が続く見込み）。5 分待っても出ないものがあれば、セッションを閉じてから、下の「うまくいかないとき」の 1 つ目に進む。
+
+   ```sh
+   claude plugin marketplace list
+   ```
+
+4. 登録・clone・キャッシュの記録とキャッシュの中身が、どれも `ref` と同じであることを確かめる。`<名前>` はマーケットプレイスの名前、`<ID>` はプラグインの ID（`crit@crit`・`understand-anything@understand-anything`・`pstack@cursor-plugins`・`egm@egm`）、`<プラグイン名>` は ID の `@` の前。`installed_plugins.json` の行では、user スコープの行がちょうど 1 つ出て、`gitCommitSha` が `ref` と同じで、`installPath` のディレクトリがあることを確かめる。最後の行の `<installPath>` にはその値を入れ、何も出ない（終了コード 0）ことを確かめる。版が同じなら、記録が `ref` と同じでも、キャッシュに前のコミットの中身が残りうるため。`node_modules` と `dist` を除くのは、understand-anything の `/understand` がキャッシュの中で依存を入れてビルドするため（4 つとも、この 2 つを git で追跡していない）。2026-12-07 に、この Mac の 4 つで、固定の SHA のプラグインのディレクトリとキャッシュの中身が同じであることを確かめた（このコマンドは crit・pstack・egm で動かした）。
+
+   ```sh
+   jq '.["<名前>"].source' ~/.claude/plugins/known_marketplaces.json
+   loc=$(jq -r '.["<名前>"].installLocation' ~/.claude/plugins/known_marketplaces.json)
+   git -C "$loc" rev-parse HEAD
+   jq '[.plugins["<ID>"][]? | select(.scope == "user") | {version, gitCommitSha, installPath}]' ~/.claude/plugins/installed_plugins.json
+   src=$(jq -r '.plugins[] | select(.name == "<プラグイン名>") | .source' "$loc/.claude-plugin/marketplace.json")
+   diff -rq -x .git -x .in_use -x .orphaned_at -x node_modules -x dist "$loc/${src#./}" '<installPath>'
+   ```
+
+5. 新しく起動したセッションで `claude plugin list` を実行し、エラー（`added but ignored` など）が出ず、4 の各 ID が `Scope: user`・`Status: ✔ enabled` で出ることを確かめる。同じセッションで、`/skills` に pstack と egm のスキルが、`/hooks` に crit と understand-anything のフックが出ることも確かめる。
+
+確かめ終わるまで、普段の作業に使わず、`update-skills.sh`（`mise run claude:update`）も実行しない。取り直しの前に実行すると、`claude plugin update` が `not found` で失敗に数えられる。
+
+うまくいかないとき:
+
+- 3 で 5 分待っても出ないとき: セッションを閉じてから次を実行し、4 に進む。`<repo>` と `<SHA>` は `settings.json` の宣言のとおりにする（`ref` を渡さない add は拒否される）。add が失敗したら install に進まず、下の「上の手順の後も」の項目に進む。
+
+  ```sh
+  claude plugin marketplace add '<repo>@<SHA>'
+  claude plugin install <ID> --scope user
+  ```
+
+- 4 の `installed_plugins.json` の行で user の行が出ないか、`installPath` のディレクトリがないとき（取得の途中でセッションを閉じた、入れ直しの途中で止まったなど）: `claude plugin install <ID> --scope user` を実行し、4 をやり直す。
+- 4 で `gitCommitSha` か中身が `ref` と違うとき（同じ版の別のコミットが入っているなど）: Claude Code のセッションをすべて閉じ、そのプラグインの `installPath` のディレクトリだけを `rm -r '<installPath>'` で消してから、`claude plugin install <ID> --scope user` を実行し、4 をやり直す。uninstall は前の版のディレクトリに印を付けるだけで、消すのは 14 日後なので、uninstall の後の install では同じ版の中身が入れ替わらない見込み。install は、記録があってもキャッシュのディレクトリがなければ取り直す（公式ドキュメントによる。試していない）。
+- `install` や入れ直しをした後は、`claude/settings.json` を `jq -S` で HEAD の版と比べる（CLI はキーの並びを変えることがある）。キーが消えたままなら、その行だけを戻す。`~/dotfiles` で `mise run local:check` も実行し、`~/.claude/settings.json` がリンクのままであることを確かめる。
+- 上の手順の後も 4 のどれかが `ref` と合わないとき（登録は合うのに clone の HEAD が違う、既にある Mac で add が拒否される、など。どちらも確かめていない）: その Mac ではそのプラグインを使わず、`enabledPlugins` でそのプラグインを無効にする PR を作る。
+- 新しい SHA で出ないか、新しいセッションで機能が壊れたとき: 前の SHA に戻す PR をマージし、各 Mac で同じ手順を行う。最初に固定したとき（KAD-95）に問題が出たら、SHA を保ったまま手順を直すか、そのプラグインを `enabledPlugins` で無効にする PR にする。固定そのものをやめる revert は、次の取り直しで上流の最新（確かめていないコミット）を取り込むので、別の判断として扱う。
+- `claude plugin marketplace remove` は使わない。そこから入れたプラグインも外れる。
+
+<a name="marketplace-pins-add"></a>
+
+#### マーケットプレイスを足す
+
+`/plugin` や `claude plugin marketplace add` で先に入れない。Claude Code は `ref` のない宣言を `settings.json` に書き、コミットする前から動く（CI の `marketplace-pins` は PR の時点でしか止めない）。`~/dotfiles` のチェックアウトの `claude/settings.json` も、書いた時点で全セッションに効く（`~/.claude/settings.json` はそのリンク）。そのため、宣言は worktree（`claude -w`）で書き、`~/dotfiles` で切ったブランチでは書かない。
+
+1. [固定先のコミットを上げる](#marketplace-pins-bump) の 1・2 と同じ確かめをする。
+2. 3 の代わりに、選んだ SHA のプラグインのディレクトリ全体とカタログの項目を読む（比べる前の SHA がないため。見る場所と symlink の扱いは 3 と同じ）。
+3. 読み終えてから、worktree の作業ブランチで、固定した宣言と `enabledPlugins` を書く。宣言は今のものと同じ形にする（`source` の中のキーは `source`・`repo`・`ref` だけ）。
+
+   ```json
+   "<名前>": {
+     "source": { "source": "github", "repo": "<owner>/<name>", "ref": "<40 文字の SHA>" },
+     "autoUpdate": false
+   }
+   ```
+
+4. 同じ PR で、[入ったコミットの確かめ方](#marketplace-pins-verify) の対象と ID の一覧と、`claude/setup.sh` の案内の文にも足す。読んだ内容を PR の本文に書く。
+5. マージの後、[入ったコミットの確かめ方](#marketplace-pins-verify) で入れ、棚卸しを直す（`/sync-skill-docs`）。
+
+<a name="marketplace-pins-bump"></a>
+
+#### 固定先のコミットを上げる
+
+1. 上げるコミットの完全な SHA（40 文字）を選ぶ。タグから選ぶときは、次の 1 行目で引く。注釈付きのタグは `^{}` の行、軽量のタグは `^{}` のない行の SHA を使う。2 行目で、上流の既定のブランチの祖先であること（`ahead` か `identical`）を確かめる。
+
+   ```sh
+   git ls-remote --exit-code https://github.com/<repo> 'refs/tags/<タグ>' 'refs/tags/<タグ>^{}'
+   gh api repos/<repo>/compare/<SHA>...<既定のブランチ> --jq .status
+   ```
+
+2. そのコミットの `.claude-plugin/marketplace.json` で、`name` が宣言の名前と同じこと、有効にするプラグインの `source` が `./` で始まる（マーケットプレイスの中にある）ことを確かめる。カタログのそのプラグインの項目と、プラグインの `.claude-plugin/plugin.json` の両方に `dependencies` と `optionalDependencies` がないことも確かめる（Claude Code はカタログの項目の依存も解決する。`optionalDependencies` は公式ドキュメントに記載がないが、2.1.337 の本体は、既定で入れて有効にするプラグインの一覧として読む。2026-12-07 に本体の文字列で確かめた）。どれかが外れたら止める（固定の外のコードが入りうる）。カタログの `renames` と `forceRemoveDeletedPlugins` が今の SHA から変わっていたら、有効にしているプラグインへの影響を確かめ、PR の本文に書く（`renames` は `claude/settings.json` の `enabledPlugins` のキーを書き換え、`forceRemoveDeletedPlugins` はカタログから外したプラグインを各 Mac から外す）。
+3. 今の SHA から新しい SHA までの差分を、リポジトリの外の空のフォルダ（`<作業用のフォルダ>`）に clone して読む。GitHub の compare API は、変わったファイルが 300 件を超えると一覧を打ち切るので使わない。見るのは、プラグインのディレクトリの `skills/`・`agents/`・`commands/`・`hooks/`（フックのコマンドと、スクリプトが import するもの）・`.mcp.json`・`.lsp.json`・`monitors/`・`bin/`・`.claude-plugin/plugin.json`（`plugin.json` に書かれていなくても、既定の置き場所は読み込まれる）と、カタログのそのプラグインの項目（フックや MCP なども書ける）。スキルやフックが実行時に依存を入れる指示（`npm install`・`pnpm install`・`pip install`・`npx`・`uvx` など）と、`package.json`・ロックファイルも見る。実行時に入れるものは、固定の外のコードになる。crit は、CLI の版との組み合わせと plan-hook も見る。プラグインのディレクトリの中の symlink（3 行目で出る行）が同じマーケットプレイスの別の場所を指していたら、その参照先も 4 行目のパスに足す。参照先の中身がキャッシュに写されるため。
+
+   ```sh
+   git clone --quiet --no-checkout https://github.com/<repo> <作業用のフォルダ>
+   git -C <作業用のフォルダ> diff --stat <今の SHA> <新しい SHA>
+   git -C <作業用のフォルダ> ls-tree -r <新しい SHA> -- <プラグインのディレクトリ> | grep '^120000'
+   git -C <作業用のフォルダ> diff <今の SHA> <新しい SHA> -- <プラグインのディレクトリ> .claude-plugin/marketplace.json
+   ```
+
+4. worktree（`claude -w`）の作業ブランチで `settings.json` の `ref` を変える（`~/dotfiles` で切ったブランチでは変えない。書いた時点で効くため）。同じ PR で、`SKILL_INVENTORY.md` のそのプラグインの行（版、スキル・エージェントの件数、hooks）を、3 で読んだ新しいコミットと見比べて直す（`/sync-skill-docs` は入っているものを読むので、マージの前には使えない）。確かめた内容（祖先であること、2 の結果、読んだ差分の要点）を PR の本文に書く。
+5. マージの後、各 Mac で [入ったコミットの確かめ方](#marketplace-pins-verify) を行う。1 台目で `mise run claude:skills-check` を実行し、違いが残れば `/sync-skill-docs` で直す。
 
 [目次に戻る](#toc)
 
@@ -359,7 +464,7 @@ Linear は claude.ai のコネクタ（Claude Code ではツール名 `mcp__clau
    mkdir -p ~/Dev/workbook_intake
    ```
 
-2. マーケットプレイスが、固定した SHA で登録されていることを確かめる。出ないときは、一度 Claude Code を起動して clone させる。`claude plugin marketplace add` は実行しない（`settings.json` に宣言してあるので要らない。宣言と違う取得元の add は、拒否されて何も登録されない。宣言にある `ref` を渡さない add も、違う取得元に数える。[plugins/troubleshooting](https://code.claude.com/docs/en/plugins/troubleshooting) の "Cannot add marketplace"。同じ取得元を渡したときの動きは確かめていない）。
+2. マーケットプレイスが、固定した SHA で登録されていることを確かめる。出ないときは、一度 Claude Code を起動して clone させる。`claude plugin marketplace add` は実行しない（`settings.json` に宣言してあるので要らない。宣言と違う取得元の add は、拒否されて何も登録されない。宣言にある `ref` を渡さない add も、違う取得元に数える。[plugins/troubleshooting](https://code.claude.com/docs/en/plugins/troubleshooting) の "Cannot add marketplace"。宣言と同じ `<repo>@<SHA>` を渡した add は通る。2026-12-07 に、使い捨ての設定ディレクトリで crit で確かめた。KAD-95）。
 
    ```sh
    claude plugin marketplace list   # workbook-intake が kado-ta/workbook-intake@<SHA> で出る
@@ -403,7 +508,7 @@ Linear は claude.ai のコネクタ（Claude Code ではツール名 `mcp__clau
    git ls-remote https://github.com/kado-ta/workbook-intake 'refs/tags/v<版>^{}'
    ```
 
-2. 作業ブランチで、`settings.json` の `ref` を新しい SHA に変え、PR でマージする。全 Mac に効く。同じ PR で、`SKILL_INVENTORY.md` の workbook-intake の行のスキル・エージェント・hooks を、新しいコミットの `skills/`・`agents/`・`hooks/hooks.json` と見比べて直す。skills-check は local スコープのプラグインを照合しないので、手で見る。
+2. worktree（`claude -w`）の作業ブランチで、`settings.json` の `ref` を新しい SHA に変え、PR でマージする（`~/dotfiles` で切ったブランチでは変えない。書いた時点で効くため）。全 Mac に効く。同じ PR で、`SKILL_INVENTORY.md` の workbook-intake の行のスキル・エージェント・hooks を、新しいコミットの `skills/`・`agents/`・`hooks/hooks.json` と見比べて直す。skills-check は local スコープのプラグインを照合しないので、手で見る。
 3. 入れている Mac で、動いている Claude Code のセッションをすべて閉じてから `git pull` する。続けて、空のフォルダで Claude Code を対話で起動し、メッセージを 1 つ送ってから開いたままにする。そのフォルダにも親のフォルダにも `.mcp.json` がないこと（Claude Code 2.1.332 は、親のフォルダの `.mcp.json` も読む）。セッションが始まった後に、Claude Code が裏で、宣言した `ref` に取り直す。通常のターミナルで `claude plugin marketplace list` を実行し、workbook-intake が新しい SHA で出るまで待つ（試したときは、メッセージを送ってから 1 分以上開いておくと出た。3 秒で閉じたセッションでは出なかった）。手順 5 が終わるまで、解析をせず、ほかのセッションも起動しない。このあいだ、このマーケットプレイスから入れたプラグインとフックが、どのプロジェクトでも読み込まれないことがある（[plugins/troubleshooting](https://code.claude.com/docs/en/plugins/troubleshooting) の "added but ignored"。確かめていない）。
    - 新しい SHA で出ないときは、解析をせずに、`ref` を前の SHA に戻す revert の PR をマージする。全 Mac で `git pull` し、同じようにして前の SHA で出ることを確かめる。前の SHA でも出ないときは、プラグインは読み込まれないまま（読めない側に倒れる）なので、解析をせずにそのままにする。
    - `claude plugin marketplace remove` は使わない。そこから入れたプラグインを外し、確認の記録も消せる範囲で消す（[プラグインを外す](#workbook-intake-remove)）。

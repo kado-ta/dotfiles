@@ -153,7 +153,7 @@ dotfiles 内では mise タスクとして実行できる。
 mise run claude:update
 ```
 
-gstack・プラグイン・crit の CLI を更新し、modern-web-guidance の新しい版を知らせるときの流れ。`update-skills.sh` の説明は [README.md の「スキル・プラグインのアップデート」](README.md#setup-update)、理由と提供元ごとの注意は [SKILL_INVENTORY.md の「更新したときの見直し」](SKILL_INVENTORY.md#upgrade) にある。
+gstack・プラグイン・crit の CLI を更新し、modern-web-guidance の新しい版を知らせるときの流れ。`update-skills.sh` の説明は [README.md の「スキル・プラグインのアップデート」](README.md#setup-update)、理由と提供元ごとの注意は [SKILL_INVENTORY.md の「更新したときの見直し」](SKILL_INVENTORY.md#upgrade) にある。サードパーティのマーケットプレイスのプラグイン（crit・understand-anything・pstack・egm）はコミットに固定しているので、この流れでは更新されない。新しくするときは `ref` を上げる（[README.md の「固定先のコミットを上げる」](README.md#marketplace-pins-bump)）。`ref` を変えた PR をマージした後は、[README.md の「入ったコミットの確かめ方」](README.md#marketplace-pins-verify)を終えるまで、1 を実行しない。
 
 | #   | すること                                               | 誰が・どこで                                      | コマンド・スキル                                                                                 |
 | --- | ------------------------------------------------------ | ------------------------------------------------- | ------------------------------------------------------------------------------------------------ |

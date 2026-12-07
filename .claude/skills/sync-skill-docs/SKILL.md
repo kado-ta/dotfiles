@@ -26,10 +26,11 @@ description: Use after adding, removing or updating a Claude Code plugin or skil
    - 既存のスキルとの重複（規則の Overlapping skills で裁定する）
 5. 棚卸しを直す。版・件数・表の行・一覧・制約を、入っている状態に合わせる。
 6. チートシートと規則は、スキルの役割や名前が変わったとき（主担当が消えた、重複が増えた、など）だけ直す。規則は全プロジェクトで毎回読み込まれるので、変える行を最小にし、報告で目立たせる。
-7. 提供元を足した・外したときは、`claude/setup.sh` のインストールの処理と、`claude/README.md` のプラグインの一覧も合わせる。
+7. 提供元を足した・外したときは、`claude/README.md` のプラグインの一覧も合わせる。公式のマーケットプレイスのプラグインなら、`claude/setup.sh` のインストールの処理も合わせる。`extraKnownMarketplaces` で固定したマーケットプレイスのプラグインは、`setup.sh` では入れない（Claude Code が裏で入れる。README の「サードパーティのマーケットプレイスの固定」）。
 8. `claude/settings.json` は直さない。次のような変更は提案だけにする。
    - 新しい gstack のスキルの `skillOverrides`（増えたスキルは `on` のまま入る）。gstack は `/review` 中心に絞っているので、既定では `off` を提案する（KAD-86）
    - `permissions.deny` の追加
+   - `extraKnownMarketplaces` に、40 文字の SHA の `ref` と `autoUpdate: false` のない宣言が増えていたら（`/plugin` で足したものなど）、固定せずに動いていると伝え、README の「マーケットプレイスを足す」で固定するか、使わないなら宣言と `enabledPlugins` の行を消すかを提案する（無効にするだけでは宣言が残り、`marketplace-pins` が失敗する）。`check-repo.py` の `marketplace-pins` が失敗するあいだは、12 に進まない。
 9. 棚卸しの「提供元ごとの注意」に沿って、ユーザーに頼むことを伝える。
    - crit: sandbox の外で `mise run crit:profile-test` を実行してもらう。
    - understand-anything: hooks が変わったら、続けて使うか判断してもらう。
