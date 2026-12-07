@@ -3,6 +3,11 @@
 ###########################################################
 # mise 設定ファイルのシンボリックリンク作成
 ###########################################################
+if [ -z "${BASH_SOURCE[0]:-}" ] || [ "${BASH_SOURCE[0]}" != "$0" ] || [ "${0%.sh}" = "$0" ] || [ ! -f "$0" ] || (return 0 2>/dev/null); then
+	echo "Run this script directly, not by sourcing, evaluating or piping it." >&2
+	return 1 2>/dev/null || exit 1
+fi
+
 if [ "$(uname)" != "Darwin" ] ; then
 	echo "This is not macOS! mise setup is failed ;("
 	exit 1

@@ -11,6 +11,11 @@
 # 手順が失敗しても残りを続け、最後に失敗した手順を表示して終了コード 1 で終わる。
 # macOS の /bin/bash 3.2 で動かすので、空の配列と set -u は使わない。
 
+if [ -z "${BASH_SOURCE[0]:-}" ] || [ "${BASH_SOURCE[0]}" != "$0" ] || [ "${0%.sh}" = "$0" ] || [ ! -f "$0" ] || (return 0 2>/dev/null); then
+  echo "Run this script directly, not by sourcing, evaluating or piping it." >&2
+  return 1 2>/dev/null || exit 1
+fi
+
 set -o pipefail
 
 script_dir=$(cd "$(dirname "$0")" && pwd)

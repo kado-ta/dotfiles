@@ -162,8 +162,13 @@ AGENT_DEF = ("---\nname: docs-researcher\ndescription: Use for official docs.\n"
 README = "## Foo Bar\n\n[x](#foo-bar)\n\n"
 PARANOID_CONFIG = '[settings]\nparanoid = ["config", "env_files"]\n'
 GITCONFIG = "[merge]\n\tff = false\n[rerere]\n\tenabled = false\n"
-# リンク用のスクリプト（aws/link.sh の形）の部品。判定は SCRIPT_DIR= の後に置き、その前には空行・コメント・set・
-# SCRIPT_DIR=・if/echo/exit/fi の確認だけを置く。
+# リンク用のスクリプト（aws/link.sh の形）の部品。判定は SCRIPT_DIR= の後に置き、その前には空行・コメント・先頭の source の
+# 判定・set・SCRIPT_DIR=・if/echo/exit/fi の確認だけを置く。
+SOURCE_GUARD = ('if [ -z "${BASH_SOURCE[0]:-}" ] || [ "${BASH_SOURCE[0]}" != "$0" ] || [ "${0%.sh}" = "$0" ] || '
+                '[ ! -f "$0" ] || (return 0 2>/dev/null); then\n'
+                '  echo "Run this script directly, not by sourcing, evaluating or piping it." >&2\n'
+                '  return 1 2>/dev/null || exit 1\nfi\n')
+SOURCE_GUARD_MESSAGE = "Run this script directly, not by sourcing, evaluating or piping it."
 SCRIPT_DIR_LINE = 'SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)\n'
 GUARD = 'if [ -f "$SCRIPT_DIR/../.git" ]; then\n  echo "$SCRIPT_DIR is in a git worktree." >&2\n  exit 1\nfi\n'
 # リンク元は本物の aws/link.sh と同じく変数で渡す（link-sources が LINK_SOURCE_VARIABLES で飛ばす）。aws/config は
@@ -313,8 +318,18 @@ def egm_settings():
 
 
 def link_script(before="", guard=GUARD, body=LINK_BODY):
-    """before がなければ、body は 10 行目から始まる。"""
-    return "#!/bin/bash -e\n\n" + before + SCRIPT_DIR_LINE + "\n" + guard + "\n" + body
+    """before がなければ、body は 15 行目から始まる。"""
+    return "#!/bin/bash -e\n\n" + SOURCE_GUARD + "\n" + before + SCRIPT_DIR_LINE + "\n" + guard + "\n" + body
+
+
+def check_section(out, name):
+    """check-repo.py の出力から、検査 name の節（PASS・FAIL の行から、次の検査の行の前まで）を返す。なければ空の文字列。"""
+    lines = out.splitlines(keepends=True)
+    for i, line in enumerate(lines):
+        if line in (f"PASS {name}\n", f"FAIL {name}\n"):
+            end = next((j for j in range(i + 1, len(lines)) if lines[j].startswith(("PASS ", "FAIL "))), len(lines))
+            return "".join(lines[i:end])
+    return ""
 
 
 def project_settings():
@@ -519,7 +534,7 @@ class CheckRepoTests(unittest.TestCase):
         self.assertEqual(code, 1, out)
         for rel in files:
             self.assertIn(f"  {rel}: deleted from the working tree but still in the index", out)
-        for name in ("syntax", "markdown-names", "markdown-links", "link-guard"):
+        for name in ("syntax", "markdown-names", "markdown-links", "link-guard", "source-guard"):
             self.assertIn(f"PASS {name}\n", out)
         self.assertNotIn("error:", out)
 
@@ -2079,7 +2094,8 @@ class CheckRepoTests(unittest.TestCase):
         # hook のテストは一時ディレクトリの中にリンクを作るので、判定は要らない。
         # SCRIPT_DIR= があってもリンクを作らないもの（biome/sync_schema.sh）、コメントや語の中の ln も対象にしない。
         for rel, text in (("claude/hooks/tests/test-x.sh", SCRIPT_DIR_LINE + 'ln -s "$SCRIPT_DIR/x" "$TMP/x"\n'),
-                          ("biome/sync_schema.sh", SCRIPT_DIR_LINE + 'cp "$SCRIPT_DIR/a" "$SCRIPT_DIR/b"\n'),
+                          ("biome/sync_schema.sh",
+                           "#!/bin/bash -e\n" + SOURCE_GUARD + SCRIPT_DIR_LINE + 'cp "$SCRIPT_DIR/a" "$SCRIPT_DIR/b"\n'),
                           ("config/x.sh", '# ln -snfv "$SCRIPT_DIR/x" "$HOME/"\n  # ln コマンドを追加する\n'),
                           ("claude/hooks/ask-x.sh", 'RE="-[abd-ln-sv-z]"\n')):
             with self.subTest(rel=rel):
@@ -2169,8 +2185,240 @@ class CheckRepoTests(unittest.TestCase):
         self.assertEqual(code, 1, out)
         section = out.split("FAIL link-guard\n", 1)[-1].split("\nPASS ", 1)[0]
         self.assertEqual(section.strip().splitlines(), [
-            "aws/link.sh:3: only blank lines, comments, set, SCRIPT_DIR=... and if/echo/exit/fi checks may come before "
-            "the worktree guard"], out)
+            "aws/link.sh:8: only blank lines, comments, the source guard, set, SCRIPT_DIR=... and if/echo/exit/fi checks "
+            "may come before the worktree guard"], out)
+
+    def test_link_guard_allows_source_guard(self):
+        # 先頭の source の判定（KAD-22）は、worktree の判定より前に置く。setUp の aws/link.sh は link_script() の形。
+        code, out = self.check()
+        self.assertIn("PASS link-guard\n", out)
+
+    def test_link_guard_rejects_source_guard_lines_elsewhere(self):
+        # 読み飛ばすのは先頭の判定の 4 行だけ。ほかの場所の return 行や、set の後に置いた判定は、前置きとして拒む。
+        # 拒んだ行を番号で比べる（メッセージがあるかだけでは、一部の行が誤って許されても通る）。set の後に置いた判定の
+        # echo と fi は、前置きの形として許される。
+        message = ("only blank lines, comments, the source guard, set, SCRIPT_DIR=... and if/echo/exit/fi checks "
+                   "may come before the worktree guard")
+        moved = ("#!/bin/bash -e\nset -euo pipefail\n" + SOURCE_GUARD + SCRIPT_DIR_LINE + "\n" + GUARD + "\n" + LINK_BODY)
+        for name, text, numbers in (("return elsewhere", link_script(before="return 1 2>/dev/null || exit 1\n"), [8]),
+                                    ("after set", moved, [3, 5])):
+            with self.subTest(case=name):
+                self.write("aws/link.sh", text)
+                code, out = self.check()
+                self.assertEqual(code, 1, out)
+                self.assertEqual(check_section(out, "link-guard").splitlines()[1:],
+                                 [f"  aws/link.sh:{n}: {message}" for n in numbers], out)
+
+    def test_link_guard_rejects_source_guard_with_odd_line_breaks(self):
+        # link-guard も source-guard と同じく \n だけで行を分ける。判定の行に混ぜた CR などを、判定として読み飛ばさない。
+        first = SOURCE_GUARD.split("\n", 1)[0] + "\n"
+        for name, newline in (("crlf", "\r\n"), ("cr", "\r"), ("vt", "\v"), ("line separator", chr(0x2028))):
+            with self.subTest(case=name):
+                text = link_script().replace(first, first[:-1] + newline, 1)
+                self.assertNotEqual(text, link_script())
+                self.write("aws/link.sh", text)
+                code, out = self.check()
+                self.assertEqual(code, 1, out)
+                self.assertIn("only blank lines, comments, the source guard", check_section(out, "link-guard"), out)
+
+    def assert_source_guard_missing(self, rel):
+        code, out = self.check()
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"  {rel}: uses $0 or BASH_SOURCE but does not start with the source guard",
+                      check_section(out, "source-guard"), out)
+
+    def test_source_guard_forms_pass(self):
+        # 判定の 2・3 行目は空白でもタブでも字下げしてよい。判定の前にはシバン・コメント・空行を、後には set などを置ける。
+        tabs = SOURCE_GUARD.replace("\n  ", "\n\t")
+        for rel, text in (("x/spaces.sh", "#!/bin/bash\n" + SOURCE_GUARD + 'cd "$(dirname "$0")"\n'),
+                          ("x/tabs.sh", "#!/bin/bash\n" + tabs + 'cd "$(dirname "$0")"\n'),
+                          ("x/comments.sh", "#!/bin/bash\n\n# 説明\n  # 字下げしたコメント\n\t\n" + SOURCE_GUARD + 'echo "$0"\n'),
+                          ("x/set-after.sh", "#!/usr/bin/env bash\n" + SOURCE_GUARD + "\nset -euo pipefail\n" + SCRIPT_DIR_LINE),
+                          ("x/errexit.sh", "#!/bin/bash -e\n" + SOURCE_GUARD + 'cd "$(dirname "$0")"\n')):
+            with self.subTest(rel=rel):
+                self.write(rel, text)
+                code, out = self.check()
+                self.assertEqual(code, 0, out)
+                self.assertIn("PASS source-guard\n", out)
+
+    def test_scripts_without_self_location_pass(self):
+        # $0 も BASH_SOURCE も参照しないものと、テストの runner が bash で呼ぶフックのテストは対象にしない。
+        for rel, text in (("x/plain.sh", "#!/bin/bash\necho hello\n"),
+                          ("claude/hooks/tests/test-x.sh", "#!/bin/bash\n" + SCRIPT_DIR_LINE)):
+            with self.subTest(rel=rel):
+                self.write(rel, text)
+                _, out = self.check()
+                self.assertIn("PASS source-guard\n", out)
+        # 除外の場所は大文字・小文字によらずに比べる（macOS では claude/Hooks/tests は claude/hooks/tests と同じ
+        # ディレクトリ）。macOS の git add は既存の claude/hooks に名前を寄せるので、index に大文字の名前で置く。
+        rel = "claude/Hooks/tests/test-y.sh"
+        with self.subTest(rel=rel):
+            self.write(rel, "#!/bin/bash\n" + SCRIPT_DIR_LINE, add=False)
+            blob = subprocess.run(["git", "-C", str(self.root), "hash-object", "-w", "--", rel], check=True,
+                                  capture_output=True, text=True).stdout.strip()
+            self.git("update-index", "--add", "--cacheinfo", f"100644,{blob},{rel}")
+            _, out = self.check()
+            self.assertIn("PASS source-guard\n", out)
+
+    def test_script_without_source_guard_fails(self):
+        # source されると、$0 や BASH_SOURCE から求めた場所がスクリプトの場所にならないことがある（KAD-22）。場所の求め方を
+        # 並べると別の書き方が漏れるので、参照があれば対象にする。拡張子の大文字・小文字は問わない。コメントに見える行の
+        # 参照も数える（複数行の文字列の中の行は、# で始まっても実行される）。
+        for rel, text in (("biome/sync_schema.sh", "#!/bin/bash -e\n" + SCRIPT_DIR_LINE),
+                          ("claude/scripts/x.sh", '#!/bin/bash\nscript_dir=$(cd "$(dirname "$0")" && pwd)\n'),
+                          ("x/y.sh", '#!/bin/bash\n. "${0%/*}/lib.sh"\n'),
+                          ("claude/hooks/x.sh", '#!/bin/bash\nHELPER="$(dirname "${BASH_SOURCE[0]}")/x.py"\n'),
+                          ("setup.command", '#!/bin/bash\ncd "$(dirname "$0")"\n'),
+                          ("x/Z.SH", '#!/bin/bash\ncd "$(dirname "$0")"\n'),
+                          ("x/comment.sh", '#!/bin/bash\n# cd "$(dirname "$0")" は使わない\n  # ${0} も\necho hello\n'),
+                          ("x/usage.sh", '#!/bin/bash\necho "usage:\n  # script: $0"\n')):
+            with self.subTest(rel=rel):
+                self.write(rel, text)
+                self.assert_source_guard_missing(rel)
+
+    def test_source_guard_requires_bash_shebang(self):
+        # 判定は bash の BASH_SOURCE と return の受け付け方に頼るので、ほかのシェルや、意味の変わるオプション（-s は
+        # 標準入力から読み、-i は対話シェルになる）では確かめられない。1 行目がシバンでないものも同じ。
+        body = SOURCE_GUARD + 'cd "$(dirname "$0")"\n'
+        for name, first in (("zsh", "#!/bin/zsh\n"), ("sh", "#!/bin/sh\n"), ("cr", "#!/bin/bash" + chr(13) + "\n"),
+                            ("stdin option", "#!/bin/bash -s\n"), ("interactive option", "#!/bin/bash -i\n"),
+                            ("env with option", "#!/usr/bin/env bash -e\n"), ("comment first", "# 説明\n#!/bin/bash\n"),
+                            ("no shebang", "")):
+            with self.subTest(case=name):
+                self.write("x/y.sh", first + body)
+                code, out = self.check()
+                self.assertEqual(code, 1, out)
+                self.assertIn("  x/y.sh: uses $0 or BASH_SOURCE but the first line is not #!/bin/bash",
+                              check_section(out, "source-guard"), out)
+
+    def test_source_guard_requires_sh_name(self):
+        # 判定は、名前が .sh で終わらない $0 を拒む（プロセス置換などの名前で渡す形を止めるため）。.command や大文字の
+        # 拡張子では、直接実行しても拒まれる。
+        for rel in ("setup.command", "x/Z.SH"):
+            with self.subTest(rel=rel):
+                self.write(rel, "#!/bin/bash\n" + SOURCE_GUARD + 'cd "$(dirname "$0")"\n')
+                code, out = self.check()
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"  {rel}: uses $0 or BASH_SOURCE but its name does not end in .sh",
+                              check_section(out, "source-guard"), out)
+
+    def test_source_guard_hint_lines_pass(self):
+        # 失敗のメッセージが示す判定の行を、そのまま（2・3 行目を字下げして）入れれば通る。
+        self.write("x/y.sh", '#!/bin/bash\ncd "$(dirname "$0")"\n')
+        _, out = self.check()
+        marker = "indenting only the 2nd and 3rd: "
+        line = next((x for x in check_section(out, "source-guard").splitlines() if marker in x), "")
+        self.assertIn(marker, line, out)
+        hint = line.split(marker, 1)[1]
+        self.assertTrue(hint.endswith(")"), line)
+        parts = hint[:-1].split(" / ")
+        self.assertEqual(len(parts), 4, line)
+        guard = "".join(("  " if i in (1, 2) else "") + part + "\n" for i, part in enumerate(parts))
+        self.write("x/y.sh", "#!/bin/bash\n" + guard + 'cd "$(dirname "$0")"\n')
+        _, out = self.check()
+        self.assertIn("PASS source-guard\n", out)
+
+    def test_untracked_script_without_source_guard_fails(self):
+        # push する前に手元で実行したとき、git add 前の新しいスクリプトも見る。
+        self.write("claude/scripts/x.sh", '#!/bin/bash\nscript_dir=$(cd "$(dirname "$0")" && pwd)\n', add=False)
+        self.assert_source_guard_missing("claude/scripts/x.sh")
+
+    def test_source_guard_after_other_line_fails(self):
+        # 判定より前の行は、source されたときも動く（set は呼び出し元に残り、exit は呼び出し元を閉じる）。シェルが空白と
+        # みなさない文字（NBSP・CR）だけの行も、空行とはみなさない。
+        darwin = 'if [ "$(uname)" != "Darwin" ] ; then\n  echo "This is not macOS!"\n  exit 1\nfi\n'
+        for name, before in (("set", "set -euo pipefail\n"), ("darwin", darwin), ("script dir", SCRIPT_DIR_LINE),
+                             ("nbsp line", chr(0xA0) + "\n"), ("cr line", chr(13) + "\n")):
+            with self.subTest(case=name):
+                self.write("x/y.sh", "#!/bin/bash\n" + before + SOURCE_GUARD + SCRIPT_DIR_LINE)
+                self.assert_source_guard_missing("x/y.sh")
+
+    def test_source_guard_lookalikes_fail(self):
+        # 判定に似ていても、条件の欠けた形、source されたときに確実に戻らない形、直接実行でないときに進む形、子シェルの
+        # 中で動く形は数えない。前の判定（source だけを拒む形）も数えない。
+        g = SOURCE_GUARD
+        last = "return 1 2>/dev/null || exit 1"
+        previous = ('if (return 0 2>/dev/null); then\n  echo "Run this script directly instead of sourcing it." >&2\n'
+                    '  return 1\nfi\n')
+        crlf = ("#!/bin/bash\n" + g + SCRIPT_DIR_LINE).replace("\n", chr(13) + "\n")
+        for name, text in (("previous", previous),
+                           ("return only", g.replace(last, "return 1")),
+                           ("exit only", g.replace(last, "exit 1")),
+                           ("no empty check", g.replace('[ -z "${BASH_SOURCE[0]:-}" ] || ', "")),
+                           ("no source check", g.replace('[ "${BASH_SOURCE[0]}" != "$0" ] || ', "")),
+                           ("no suffix check", g.replace('[ "${0%.sh}" = "$0" ] || ', "")),
+                           ("no file check", g.replace('[ ! -f "$0" ] || ', "")),
+                           ("no return check", g.replace(" || (return 0 2>/dev/null)", "")),
+                           ("no subshell", g.replace("(return 0 2>/dev/null)", "return 0 2>/dev/null")),
+                           ("other message", g.replace("not by sourcing, evaluating or piping it.", "please.")),
+                           ("no stderr", g.replace(" >&2", "")),
+                           ("indented if", "  " + g),
+                           ("indented fi", g.replace("\nfi\n", "\n  fi\n")),
+                           ("unindented echo", g.replace("  echo", "echo")),
+                           ("pipe on fi", g.replace("\nfi\n", "\nfi | cat\n")),
+                           ("blank inside", g.replace("\n  return", "\n\n  return")),
+                           ("comment inside", g.replace("\n  return", "\n  # 戻る\n  return")),
+                           ("one line", g.replace("; then\n  ", "; then ").replace("\n  ", "; ").replace("\nfi\n", "; fi\n"))):
+            with self.subTest(case=name):
+                self.write("x/y.sh", "#!/bin/bash\n" + text + SCRIPT_DIR_LINE)
+                self.assert_source_guard_missing("x/y.sh")
+        with self.subTest(case="crlf"):
+            self.write("x/y.sh", crlf)
+            self.assert_source_guard_missing("x/y.sh")
+
+    def test_source_guard_unreadable_fails(self):
+        # 読めないファイル、通常のファイルでないもの、途中のディレクトリが symlink のもの（リポジトリの外を指すものも、
+        # 中の別の場所を指すものも）は、判定を確かめられないので失敗にする。symlink の先は読まない。CI のログは公開
+        # されるので、例外の本文（絶対パス）は出さない。
+        guarded = "#!/bin/bash\n" + SOURCE_GUARD + 'cd "$(dirname "$0")"\n'
+        outside = Path(tempfile.mkdtemp(prefix="check-repo-outside-"))
+        self.addCleanup(shutil.rmtree, outside)
+        (outside / "y.sh").write_text(guarded, encoding="utf-8")
+        self.write("z/y.sh", guarded)
+        parent_link = "a parent directory is a symlink, so the source guard is not checked"
+        cases = [("x/link.sh", "not a regular file, so the source guard is not checked"),
+                 ("x/latin1.sh", "cannot read (UnicodeDecodeError), so the source guard is not checked"),
+                 ("x/out/y.sh", parent_link), ("x/in/y.sh", parent_link)]
+        if os.geteuid() != 0:
+            cases.append(("x/locked.sh", "cannot read (PermissionError), so the source guard is not checked"))
+            cases.append(("x/locked/y.sh", "cannot read (PermissionError), so the source guard is not checked"))
+        for rel, fragment in cases:
+            with self.subTest(rel=rel):
+                path = self.root / rel
+                parent = path.parent
+                parent.mkdir(parents=True, exist_ok=True)
+                if rel == "x/link.sh":
+                    path.symlink_to("../README.md")
+                elif rel == "x/latin1.sh":
+                    path.write_bytes(b'#!/bin/bash\n# \xe9\ncd "$(dirname "$0")"\n')
+                elif rel == "x/locked.sh":
+                    path.write_text('#!/bin/bash\ncd "$(dirname "$0")"\n', encoding="utf-8")
+                else:
+                    path.write_text(guarded, encoding="utf-8")
+                self.git("add", "--", rel)
+                if rel == "x/locked.sh":
+                    path.chmod(0)
+                elif rel == "x/locked/y.sh":
+                    parent.chmod(0)
+                    self.addCleanup(parent.chmod, 0o755)
+                elif rel in ("x/out/y.sh", "x/in/y.sh"):
+                    # 追跡した後で、親のディレクトリを、判定のある y.sh を置いた場所への symlink に差し替える。
+                    path.unlink()
+                    parent.rmdir()
+                    parent.symlink_to(outside if rel == "x/out/y.sh" else Path("../z"))
+                code, out = self.check()
+                self.assertEqual(code, 1, out)
+                section = check_section(out, "source-guard")
+                self.assertIn(f"  {rel}: {fragment}", section, out)
+                for hidden in (self.root, self.root.resolve(), outside, outside.resolve()):
+                    self.assertNotIn(str(hidden), section, out)
+                self.git("rm", "-q", "-f", "--cached", "--", rel)
+                if rel == "x/locked/y.sh":
+                    parent.chmod(0o755)
+                if parent.is_symlink():
+                    parent.unlink()
+                else:
+                    path.unlink()
 
     def test_unreadable_script_fails_per_file(self):
         # 1 本読めないだけで検査全体を 1 件の例外にせず、ほかのスクリプトも調べる。絶対パスは出さない。
@@ -2210,7 +2458,7 @@ class CheckRepoTests(unittest.TestCase):
     def test_link_source_missing_fails(self):
         # リンク元を消したり名前を変えたりしても、ln -snf は切れたリンクを黙って作る。
         self.write("ghostty/link.sh", link_script(body='ln -snfv "$SCRIPT_DIR/config" "$HOME/.config/ghostty/config"\n'))
-        self.assert_fails("FAIL link-sources", "ghostty/link.sh:10: link source ghostty/config is not in the repository")
+        self.assert_fails("FAIL link-sources", "ghostty/link.sh:15: link source ghostty/config is not in the repository")
         self.write("ghostty/config", "font-size = 12\n")
         self.assert_passes()
 
@@ -2264,7 +2512,7 @@ class CheckRepoTests(unittest.TestCase):
                 ('link () { ln -snfv "$SCRIPT_DIR/link.sh" "$HOME/x"; }\n', "cannot tell the link source")):
             with self.subTest(body=body):
                 self.write("ghostty/link.sh", link_script(body=body))
-                self.assert_fails("FAIL link-sources", "ghostty/link.sh:10:", fragment)
+                self.assert_fails("FAIL link-sources", "ghostty/link.sh:15:", fragment)
 
     def test_link_source_messages_hide_user_paths(self):
         # CI のログは公開されるので、リンク元に書かれたユーザー名を出さない（local-paths と同じ）。
@@ -2282,7 +2530,7 @@ class CheckRepoTests(unittest.TestCase):
         self.write("bin/link.sh", link_script(body=body))
         self.assert_passes()
         self.write("ghostty/link.sh", link_script(body=body))
-        self.assert_fails("FAIL link-sources", "ghostty/link.sh:11:", "cannot tell the link source")
+        self.assert_fails("FAIL link-sources", "ghostty/link.sh:16:", "cannot tell the link source")
 
     def test_ghostty_unbound_arrow_without_zsh_binding_fails(self):
         # unbind にしたキーはシェルに届き、zsh に割り当てがないと列の残り（;11A）が入力行に入る。Ghostty 1.4.0 が受け付ける
@@ -2916,6 +3164,65 @@ class CheckRepoTests(unittest.TestCase):
         self.write("docs/a b.md", "# A\n")
         self.write("README.md", README + "[x](docs/a%20b.md)\n")
         self.assert_passes()
+
+
+class SourceGuardRuntimeTests(unittest.TestCase):
+    """検査が求める判定（SOURCE_GUARD。test_source_guard_forms_pass で check-repo.py が受け付けることを確かめている）を、
+    実際の bash で動かす。CI では、ランナーの bash（Linux では bash 5）でも確かめる。"""
+
+    def setUp(self):
+        self.bash = shutil.which("bash")
+        if self.bash is None:
+            self.skipTest("bash is not installed")
+        tmp = tempfile.TemporaryDirectory(prefix="check-repo-guard-")
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.script = self.dir / "g.sh"
+        self.script.write_text("#!/bin/bash\n" + SOURCE_GUARD + "echo PROCEEDED\n", encoding="utf-8")
+        self.script.chmod(0o755)
+        (self.dir / "link.sh").symlink_to("g.sh")
+        (self.dir / "noext").symlink_to("g.sh")
+        # 起動ファイルを読ませない。
+        self.env = {k: v for k, v in os.environ.items() if k not in ("BASH_ENV", "ENV")}
+
+    def run_in_dir(self, args, stdin=subprocess.DEVNULL, text_input=None):
+        if text_input is not None:
+            return subprocess.run(args, cwd=self.dir, env=self.env, input=text_input, capture_output=True, text=True,
+                                  timeout=10)
+        return subprocess.run(args, cwd=self.dir, env=self.env, stdin=stdin, capture_output=True, text=True, timeout=10)
+
+    def test_source_guard_proceeds_when_run_directly_in_bash(self):
+        for args in (["./g.sh"], ["./link.sh"], [self.bash, "g.sh"], [self.bash, str(self.script)]):
+            with self.subTest(args=args):
+                cp = self.run_in_dir(args)
+                self.assertEqual((cp.returncode, cp.stdout), (0, "PROCEEDED\n"), cp.stderr)
+
+    def test_source_guard_refuses_other_loads_in_bash(self):
+        text = self.script.read_text(encoding="utf-8")
+        # source と関数の中の eval は、判定の return 1 で戻り、呼び出し元は続く。
+        for args in ([self.bash, "-c", 'source ./g.sh; echo "rc=$?"'],
+                     [self.bash, "-c", 'source "$0"; echo "rc=$?"', "./g.sh"],
+                     [self.bash, "-c", 'f() { eval "$(cat ./g.sh)"; }; f; echo "rc=$?"']):
+            with self.subTest(args=args):
+                cp = self.run_in_dir(args)
+                self.assertEqual(cp.stdout, "rc=1\n", cp.stderr)
+                self.assertIn(SOURCE_GUARD_MESSAGE, cp.stderr)
+        # 標準入力・-c・プロセス置換・/dev/stdin・.sh で終わらない名前は、判定の exit 1 で終わる。
+        with self.script.open(encoding="utf-8") as stdin:
+            cases = [("stdin", [self.bash], text),
+                     ("-c", [self.bash, "-c", text], None),
+                     ("-c with $0", [self.bash, "-c", text, "./g.sh"], None),
+                     ("process substitution", [self.bash, "-c", "bash <(cat ./g.sh)"], None),
+                     ("/dev/stdin", [self.bash, "/dev/stdin"], None),
+                     ("no .sh", ["./noext"], None)]
+            for name, args, text_input in cases:
+                with self.subTest(case=name):
+                    if name == "/dev/stdin":
+                        cp = self.run_in_dir(args, stdin=stdin)
+                    else:
+                        cp = self.run_in_dir(args, text_input=text_input)
+                    self.assertEqual((cp.returncode, cp.stdout), (1, ""), cp.stderr)
+                    self.assertIn(SOURCE_GUARD_MESSAGE, cp.stderr)
 
 
 if __name__ == "__main__":
