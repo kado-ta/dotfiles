@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-07
 ---
 
@@ -26,7 +26,7 @@ created: 2026-12-07
 | 実物の設定を崩すと失敗する | `claude/settings.json` の写しで `check_egm` を呼ぶ（scratchpad のスクリプト） | `ref` なし・`autoUpdate` なし・deny なし・宣言なし（有効のまま）の 4 通りで、それぞれの文で失敗した。3 か所をまとめて消すと通った。workbook-intake は今の設定で通った |
 | 実物の設定を崩すと、CLI でも egm だけが失敗する | `ref` を消した写しを持つ一時リポジトリで `check-repo.py <一時リポジトリ>` | 終了コード 1。`FAIL egm` だけで、ほかは PASS |
 | リポジトリの規約 | `git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' \| xargs -0 shellcheck -S warning`、`actionlint`、`zizmor --offline .` | いずれも終了コード 0。zizmor は指摘なし |
-| CI | `gh pr checks` | PR の後に確かめる |
+| CI | `gh pr checks`、`gh run list --commit <マージコミット>` | PR 231 では、Repository checks と Detect hook test changes が pass。Hook regression tests は、フックを変えていないので skip。マージの後の main の CI（fffaacf）も success |
 
 <a name="review"></a>
 
