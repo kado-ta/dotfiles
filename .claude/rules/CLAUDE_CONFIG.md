@@ -103,14 +103,16 @@ Edit・Write ツールは sandbox の外で動くので、`permissions` の規�
 
 ## Codex の受け渡し（codex-handoff）
 
-個人スキル `/codex-handoff` のスクリプトは sandbox の中で動き、ユーザーが通常のターミナルに貼るコマンドを組み立てる。そのコマンドは sandbox の外でユーザーの権限で動くので、sandbox から書ける場所を読み書きさせない。`check-repo.py` の `codex-handoff` が次を確かめる。
+個人スキル `/codex-handoff` のスクリプトは sandbox の中で動き、ユーザーが通常のターミナルに貼るコマンドを組み立てる。そのコマンドは sandbox の外でユーザーの権限で動くので、コマンド自体には sandbox から書ける場所のファイルを読み書きさせない（起動した Codex は作業ツリーを読み、直下の `AGENTS.md` などを指示として読む。下の `agents:` の項目）。`check-repo.py` の `codex-handoff` が次を確かめる。
 
 - `permissions.allow` は、スクリプトの決まった 5 つの形（`prepare review`・`prepare full`・`prepare challenge`・`wait`・`result`）の完全一致だけ。allow の規則は auto モードの分類器を通さないので、ワイルドカードの規則（`Bash(~/*)` など）がスクリプトの任意の引数に当たらないことも、照合で確かめる。5 つに当たる deny・ask は、allow より先に評価されて待ち受けを止めるので拒否する。スクリプトは `excludedCommands` に入れない（`push-permissions` がラッパーとの完全一致を確かめている）。書き換えられたスクリプトが動いても、sandbox の中にとどまる。
 - 完了の目印は `~/Library/Caches/codex-handoff/<セッション>/<prepare ごとの nonce>/` に、貼ったコマンドが作る。sandbox からは読めるが書けない場所（2026-11-28 に実測）なので、sandbox の中のプロセスが目印を symlink に差し替えて、貼ったコマンドにほかのファイルを上書きさせることはできない。`~` で起動したセッションでは allowWrite の `.` に入るので、`sandbox.filesystem.denyWrite` と `permissions.deny` の `Edit(…/**)` にも置き、`allowWrite` で覆わない。`sandbox.enabled` が false だと、Bash が sandbox の外で動き、denyWrite が効かない（`Edit(…)` の deny は Edit・Write ツールにだけ効き、Bash は止めない）。
 - challenge のプロンプトは、`prepare` が sandbox の中で読み（symlink・ハードリンク・symlink を通る場所は拒否）、貼るコマンドに埋め込んでパイプで渡す。貼った時点で sandbox から書ける場所のファイルを読まない。
 - state（`$TMPDIR/codex-handoff/<セッション>/state.json`）は sandbox から書けるので、書き換えられると `wait`・`result` の表示を誤らせられる。コマンドの組み立てには使わない。`prepare`・`wait` が nonce を、`result` が絞り込みの基点を出し、Claude が見比べる（SKILL.md）。
+- `prepare` の出力のうち、sandbox の中で決められる値を含む行（`scope:`・merge-base からの変更の一覧・`prompt:`・`status:`・`agents:`）は、`visible()` で見えない文字と行の区切りの文字（U+2028 など）をエスケープし、1 行に収める。Claude は `command:` の次の行をコマンドとして渡すので、ファイル名などで偽の見出しを作らせない。`status:` の行は、KAD-42 の 3 回目の `/review` まで通していなかった（Linear の KAD-160）。
+- `prepare` は、Codex がリポジトリの直下で開く `AGENTS.override.md`・`AGENTS.md` のうち、git が無視している・index に skip-worktree か assume-unchanged の印がある・symlink のどれかで git の差分に出ないものを、`agents:` の行に出す（Claude が受け渡しのメッセージでユーザーに伝える。SKILL.md の 3 と 5）。表示だけで、守りではない。この 3 つのほかの理由で見えない変更と、`prepare` から貼るまでの間の書き換えは出ない。大文字と小文字を区別しないボリュームでは `agents.md` や長い s（U+017F）を使った名前も同じファイルとして開かれ、git の icase は ASCII の文字しか同じとみなさないので、直下の項目（index・無視されたもの・作業ツリー）を挙げ、Codex の名前と casefold で同じになり、同じファイルを指す名前だけを照らす（ハードリンクの別の名前の状態を移さない）。ほかの名前は `lstat` しないので、sandbox の denyRead に当たる名前（`.env` など。`lstat` も拒否される）にも触れない。git の照会は pathspec の解釈を変える環境変数（`GIT_LITERAL_PATHSPECS` など）を外して動かし、回数の上限の判定の後に行い、照会に失敗したら state を書き換えずに止める。
 
-差分の外に残る経路（worktree の git ディレクトリ、Codex のプロジェクトの設定、比べる base を sandbox の refs で動かせること）は、Linear の KAD-42 に記録している。経緯は [docs/work/20261128_KAD-38_codex-handoff/test-report.md](../../docs/work/20261128_KAD-38_codex-handoff/test-report.md#review) を参照する。
+差分の外に残る経路のうち、worktree の git ディレクトリは Linear の KAD-42、Codex のプロジェクトの設定は [Codex の設定ディレクトリ](#codex-dir)、比べる base を sandbox の refs で動かせることは Linear の KAD-142 にある。経緯は [docs/work/20261128_KAD-38_codex-handoff/test-report.md](../../docs/work/20261128_KAD-38_codex-handoff/test-report.md#review) を参照する。
 
 <a name="git-rerere"></a>
 
