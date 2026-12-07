@@ -21,6 +21,9 @@
       "Edit(/setup.command)",
       "Edit(/CLAUDE.md)",
       "Edit(/.claude/rules/**)"
+    ],
+    "deny": [
+      "Edit(/.claude/worktrees/**)"
     ]
   },
   "sandbox": {
@@ -41,7 +44,8 @@
         "./init.command",
         "./setup.command",
         "./CLAUDE.md",
-        "./.claude/rules"
+        "./.claude/rules",
+        "./.claude/worktrees"
       ]
     }
   }

@@ -449,7 +449,11 @@ PROJECT_DENY_WRITE = (
     "./setup.command",
     "./CLAUDE.md",
     "./.claude/rules",
+    "./.claude/worktrees",
 )
+# ~/dotfiles で起動したセッションから worktree の下に書かせない。worktree のセッションでは、
+# 規則の起点がその worktree なので、その中の .claude/worktrees にだけ当たる。
+PROJECT_DENY = ("Edit(/.claude/worktrees/**)",)
 
 HOOK_SCRIPT = re.compile(r"\.claude/(?:hooks|scripts)/")
 # パスの先頭がシェルの変数（$T・${T}）なら、その変数の下の階層なので外す。パスの途中の /Users/ でも、
@@ -1265,6 +1269,8 @@ def check_project_permissions(root):
     ]
     ask = set(settings.get("permissions", {}).get("ask", []))
     errors += [f"{PROJECT_SETTINGS}: permissions.ask lacks {rule}" for rule in PROJECT_ASK if rule not in ask]
+    deny = set(settings.get("permissions", {}).get("deny", []))
+    errors += [f"{PROJECT_SETTINGS}: permissions.deny lacks {rule}" for rule in PROJECT_DENY if rule not in deny]
     deny_write = set(settings.get("sandbox", {}).get("filesystem", {}).get("denyWrite", []))
     errors += [
         f"{PROJECT_SETTINGS}: sandbox.filesystem.denyWrite lacks {path}" for path in PROJECT_DENY_WRITE if path not in deny_write
