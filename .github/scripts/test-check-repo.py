@@ -152,8 +152,12 @@ AGENT_DEF = ("---\nname: docs-researcher\ndescription: Use for official docs.\n"
 README = "## Foo Bar\n\n[x](#foo-bar)\n\n"
 PARANOID_CONFIG = '[settings]\nparanoid = ["config", "env_files"]\n'
 GITCONFIG = "[merge]\n\tff = false\n[rerere]\n\tenabled = false\n"
-# リンク用のスクリプト（aws/link.sh の形）の部品。判定は SCRIPT_DIR= の後に置き、その前には空行・コメント・set・
-# SCRIPT_DIR=・if/echo/exit/fi の確認だけを置く。
+# リンク用のスクリプト（aws/link.sh の形）の部品。判定は SCRIPT_DIR= の後に置き、その前には空行・コメント・先頭の source の
+# 判定・set・SCRIPT_DIR=・if/echo/exit/fi の確認だけを置く。
+SOURCE_GUARD = ('if [ -z "${BASH_SOURCE[0]:-}" ] || [ "${BASH_SOURCE[0]}" != "$0" ] || [ "${0%.sh}" = "$0" ] || '
+                '[ ! -f "$0" ] || (return 0 2>/dev/null); then\n'
+                '  echo "Run this script directly, not by sourcing, evaluating or piping it." >&2\n'
+                '  return 1 2>/dev/null || exit 1\nfi\n')
 SCRIPT_DIR_LINE = 'SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)\n'
 GUARD = 'if [ -f "$SCRIPT_DIR/../.git" ]; then\n  echo "$SCRIPT_DIR is in a git worktree." >&2\n  exit 1\nfi\n'
 # リンク元は本物の aws/link.sh と同じく変数で渡す（link-sources が LINK_SOURCE_VARIABLES で飛ばす）。aws/config は
@@ -301,8 +305,18 @@ def egm_settings():
 
 
 def link_script(before="", guard=GUARD, body=LINK_BODY):
-    """before がなければ、body は 10 行目から始まる。"""
-    return "#!/bin/bash -e\n\n" + before + SCRIPT_DIR_LINE + "\n" + guard + "\n" + body
+    """before がなければ、body は 15 行目から始まる。"""
+    return "#!/bin/bash -e\n\n" + SOURCE_GUARD + "\n" + before + SCRIPT_DIR_LINE + "\n" + guard + "\n" + body
+
+
+def check_section(out, name):
+    """check-repo.py の出力から、検査 name の節（PASS・FAIL の行から、次の検査の行の前まで）を返す。なければ空の文字列。"""
+    lines = out.splitlines(keepends=True)
+    for i, line in enumerate(lines):
+        if line in (f"PASS {name}\n", f"FAIL {name}\n"):
+            end = next((j for j in range(i + 1, len(lines)) if lines[j].startswith(("PASS ", "FAIL "))), len(lines))
+            return "".join(lines[i:end])
+    return ""
 
 
 def project_settings():
@@ -2011,8 +2025,41 @@ class CheckRepoTests(unittest.TestCase):
         self.assertEqual(code, 1, out)
         section = out.split("FAIL link-guard\n", 1)[-1].split("\nPASS ", 1)[0]
         self.assertEqual(section.strip().splitlines(), [
-            "aws/link.sh:3: only blank lines, comments, set, SCRIPT_DIR=... and if/echo/exit/fi checks may come before "
-            "the worktree guard"], out)
+            "aws/link.sh:8: only blank lines, comments, the source guard, set, SCRIPT_DIR=... and if/echo/exit/fi checks "
+            "may come before the worktree guard"], out)
+
+    def test_link_guard_allows_source_guard(self):
+        # 先頭の source の判定（KAD-22）は、worktree の判定より前に置く。setUp の aws/link.sh は link_script() の形。
+        code, out = self.check()
+        self.assertIn("PASS link-guard\n", out)
+
+    def test_link_guard_rejects_source_guard_lines_elsewhere(self):
+        # 読み飛ばすのは先頭の判定の 4 行だけ。ほかの場所の return 行や、set の後に置いた判定は、前置きとして拒む。
+        # 拒んだ行を番号で比べる（メッセージがあるかだけでは、一部の行が誤って許されても通る）。set の後に置いた判定の
+        # echo と fi は、前置きの形として許される。
+        message = ("only blank lines, comments, the source guard, set, SCRIPT_DIR=... and if/echo/exit/fi checks "
+                   "may come before the worktree guard")
+        moved = ("#!/bin/bash -e\nset -euo pipefail\n" + SOURCE_GUARD + SCRIPT_DIR_LINE + "\n" + GUARD + "\n" + LINK_BODY)
+        for name, text, numbers in (("return elsewhere", link_script(before="return 1 2>/dev/null || exit 1\n"), [8]),
+                                    ("after set", moved, [3, 5])):
+            with self.subTest(case=name):
+                self.write("aws/link.sh", text)
+                code, out = self.check()
+                self.assertEqual(code, 1, out)
+                self.assertEqual(check_section(out, "link-guard").splitlines()[1:],
+                                 [f"  aws/link.sh:{n}: {message}" for n in numbers], out)
+
+    def test_link_guard_rejects_source_guard_with_odd_line_breaks(self):
+        # link-guard も source-guard と同じく \n だけで行を分ける。判定の行に混ぜた CR などを、判定として読み飛ばさない。
+        first = SOURCE_GUARD.split("\n", 1)[0] + "\n"
+        for name, newline in (("crlf", "\r\n"), ("cr", "\r"), ("vt", "\v"), ("line separator", chr(0x2028))):
+            with self.subTest(case=name):
+                text = link_script().replace(first, first[:-1] + newline, 1)
+                self.assertNotEqual(text, link_script())
+                self.write("aws/link.sh", text)
+                code, out = self.check()
+                self.assertEqual(code, 1, out)
+                self.assertIn("only blank lines, comments, the source guard", check_section(out, "link-guard"), out)
 
     def test_unreadable_script_fails_per_file(self):
         # 1 本読めないだけで検査全体を 1 件の例外にせず、ほかのスクリプトも調べる。絶対パスは出さない。
@@ -2052,7 +2099,7 @@ class CheckRepoTests(unittest.TestCase):
     def test_link_source_missing_fails(self):
         # リンク元を消したり名前を変えたりしても、ln -snf は切れたリンクを黙って作る。
         self.write("ghostty/link.sh", link_script(body='ln -snfv "$SCRIPT_DIR/config" "$HOME/.config/ghostty/config"\n'))
-        self.assert_fails("FAIL link-sources", "ghostty/link.sh:10: link source ghostty/config is not in the repository")
+        self.assert_fails("FAIL link-sources", "ghostty/link.sh:15: link source ghostty/config is not in the repository")
         self.write("ghostty/config", "font-size = 12\n")
         self.assert_passes()
 
@@ -2106,7 +2153,7 @@ class CheckRepoTests(unittest.TestCase):
                 ('link () { ln -snfv "$SCRIPT_DIR/link.sh" "$HOME/x"; }\n', "cannot tell the link source")):
             with self.subTest(body=body):
                 self.write("ghostty/link.sh", link_script(body=body))
-                self.assert_fails("FAIL link-sources", "ghostty/link.sh:10:", fragment)
+                self.assert_fails("FAIL link-sources", "ghostty/link.sh:15:", fragment)
 
     def test_link_source_messages_hide_user_paths(self):
         # CI のログは公開されるので、リンク元に書かれたユーザー名を出さない（local-paths と同じ）。
@@ -2124,7 +2171,7 @@ class CheckRepoTests(unittest.TestCase):
         self.write("bin/link.sh", link_script(body=body))
         self.assert_passes()
         self.write("ghostty/link.sh", link_script(body=body))
-        self.assert_fails("FAIL link-sources", "ghostty/link.sh:11:", "cannot tell the link source")
+        self.assert_fails("FAIL link-sources", "ghostty/link.sh:16:", "cannot tell the link source")
 
     def test_ghostty_unbound_arrow_without_zsh_binding_fails(self):
         # unbind にしたキーはシェルに届き、zsh に割り当てがないと列の残り（;11A）が入力行に入る。Ghostty 1.4.0 が受け付ける

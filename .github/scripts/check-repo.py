@@ -179,6 +179,22 @@ LINK_GUARD_PRELUDE = (
     re.compile(r"\s*exit [0-9]+\s*"),
     SHELL_FI_LINE,
 )
+# 先頭の source の判定（KAD-22）。source・eval・標準入力・-c・プロセス置換などで読み込まれると、$0 や BASH_SOURCE から
+# 求めた場所がスクリプトの場所にならないことがあり、set や exit も呼び出し元のシェルに効く。判定は、bash が .sh で終わる
+# 通常のファイルを直接実行したときのほかは拒む。シバンと先頭のコメント・空行の直後の 4 行に置く。字下げは 2・3 行目だけで、
+# 行末の空白・コメント・CR は許さない。先頭の行を飛ばすときの空白も、シェルが空白とみなす空白とタブだけにする（\s は CR や
+# NBSP にも当たる）。
+SOURCE_GUARD_SKIP = re.compile(r"[ \t]*(?:#.*)?")
+SOURCE_GUARD_TEXT = (
+    'if [ -z "${BASH_SOURCE[0]:-}" ] || [ "${BASH_SOURCE[0]}" != "$0" ] || [ "${0%.sh}" = "$0" ] || [ ! -f "$0" ] '
+    '|| (return 0 2>/dev/null); then',
+    # bin/check-local.py は、行のどこかに source・eval の語があると、後の変数を展開しない。メッセージにその語を入れない。
+    'echo "Run this script directly, not by sourcing, evaluating or piping it." >&2',
+    "return 1 2>/dev/null || exit 1",
+    "fi",
+)
+SOURCE_GUARD_LINES = tuple(re.compile((r"[ \t]+" if i in (1, 2) else "") + re.escape(line))
+                           for i, line in enumerate(SOURCE_GUARD_TEXT))
 # 前置きの if の深さを数えるための fi と、1 行で閉じる if（…; fi）。
 SHELL_FI = re.compile(r"\s*fi\b")
 SHELL_ONE_LINE_FI = re.compile(r";\s*fi\b")
@@ -1325,13 +1341,23 @@ def guard_exits(lines):
     return False
 
 
+def source_guard_span(lines):
+    """先頭の空行・コメントを飛ばした直後の 4 行が source の判定なら、その 0 始まりの半開区間を返す。なければ None。"""
+    start = next((i for i, line in enumerate(lines) if not SOURCE_GUARD_SKIP.fullmatch(line)), len(lines))
+    block = lines[start:start + len(SOURCE_GUARD_LINES)]
+    if len(block) == len(SOURCE_GUARD_LINES) and all(p.fullmatch(line) for p, line in zip(SOURCE_GUARD_LINES, block)):
+        return start, start + len(SOURCE_GUARD_LINES)
+    return None
+
+
 def check_link_guard(root):
     errors = []
     for rel in repo_files(root):
         if not rel.endswith(".sh") or rel.startswith(LINK_GUARD_EXEMPT):
             continue
         try:
-            lines = (root / rel).read_text(encoding="utf-8").splitlines()
+            # source-guard と同じく、改行を変換せずにバイトで読み、\n だけで分ける（CR などを含む判定の行を読み飛ばさない）。
+            lines = (root / rel).read_bytes().decode("utf-8").split("\n")
         except (OSError, UnicodeDecodeError) as e:
             # 1 本読めないだけで、ほかのスクリプトの結果を隠さない。CI のログは公開されるので、例外の本文（絶対パス）は出さない。
             errors.append(f"{rel}: cannot read ({type(e).__name__}), so the worktree guard is not checked")
@@ -1347,10 +1373,14 @@ def check_link_guard(root):
                           'followed by only echo "..." lines and exit 1)')
             continue
         depth, script_dir = 0, False
+        # 先頭の source の判定の 4 行だけを読み飛ばす。前置きに許す行の形は広げない（ほかの場所の return 1 などは拒む）。
+        skipped = range(*(source_guard_span(lines) or (0, 0)))
         for n, line in enumerate(lines[:start], 1):
+            if n - 1 in skipped:
+                continue
             if not any(p.fullmatch(line) for p in LINK_GUARD_PRELUDE):
-                errors.append(f"{rel}:{n}: only blank lines, comments, set, SCRIPT_DIR=... and if/echo/exit/fi checks "
-                              "may come before the worktree guard")
+                errors.append(f"{rel}:{n}: only blank lines, comments, the source guard, set, SCRIPT_DIR=... and "
+                              "if/echo/exit/fi checks may come before the worktree guard")
             # 前置きの if の中の SCRIPT_DIR= は、条件しだいで実行されない。
             elif depth == 0 and LINK_GUARD_SCRIPT_DIR.fullmatch(line):
                 script_dir = True
