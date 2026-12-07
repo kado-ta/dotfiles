@@ -34,7 +34,7 @@ https://help.salesforce.com/s/articleView?id=<id>&language=<language>&type=<type
 |---|---|---|
 | 403 / 429 | アクセス拒否 | 再試行せず、報告する |
 | 記事の見出しと本文の段落がある | 成功 | 本文を読んで答える。`Loading` / `CSS Error` が併記されていても成功 |
-| `We looked high and low but couldn't find that page.` | 記事が存在しない | `id` を確認する |
+| `We couldn't find the page you're looking for.` か `We looked high and low but couldn't find that page.` | 記事が存在しない | `id` を確認する |
 | 全体が 150 字前後で `Loading` / `Sorry to interrupt` / `CSS Error` / `Refresh` だけ | 本文が JS でしか出ない | URL を整えていなければ、整えて 1 回だけ再取得する。整えた URL でも同じなら[本文を読めないとき](#no-body)へ |
 | ヘッダが `truncated to the first N` で、逐語部分が目次だけ | 未確定 | 結果が示す `offset` で読み進める。ヘッダに `truncated` が出なくなるまで繰り返す |
 | 最後まで目次だけで、`[Content truncated due to length...]` で終わる | 本文が読み取り範囲の外にある（JS の問題ではない） | [本文を読めないとき](#no-body)へ |
@@ -43,7 +43,7 @@ https://help.salesforce.com/s/articleView?id=<id>&language=<language>&type=<type
 ## 本文を読めないとき
 
 1. WebSearch（`allowed_domains: ["help.salesforce.com"]`）で概要を探す。結果は検索の要約なので、そう明記して使う。
-2. 正確な本文が必要なら、Playwright MCP で描画して読む。`browser_navigate` で URL を開き、`browser_evaluate` の `function` に `() => document.body.innerText` を渡す（`filename` は付けない）。本文が `Loading` などのままなら、`browser_wait_for` で数秒待ってから読み直す。
+2. 正確な本文が必要なら、Playwright MCP で描画して読む。`browser_navigate` で URL を開き、`browser_evaluate` の `function` に `() => document.body.innerText` を渡す（`filename` は付けない）。本文が `Loading` などのままなら、`browser_wait_for` で数秒待ってから読み直す。描画した本文が[判定表](#judge-result)の「記事が存在しない」の文言なら、記事が存在しない。`language=ja_JP` でも、描画の途中で `language=en_US` に変わり、英語の文言が出る（2026-12-07 に確認）。
 3. Playwright MCP が使えないとき（ツールがない、起動しない）は、次のコマンドを通常のターミナル（Ghostty）で実行して出力を貼るよう、ユーザーに依頼して待つ。Sandbox の中では Chromium が起動しない。Claude Code のプロンプトで先頭に `!` を付けると出力が会話に直接入るが、セッションによっては sandbox の中で動き、失敗する。
 
    ```sh
