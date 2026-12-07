@@ -204,6 +204,7 @@
       "Edit(~/Dev/workbook_intake/**)",
       "Edit(~/.cache/uv/**)",
       "Edit(~/.local/share/uv/**)",
+      "Edit(~/.npm/**)",
       "Edit(~/Library/Caches/codex-handoff/**)",
       "mcp__claude_ai_Linear__merge_diff",
       "mcp__claude_ai_Linear__submit_diff_review",
@@ -524,6 +525,7 @@
         "~/Dev/workbook_intake",
         "~/.cache/uv",
         "~/.local/share/uv",
+        "~/.npm",
         "~/Library/Caches/codex-handoff",
         "~/.cc-crit"
       ],
