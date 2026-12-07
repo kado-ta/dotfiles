@@ -367,6 +367,14 @@ OBSIDIAN_DENY_WRITE = ("/**/.obsidian", "~/Obsidian/*/.gitignore")
 OBSIDIAN_DENY_READ = ("/**/.obsidian/plugins",)
 OBSIDIAN_DENY = ("Edit(//**/.obsidian/**)", "Read(//**/.obsidian/plugins/**)")
 OBSIDIAN_ASK = ("Edit(~/Obsidian/*/.gitignore)",)
+# Codex は trusted なリポジトリの .codex/ と ~/.codex/ を sandbox の外で読み、設定・フック・MCP のサーバーを動かす。
+# 場所を問わず .codex という名前で書かせない（大文字・小文字の違いも拒否されることを 2026-12-07 に実測）。denyWrite は
+# Bash しか止めないので、Edit・Write ツールは deny で止める。allowWrite に入れても denyWrite が勝つが、二重の守りとして
+# .codex を含むパスを入れさせない。~/.codex/AGENTS.md は codex/setup.sh が ~/dotfiles/codex へのリンクにし、sandbox は
+# リンクの先で判定するので、~ で起動したセッションのために実体の場所も Bash から書かせず、Edit は ask にする（mise の土台と同じ）。
+CODEX_DIR_DENY_WRITE = ("/**/.codex", "~/dotfiles/codex")
+CODEX_DIR_DENY = ("Edit(//**/.codex/**)",)
+CODEX_DIR_ASK = ("Edit(~/dotfiles/codex/**)",)
 # workbook-intake プラグイン。受取用フォルダには外から受け取ったブックがあり、プラグインは Claude の Bash と Read ツールが
 # 読めないことを前提にする。検査の後の差し替えを防ぐため、書き込みも止める。拒否はユーザー設定で全プロジェクトに掛ける。
 # ユーザー設定の env は全プロジェクトの MCP の定義にも展開されるので、作れないダミーにし、本物のフォルダは使うプロジェクトの
@@ -1110,6 +1118,23 @@ def check_obsidian_vault(root):
     return errors
 
 
+def check_codex_dir(root):
+    settings = load_settings(root)
+    filesystem = settings.get("sandbox", {}).get("filesystem", {})
+    deny = set(settings.get("permissions", {}).get("deny", []))
+    ask = set(settings.get("permissions", {}).get("ask", []))
+    errors = [f"{SETTINGS}: sandbox.filesystem.denyWrite lacks {path}"
+              for path in CODEX_DIR_DENY_WRITE if path not in filesystem.get("denyWrite", [])]
+    errors += [f"{SETTINGS}: permissions.deny lacks {rule}" for rule in CODEX_DIR_DENY if rule not in deny]
+    errors += [f"{SETTINGS}: permissions.ask lacks {rule}" for rule in CODEX_DIR_ASK if rule not in ask]
+    # glob の要素は見ない（codex-handoff の検査と同じ）。
+    covering = [path for path in filesystem.get("allowWrite", [])
+                if any(part.casefold() == ".codex" for part in posixpath.normpath(path).split("/"))]
+    if covering:
+        errors.append(f"{SETTINGS}: sandbox.filesystem.allowWrite {covering} covers .codex")
+    return errors
+
+
 def marketplace_pin_errors(markets, key, repo):
     """固定したマーケットプレイスの宣言（取得元・ref・autoUpdate）の誤り。宣言がないときと null のときも、消したのではなく
     壊れた宣言として扱い、すべての誤りを返す。"""
@@ -1849,6 +1874,7 @@ CHECKS = (
     ("playwright-mcp", check_playwright_mcp),
     ("linear-mcp", check_linear_mcp),
     ("obsidian-vault", check_obsidian_vault),
+    ("codex-dir", check_codex_dir),
     ("workbook-intake", check_workbook_intake),
     ("egm", check_egm),
     ("modern-web-guidance", check_modern_web_guidance),
