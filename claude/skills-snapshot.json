@@ -1,5 +1,15 @@
 {
   "agents": [
+    "egm:bootstrap_orchestrator",
+    "egm:codebase_details",
+    "egm:comprehension",
+    "egm:design_critic",
+    "egm:implementation_readiness",
+    "egm:inventive_catalyst",
+    "egm:structural",
+    "egm:style",
+    "egm:synthesizer",
+    "egm:zoom_out",
     "pstack:comment-sicko",
     "pstack:poteto-agent",
     "understand-anything:architecture-analyzer",
@@ -15,7 +25,7 @@
     "understand-anything:tour-builder"
   ],
   "gstack": {
-    "version": "1.107.0.0"
+    "version": "1.109.0.0"
   },
   "plugin_hooks": {
     "crit@crit": [
@@ -35,7 +45,7 @@
       "scopes": [
         "user"
       ],
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     "crit@crit": {
       "enabled": true,
@@ -43,6 +53,13 @@
         "user"
       ],
       "version": "1.8.18"
+    },
+    "egm@egm": {
+      "enabled": true,
+      "scopes": [
+        "user"
+      ],
+      "version": "0.2.0"
     },
     "pstack@cursor-plugins": {
       "enabled": true,
@@ -75,7 +92,7 @@
   },
   "skills": {
     "_gstack-command": {
-      "description": "sha256:a325317ae7749dc1",
+      "description": "sha256:eb1eb753dc05eb6f",
       "dmi": false,
       "hooks": null,
       "override": "off",
@@ -83,7 +100,7 @@
       "user_invocable": true
     },
     "autoplan": {
-      "description": "sha256:208bbbd5a00be9f6",
+      "description": "sha256:b9678e99de34071f",
       "dmi": false,
       "hooks": "sha256:100661e8a4deef7c",
       "override": "off",
@@ -170,6 +187,70 @@
       "provider": "crit",
       "user_invocable": true
     },
+    "egm:egm-bootstrap": {
+      "description": "sha256:499d1d1410e76b41",
+      "dmi": true,
+      "hooks": null,
+      "override": null,
+      "provider": "egm",
+      "user_invocable": true
+    },
+    "egm:egm-brainstorm": {
+      "description": "sha256:db2e9eb1bf4ed26b",
+      "dmi": true,
+      "hooks": null,
+      "override": null,
+      "provider": "egm",
+      "user_invocable": true
+    },
+    "egm:egm-draft": {
+      "description": "sha256:9aa5f1aa82b37cbe",
+      "dmi": true,
+      "hooks": null,
+      "override": null,
+      "provider": "egm",
+      "user_invocable": true
+    },
+    "egm:egm-drift-report": {
+      "description": "sha256:7168fac1f5b0dcac",
+      "dmi": true,
+      "hooks": null,
+      "override": null,
+      "provider": "egm",
+      "user_invocable": true
+    },
+    "egm:egm-lite": {
+      "description": "sha256:e64640fe7231a8e3",
+      "dmi": true,
+      "hooks": null,
+      "override": null,
+      "provider": "egm",
+      "user_invocable": true
+    },
+    "egm:egm-resolve": {
+      "description": "sha256:027ba57e71dc9ce4",
+      "dmi": true,
+      "hooks": null,
+      "override": null,
+      "provider": "egm",
+      "user_invocable": true
+    },
+    "egm:egm-review": {
+      "description": "sha256:71725121cc6dee1f",
+      "dmi": true,
+      "hooks": null,
+      "override": null,
+      "provider": "egm",
+      "user_invocable": true
+    },
+    "egm:egm-review-loop": {
+      "description": "sha256:497f0ba970dcf58f",
+      "dmi": true,
+      "hooks": null,
+      "override": null,
+      "provider": "egm",
+      "user_invocable": true
+    },
     "freeze": {
       "description": "sha256:d45e207a0bfb3d8d",
       "dmi": false,
@@ -179,7 +260,7 @@
       "user_invocable": true
     },
     "gstack": {
-      "description": "sha256:a325317ae7749dc1",
+      "description": "sha256:eb1eb753dc05eb6f",
       "dmi": false,
       "hooks": null,
       "override": "off",
@@ -227,7 +308,7 @@
       "user_invocable": true
     },
     "plan-eng-review": {
-      "description": "sha256:03b0531f343f6764",
+      "description": "sha256:5e5d81ad974ab953",
       "dmi": false,
       "hooks": null,
       "override": "off",

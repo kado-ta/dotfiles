@@ -2,7 +2,7 @@
 
 入っているプラグイン・スキル・エージェント・hooks・MCP の一覧と、その状態・制約を書く。スキルの選び方の規則は [rules/SKILL_ROUTING.md](rules/SKILL_ROUTING.md)（毎回読み込まれる）、タスク別の早見表は [SKILL_CHEATSHEET.md](SKILL_CHEATSHEET.md) にある。重複の裁定の根拠は [作業文書](../docs/work/20261116_skill-role-division/research-routing.md) にある。
 
-- 時点: 2026-11-16。2026-11-23 に gstack 1.102.2.0 と pstack 0.15.46 への更新、個人スキル `/socratic-tutor`・`modern-web-guidance`・`chrome-extensions` の追加、gstack 1.103.0.0 への更新（`verify` を `build-check` に改名）を反映した。2026-11-24 に pstack 0.15.47 への更新（`reframe` の追加）を反映した。2026-11-25 に gstack 1.103.1.0・pstack 0.15.48・crit 1.8.18 への更新（スキルの増減なし）を反映した。2026-11-26 に個人スキル `/pm-assist` の追加と、gstack 1.103.3.0 への更新（スキルの増減なし）を反映した。2026-11-27 に workbook-intake 0.1.1（別リポジトリの local スコープ）の追加を反映した。2026-11-29 に個人スキル `/codex-handoff` の追加を反映し、local スコープだけのプラグインを表とスナップショットから外した（workbook-intake の行は版を「—」にして残す）。2026-12-01 に gstack 1.105.4.0（`cso` の廃止、`ship` を `gstack-ship` に改名）と pstack 0.15.50 への更新を反映した。同じ日に、gstack を `/review` 中心に絞った（KAD-86）。同じ日に、個人スキル `security-plan` の追加（KAD-88）を反映した（リンクとスナップショットはマージの後）。2026-12-04 に gstack 1.107.0.0（1.106.4.0 から既定のインストールが core のパックだけになり、50 件のスキルがリンクされなくなった）・pstack 0.15.51（`no-prose` の追加）への更新と、個人スキル `modern-web-guidance` の 1.0.3 の取り込みを反映した。同じ日に、個人エージェント `docs-researcher` と圧縮のフック `compact-language.sh` の追加（KAD-105）を反映した（`~/.claude/agents` のリンクはマージの後）。2026-12-07 に、egm 0.2.0（試行中。KAD-6）の追加を反映した。スナップショットは、gstack 1.109.0.0 と claude-code-setup 1.0.1 を同期するときに作り直す。Claude Code の版は 2.1.330（2026-11-23 に確認）。各スキルの SKILL.md・設定・hooks の実物を読んで書いた。
+- 時点: 2026-11-16。2026-11-23 に gstack 1.102.2.0 と pstack 0.15.46 への更新、個人スキル `/socratic-tutor`・`modern-web-guidance`・`chrome-extensions` の追加、gstack 1.103.0.0 への更新（`verify` を `build-check` に改名）を反映した。2026-11-24 に pstack 0.15.47 への更新（`reframe` の追加）を反映した。2026-11-25 に gstack 1.103.1.0・pstack 0.15.48・crit 1.8.18 への更新（スキルの増減なし）を反映した。2026-11-26 に個人スキル `/pm-assist` の追加と、gstack 1.103.3.0 への更新（スキルの増減なし）を反映した。2026-11-27 に workbook-intake 0.1.1（別リポジトリの local スコープ）の追加を反映した。2026-11-29 に個人スキル `/codex-handoff` の追加を反映し、local スコープだけのプラグインを表とスナップショットから外した（workbook-intake の行は版を「—」にして残す）。2026-12-01 に gstack 1.105.4.0（`cso` の廃止、`ship` を `gstack-ship` に改名）と pstack 0.15.50 への更新を反映した。同じ日に、gstack を `/review` 中心に絞った（KAD-86）。同じ日に、個人スキル `security-plan` の追加（KAD-88）を反映した（リンクとスナップショットはマージの後）。2026-12-04 に gstack 1.107.0.0（1.106.4.0 から既定のインストールが core のパックだけになり、50 件のスキルがリンクされなくなった）・pstack 0.15.51（`no-prose` の追加）への更新と、個人スキル `modern-web-guidance` の 1.0.3 の取り込みを反映した。同じ日に、個人エージェント `docs-researcher` と圧縮のフック `compact-language.sh` の追加（KAD-105）を反映した（`~/.claude/agents` のリンクはマージの後）。2026-12-07 に、egm 0.2.0（試行中。KAD-6）の追加を反映した。同じ日に、gstack 1.109.0.0（スキルの増減なし。`/review` の監査の呼び名が変わった）と claude-code-setup 1.0.1 への更新を反映し、egm を含めてスナップショットを作り直した。Claude Code の版は 2.1.330（2026-11-23 に確認）。各スキルの SKILL.md・設定・hooks の実物を読んで書いた。
 - この文書は `~/.claude` にリンクされない。Claude のコンテキストには載らない。
 - プラグインやスキルを更新したら、[更新したときの見直し](#upgrade)に従って直す。
 
@@ -29,11 +29,11 @@
 | 提供元 | 版 | 入れ方・スコープ | スキル | エージェント | hooks | 更新 |
 | --- | --- | --- | --- | --- | --- | --- |
 | superpowers | 7.0.2 | プラグイン（claude-plugins-official）、user | 15 | 0 | SessionStart | `/plugin` |
-| gstack | 1.107.0.0 | `git clone` で `~/.claude/skills/gstack`。プラグインではないので、名前に接頭辞が付かない。`~/.claude/skills` にリンクされるのは、既定のパック（core）のスキルと `gstack-upgrade` など（1.106.4.0 から） | 13（有効 2、明示 4、無効 7） | 0 | スキルの frontmatter だけ | `update-skills.sh` か zsh の `gstack-upgrade`（sandbox の外） |
+| gstack | 1.109.0.0 | `git clone` で `~/.claude/skills/gstack`。プラグインではないので、名前に接頭辞が付かない。`~/.claude/skills` にリンクされるのは、既定のパック（core）のスキルと `gstack-upgrade` など（1.106.4.0 から） | 13（有効 2、明示 4、無効 7） | 0 | スキルの frontmatter だけ | `update-skills.sh` か zsh の `gstack-upgrade`（sandbox の外） |
 | pstack | 0.15.51 | プラグイン（cursor-plugins）、user | 60 | 2（deny） | なし | `/plugin`（自動更新 off） |
 | understand-anything | 2.9.8 | プラグイン、user | 9 | 11 | SessionStart、PostToolUse | `/plugin`（自動更新 on） |
 | crit | 1.8.18 | プラグイン、user。CLI は 0.24.0 | 3 | 0 | PermissionRequest | `/plugin` と Homebrew |
-| claude-code-setup | 1.0.0 | プラグイン、user | 1 | 0 | なし | `/plugin` |
+| claude-code-setup | 1.0.1 | プラグイン、user | 1 | 0 | なし | `/plugin` |
 | ruby-lsp | 1.0.0 | プラグイン、user | 0（LSP だけ） | 0 | なし | `/plugin` |
 | egm | 0.2.0 | プラグイン（egm）、user。試行中（KAD-6）。マーケットプレイスは `settings.json` でコミットの SHA に固定 | 8 | 10（1 は deny） | なし | `ref` を上げる（[提供元ごとの注意](#upgrade-source)） |
 | 個人スキル | — | dotfiles の `claude/skills/` を `~/.claude/skills/` にリンク | 10 | 0 | なし | dotfiles（`modern-web-guidance`・`chrome-extensions` は `update-skills.sh`） |
@@ -85,7 +85,7 @@
 
 | スキル | 機能（入力 → 出力） | 起動 | 状態 | 書き込み・依存・制約 |
 | --- | --- | --- | --- | --- |
-| `review` | ベースブランチとの差分（未 commit・未追跡も含む）をレビューし、直す | 自動 | 有効 | 専門のサブエージェント（テスト、保守性、セキュリティ、API の契約、マイグレーションなど）を並列に起動し、自動で直せるものは直す。commit・push はしない。レビュー bot のコメントがあると PR に返信を投稿する（sandbox では 403）。Codex の段は `codex_reviews=disabled` で飛ばし、Claude の敵対的レビューだけを行う。1.104.3.0 から、差分が 200 行を超えると Red Team のサブエージェントも必ず起動する |
+| `review` | ベースブランチとの差分（未 commit・未追跡も含む）をレビューし、直す | 自動 | 有効 | 専門のサブエージェント（テスト、保守性、セキュリティ、API の契約、マイグレーションなど）を並列に起動し、自動で直せるものは直す。1.108.0.0 から、差分が 300 行以下なら、変わったファイルのリスクに当たる専門だけを起動する（50 行未満と、200 行以下の文書だけの差分では起動しない）。commit・push はしない。レビュー bot のコメントがあると PR に返信を投稿する（sandbox では 403）。Codex の段は `codex_reviews=disabled` で飛ばし、Claude の境界のケースの監査（edge-case-audit。1.109.0.0 で adversarial から改名）だけを行う。1.104.3.0 から、差分が 200 行を超えると横断の監査（cross-cutting。1.109.0.0 で Red Team から改名）のサブエージェントも必ず起動する |
 | `gstack-upgrade` | gstack を更新する | 自動 | 有効 | `~/.claude/skills` に書くので sandbox の外で実行する |
 
 <a name="gstack-limited"></a>
@@ -121,7 +121,7 @@
 - dev-tools: `codex`（`/codex-handoff` に置き換えた）、`deslop-shared-libs`、`devex-review`、`diagram`、`document-generate`（`document-release` と同じく push・PR の編集まで行う）、`guard`（`careful` と `freeze` を合わせたもの）、`make-pdf`、`plan-devex-review`、`plan-tune`、`qa-only`、`spec`（GitHub Issue を作り、`git worktree add` と `claude -p` を使う）、`test-audit`、`write-skill`
 - gbrain: `setup-gbrain`、`sync-gbrain`
 
-1.107.0.0 で足された `digital-twin`（dev-tools）も入っていない。gstack で廃止されたものは次のとおり。
+1.107.0.0 で足された `digital-twin`（dev-tools）、1.108.0.0 の `ci-audit`（ops）、1.109.0.0 の `port`（dev-tools）も入っていない。gstack で廃止されたものは次のとおり。
 
 - `/investigate` は gstack で廃止された（CHANGELOG）。
 - `cso`（セキュリティ監査）は 1.104.0.0 で廃止された。公開された脆弱性 52 件の比較で、素直にセキュリティの監査を頼んだほうが多く見つけたため（CHANGELOG）。セキュリティのレビューは `/security-review` を使う。2026-12-01 に、保存先 `~/.gstack/security/cso` を sandbox の書き込み許可から外した。前の監査の報告はそこに残る（秘密ファイルをマスキングした写しを含みうる）。要らなければ、ユーザーが sandbox の外で消す。
