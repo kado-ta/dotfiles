@@ -126,7 +126,9 @@ PROJECT_DENY_WRITE = [
     "./setup.command",
     "./CLAUDE.md",
     "./.claude/rules",
+    "./.claude/worktrees",
 ]
+PROJECT_DENY = ["Edit(/.claude/worktrees/**)"]
 MWG_SKILL = "claude/skills/modern-web-guidance/SKILL.md"
 MWG_DENY = [
     "Bash(npx *modern-web-guidance*)",
@@ -308,7 +310,7 @@ def link_script(before="", guard=GUARD, body=LINK_BODY):
 def project_settings():
     return {
         "claudeMdExcludes": ["**/dotfiles/claude/CLAUDE.md"],
-        "permissions": {"ask": list(PROJECT_ASK)},
+        "permissions": {"ask": list(PROJECT_ASK), "deny": list(PROJECT_DENY)},
         "sandbox": {"filesystem": {"denyWrite": list(PROJECT_DENY_WRITE)}},
     }
 
@@ -2393,12 +2395,33 @@ class CheckRepoTests(unittest.TestCase):
         self.write_project_settings(data)
         self.assert_fails("FAIL project-permissions", "Edit(/claude/**)")
 
+    def test_project_removed_worktrees_deny_write_fails(self):
+        # ~/dotfiles で起動したセッションから、worktree の下に Bash で書かせない。
+        data = project_settings()
+        data["sandbox"]["filesystem"]["denyWrite"].remove("./.claude/worktrees")
+        self.write_project_settings(data)
+        self.assert_fails("FAIL project-permissions", "denyWrite lacks ./.claude/worktrees")
+
+    def test_project_removed_worktrees_deny_fails(self):
+        data = project_settings()
+        data["permissions"]["deny"].remove("Edit(/.claude/worktrees/**)")
+        self.write_project_settings(data)
+        self.assert_fails("FAIL project-permissions", "permissions.deny lacks Edit(/.claude/worktrees/**)")
+
+    def test_project_worktrees_deny_moved_to_ask_fails(self):
+        # ask に緩めると、操られたセッションが承認を求めて押し通せる。
+        data = project_settings()
+        data["permissions"]["deny"].remove("Edit(/.claude/worktrees/**)")
+        data["permissions"]["ask"].append("Edit(/.claude/worktrees/**)")
+        self.write_project_settings(data)
+        self.assert_fails("FAIL project-permissions", "permissions.deny lacks Edit(/.claude/worktrees/**)")
+
     def test_project_added_restrictions_pass(self):
         # 制限を強める方向の追加は通す。
         data = project_settings()
-        data["permissions"]["ask"].append("Edit(/bin/**)")
-        data["permissions"]["deny"] = ["Bash(rm *)"]
-        data["sandbox"]["filesystem"]["denyWrite"].append("./bin")
+        data["permissions"]["ask"].append("Edit(/extra/**)")
+        data["permissions"]["deny"].append("Bash(rm *)")
+        data["sandbox"]["filesystem"]["denyWrite"].append("./extra")
         data["sandbox"]["filesystem"]["denyRead"] = ["./secrets"]
         self.write_project_settings(data)
         self.assert_passes()
