@@ -17,6 +17,7 @@ import posixpath
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -195,6 +196,17 @@ SOURCE_GUARD_TEXT = (
 )
 SOURCE_GUARD_LINES = tuple(re.compile((r"[ \t]+" if i in (1, 2) else "") + re.escape(line))
                            for i, line in enumerate(SOURCE_GUARD_TEXT))
+# 判定は bash の BASH_SOURCE と return の受け付け方に頼るので、bash で動くシバンだけを認める（-s・-i などは意味が変わる）。
+SOURCE_GUARD_SHEBANG = re.compile(r"#!(?:/bin/bash(?: -e)?|/usr/bin/env bash)")
+# source-guard の対象は、$0 か BASH_SOURCE を参照する *.sh と *.command（拡張子と除外の場所は、大文字・小文字によらずに
+# 比べる）。場所の求め方を並べると別の書き方が漏れるので、参照があれば対象にする（コメントに見える行も数える。複数行の
+# 文字列の中の行は実行される。誤って当たれば、判定を足すか除外に足す）。わざと崩した書き方は通る。
+# フックのテストは、テストの runner が bash <パス> で呼ぶので除く。
+SOURCE_GUARD_EXEMPT = ("claude/hooks/tests/",)
+SOURCE_GUARD_SUFFIXES = (".sh", ".command")
+SELF_LOCATION = re.compile(r"\$\{?0|BASH_SOURCE")
+SOURCE_GUARD_HINT = ("add these 4 lines right after the shebang and leading comments, indenting only the 2nd and 3rd: "
+                     + " / ".join(SOURCE_GUARD_TEXT))
 # 前置きの if の深さを数えるための fi と、1 行で閉じる if（…; fi）。
 SHELL_FI = re.compile(r"\s*fi\b")
 SHELL_ONE_LINE_FI = re.compile(r";\s*fi\b")
@@ -1350,6 +1362,43 @@ def source_guard_span(lines):
     return None
 
 
+def check_source_guard(root):
+    errors = []
+    base = root.resolve()
+    for rel in repo_files(root):
+        lowered = rel.lower()
+        if not lowered.endswith(SOURCE_GUARD_SUFFIXES) or lowered.startswith(SOURCE_GUARD_EXEMPT):
+            continue
+        path = root / rel
+        try:
+            # symlink の先や FIFO は読まない。途中のディレクトリが symlink なら、リポジトリの外か中の別のファイルを読むことに
+            # なるので読まない。CR を見落とさないよう、改行を変換せずにバイトで読み、\n だけで分ける。
+            if not stat.S_ISREG(os.lstat(path).st_mode):
+                errors.append(f"{rel}: not a regular file, so the source guard is not checked")
+                continue
+            if path.resolve() != base / rel:
+                errors.append(f"{rel}: a parent directory is a symlink, so the source guard is not checked")
+                continue
+            lines = path.read_bytes().decode("utf-8").split("\n")
+        except (OSError, RuntimeError, UnicodeDecodeError) as e:
+            # CI のログは公開されるので、例外の本文（絶対パス）は出さない。RuntimeError は、Python 3.12 までの resolve() が
+            # symlink のループで出す。
+            errors.append(f"{rel}: cannot read ({type(e).__name__}), so the source guard is not checked")
+            continue
+        if not any(SELF_LOCATION.search(line) for line in lines):
+            continue
+        if not SOURCE_GUARD_SHEBANG.fullmatch(lines[0]):
+            errors.append(f"{rel}: uses $0 or BASH_SOURCE but the first line is not #!/bin/bash, #!/bin/bash -e or "
+                          "#!/usr/bin/env bash; the source guard works only in bash, so for a script in another shell "
+                          "add its path to SOURCE_GUARD_EXEMPT")
+        if not rel.endswith(".sh"):
+            errors.append(f"{rel}: uses $0 or BASH_SOURCE but its name does not end in .sh; the source guard refuses "
+                          "other names, so rename it or add its path to SOURCE_GUARD_EXEMPT")
+        if source_guard_span(lines) is None:
+            errors.append(f"{rel}: uses $0 or BASH_SOURCE but does not start with the source guard ({SOURCE_GUARD_HINT})")
+    return errors
+
+
 def check_link_guard(root):
     errors = []
     for rel in repo_files(root):
@@ -1768,6 +1817,7 @@ CHECKS = (
     ("project-permissions", check_project_permissions),
     ("mise-paranoid", check_mise_paranoid),
     ("rerere", check_rerere),
+    ("source-guard", check_source_guard),
     ("link-guard", check_link_guard),
     ("link-sources", check_link_sources),
     ("ghostty-zsh-keys", check_ghostty_zsh_keys),
