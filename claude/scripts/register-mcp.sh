@@ -14,6 +14,11 @@
 # mise の設定（版の違いと、信頼していない設定での shim の失敗）に左右されないよう、絶対パスで登録する。
 # Node.js を更新したら、このスクリプトを再実行する。
 # update-skills.sh と同じく、ホームに移ってから実行し、Python には -I を付ける。macOS の /bin/bash 3.2 で動かす。
+if [ -z "${BASH_SOURCE[0]:-}" ] || [ "${BASH_SOURCE[0]}" != "$0" ] || [ "${0%.sh}" = "$0" ] || [ ! -f "$0" ] || (return 0 2>/dev/null); then
+  echo "Run this script directly, not by sourcing, evaluating or piping it." >&2
+  return 1 2>/dev/null || exit 1
+fi
+
 set -euo pipefail
 
 script_dir=$(cd "$(dirname "$0")" && pwd)

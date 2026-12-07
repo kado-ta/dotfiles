@@ -2,6 +2,11 @@
 # gh の PR 書き込みと、読み取り（GET）と判定できない gh api を、auto mode でも人間の承認に回す。
 # gh api は隣の judge-gh-api.py が判定し、承認画面に送り先と操作の説明を出す。GET と判定できたものには何も返さない。
 # 別の形で呼ばれれば素通りするので、セキュリティ境界ではない。誤検知は確認が増えるだけ。
+if [ -z "${BASH_SOURCE[0]:-}" ] || [ "${BASH_SOURCE[0]}" != "$0" ] || [ "${0%.sh}" = "$0" ] || [ ! -f "$0" ] || (return 0 2>/dev/null); then
+  echo "Run this script directly, not by sourcing, evaluating or piping it." >&2
+  return 1 2>/dev/null || exit 1
+fi
+
 set -euo pipefail
 # 途中の失敗は exit 2 にそろえ、onFailure の設定に依存せずブロックする。
 trap 'exit 2' ERR
