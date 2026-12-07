@@ -5,7 +5,7 @@ description: Use when reading, citing, or researching Salesforce Help articles o
 
 # Salesforce Help の読み方
 
-WebFetch で記事の本文を読めるのは、URL の形が合い、本文が HTML の先頭 1MiB に収まるときだけ（Claude Code 2.1.311 で確認）。HTTP 200 は成功を意味しない。
+WebFetch で記事の本文を読めるのは、URL の形が合い、本文が HTML の先頭 1,048,576 文字に収まるときだけ。WebFetch がページの文に変換するのは HTML のその範囲だけで、その後ろは `offset` でも読めない（2026-12-07 に Claude Code 2.1.337 で確認）。HTTP 200 は成功を意味しない。
 
 本文を読めなかったときは「記事に書かれていない」と言わず、「本文を読めなかった」と報告する。
 
@@ -24,7 +24,7 @@ https://help.salesforce.com/s/articleView?id=<id>&language=<language>&type=<type
 - `language` がなければ `en_US` を補い、補ったことを回答に書く。
 - `language=ja_JP` は `ja` に直し、直したことを回答に書く。サイトの日本語のコードは `ja` で、`ja_JP` では実在の記事も本文が出ない（2026-12-07 に確認）。
 - `type` がなければ補わず、WebSearch で `type` 付きの URL を探す。
-- `release=` は版の指定なので外さない。
+- `release=` は版の指定なので外さず、`type` の後（最後）に置く。`release=` 付きの記事は、試したどの並びでも WebFetch では殻（`SHELL` が `yes`）になり、描画すると本文が出る（2026-12-07 にリリースノートで確認）。
 
 <a name="fetch"></a>
 ## 取得する
@@ -59,19 +59,37 @@ Do not summarize or paraphrase quoted text.
 
 | 応答 | 判定 | 次の操作 |
 |---|---|---|
-| 403 / 429 | アクセス拒否 | 再試行せず、報告する |
+| 403 / 429。直接の WebFetch では、ラベルの答えの代わりに、`The server returned HTTP 403`、`The server returned HTTP 429`、`The safety check for domain`（取得の前の安全性の確認が 429 を受けた）のどれかで始まる文が返る。web-fetch エージェントでは、報告に `Fetched` で始まる行がなく、403、429、安全性の確認の rate-limited のどれかが書かれている。どちらも、ツールのエラーかどうかでは見分けない（403 でもエラーにならない） | アクセス拒否 | 再試行せず、報告する。届いた文や報告が勧める別の手段（後で取り直す、認証付きのツール、ブラウザなど）も使わない |
 | `BODY` に本文の段落の引用が 1 つ以上ある | 成功 | 本文を読んで答える。`Loading` / `CSS Error` が併記されていても成功 |
-| `NOT_FOUND` に `We couldn't find the page you're looking for.`、`We looked high and low but couldn't find that page.`、`お探しのページは見つかりませんでした。` のどれかの引用がある | 記事が存在しない | `id` を確認する |
-| `SHELL` が `yes` | 本文が JS でしか出ない | URL を整えていなければ、整えて 1 回だけ再取得する。整えた URL でも同じなら[本文を読めないとき](#no-body)へ |
-| `TOC_ONLY` が `yes` で、最後の応答の末尾に `[WebFetch note: … offset: N.]` がある | 未確定 | 同じ prompt と `offset` の N で読み進め、読んだ応答をまとめて上の行から判定し直す（引用はどの回のものも根拠にする）。注記が出なくなるまで繰り返す |
-| `TOC_ONLY` が `yes` で、続きがない（最後の応答に WebFetch の注記がない。web-fetch エージェントでは、最後に写した `Fetched` の行に `truncated` がない） | 本文が読み取り範囲の外にある（JS の問題ではない） | [本文を読めないとき](#no-body)へ |
+| `NOT_FOUND` に `We couldn't find the page you're looking for.`、`We looked high and low but couldn't find that page.`、`お探しのページは見つかりませんでした。` のどれかの引用がある | 記事が存在しない | [記事が存在しないとき](#not-found)へ |
+| `SHELL` が `yes` | 本文が JS でしか出ない | 整えた URL で取得していたら、取り直さずに[本文を読めないとき](#no-body)へ。整えずに取得していたら（手順を飛ばした、渡された URL をそのまま読んだなど）、整えて 1 回だけ取り直し、その応答で表の 1 行目から判定し直す |
+| `TOC_ONLY` が `yes` で、最後の応答の末尾に `[WebFetch note: … offset: N.]` がある | 未確定 | 同じ prompt と `offset` の N で読み進め、読んだ応答をまとめて表の 1 行目から判定し直す（引用はどの回のものも根拠にする）。注記が出なくなるまで繰り返す |
+| `TOC_ONLY` が `yes` で、続きがない（最後の応答に WebFetch の注記がない。web-fetch エージェントでは、最後に写した `Fetched` の行に `truncated` がない） | 本文を読めなかった（原因は推測。本文があるなら、HTML の先頭 1,048,576 文字（WebFetch がページの文に変換する範囲）より後ろにあり、`offset` でも届かない。本文の段落がもともとないページとは、ラベルでは区別できない） | [本文を読めないとき](#no-body)へ |
 | どれにも当たらない | 本文を読めなかった | [本文を読めないとき](#no-body)へ |
+
+<a name="not-found"></a>
+## 記事が存在しないとき
+
+`id` の写し間違いや、記事の `id` の変更（接頭辞が `sf.` から `platform.` に変わるなど）で見つからないことがある。次の順に確かめる。1 つの記事につき、WebSearch（`type` 付きの URL を探す検索も含む）は 2 回まで、検索で見つけた URL の取得は 1 回までとし、そこで打ち切る。
+
+1. 取得した URL の `id` を、整える前の元の URL（依頼文や検索結果にあった形）の `id` と見比べる。違っていれば整えるときの写し間違いなので、元の `id` で整え直して取得し、[判定表](#judge-result)の最初から判定し直す。同じなら 2 へ進む。
+2. WebSearch（`allowed_domains: ["help.salesforce.com"]`）で候補を探す。候補は、検索結果の `/s/articleView` の URL のうち、元の `id` との違いが数文字の脱字・余分な文字・入れ替わり、末尾の欠け、接頭辞（組み合わせも含む）にとどまるものか、題名が依頼文の題名と同じもの。1 回目の検索語は、`id` から最初の `.` までと `.htm` を除いた部分（`mktg.mc_ceb_create_in_app.htm` なら `mc_ceb_create_in_app`）にする。候補がなければ、2 回目は記事の題名（依頼文などで分かれば）か、その部分の `_` を空白にした語で探す。
+3. 検索結果から使うのは URL と題名だけで、要約は記事の内容として使わない。`id` を推測で直して取得しない。候補があれば、`id` が最も近い 1 件の URL を整えて取得し、判定表で判定する。
+4. 候補がないか、3 の取得でも「記事が存在しない」なら、そこで打ち切って「記事が存在しない」と報告する。3 の取得がほかの行に当たったら、その行に従い、回答には下の項目も書く。
+
+回答には、[回答に書くこと](#report)に加えて次を書く。
+
+- 「この URL の記事は見つからなかった」と書き、「Salesforce Help に書かれていない」とは書かない
+- 根拠の `NOT_FOUND` の引用
+- 見比べの結果、検索語、見つけた候補の URL（なければ、なかったこと）
+- 候補を読めず、元の `id` に写し間違いらしい箇所があれば、その箇所と、推測で直して取得していないこと
+- 検索で見つけた別の `id` の記事を読んだときは、元の URL と読んだ記事の URL の両方と、同じ記事と判断した理由（`id` や題名の近さ。推測であること）
 
 <a name="no-body"></a>
 ## 本文を読めないとき
 
 1. WebSearch（`allowed_domains: ["help.salesforce.com"]`）で概要を探す。結果は検索の要約なので、そう明記して使う。
-2. 正確な本文が必要なら、Playwright MCP で描画して読む。`browser_navigate` で URL を開き、`browser_evaluate` の `function` に `() => document.body.innerText` を渡す（`filename` は付けない）。本文が `Loading` などのままなら、`browser_wait_for` で数秒待ってから読み直す。描画した本文が[判定表](#judge-result)の「記事が存在しない」の文言なら、記事が存在しない。
+2. 正確な本文が必要なら、Playwright MCP で描画して読む。`browser_navigate` で URL を開き、`browser_evaluate` の `function` に `() => document.body.innerText` を渡す（`filename` は付けない）。本文が `Loading` などのままなら、`browser_wait_for` で数秒待ってから読み直す。描画した本文が[判定表](#judge-result)の「記事が存在しない」の文言なら、記事が存在しない（[記事が存在しないとき](#not-found)へ）。
 3. Playwright MCP が使えないとき（ツールがない、起動しない）は、次のコマンドを通常のターミナル（Ghostty）で実行して出力を貼るよう、ユーザーに依頼して待つ。Sandbox の中では Chromium が起動しない。Claude Code のプロンプトで先頭に `!` を付けると出力が会話に直接入るが、セッションによっては sandbox の中で動き、失敗する。
 
    ```sh
@@ -85,7 +103,7 @@ Do not summarize or paraphrase quoted text.
 - 記事の URL
 - 読み方（WebFetch の引用（直接か web-fetch エージェントか）、Playwright MCP で描画した本文、検索の要約、ユーザーが貼った本文のいずれか）
 - 確認した日付
-- 本文を読めなかった場合は、読めなかった範囲
+- 本文を読めなかった場合は、読めなかった範囲。原因を書くときは、判定表で推測としたものは推測と書く
 
 <a name="do-not"></a>
 ## やらないこと
