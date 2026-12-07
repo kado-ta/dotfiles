@@ -225,7 +225,7 @@ class SkillUsageTest(unittest.TestCase):
             in_subagent(assistant("r1", "2026-11-24T01:04:00Z", [agent("egm:egm-style", "toolu_3")])),
         ])
         lines = self.run_script("2026-11-16", "2026-12-07").stdout.splitlines()
-        i = lines.index("egm agent calls: in /egm:egm-review runs 3, other 0 (check the other calls and long runs by hand)")
+        i = lines.index("egm agent calls: in /egm:egm-review runs 3, other 0 (check every session below by hand)")
         # 区切りのないまま長く続く実行に、後の誤った選択が隠れないように、最後の起動が開始の何分後かを出す。
         self.assertEqual(lines[i + 1], "  r1: in runs 3 (last +10 min), other 0")
 
@@ -243,7 +243,7 @@ class SkillUsageTest(unittest.TestCase):
         self.add_subagent_transcript("r1", [
             in_subagent(assistant("r1", "2026-11-24T02:03:00Z", [agent("egm:egm-style", "toolu_3")]))])
         lines = self.run_script("2026-11-16", "2026-12-07").stdout.splitlines()
-        i = lines.index("egm agent calls: in /egm:egm-review runs 1, other 2 (check the other calls and long runs by hand)")
+        i = lines.index("egm agent calls: in /egm:egm-review runs 1, other 2 (check every session below by hand)")
         # 分数は、その起動が入る実行の開始から数える（最初の /egm:egm-review からではない）。
         self.assertEqual(lines[i + 1], "  r1: in runs 1 (last +1 min), other 2")
 
@@ -278,7 +278,7 @@ class SkillUsageTest(unittest.TestCase):
             assistant("r3", "2026-11-24T01:02:00Z", [agent("general-purpose", "toolu_3")]),
         ])
         lines = self.run_script("2026-11-16", "2026-12-07").stdout.splitlines()
-        i = lines.index("egm agent calls: in /egm:egm-review runs 0, other 2 (check the other calls and long runs by hand)")
+        i = lines.index("egm agent calls: in /egm:egm-review runs 0, other 2 (check every session below by hand)")
         self.assertEqual(lines[i + 1:i + 3], ["  r1: in runs 0, other 1", "  r2 (sdk-cli): in runs 0, other 1"])
         self.assertTrue(lines[i + 3].startswith("sessions with 2+ review skills:"), lines[i + 3])
 

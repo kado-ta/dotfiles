@@ -151,7 +151,7 @@ print("agent tool calls, including calls made inside subagents (calls / sessions
 for name, n in agent_counts.most_common():
     print(f"  {name}: {n} / {len(agent_sessions[name])}")
 print(f"egm agent calls: in /egm:egm-review runs {sum(egm_in_runs.values())}, "
-      f"other {sum(egm_other.values())} (check the other calls and long runs by hand)")
+      f"other {sum(egm_other.values())} (check every session below by hand)")
 for sid in sorted(set(egm_in_runs) | set(egm_other)):
     last = f" (last +{egm_last_minutes[sid]} min)" if sid in egm_last_minutes else ""
     print(f"  {sid}{' (sdk-cli)' if sid in sdk_cli_sessions else ''}: "
