@@ -24,7 +24,7 @@ https://help.salesforce.com/s/articleView?id=<id>&language=<language>&type=<type
 - `language` がなければ `en_US` を補い、補ったことを回答に書く。
 - `language=ja_JP` は `ja` に直し、直したことを回答に書く。サイトの日本語のコードは `ja` で、`ja_JP` では実在の記事も本文が出ない（2026-12-07 に確認）。
 - `type` がなければ補わず、WebSearch で `type` 付きの URL を探す。
-- `release=` は版の指定なので外さない。
+- `release=` は版の指定なので外さず、`type` の後（最後）に置く。`release=` 付きの記事は、試したどの並びでも WebFetch では殻（`SHELL` が `yes`）になり、描画すると本文が出る（2026-12-07 にリリースノートで確認）。
 
 <a name="fetch"></a>
 ## 取得する
@@ -62,8 +62,8 @@ Do not summarize or paraphrase quoted text.
 | 403 / 429 | アクセス拒否 | 再試行せず、報告する |
 | `BODY` に本文の段落の引用が 1 つ以上ある | 成功 | 本文を読んで答える。`Loading` / `CSS Error` が併記されていても成功 |
 | `NOT_FOUND` に `We couldn't find the page you're looking for.`、`We looked high and low but couldn't find that page.`、`お探しのページは見つかりませんでした。` のどれかの引用がある | 記事が存在しない | [記事が存在しないとき](#not-found)へ |
-| `SHELL` が `yes` | 本文が JS でしか出ない | URL を整えていなければ、整えて 1 回だけ再取得する。整えた URL でも同じなら[本文を読めないとき](#no-body)へ |
-| `TOC_ONLY` が `yes` で、最後の応答の末尾に `[WebFetch note: … offset: N.]` がある | 未確定 | 同じ prompt と `offset` の N で読み進め、読んだ応答をまとめて上の行から判定し直す（引用はどの回のものも根拠にする）。注記が出なくなるまで繰り返す |
+| `SHELL` が `yes` | 本文が JS でしか出ない | 整えた URL で取得していたら、取り直さずに[本文を読めないとき](#no-body)へ。整えずに取得していたら（手順を飛ばした、渡された URL をそのまま読んだなど）、整えて 1 回だけ取り直し、その応答で表の 1 行目から判定し直す |
+| `TOC_ONLY` が `yes` で、最後の応答の末尾に `[WebFetch note: … offset: N.]` がある | 未確定 | 同じ prompt と `offset` の N で読み進め、読んだ応答をまとめて表の 1 行目から判定し直す（引用はどの回のものも根拠にする）。注記が出なくなるまで繰り返す |
 | `TOC_ONLY` が `yes` で、続きがない（最後の応答に WebFetch の注記がない。web-fetch エージェントでは、最後に写した `Fetched` の行に `truncated` がない） | 本文が読み取り範囲の外にある（JS の問題ではない） | [本文を読めないとき](#no-body)へ |
 | どれにも当たらない | 本文を読めなかった | [本文を読めないとき](#no-body)へ |
 
