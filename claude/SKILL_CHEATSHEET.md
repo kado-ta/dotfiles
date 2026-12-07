@@ -7,6 +7,7 @@
 
 - 「自動」は Claude が自分で起動するスキル。「明示」はユーザーが入力したときだけ動くスキル（pstack など）で、Claude は場面が合えば提案する。
 - 高リスクは、認証認可、DB スキーマ・既存データ、公開 API・OpenAPI、インフラ・Terraform、Claude Code の sandbox・フック・権限の設定、共通基盤、本番のデータ、元に戻せない操作。1 行の変更でも当たる。
+- 今のブランチの変更では、Codex のレビューを、表の行に Codex がなくても、グローバルの CLAUDE.md の Cross-model review (Codex) の条件で提案する。今のブランチ以外の PR には使わない（CLAUDE.md の Tools 節）。
 - スキル・エージェント・コマンドの名前はコード書式で書く。提供元（superpowers、gstack、pstack など）の名前は書式を付けない。
 
 <a name="toc"></a>
@@ -99,7 +100,7 @@
 | crit と gstack                           | `/crit-review` は人間の承認で、CLAUDE.md が必須と定めている。gstack の `/review` は AI のレビューで、`/crit-review` を置き換えない                                                            | AI のレビューを先に済ませてから `/crit-review`                                  |
 | gstack `/review` と `/code-review`       | `/review` は今のブランチと merge-base の差分を見て直す。`/code-review medium <PR の URL>` はチェックアウトせずに PR の差分を読み、直さない（今のブランチ以外の PR）                            | 同じ差分に重ねない。`/review` と打つと gstack が起動する                        |
 | gstack `/review` と pstack `interrogate` | `/review` は専門家の観点で広く見て直す。`interrogate` は壊せるかを実行で示し、直さない                                                                                                         | 高リスクで、`/review` の後に実行で確かめたい不変条件が残るとき                  |
-| Codex と pstack `interrogate`            | どちらも別の視点だが、独立したモデルは Codex だけ（`interrogate` は Claude 同士）。Codex は `/codex-handoff` でユーザーに通常のターミナルで実行してもらう                                    | 複雑・高リスクでは Codex を提案する。`interrogate` は実行で示したいときだけ足す |
+| Codex と pstack `interrogate`            | どちらも別の視点だが、独立したモデルは Codex だけ（`interrogate` は Claude 同士）。Codex は `/codex-handoff` でユーザーに通常のターミナルで実行してもらう                                    | CLAUDE.md の条件で Codex を提案する。`interrogate` は実行で示したいときだけ足す |
 
 <a name="by-size"></a>
 
@@ -128,7 +129,7 @@
 | 「本番で 502 が出ている。原因を調べて」                                                       | `systematic-debugging`。調査は読み取りだけで、本番の変更は承認を得てから                                                                                    |
 | 「OIDC と SAML の共通認証基盤に、Cognito のグループからロールを引く処理を足したい」           | 複雑かつ高リスク: `brainstorming` → `writing-plans`（`security-plan` を添える）→ plan の challenge → `/crit-review` → `/pstack:blast-radius` を提案 → 実装 → `/review`（Codex 並行）→ `/security-review` |
 | 「orders テーブルの status を enum に変えたい。既存データと API の互換性を保って」            | 高リスク: `writing-plans`（移行とロールバック）→ `/crit-review` → `/pstack:blast-radius` を提案 → TDD → `/review`（Codex 並行）                             |
-| 「この PR をレビューして」（今のブランチの PR）                                               | `/review`。高リスクなら、Codex は始める前に提案して並行させ、`/pstack:interrogate` は後で提案する                                                           |
+| 「この PR をレビューして」（今のブランチの PR）                                               | `/review`。CLAUDE.md の条件に当たるなら、Codex は始める前に提案して並行させ、高リスクなら `/pstack:interrogate` は後で提案する                              |
 | 「#123 をレビューして」（今のブランチ以外の PR）                                              | `gh pr view 123 --json url` で URL にし、`/code-review medium <URL>`。チェックアウトしない。高リスクでも `/security-review`・Codex は使わない               |
 | 「ALB のリスナーに Cloudflare からの通信だけを許可する Terraform を書いて」                   | 高リスク: `writing-plans`（`security-plan` を添える）→ plan の challenge を提案 → `terraform plan` まで → `/security-review` → Codex を提案。apply はしない |
 | `/socratic-tutor OAuth。認可コードフローから。目標は 4/5`                                     | 診断の質問（1 問ずつ 3〜5 問）→ 習熟度の表 → 弱い項目から問答。中断は `save state`、次のセッションで `resume from:` に続けて貼って再開する                  |
