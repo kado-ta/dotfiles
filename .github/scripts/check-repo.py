@@ -337,8 +337,16 @@ WORKBOOK_REPO = "kado-ta/workbook-intake"
 WORKBOOK_ENV = "WORKBOOK_INTAKE_DIR"
 WORKBOOK_DIR = "~/Dev/workbook_intake"
 WORKBOOK_DUMMY = "/dev/null/workbook-intake-dummy"
-WORKBOOK_REF = re.compile(r"[0-9a-f]{40}")
 WORKBOOK_UV_DIRS = ("~/.cache/uv", "~/.local/share/uv")
+# egm プラグイン（KAD-6 で試行中）。第三者のスキルとエージェントの定義が全プロジェクトで読み込まれるので、マーケットプレイスは
+# 確かめたコミットに固定し、自動で更新しない。インストールのとき、Claude Code は ref のない宣言を書き込んだ。使わないスキル
+# egm-bootstrap の実行役（Bash・Write・Edit を持つ）は、誤って選ばれないよう deny にする。宣言だけが消えても有効のままなら、
+# 固定のない登録から読み込まれうるので、有効にしているあいだも確かめる。経緯は docs/work/20261207_KAD-6_egm-review/plan.md。
+EGM_MARKETPLACE = "egm"
+EGM_REPO = "google/elephant-goldfish-model"
+EGM_DENY = "Agent(egm:egm-bootstrap-orchestrator)"
+# 固定したマーケットプレイス（workbook-intake・egm）の ref。ブランチやタグは取得のたびに新しいコミットへ動くので、SHA だけを認める。
+MARKETPLACE_REF = re.compile(r"[0-9a-f]{40}")
 # 上流から取り込んだスキル。claude/scripts/update-modern-web-guidance.py が npm の配布物から書く。
 # SKILL.md が参照ファイルを名前で指すので、上流の名前のまま置き、markdown-names の対象から外す。
 VENDORED_SKILLS = ("claude/skills/modern-web-guidance/", "claude/skills/chrome-extensions/")
@@ -1035,6 +1043,22 @@ def check_obsidian_vault(root):
     return errors
 
 
+def marketplace_pin_errors(markets, key, repo):
+    """固定したマーケットプレイスの宣言（取得元・ref・autoUpdate）の誤り。宣言がないときと null のときも、消したのではなく
+    壊れた宣言として扱い、すべての誤りを返す。"""
+    name = f"extraKnownMarketplaces.{key}"
+    marketplace = markets.get(key) if isinstance(markets.get(key), dict) else {}
+    source = marketplace.get("source") if isinstance(marketplace.get("source"), dict) else {}
+    errors = []
+    if source.get("source") != "github" or source.get("repo") != repo:
+        errors.append(f"{SETTINGS}: {name}.source must be the GitHub repository {repo}")
+    if not (isinstance(source.get("ref"), str) and MARKETPLACE_REF.fullmatch(source["ref"])):
+        errors.append(f"{SETTINGS}: {name}.source.ref must be a 40-character commit SHA")
+    if marketplace.get("autoUpdate") is not False:
+        errors.append(f"{SETTINGS}: {name}.autoUpdate must be false")
+    return errors
+
+
 def check_workbook_intake(root):
     settings = load_settings(root)
     markets = settings.get("extraKnownMarketplaces", {})
@@ -1042,16 +1066,7 @@ def check_workbook_intake(root):
         return []
     name = f"extraKnownMarketplaces.{WORKBOOK_MARKETPLACE}"
     required = f"(required while {name} exists)"
-    errors = []
-    # null の宣言も、消したのではなく壊れた宣言として扱い、守りの検査を続ける
-    marketplace = markets[WORKBOOK_MARKETPLACE] if isinstance(markets[WORKBOOK_MARKETPLACE], dict) else {}
-    source = marketplace.get("source") if isinstance(marketplace.get("source"), dict) else {}
-    if source.get("source") != "github" or source.get("repo") != WORKBOOK_REPO:
-        errors.append(f"{SETTINGS}: {name}.source must be the GitHub repository {WORKBOOK_REPO}")
-    if not (isinstance(source.get("ref"), str) and WORKBOOK_REF.fullmatch(source["ref"])):
-        errors.append(f"{SETTINGS}: {name}.source.ref must be a 40-character commit SHA")
-    if marketplace.get("autoUpdate") is not False:
-        errors.append(f"{SETTINGS}: {name}.autoUpdate must be false")
+    errors = marketplace_pin_errors(markets, WORKBOOK_MARKETPLACE, WORKBOOK_REPO)
     errors += [f"{SETTINGS}: enabledPlugins must not enable {plugin} (enable it with --scope local in each project)"
                for plugin, on in settings.get("enabledPlugins", {}).items()
                if on and plugin.endswith(f"@{WORKBOOK_MARKETPLACE}")]
@@ -1066,6 +1081,19 @@ def check_workbook_intake(root):
         errors.append(f"{SETTINGS}: sandbox.filesystem.denyRead lacks {WORKBOOK_DIR} {required}")
     rules = [f"Read({WORKBOOK_DIR}/**)", f"Edit({WORKBOOK_DIR}/**)", *(f"Edit({path}/**)" for path in WORKBOOK_UV_DIRS)]
     errors += [f"{SETTINGS}: permissions.deny lacks {rule} {required}" for rule in rules if rule not in deny]
+    return errors
+
+
+def check_egm(root):
+    settings = load_settings(root)
+    markets = settings.get("extraKnownMarketplaces", {})
+    enabled = any(on and plugin.endswith(f"@{EGM_MARKETPLACE}")
+                  for plugin, on in settings.get("enabledPlugins", {}).items())
+    if EGM_MARKETPLACE not in markets and not enabled:
+        return []
+    errors = marketplace_pin_errors(markets, EGM_MARKETPLACE, EGM_REPO)
+    if EGM_DENY not in set(settings.get("permissions", {}).get("deny", [])):
+        errors.append(f"{SETTINGS}: permissions.deny lacks {EGM_DENY} (required while egm is declared or enabled)")
     return errors
 
 
@@ -1702,6 +1730,7 @@ CHECKS = (
     ("linear-mcp", check_linear_mcp),
     ("obsidian-vault", check_obsidian_vault),
     ("workbook-intake", check_workbook_intake),
+    ("egm", check_egm),
     ("modern-web-guidance", check_modern_web_guidance),
     ("security-plan", check_security_plan),
     ("compaction-policy", check_compaction_policy),
