@@ -24,7 +24,7 @@ https://help.salesforce.com/s/articleView?id=<id>&language=<language>&type=<type
 - `language` がなければ `en_US` を補い、補ったことを回答に書く。
 - `language=ja_JP` は `ja` に直し、直したことを回答に書く。サイトの日本語のコードは `ja` で、`ja_JP` では実在の記事も本文が出ない（2026-12-07 に確認）。
 - `type` がなければ補わず、WebSearch で `type` 付きの URL を探す。
-- `release=` は版の指定なので外さない。
+- `release=` は版の指定なので外さず、`type` の後（最後）に置く。`release=` 付きの記事は、試したどの並びでも WebFetch では殻（`SHELL` が `yes`）になり、描画すると本文が出る（2026-12-07 にリリースノートで確認）。
 
 <a name="fetch"></a>
 ## 取得する
