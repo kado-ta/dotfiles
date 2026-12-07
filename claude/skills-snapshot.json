@@ -343,6 +343,14 @@
       "provider": "egm",
       "user_invocable": true
     },
+    "epic-slicing": {
+      "description": "sha256:92df70785a1e4f70",
+      "dmi": true,
+      "hooks": null,
+      "override": "on",
+      "provider": "personal",
+      "user_invocable": true
+    },
     "freeze": {
       "description": "sha256:d45e207a0bfb3d8d",
       "dmi": false,
