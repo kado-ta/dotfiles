@@ -196,6 +196,7 @@ created: 2026-12-07
 | 棚卸し | `skills-check.py check` | 前からある `/copy` の 1 件だけ |
 | gstack の QA | 最終の作業ツリーで、実際の設定の検査と否定の 3 件 | 30 件 PASS、3 件 OK、判定 pass |
 | main との統合 | コミットを組み直した後に、まっさらな clone と、origin/main（`d786503`）との `git merge-tree` の木で検査 | clone で 30 件 PASS。競合なし。統合した木で 30 件 PASS、`test-check-repo.py` は 287 件 OK、落とし穴の項目は 50 個 |
+| main の取り込み | push の前に、進んだ main を 2 回取り込んだ（KAD-7 の `051e705` と、KAD-42・KAD-22 の `c566407`）。どちらも別の clone で競合を解き、マージした木で検査 | 1 回目（`33d1701`）: PITFALLS.md の 3 か所が競合し、両方の文を残した。30 件 PASS、298 件 OK。2 回目（`e9d62dd`）: PITFALLS.md の 4 か所と SKILL_INVENTORY.md の 2 か所が競合し、両方の文を残した。合わせると落とし穴が 51 個になるので、前提の実測の PreToolUse のフックの 2 項目をまとめて 50 個にした。32 件 PASS、318 件 OK、shellcheck と `git diff --check` は終了コード 0。main との差分はこの PR の 13 ファイルだけ |
 
 <a name="review-crit"></a>
 
