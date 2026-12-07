@@ -5,7 +5,7 @@ description: Use when reading, citing, or researching Salesforce Help articles o
 
 # Salesforce Help の読み方
 
-WebFetch で記事の本文を読めるのは、URL の形が合い、本文が HTML の先頭 1MiB に収まるときだけ（Claude Code 2.1.311 で確認）。HTTP 200 は成功を意味しない。
+WebFetch で記事の本文を読めるのは、URL の形が合い、本文が HTML の先頭 1,048,576 文字に収まるときだけ。WebFetch がページの文に変換するのは HTML のその範囲だけで、その後ろは `offset` でも読めない（2026-12-07 に Claude Code 2.1.337 で確認）。HTTP 200 は成功を意味しない。
 
 本文を読めなかったときは「記事に書かれていない」と言わず、「本文を読めなかった」と報告する。
 
@@ -64,7 +64,7 @@ Do not summarize or paraphrase quoted text.
 | `NOT_FOUND` に `We couldn't find the page you're looking for.`、`We looked high and low but couldn't find that page.`、`お探しのページは見つかりませんでした。` のどれかの引用がある | 記事が存在しない | `id` を確認する |
 | `SHELL` が `yes` | 本文が JS でしか出ない | 整えた URL で取得していたら、取り直さずに[本文を読めないとき](#no-body)へ。整えずに取得していたら（手順を飛ばした、渡された URL をそのまま読んだなど）、整えて 1 回だけ取り直し、その応答で表の 1 行目から判定し直す |
 | `TOC_ONLY` が `yes` で、最後の応答の末尾に `[WebFetch note: … offset: N.]` がある | 未確定 | 同じ prompt と `offset` の N で読み進め、読んだ応答をまとめて表の 1 行目から判定し直す（引用はどの回のものも根拠にする）。注記が出なくなるまで繰り返す |
-| `TOC_ONLY` が `yes` で、続きがない（最後の応答に WebFetch の注記がない。web-fetch エージェントでは、最後に写した `Fetched` の行に `truncated` がない） | 本文が読み取り範囲の外にある（JS の問題ではない） | [本文を読めないとき](#no-body)へ |
+| `TOC_ONLY` が `yes` で、続きがない（最後の応答に WebFetch の注記がない。web-fetch エージェントでは、最後に写した `Fetched` の行に `truncated` がない） | 本文が HTML の先頭 1,048,576 文字（WebFetch がページの文に変換する範囲）より後ろにあり、`offset` でも届かない（JS の問題ではない） | [本文を読めないとき](#no-body)へ |
 | どれにも当たらない | 本文を読めなかった | [本文を読めないとき](#no-body)へ |
 
 <a name="no-body"></a>
