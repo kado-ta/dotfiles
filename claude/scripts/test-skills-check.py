@@ -281,6 +281,83 @@ class SkillsCheckTest(unittest.TestCase):
         write(self.repo / "claude" / "SKILL_INVENTORY.md", INVENTORY.replace('<a name="gstack-off"></a>', ""))
         self.assert_check(2, "gstack-off")
 
+    def write_manifest(self, agents):
+        write(self.plugin / ".claude-plugin" / "plugin.json", json.dumps({"name": "demo", "agents": agents}))
+
+    def snapshot_agents(self):
+        self.snapshot()
+        return json.loads((self.repo / "claude" / "skills-snapshot.json").read_text(encoding="utf-8"))["agents"]
+
+    def test_manifest_agents_replace_default_dir(self):
+        # plugin.json の agents があると、Claude Code は直下の agents/ を読まず、名前は frontmatter の name になる
+        self.snapshot()
+        write(self.plugin / ".claude-plugin" / "agents" / "file_name.md", "---\nname: demo-one\n---\n")
+        self.write_manifest(["./.claude-plugin/agents/file_name.md"])
+        self.assert_check(1, "agent added: demo:demo-one", "agent removed: demo:helper",
+                          "not in SKILL_INVENTORY.md: demo:demo-one")
+        self.assertEqual(list(self.snapshot_agents()), ["demo:demo-one"])
+
+    def test_manifest_agents_as_a_single_path(self):
+        write(self.plugin / ".claude-plugin" / "agents" / "file_name.md", "---\nname: demo-one\n---\n")
+        self.write_manifest("./.claude-plugin/agents/file_name.md")
+        self.assertEqual(list(self.snapshot_agents()), ["demo:demo-one"])
+
+    def test_manifest_agents_skip_paths_claude_code_does_not_load(self):
+        # ない・.md でない・プラグインの外（中の symlink の先が外のものも）のパスは、Claude Code も読み込まない
+        write(self.plugin / ".claude-plugin" / "agents" / "file_name.md", "---\nname: demo-one\n---\n")
+        write(self.plugin / ".claude-plugin" / "agents" / "notes.txt", "---\nname: notes\n---\n")
+        write(self.plugin.parent / "outside.md", "---\nname: outside\n---\n")
+        os.symlink(self.plugin.parent / "outside.md", self.plugin / ".claude-plugin" / "agents" / "link.md")
+        self.write_manifest(["./.claude-plugin/agents/file_name.md", "./.claude-plugin/agents/missing.md",
+                             "./.claude-plugin/agents/notes.txt", "../outside.md", "./.claude-plugin/agents/link.md"])
+        self.assertEqual(list(self.snapshot_agents()), ["demo:demo-one"])
+
+    def test_manifest_agents_directory_entry_is_loaded(self):
+        # 公式ドキュメントはディレクトリを受け付けないとするが、Claude Code（2.1.337）は中の .md を読み込む
+        write(self.plugin / "extra" / "in_dir.md", "---\nname: in-dir\n---\n")
+        write(self.plugin / "extra" / "notes.txt", "---\nname: notes\n---\n")
+        write(self.plugin.parent / "outside" / "out.md", "---\nname: outside\n---\n")
+        self.write_manifest(["./extra", "../outside"])
+        self.assertEqual(list(self.snapshot_agents()), ["demo:in-dir"])
+
+    def test_default_dir_agents_use_frontmatter_name(self):
+        # plugin.json に agents がなければ直下の agents/ を読む。name がなければファイル名で読み込まれる
+        write(self.plugin / "agents" / "file_name.md", "---\nname: renamed\n---\n")
+        write(self.plugin / "agents" / "nameless.md", "---\ndescription: no name\n---\n")
+        write(self.plugin / ".claude-plugin" / "plugin.json", json.dumps({"name": "demo"}))
+        self.assertEqual(sorted(self.snapshot_agents()), ["demo:helper", "demo:nameless", "demo:renamed"])
+
+    def test_agent_tools_change_is_reported(self):
+        write(self.plugin / "agents" / "helper.md", "---\nname: helper\ntools: [Read, Grep]\n---\n")
+        self.snapshot()
+        write(self.plugin / "agents" / "helper.md",
+              "---\nname: helper\ntools: [Read, Grep, Bash]\ndisallowedTools: [Write]\n---\n")
+        self.assert_check(1, "agent changed: demo:helper tools", "agent changed: demo:helper disallowed_tools")
+
+    def test_agent_frontmatter_change_is_reported(self):
+        # memory を足すと Read・Write・Edit が使えるようになる。tools の行が同じでも出す
+        write(self.plugin / "agents" / "helper.md", "---\nname: helper\ntools: [Read]\n---\n")
+        self.snapshot()
+        write(self.plugin / "agents" / "helper.md", "---\nname: helper\ntools: [Read]\nmemory: project\n---\n")
+        out = self.assert_check(1, "agent changed: demo:helper frontmatter")
+        self.assertNotIn("demo:helper tools", out)
+
+    def test_old_snapshot_version_is_treated_as_missing(self):
+        # 形の古いスナップショット（version 1、agents が名前の配列）は、ないときと同じく作り直しを促し、文書の照合は続ける
+        self.snapshot()
+        path = self.repo / "claude" / "skills-snapshot.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data.update(version=1, agents=sorted(data["agents"]))
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.assert_check(1, "snapshot version 1 is not 2", "== docs vs installed ==\n  none", "RESULT: 1 differences")
+
+    def test_removing_agent_tools_is_reported(self):
+        # tools の行を消すと、すべてのツールを持つ
+        write(self.plugin / "agents" / "helper.md", "---\nname: helper\ntools: [Read]\n---\n")
+        self.snapshot()
+        write(self.plugin / "agents" / "helper.md", "---\nname: helper\n---\n")
+        self.assert_check(1, "agent changed: demo:helper tools")
+
 
 if __name__ == "__main__":
     unittest.main()

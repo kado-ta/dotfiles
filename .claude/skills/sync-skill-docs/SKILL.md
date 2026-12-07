@@ -18,6 +18,7 @@ description: Use after adding, removing or updating a Claude Code plugin or skil
 3. 違いの元を読む。推測で書かない。
    - 足されたスキル・説明文や hooks が変わったスキル: 新しい SKILL.md（frontmatter と本文）
    - プラグインの hooks: `hooks/hooks.json`
+   - プラグインのエージェント（`agent added`・`removed`・`changed`）: `.claude-plugin/plugin.json` に `agents` があればそこに並べたファイル（ディレクトリならその中の `.md`）、なければ `agents/*.md`。名前は frontmatter の `name`、なければファイル名（egm の直下の `agents/` は読み込まれない persona）。足されたツール（`Bash`・`Write`・`Edit`・`Agent` など）と、`memory`（Read・Write・Edit を足す）を見る。frontmatter が変わったら `claude plugin validate <プラグインのルート>` も実行する。YAML として読めないと、Claude Code はすべての項目を無視し、ファイル名の名前で読み込む（`tools` の制限が外れる）。名前が変わったら、`claude/settings.json` の `Agent(...)` の deny が、まだ実在する名前を指しているかも見る
    - gstack: `~/.claude/skills/gstack/CHANGELOG.md`。前の版との差分は `git -C ~/.claude/skills/gstack log`
 4. 棚卸しの凡例に沿って、各スキルの「起動」「状態」「制約」を決める。見ること:
    - 外部への書き込み（`git push`、`gh` の書き込み、`~/` の外や `/tmp` への出力）
@@ -48,4 +49,4 @@ description: Use after adding, removing or updating a Claude Code plugin or skil
 
 - sandbox の中では、`claude/` と `.claude/skills/` に Bash から書けない。文書は Edit と Write のツールで直し、スナップショットはユーザーに通常のターミナルで作ってもらう（手順 11）。
 - スナップショット（`claude/skills-snapshot.json`）は、文書を合わせた後にだけ作り直す。先に作り直すと、文書に残った古い記述が次の `check` で見つからなくなる。
-- スナップショットには説明文と hooks のハッシュだけが入る。何が変わったかは、新しいファイルを読んで確かめる。
+- スナップショットには、スキルの説明文と hooks、エージェントの `tools`・`disallowedTools`・frontmatter 全体のハッシュだけが入る。何が変わったかは、新しいファイルを読んで確かめる。

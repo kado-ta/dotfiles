@@ -140,6 +140,19 @@ MISE_DENY_WRITE = ("~/.config/mise", "~/dotfiles/mise", "~/.local/state/mise")
 # グローバルの設定の実体は ask にする。~/.config/mise は MISE_ASK の **/.config/mise/** が当たる。
 MISE_EDIT_DENY = ("Edit(~/.local/state/mise/**)",)
 MISE_EDIT_ASK = ("Edit(~/dotfiles/mise/**)",)
+# npm の共有のキャッシュ。sandbox の外の npm と npx は、_cacache（パッケージの情報と tarball）と _npx（npx が実行する
+# パッケージ）を信用して使う。Claude Code の既定の書き込み範囲は版で変わりうる（2.1.330 では書けた）うえ、~ で起動すると
+# allowWrite の "." に入るので、どこで起動しても書かせない。Edit を ask に緩めても Bash の守りが残るよう、denyWrite にも置く。
+NPM_CACHE = "~/.npm"
+NPM_CACHE_EDIT_DENY = "Edit(~/.npm/**)"
+# Edit の allow の規則も、allowWrite と同じく sandbox の書き込み範囲に入る（2026-12-07、2.1.337 のセッションで確かめた）。
+# 書き方の揺れで漏れないよう、Edit 系のツール名の allow の規則は、この一覧との完全一致で照らす。
+# ツール名の大文字と小文字を区別して照らすかは確かめていないので、ツール名は区別せずに拾う。
+EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
+EDIT_TOOLS_LOWER = tuple(tool.lower() for tool in EDIT_TOOLS)
+EDIT_ALLOW = ("Edit(app/**)", "Edit(src/**)", "Edit(docs/**)", "Edit(scripts/**)", "Edit(spec/**)", "Edit(test/**)",
+              "Edit(tests/**)", "Edit(.tmp/**)", "Edit(.gitignore)", "Edit(*.md)", "Edit(*.config.*)", "Edit(package.json)",
+              "Edit(tsconfig.json)", "Edit(**/.cc-pr-request.json)", "Edit(**/.cc-crit-request.json)")
 # グローバルの mise 設定（~/.config/mise/config.toml の実体）。paranoid は、グローバルの設定でだけ効く。
 MISE_GLOBAL_CONFIG = "mise/mise_config.toml"
 # config は設定を、env_files は _.source などが読むファイルを、パスではなく中身で信頼させる。true（すべて）でもよい。
@@ -337,8 +350,16 @@ WORKBOOK_REPO = "kado-ta/workbook-intake"
 WORKBOOK_ENV = "WORKBOOK_INTAKE_DIR"
 WORKBOOK_DIR = "~/Dev/workbook_intake"
 WORKBOOK_DUMMY = "/dev/null/workbook-intake-dummy"
-WORKBOOK_REF = re.compile(r"[0-9a-f]{40}")
 WORKBOOK_UV_DIRS = ("~/.cache/uv", "~/.local/share/uv")
+# egm プラグイン（KAD-6 で試行中）。第三者のスキルとエージェントの定義が全プロジェクトで読み込まれるので、マーケットプレイスは
+# 確かめたコミットに固定し、自動で更新しない。インストールのとき、Claude Code は ref のない宣言を書き込んだ。使わないスキル
+# egm-bootstrap の実行役（Bash・Write・Edit を持つ）は、誤って選ばれないよう deny にする。宣言だけが消えても有効のままなら、
+# 固定のない登録から読み込まれうるので、有効にしているあいだも確かめる。経緯は docs/work/20261207_KAD-6_egm-review/plan.md。
+EGM_MARKETPLACE = "egm"
+EGM_REPO = "google/elephant-goldfish-model"
+EGM_DENY = "Agent(egm:egm-bootstrap-orchestrator)"
+# 固定したマーケットプレイス（workbook-intake・egm）の ref。ブランチやタグは取得のたびに新しいコミットへ動くので、SHA だけを認める。
+MARKETPLACE_REF = re.compile(r"[0-9a-f]{40}")
 # 上流から取り込んだスキル。claude/scripts/update-modern-web-guidance.py が npm の配布物から書く。
 # SKILL.md が参照ファイルを名前で指すので、上流の名前のまま置き、markdown-names の対象から外す。
 VENDORED_SKILLS = ("claude/skills/modern-web-guidance/", "claude/skills/chrome-extensions/")
@@ -441,7 +462,11 @@ PROJECT_DENY_WRITE = (
     "./setup.command",
     "./CLAUDE.md",
     "./.claude/rules",
+    "./.claude/worktrees",
 )
+# ~/dotfiles で起動したセッションから worktree の下に書かせない。worktree のセッションでは、
+# 規則の起点がその worktree なので、その中の .claude/worktrees にだけ当たる。
+PROJECT_DENY = ("Edit(/.claude/worktrees/**)",)
 
 HOOK_SCRIPT = re.compile(r"\.claude/(?:hooks|scripts)/")
 # パスの先頭がシェルの変数（$T・${T}）なら、その変数の下の階層なので外す。パスの途中の /Users/ でも、
@@ -881,8 +906,30 @@ def check_edit_permissions(root):
                for path in permissions.get("additionalDirectories", [])
                if path in ADDITIONAL_DIRECTORIES and path not in filesystem.get("allowWrite", [])]
     deny_write = filesystem.get("denyWrite", [])
-    errors += [f"{SETTINGS}: sandbox.filesystem.denyWrite lacks {path}" for path in MISE_DENY_WRITE
+    errors += [f"{SETTINGS}: sandbox.filesystem.denyWrite lacks {path}" for path in MISE_DENY_WRITE + (NPM_CACHE,)
                if path not in deny_write]
+    if NPM_CACHE_EDIT_DENY not in deny:
+        errors.append(f"{SETTINGS}: permissions.deny lacks {NPM_CACHE_EDIT_DENY}")
+    # allowWrite は許可した一覧との完全一致で照らす。重なりを文字列で判定すると、絶対パス・".."・大文字と小文字・glob で漏れる。
+    # 一覧の項目でも、additionalDirectories から外したものは残さない（両方に同じ項目を置く）。
+    allowed_dirs = [path for path in permissions.get("additionalDirectories", []) if path in ADDITIONAL_DIRECTORIES]
+    errors += [f"{SETTINGS}: sandbox.filesystem.allowWrite must not list {path}"
+               for path in filesystem.get("allowWrite", []) if path not in allowed_dirs]
+    errors += [f"{SETTINGS}: permissions.allow must not list {rule} (not in the Edit allow list)"
+               for rule in permissions.get("allow", [])
+               if rule.split("(", 1)[0].strip().lower() in EDIT_TOOLS_LOWER and rule not in EDIT_ALLOW]
+    # どれも、一つの設定で denyWrite を効かなくする。filesystem.disabled はネットワークの隔離だけを残す。
+    # allowUnsandboxedCommands の既定は true で、allow の規則に当たるコマンドは確認なしで sandbox の外でもう一度動く。
+    # failIfUnavailable の既定は false で、sandbox を起動できないとき、コマンドが sandbox なしで動く。
+    sandbox = settings.get("sandbox", {})
+    if sandbox.get("enabled") is not True:
+        errors.append(f"{SETTINGS}: sandbox.enabled must be true")
+    if filesystem.get("disabled", False) is not False:
+        errors.append(f"{SETTINGS}: sandbox.filesystem.disabled must be false or absent")
+    if sandbox.get("allowUnsandboxedCommands") is not False:
+        errors.append(f"{SETTINGS}: sandbox.allowUnsandboxedCommands must be false")
+    if sandbox.get("failIfUnavailable") is not True:
+        errors.append(f"{SETTINGS}: sandbox.failIfUnavailable must be true")
     if not guard_hook_registered(settings):
         errors.append(f"{SETTINGS}: hooks.PreToolUse lacks {GUARD_HOOK} for {'|'.join(GUARD_TOOLS)} with onFailure block")
     errors += [f"{SETTINGS}: sandbox.filesystem.{key} has an unprefixed path {path}"
@@ -1035,6 +1082,22 @@ def check_obsidian_vault(root):
     return errors
 
 
+def marketplace_pin_errors(markets, key, repo):
+    """固定したマーケットプレイスの宣言（取得元・ref・autoUpdate）の誤り。宣言がないときと null のときも、消したのではなく
+    壊れた宣言として扱い、すべての誤りを返す。"""
+    name = f"extraKnownMarketplaces.{key}"
+    marketplace = markets.get(key) if isinstance(markets.get(key), dict) else {}
+    source = marketplace.get("source") if isinstance(marketplace.get("source"), dict) else {}
+    errors = []
+    if source.get("source") != "github" or source.get("repo") != repo:
+        errors.append(f"{SETTINGS}: {name}.source must be the GitHub repository {repo}")
+    if not (isinstance(source.get("ref"), str) and MARKETPLACE_REF.fullmatch(source["ref"])):
+        errors.append(f"{SETTINGS}: {name}.source.ref must be a 40-character commit SHA")
+    if marketplace.get("autoUpdate") is not False:
+        errors.append(f"{SETTINGS}: {name}.autoUpdate must be false")
+    return errors
+
+
 def check_workbook_intake(root):
     settings = load_settings(root)
     markets = settings.get("extraKnownMarketplaces", {})
@@ -1042,16 +1105,7 @@ def check_workbook_intake(root):
         return []
     name = f"extraKnownMarketplaces.{WORKBOOK_MARKETPLACE}"
     required = f"(required while {name} exists)"
-    errors = []
-    # null の宣言も、消したのではなく壊れた宣言として扱い、守りの検査を続ける
-    marketplace = markets[WORKBOOK_MARKETPLACE] if isinstance(markets[WORKBOOK_MARKETPLACE], dict) else {}
-    source = marketplace.get("source") if isinstance(marketplace.get("source"), dict) else {}
-    if source.get("source") != "github" or source.get("repo") != WORKBOOK_REPO:
-        errors.append(f"{SETTINGS}: {name}.source must be the GitHub repository {WORKBOOK_REPO}")
-    if not (isinstance(source.get("ref"), str) and WORKBOOK_REF.fullmatch(source["ref"])):
-        errors.append(f"{SETTINGS}: {name}.source.ref must be a 40-character commit SHA")
-    if marketplace.get("autoUpdate") is not False:
-        errors.append(f"{SETTINGS}: {name}.autoUpdate must be false")
+    errors = marketplace_pin_errors(markets, WORKBOOK_MARKETPLACE, WORKBOOK_REPO)
     errors += [f"{SETTINGS}: enabledPlugins must not enable {plugin} (enable it with --scope local in each project)"
                for plugin, on in settings.get("enabledPlugins", {}).items()
                if on and plugin.endswith(f"@{WORKBOOK_MARKETPLACE}")]
@@ -1066,6 +1120,19 @@ def check_workbook_intake(root):
         errors.append(f"{SETTINGS}: sandbox.filesystem.denyRead lacks {WORKBOOK_DIR} {required}")
     rules = [f"Read({WORKBOOK_DIR}/**)", f"Edit({WORKBOOK_DIR}/**)", *(f"Edit({path}/**)" for path in WORKBOOK_UV_DIRS)]
     errors += [f"{SETTINGS}: permissions.deny lacks {rule} {required}" for rule in rules if rule not in deny]
+    return errors
+
+
+def check_egm(root):
+    settings = load_settings(root)
+    markets = settings.get("extraKnownMarketplaces", {})
+    enabled = any(on and plugin.endswith(f"@{EGM_MARKETPLACE}")
+                  for plugin, on in settings.get("enabledPlugins", {}).items())
+    if EGM_MARKETPLACE not in markets and not enabled:
+        return []
+    errors = marketplace_pin_errors(markets, EGM_MARKETPLACE, EGM_REPO)
+    if EGM_DENY not in set(settings.get("permissions", {}).get("deny", [])):
+        errors.append(f"{SETTINGS}: permissions.deny lacks {EGM_DENY} (required while egm is declared or enabled)")
     return errors
 
 
@@ -1237,6 +1304,8 @@ def check_project_permissions(root):
     ]
     ask = set(settings.get("permissions", {}).get("ask", []))
     errors += [f"{PROJECT_SETTINGS}: permissions.ask lacks {rule}" for rule in PROJECT_ASK if rule not in ask]
+    deny = set(settings.get("permissions", {}).get("deny", []))
+    errors += [f"{PROJECT_SETTINGS}: permissions.deny lacks {rule}" for rule in PROJECT_DENY if rule not in deny]
     deny_write = set(settings.get("sandbox", {}).get("filesystem", {}).get("denyWrite", []))
     errors += [
         f"{PROJECT_SETTINGS}: sandbox.filesystem.denyWrite lacks {path}" for path in PROJECT_DENY_WRITE if path not in deny_write
@@ -1702,6 +1771,7 @@ CHECKS = (
     ("linear-mcp", check_linear_mcp),
     ("obsidian-vault", check_obsidian_vault),
     ("workbook-intake", check_workbook_intake),
+    ("egm", check_egm),
     ("modern-web-guidance", check_modern_web_guidance),
     ("security-plan", check_security_plan),
     ("compaction-policy", check_compaction_policy),
