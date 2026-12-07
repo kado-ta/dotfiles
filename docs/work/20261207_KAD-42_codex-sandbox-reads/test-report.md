@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-07
 ---
 
@@ -268,6 +268,29 @@ gstack の QA の証跡は、最初に記録した時点の判定（未解決の
 - 組み込みの `/security-review`。main との分岐点 `418dabd` から HEAD `83a8f82` までの差分。読み手はサブエージェント 1 つで、`codex-handoff` のスクリプトの全体（`status:` の行のエスケープを含む）、`check-repo.py` の `check_codex_dir`、設定の追加、`codex/setup.sh` のリンクの処理、関係する文書を読んだ。テストのファイルは、このレビューの規則で対象外。
 - 結果: 確度 0.8 以上の High・Medium の指摘はなかった。指摘がないので、偽陽性を確かめる段は行っていない。
 - 検討して報告しなかったものが 2 件あった。どちらも前からある経路と同じ能力か、記録済みの R1 の範囲。
+
+<a name="post-merge"></a>
+
+## マージの後の確かめ（2026-12-08）
+
+plan の[人間の手順](plan.md#human-steps)の 5。この Mac で、PR 253 のマージ（`c47bd30`）を pull した後に始めたセッションで行った。`~/.claude/settings.json` は main のチェックアウトの `claude/settings.json` を指していた。Claude Code 2.1.337。ボリュームは大文字と小文字を区別しない。
+
+材料は `~/.gstack/projects` の下（作業ディレクトリとして足してある場所）に置いた。`.codex/config.toml` を追跡するダミーのリポジトリ（`.codex` は sandbox の中から作れないので、通常のターミナルで作った）と、`.codex` のないディレクトリ。
+
+| 操作 | 結果 |
+| --- | --- |
+| Edit: 既存の `.codex/config.toml` | 拒否 |
+| Write: 既存の `.codex` の下の新しいファイル、`.Codex/x`（大文字と小文字を変えた名前） | 拒否 |
+| Write: `.codex` のない場所の `.codex/x`・`.Codex/x`・`sub/.CODEX/x` | 拒否。ディレクトリも作られなかった |
+| Edit・Write: 既存の `.codex` を指す symlink の別名の下（既存のファイルの Edit と上書き、新しいファイル） | 拒否。`.codex/config.toml` の中身は変わらなかった |
+| 対照: `not-codex/`・`.codex-x/`、`.codex` でない場所を指す symlink の下への Write・Edit | 通る |
+| sandbox の Bash: `.codex`・`.Codex`・`.CODEX`・入れ子の `.codex` を作る / `.codex-x` を作る | 拒否 / 通る |
+
+- 拒否はどれも、ユーザー設定の規則によるものだった（セッションの記録の `permissionDecision` で確かめた）。symlink の別名のときだけ拒否の文面が違い、文面だけでは auto mode のチェックによる拒否と見分けにくい。
+- sandbox が、symlink の別名を通した Bash の書き込みを止めるかは、権限の層が先にコマンドを拒否したので、ここでは測っていない。同じ denyWrite が sandbox の中で作った symlink を通した追記を止めることは、マージの前の[前提の実測](#premises-after)で確かめている。
+- design の [5.1](design.md#design-codex-dir) の止める条件には当たらない。
+- 行っていないこと: 手順 5 の revert の確かめ（revert していない）、`~` で起動したセッションでの確かめ（任意）、ほかの Mac（ユーザーが改めて行う。結果は Linear の KAD-42 に書く）。
+- 材料は、通常のターミナルで消した。
 
 <a name="pitfall-candidates"></a>
 
