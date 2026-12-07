@@ -6,6 +6,11 @@
 # ここでは、早く終わる判定と Command Line Tools の確認だけをする。
 # PATH のコマンドは使わず、外部のコマンドは絶対パスで呼ぶ。here document を使わない（bash 3.2 は一時ファイルに書き、
 # 書けないと 1 で終わって点検が黙って止まる）。macOS の /bin/bash 3.2 で動かす。
+if [ -z "${BASH_SOURCE[0]:-}" ] || [ "${BASH_SOURCE[0]}" != "$0" ] || [ "${0%.sh}" = "$0" ] || [ ! -f "$0" ] || (return 0 2>/dev/null); then
+  echo "Run this script directly, not by sourcing, evaluating or piping it." >&2
+  return 1 2>/dev/null || exit 1
+fi
+
 set -u
 
 # 入力を最後まで読み捨てて終える。読まずに終わると、パイプの容量を超える入力（大きな Write）で

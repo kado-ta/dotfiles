@@ -50,6 +50,10 @@ RO = "-c 'sandbox_mode=\"read-only\"' -c skills.include_instructions=false"
 NO_FINAL = "(no final message: interrupted or failed)"
 NO_BASE = "--uncommitted (default branch not found; committed changes are not reviewed)"
 USAGE = "usage: codex-handoff prepare {review|full|challenge} [--over-limit] | wait | result"
+# Codex がリポジトリの直下で開く名前（先に読む順）。
+AGENTS_NAMES = ("AGENTS.override.md", "AGENTS.md")
+# pathspec の解釈を変える環境変数。照会の pathspec の magic を外したり、照会を失敗させたりする。
+PATHSPEC_ENV = ("GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS")
 EARLIEST = datetime.min.replace(tzinfo=timezone.utc)
 
 
@@ -57,9 +61,10 @@ class Refused(Exception):
     """前提が足りないときに、終了コード 2 で止める。"""
 
 
-def git(*args):
-    """git を実行し、成功なら出力（行末の改行を 1 つだけ除く）、失敗なら None を返す。UTF-8 で読めなければ止める。"""
-    cp = subprocess.run(["git", *args], capture_output=True)
+def git(*args, env=None):
+    """git を実行し、成功なら出力（行末の改行を 1 つだけ除く）、失敗なら None を返す。UTF-8 で読めなければ止める。
+    env を渡したときだけ、その環境で動かす。"""
+    cp = subprocess.run(["git", *args], capture_output=True, env=env)
     if cp.returncode != 0:
         return None
     try:
@@ -351,6 +356,73 @@ def visible(text):
     return "".join(out)
 
 
+def invisible_agents_files(top):
+    """Codex がリポジトリの直下で開く AGENTS.override.md・AGENTS.md のうち、git の差分に出ないもの（git が無視している、
+    index に skip-worktree・assume-unchanged の印がある、symlink）を 1 件 1 行で返す。ほかの理由で見えない変更は出さない。
+    大文字と小文字を区別しないボリュームでは、Codex は agents.md や長い s（U+017F）を使った名前のファイルも開き、git の icase は
+    ASCII の文字しか同じとみなさないので、直下の項目を挙げ、Codex の名前と casefold で同じになり、同じファイルを指す名前だけを
+    照らす（ハードリンクの別の名前の状態は移さない。ほかの名前は lstat しない）。調べられなければ止める。"""
+    git_failed = "git ls-files failed; check the repository before handing over Codex"
+
+    def opened_as(path, name, st):
+        # Codex が name として開くファイルを指す名前か。消えたものは飛ばし、ほかの失敗は外側で止める。
+        if path.casefold() != name.casefold():
+            return False
+        try:
+            return os.path.samestat(os.lstat(os.path.join(top, path)), st)
+        except FileNotFoundError:
+            return False
+
+    try:
+        candidates = []
+        for name in AGENTS_NAMES:
+            try:
+                candidates.append((name, os.lstat(os.path.join(top, name))))
+            except FileNotFoundError:
+                pass
+        if not candidates:
+            return []
+        env = {k: v for k, v in os.environ.items() if k not in PATHSPEC_ENV}
+        # 直下の項目だけ（glob の * は / に当たらない）。無視されたディレクトリは中を挙げずに 1 行にする。
+        spec = ":(top,glob)*"
+        tagged = git("-C", top, "ls-files", "-z", "-v", "--", spec, env=env)
+        if tagged is None:
+            raise Refused(git_failed)
+        ignored = git("-C", top, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--", spec,
+                      env=env)
+        if ignored is None:
+            raise Refused(git_failed)
+        disk = os.listdir(top)
+
+        # ls-files -v の行は「印 1 文字、空白、パス」。S・s は skip-worktree、小文字は assume-unchanged。
+        tags = [(item[0], item[2:]) for item in tagged.split("\0") if item]
+        ignored_paths = [path for path in ignored.split("\0") if path]
+        lines = []
+        for name, st in candidates:
+            same = [tag for tag, path in tags if opened_as(path, name, st)]
+            reasons = []
+            if any(opened_as(path, name, st) for path in ignored_paths):
+                reasons.append("ignored by git")
+            if any(tag in "Ss" for tag in same):
+                reasons.append("marked skip-worktree")
+            if any(tag.islower() for tag in same):
+                reasons.append("marked assume-unchanged")
+            if stat.S_ISLNK(st.st_mode):
+                try:
+                    target = os.readlink(os.path.join(top, name))
+                except FileNotFoundError:
+                    continue
+                reasons.append(f"symlink to {json.dumps(target)}")
+            if reasons:
+                # 表示する名前は作業ツリーでの実際の名前（Codex の名前と同じものを優先）。見つからなければ Codex の名前。
+                names = sorted(n for n in disk if opened_as(n, name, st))
+                shown = name if name in names else (names or [name])[0]
+                lines.append(visible(f"agents: {shown}: {', '.join(reasons)}"))
+        return lines
+    except OSError:
+        raise Refused("cannot read the AGENTS files; check the repository before handing over Codex") from None
+
+
 def review_command(top):
     """渡す codex review、読ませる範囲の説明、merge-base からの変更（--base のとき。ないときは None）を返す。"""
     head = git("symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
@@ -409,6 +481,8 @@ def cmd_prepare(ctx, mode, over_limit):
         print("Ask the user before running more. Nothing was prepared.")
         warn_unreadable(bad_lines, unidentified)
         return 3
+    # Codex が読むのに git の差分に出ない AGENTS ファイル。回数の判定の後、state を書く前に調べ、調べられなければ止める。
+    agents = invisible_agents_files(top)
     # prepare ごとに目印の場所を変え、前に渡したコマンド（履歴からの再実行も）の目印を次の wait が読まないようにする。
     nonce = secrets.token_hex(8)
     marker_dir = ctx["marker_root"] / nonce
@@ -443,7 +517,9 @@ def cmd_prepare(ctx, mode, over_limit):
     created = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
     write_state(ctx, {"mode": mode, "created": created, "toplevel": top, "branch": ctx["branch"], "nonce": nonce,
                       "markers": markers})
-    lines += ["status:", status or "(clean)", "command:", command]
+    # ファイル名は sandbox の中で決められるので、行の区切りの文字などで見出し（agents:・command:）を作らせない。
+    lines += ["status:", *([visible(line) for line in status.split("\n")] if status else ["(clean)"]), *agents,
+              "command:", command]
     print("\n".join(lines))
     warn_unreadable(bad_lines, unidentified)
     return 0

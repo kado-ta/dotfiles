@@ -53,6 +53,7 @@
 | `/pstack:interrogate` | `/review` の後に、実行で確かめられる不変条件が残るとき |
 | `/careful`・`/freeze <dir>` | 本番に近い環境を調べる前（危険なコマンドの警告と、編集範囲の制限） |
 | `/office-hours` | 何を作るか自体や、新しく作るものの範囲・対象を、対話で詰めたいとき（設計文書を書く） |
+| `/epic-slicing` | 1 つのリポジトリで、PR が 3 つ以上になる見込みの作業を始めるとき（`brainstorming` の Size the Work で複数のプロジェクトに当たったときなど）。1〜2 PR の作業と、スケジュール・体制の相談では提案しない |
 
 ## Exit criteria
 

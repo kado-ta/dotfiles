@@ -693,12 +693,13 @@ class CheckLocalTest(unittest.TestCase):
 
     def test_check_copies_labels_use_the_given_home(self):
         self.write("codex/rules/dotfiles.rules", "rule\n")
-        dest = self.home / ".codex/rules/dotfiles.rules"
+        # `.codex` という名前のディレクトリは sandbox が作らせないので、別の名前の入れた先で確かめる。
+        dest = self.home / "dot-codex/rules/dotfiles.rules"
         dest.parent.mkdir(parents=True)
         dest.write_text("rule\n", encoding="utf-8")
         with mock.patch.dict(os.environ, {"HOME": str(self.tmp)}):
             results = cl.check_copies(self.root, [("codex/rules/dotfiles.rules", dest)], self.home)
-        self.assertEqual(results, [cl.Result("OK", "copy ~/.codex/rules/dotfiles.rules", "")])
+        self.assertEqual(results, [cl.Result("OK", "copy ~/dot-codex/rules/dotfiles.rules", "")])
 
     @unittest.skipIf(os.geteuid() == 0, "root reads files without permission")
     def test_check_copies_unreadable_installed_file_is_unknown(self):

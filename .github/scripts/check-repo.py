@@ -17,6 +17,7 @@ import posixpath
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -192,6 +193,33 @@ LINK_GUARD_PRELUDE = (
     re.compile(r"\s*exit [0-9]+\s*"),
     SHELL_FI_LINE,
 )
+# 先頭の source の判定（KAD-22）。source・eval・標準入力・-c・プロセス置換などで読み込まれると、$0 や BASH_SOURCE から
+# 求めた場所がスクリプトの場所にならないことがあり、set や exit も呼び出し元のシェルに効く。判定は、bash が .sh で終わる
+# 通常のファイルを直接実行したときのほかは拒む。シバンと先頭のコメント・空行の直後の 4 行に置く。字下げは 2・3 行目だけで、
+# 行末の空白・コメント・CR は許さない。先頭の行を飛ばすときの空白も、シェルが空白とみなす空白とタブだけにする（\s は CR や
+# NBSP にも当たる）。
+SOURCE_GUARD_SKIP = re.compile(r"[ \t]*(?:#.*)?")
+SOURCE_GUARD_TEXT = (
+    'if [ -z "${BASH_SOURCE[0]:-}" ] || [ "${BASH_SOURCE[0]}" != "$0" ] || [ "${0%.sh}" = "$0" ] || [ ! -f "$0" ] '
+    '|| (return 0 2>/dev/null); then',
+    # bin/check-local.py は、行のどこかに source・eval の語があると、後の変数を展開しない。メッセージにその語を入れない。
+    'echo "Run this script directly, not by sourcing, evaluating or piping it." >&2',
+    "return 1 2>/dev/null || exit 1",
+    "fi",
+)
+SOURCE_GUARD_LINES = tuple(re.compile((r"[ \t]+" if i in (1, 2) else "") + re.escape(line))
+                           for i, line in enumerate(SOURCE_GUARD_TEXT))
+# 判定は bash の BASH_SOURCE と return の受け付け方に頼るので、bash で動くシバンだけを認める（-s・-i などは意味が変わる）。
+SOURCE_GUARD_SHEBANG = re.compile(r"#!(?:/bin/bash(?: -e)?|/usr/bin/env bash)")
+# source-guard の対象は、$0 か BASH_SOURCE を参照する *.sh と *.command（拡張子と除外の場所は、大文字・小文字によらずに
+# 比べる）。場所の求め方を並べると別の書き方が漏れるので、参照があれば対象にする（コメントに見える行も数える。複数行の
+# 文字列の中の行は実行される。誤って当たれば、判定を足すか除外に足す）。わざと崩した書き方は通る。
+# フックのテストは、テストの runner が bash <パス> で呼ぶので除く。
+SOURCE_GUARD_EXEMPT = ("claude/hooks/tests/",)
+SOURCE_GUARD_SUFFIXES = (".sh", ".command")
+SELF_LOCATION = re.compile(r"\$\{?0|BASH_SOURCE")
+SOURCE_GUARD_HINT = ("add these 4 lines right after the shebang and leading comments, indenting only the 2nd and 3rd: "
+                     + " / ".join(SOURCE_GUARD_TEXT))
 # 前置きの if の深さを数えるための fi と、1 行で閉じる if（…; fi）。
 SHELL_FI = re.compile(r"\s*fi\b")
 SHELL_ONE_LINE_FI = re.compile(r";\s*fi\b")
@@ -339,6 +367,14 @@ OBSIDIAN_DENY_WRITE = ("/**/.obsidian", "~/Obsidian/*/.gitignore")
 OBSIDIAN_DENY_READ = ("/**/.obsidian/plugins",)
 OBSIDIAN_DENY = ("Edit(//**/.obsidian/**)", "Read(//**/.obsidian/plugins/**)")
 OBSIDIAN_ASK = ("Edit(~/Obsidian/*/.gitignore)",)
+# Codex は trusted なリポジトリの .codex/ と ~/.codex/ を sandbox の外で読み、設定・フック・MCP のサーバーを動かす。
+# 場所を問わず .codex という名前で書かせない（大文字・小文字の違いも拒否されることを 2026-12-07 に実測）。denyWrite は
+# Bash しか止めないので、Edit・Write ツールは deny で止める。allowWrite に入れても denyWrite が勝つが、二重の守りとして
+# .codex を含むパスを入れさせない。~/.codex/AGENTS.md は codex/setup.sh が ~/dotfiles/codex へのリンクにし、sandbox は
+# リンクの先で判定するので、~ で起動したセッションのために実体の場所も Bash から書かせず、Edit は ask にする（mise の土台と同じ）。
+CODEX_DIR_DENY_WRITE = ("/**/.codex", "~/dotfiles/codex")
+CODEX_DIR_DENY = ("Edit(//**/.codex/**)",)
+CODEX_DIR_ASK = ("Edit(~/dotfiles/codex/**)",)
 # workbook-intake プラグイン。受取用フォルダには外から受け取ったブックがあり、プラグインは Claude の Bash と Read ツールが
 # 読めないことを前提にする。検査の後の差し替えを防ぐため、書き込みも止める。拒否はユーザー設定で全プロジェクトに掛ける。
 # ユーザー設定の env は全プロジェクトの MCP の定義にも展開されるので、作れないダミーにし、本物のフォルダは使うプロジェクトの
@@ -1094,6 +1130,23 @@ def check_obsidian_vault(root):
     return errors
 
 
+def check_codex_dir(root):
+    settings = load_settings(root)
+    filesystem = settings.get("sandbox", {}).get("filesystem", {})
+    deny = set(settings.get("permissions", {}).get("deny", []))
+    ask = set(settings.get("permissions", {}).get("ask", []))
+    errors = [f"{SETTINGS}: sandbox.filesystem.denyWrite lacks {path}"
+              for path in CODEX_DIR_DENY_WRITE if path not in filesystem.get("denyWrite", [])]
+    errors += [f"{SETTINGS}: permissions.deny lacks {rule}" for rule in CODEX_DIR_DENY if rule not in deny]
+    errors += [f"{SETTINGS}: permissions.ask lacks {rule}" for rule in CODEX_DIR_ASK if rule not in ask]
+    # glob の要素は見ない（codex-handoff の検査と同じ）。
+    covering = [path for path in filesystem.get("allowWrite", [])
+                if any(part.casefold() == ".codex" for part in posixpath.normpath(path).split("/"))]
+    if covering:
+        errors.append(f"{SETTINGS}: sandbox.filesystem.allowWrite {covering} covers .codex")
+    return errors
+
+
 def marketplace_pin_errors(markets, key, repo):
     """固定したマーケットプレイスの宣言（取得元・ref・autoUpdate）の誤り。宣言がないときと null のときも、消したのではなく
     壊れた宣言として扱い、すべての誤りを返す。"""
@@ -1427,13 +1480,60 @@ def guard_exits(lines):
     return False
 
 
+def source_guard_span(lines):
+    """先頭の空行・コメントを飛ばした直後の 4 行が source の判定なら、その 0 始まりの半開区間を返す。なければ None。"""
+    start = next((i for i, line in enumerate(lines) if not SOURCE_GUARD_SKIP.fullmatch(line)), len(lines))
+    block = lines[start:start + len(SOURCE_GUARD_LINES)]
+    if len(block) == len(SOURCE_GUARD_LINES) and all(p.fullmatch(line) for p, line in zip(SOURCE_GUARD_LINES, block)):
+        return start, start + len(SOURCE_GUARD_LINES)
+    return None
+
+
+def check_source_guard(root):
+    errors = []
+    base = root.resolve()
+    for rel in repo_files(root):
+        lowered = rel.lower()
+        if not lowered.endswith(SOURCE_GUARD_SUFFIXES) or lowered.startswith(SOURCE_GUARD_EXEMPT):
+            continue
+        path = root / rel
+        try:
+            # symlink の先や FIFO は読まない。途中のディレクトリが symlink なら、リポジトリの外か中の別のファイルを読むことに
+            # なるので読まない。CR を見落とさないよう、改行を変換せずにバイトで読み、\n だけで分ける。
+            if not stat.S_ISREG(os.lstat(path).st_mode):
+                errors.append(f"{rel}: not a regular file, so the source guard is not checked")
+                continue
+            if path.resolve() != base / rel:
+                errors.append(f"{rel}: a parent directory is a symlink, so the source guard is not checked")
+                continue
+            lines = path.read_bytes().decode("utf-8").split("\n")
+        except (OSError, RuntimeError, UnicodeDecodeError) as e:
+            # CI のログは公開されるので、例外の本文（絶対パス）は出さない。RuntimeError は、Python 3.12 までの resolve() が
+            # symlink のループで出す。
+            errors.append(f"{rel}: cannot read ({type(e).__name__}), so the source guard is not checked")
+            continue
+        if not any(SELF_LOCATION.search(line) for line in lines):
+            continue
+        if not SOURCE_GUARD_SHEBANG.fullmatch(lines[0]):
+            errors.append(f"{rel}: uses $0 or BASH_SOURCE but the first line is not #!/bin/bash, #!/bin/bash -e or "
+                          "#!/usr/bin/env bash; the source guard works only in bash, so for a script in another shell "
+                          "add its path to SOURCE_GUARD_EXEMPT")
+        if not rel.endswith(".sh"):
+            errors.append(f"{rel}: uses $0 or BASH_SOURCE but its name does not end in .sh; the source guard refuses "
+                          "other names, so rename it or add its path to SOURCE_GUARD_EXEMPT")
+        if source_guard_span(lines) is None:
+            errors.append(f"{rel}: uses $0 or BASH_SOURCE but does not start with the source guard ({SOURCE_GUARD_HINT})")
+    return errors
+
+
 def check_link_guard(root):
     errors = []
     for rel in repo_files(root):
         if not rel.endswith(".sh") or rel.startswith(LINK_GUARD_EXEMPT):
             continue
         try:
-            lines = (root / rel).read_text(encoding="utf-8").splitlines()
+            # source-guard と同じく、改行を変換せずにバイトで読み、\n だけで分ける（CR などを含む判定の行を読み飛ばさない）。
+            lines = (root / rel).read_bytes().decode("utf-8").split("\n")
         except (OSError, UnicodeDecodeError) as e:
             # 1 本読めないだけで、ほかのスクリプトの結果を隠さない。CI のログは公開されるので、例外の本文（絶対パス）は出さない。
             errors.append(f"{rel}: cannot read ({type(e).__name__}), so the worktree guard is not checked")
@@ -1449,10 +1549,14 @@ def check_link_guard(root):
                           'followed by only echo "..." lines and exit 1)')
             continue
         depth, script_dir = 0, False
+        # 先頭の source の判定の 4 行だけを読み飛ばす。前置きに許す行の形は広げない（ほかの場所の return 1 などは拒む）。
+        skipped = range(*(source_guard_span(lines) or (0, 0)))
         for n, line in enumerate(lines[:start], 1):
+            if n - 1 in skipped:
+                continue
             if not any(p.fullmatch(line) for p in LINK_GUARD_PRELUDE):
-                errors.append(f"{rel}:{n}: only blank lines, comments, set, SCRIPT_DIR=... and if/echo/exit/fi checks "
-                              "may come before the worktree guard")
+                errors.append(f"{rel}:{n}: only blank lines, comments, the source guard, set, SCRIPT_DIR=... and "
+                              "if/echo/exit/fi checks may come before the worktree guard")
             # 前置きの if の中の SCRIPT_DIR= は、条件しだいで実行されない。
             elif depth == 0 and LINK_GUARD_SCRIPT_DIR.fullmatch(line):
                 script_dir = True
@@ -1831,6 +1935,7 @@ CHECKS = (
     ("playwright-mcp", check_playwright_mcp),
     ("linear-mcp", check_linear_mcp),
     ("obsidian-vault", check_obsidian_vault),
+    ("codex-dir", check_codex_dir),
     ("workbook-intake", check_workbook_intake),
     ("egm", check_egm),
     ("marketplace-pins", check_marketplace_pins),
@@ -1841,6 +1946,7 @@ CHECKS = (
     ("project-permissions", check_project_permissions),
     ("mise-paranoid", check_mise_paranoid),
     ("rerere", check_rerere),
+    ("source-guard", check_source_guard),
     ("link-guard", check_link_guard),
     ("link-sources", check_link_sources),
     ("ghostty-zsh-keys", check_ghostty_zsh_keys),

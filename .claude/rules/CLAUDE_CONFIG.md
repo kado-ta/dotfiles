@@ -108,14 +108,16 @@ Edit・Write ツールは sandbox の外で動くので、`permissions` の規�
 
 ## Codex の受け渡し（codex-handoff）
 
-個人スキル `/codex-handoff` のスクリプトは sandbox の中で動き、ユーザーが通常のターミナルに貼るコマンドを組み立てる。そのコマンドは sandbox の外でユーザーの権限で動くので、sandbox から書ける場所を読み書きさせない。`check-repo.py` の `codex-handoff` が次を確かめる。
+個人スキル `/codex-handoff` のスクリプトは sandbox の中で動き、ユーザーが通常のターミナルに貼るコマンドを組み立てる。そのコマンドは sandbox の外でユーザーの権限で動くので、コマンド自体には sandbox から書ける場所のファイルを読み書きさせない（起動した Codex は作業ツリーを読み、直下の `AGENTS.md` などを指示として読む。下の `agents:` の項目）。`check-repo.py` の `codex-handoff` が次を確かめる。
 
 - `permissions.allow` は、スクリプトの決まった 5 つの形（`prepare review`・`prepare full`・`prepare challenge`・`wait`・`result`）の完全一致だけ。allow の規則は auto モードの分類器を通さないので、ワイルドカードの規則（`Bash(~/*)` など）がスクリプトの任意の引数に当たらないことも、照合で確かめる。5 つに当たる deny・ask は、allow より先に評価されて待ち受けを止めるので拒否する。スクリプトは `excludedCommands` に入れない（`push-permissions` がラッパーとの完全一致を確かめている）。書き換えられたスクリプトが動いても、sandbox の中にとどまる。
 - 完了の目印は `~/Library/Caches/codex-handoff/<セッション>/<prepare ごとの nonce>/` に、貼ったコマンドが作る。sandbox からは読めるが書けない場所（2026-11-28 に実測）なので、sandbox の中のプロセスが目印を symlink に差し替えて、貼ったコマンドにほかのファイルを上書きさせることはできない。`~` で起動したセッションでは allowWrite の `.` に入るので、`sandbox.filesystem.denyWrite` と `permissions.deny` の `Edit(…/**)` にも置き、`allowWrite` で覆わない。`sandbox.enabled` が false だと、Bash が sandbox の外で動き、denyWrite が効かない（`Edit(…)` の deny は Edit・Write ツールにだけ効き、Bash は止めない）。
 - challenge のプロンプトは、`prepare` が sandbox の中で読み（symlink・ハードリンク・symlink を通る場所は拒否）、貼るコマンドに埋め込んでパイプで渡す。貼った時点で sandbox から書ける場所のファイルを読まない。
 - state（`$TMPDIR/codex-handoff/<セッション>/state.json`）は sandbox から書けるので、書き換えられると `wait`・`result` の表示を誤らせられる。コマンドの組み立てには使わない。`prepare`・`wait` が nonce を、`result` が絞り込みの基点を出し、Claude が見比べる（SKILL.md）。
+- `prepare` の出力のうち、sandbox の中で決められる値を含む行（`scope:`・merge-base からの変更の一覧・`prompt:`・`status:`・`agents:`）は、`visible()` で見えない文字と行の区切りの文字（U+2028 など）をエスケープし、1 行に収める。Claude は `command:` の次の行をコマンドとして渡すので、ファイル名などで偽の見出しを作らせない。`status:` の行は、KAD-42 の 3 回目の `/review` まで通していなかった（Linear の KAD-160）。
+- `prepare` は、Codex がリポジトリの直下で開く `AGENTS.override.md`・`AGENTS.md` のうち、git が無視している・index に skip-worktree か assume-unchanged の印がある・symlink のどれかで git の差分に出ないものを、`agents:` の行に出す（Claude が受け渡しのメッセージでユーザーに伝える。SKILL.md の 3 と 5）。表示だけで、守りではない。この 3 つのほかの理由で見えない変更と、`prepare` から貼るまでの間の書き換えは出ない。大文字と小文字を区別しないボリュームでは `agents.md` や長い s（U+017F）を使った名前も同じファイルとして開かれ、git の icase は ASCII の文字しか同じとみなさないので、直下の項目（index・無視されたもの・作業ツリー）を挙げ、Codex の名前と casefold で同じになり、同じファイルを指す名前だけを照らす（ハードリンクの別の名前の状態を移さない）。ほかの名前は `lstat` しないので、sandbox の denyRead に当たる名前（`.env` など。`lstat` も拒否される）にも触れない。git の照会は pathspec の解釈を変える環境変数（`GIT_LITERAL_PATHSPECS` など）を外して動かし、回数の上限の判定の後に行い、照会に失敗したら state を書き換えずに止める。
 
-差分の外に残る経路（worktree の git ディレクトリ、Codex のプロジェクトの設定、比べる base を sandbox の refs で動かせること）は、Linear の KAD-42 に記録している。経緯は [docs/work/20261128_KAD-38_codex-handoff/test-report.md](../../docs/work/20261128_KAD-38_codex-handoff/test-report.md#review) を参照する。
+差分の外に残る経路のうち、worktree の git ディレクトリは Linear の KAD-42、Codex のプロジェクトの設定は [Codex の設定ディレクトリ](#codex-dir)、比べる base を sandbox の refs で動かせることは Linear の KAD-142 にある。経緯は [docs/work/20261128_KAD-38_codex-handoff/test-report.md](../../docs/work/20261128_KAD-38_codex-handoff/test-report.md#review) を参照する。
 
 <a name="git-rerere"></a>
 
@@ -146,6 +148,28 @@ sandbox の中では、どこにも `.obsidian` という名前のフォルダ�
 dotfiles で起動したセッションでは、`~/dotfiles/obsidian/`（Vault の設定ファイルの実体）に Bash から書けず、Edit ツールは承認を求める。プロジェクト設定の `./obsidian` の denyWrite と `Edit(/obsidian/**)` の ask による（`project-permissions`）。
 
 経緯は [docs/work/20261126_KAD-19_obsidian-vault-sandbox/plan.md](../../docs/work/20261126_KAD-19_obsidian-vault-sandbox/plan.md) を参照する。
+
+<a name="codex-dir"></a>
+
+## Codex の設定ディレクトリ（`.codex`）
+
+Codex は sandbox の外でユーザーの権限で動き、trusted なリポジトリの `.codex/`（設定・rules・フック・MCP のサーバーの定義）と `~/.codex/` を読む。codex-handoff で貼るコマンドの Codex（`codex review`・`codex exec`）も、対話の Codex も、同じ読み込みを使う見込み（`codex debug prompt-input` で設定と rules を確かめた。実際の `review`・`exec` の経路と、hooks・MCP の読み込みは確かめていない）。そのため、ユーザー設定に次を置き、`check-repo.py` の `codex-dir` が確かめる。
+
+- `sandbox.filesystem.denyWrite` の `/**/.codex` と、`permissions.deny` の `Edit(//**/.codex/**)`: 場所を問わず、`.codex` という名前で書かせない。大文字と小文字を変えた名前（`.CODEX` など）、`.codex` という名前の symlink、`mv` での名前の変更も拒否される（2026-12-07、Claude Code 2.1.337 で実測。Monitor とサブエージェントの Bash でも同じ）。Edit を ask ではなく deny にするのは、Claude に `.codex` を編集させる場面が少なく、承認の画面で設定や rules の中身を確かめ切るのは難しいため（`.obsidian` と同じ）。
+- `allowWrite` に `.codex` を含むパスを置かない。同じ場所に当たるときは denyWrite が勝つ（同じ日に実測）が、二重の守りとして検査が止める。
+- `sandbox.filesystem.denyWrite` の `~/dotfiles/codex` と、`permissions.ask` の `Edit(~/dotfiles/codex/**)`: `~/.codex/AGENTS.md`（Codex のすべての実行が読む全体の指示）は、`codex/setup.sh` が `~/dotfiles/codex/AGENTS.md` へのリンクにする。sandbox は書き込みをリンクの先で判定するので、`.codex` の名前の規則では守れない。dotfiles で起動したセッションからは、もとから書けない（プロジェクト設定の `./codex` の denyWrite と `Edit(/codex/**)` の ask）が、`~` で起動したセッションのために置く（mise の土台と同じ）。Claude が dotfiles の `codex/` を編集する場面はあるので、Edit は ask にする。
+
+この設定の影響:
+
+- `.codex/` を追跡しているリポジトリでは、`.codex` の下を作る・書き換える・消す git の操作（ブランチの切り替え・マージ・pull・clone・worktree の追加など）が、sandbox の中では途中で止まる。`git switch` は `unable to unlink` を出しても終了コード 0 で終わり、`.codex` の下だけが前のブランチの中身で残ることがある（`git status` に ` M` と出る）。終了コードによらず、`unable to unlink` などが出たら `git status` を見て、その状態でコミットせず、通常のターミナルでやり直す。`git clone` は checkout が失敗し、作業ツリーのファイルがすべて ` D` のまま残るので、通常のターミナルで clone し直す。`~/dotfiles`（main のチェックアウト）の `codex/` を書き換える git の操作（pull など）も、どのセッションからでも同じく途中で止まる（dotfiles で起動したセッションでは、前から止まっていた）。
+- git のほかにも、`.codex` という名前を含むファイルの木を書き出す操作（パッケージのインストール、アーカイブの展開、テストで作る一時のディレクトリなど）は、追跡しているかによらず、sandbox の中では途中で失敗する見込み（個々のコマンドでは確かめていない）。通常のターミナルで行う。
+- Claude は `.codex/` を編集できない。人間が編集する。`~/.codex` に書く手順（`codex/setup.sh`、`codex-config-sync`、`codex-config-import --apply`）は、通常のターミナルで行う。worktree の `codex/` には影響しない。
+- `CODEX_HOME` を変えるなら、`.codex` という名前の場所にする（ほかの名前だと、この拒否が効かない）。
+- dotfiles に `.codex` という名前のファイルやディレクトリを置かない。`check-repo.py` の `secret-content` は、追跡しているファイルと、無視していない未追跡のファイルを一時の場所に写すので、sandbox の中で失敗する。
+- 効き始めるのは、main を更新した後の新しいセッションから（`~/.claude/settings.json` は main のチェックアウトを指す）。Mac ごとに、リンク先を確かめてから pull し、新しいセッションで、Edit・Write ツールが `.codex` の下で拒否され、`.codex` でない場所では通ることを確かめる。
+- この設定より前のブランチの `test-codex-handoff.py`・`test-check-local.py` は、偽の HOME に `.codex` を作るので sandbox の中で失敗する。main を取り込むか、通常のターミナルで動かす。
+
+sandbox の中で作ったコミットに入れた `.codex/` を、人間が sandbox の外の git の操作で書き出す経路は、Linear の KAD-10 で扱う。この設定で止まらない経路は、Linear の KAD-42 に記録している。経緯は [docs/work/20261207_KAD-42_codex-sandbox-reads/design.md](../../docs/work/20261207_KAD-42_codex-sandbox-reads/design.md) を参照する。
 
 <a name="workbook-intake"></a>
 
