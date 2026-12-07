@@ -56,7 +56,7 @@ Claude Code の設定を管理するディレクトリ。`setup.sh` で `~/.clau
 
 - `settings.json`・`CLAUDE.md`・`rules/`・`themes/`・`hooks/`・`scripts/statusline.sh` を `~/.claude/` にリンクする。`~/.claude/hooks/` が実ディレクトリの場合は、削除してからリンクに置き換える。`~/.claude/themes/` が実ディレクトリの場合は、`/theme` で作ったテーマを消さないように止まるので、中のテーマを `claude/themes/` に移してから `~/.claude/themes/` を消し、もう一度実行する。
 - `skills/*/` の個人スキルを `~/.claude/skills/` にリンクする（全プロジェクトで使える）。
-- プラグイン `superpowers`・`claude-code-setup`・`ruby-lsp`・`crit`・`understand-anything`・`pstack` と、スキル集 [gstack](https://github.com/garrytan/gstack) をインストールする（インストール済みならスキップする）。`ruby-lsp` プラグインは LSP サーバーを含まないので、`ruby-lsp` gem を別途入れて PATH に通す。
+- プラグイン `superpowers`・`claude-code-setup`・`ruby-lsp`・`crit`・`understand-anything`・`pstack` と、スキル集 [gstack](https://github.com/garrytan/gstack) をインストールする（インストール済みならスキップする）。`ruby-lsp` プラグインは LSP サーバーを含まないので、`ruby-lsp` gem を別途入れて PATH に通す。egm（試行中。[KAD-6 の plan](../docs/work/20261207_KAD-6_egm-review/plan.md)）は入れない。`settings.json` でマーケットプレイスをコミットの SHA に固定して宣言し、`enabledPlugins` で有効にしているので、セッションの開始の後に Claude Code が clone して入れる見込み（公式ドキュメントの記載）。`ref` を渡さない `claude plugin marketplace add` は、宣言と違う取得元とみなされて拒否されるので、ほかのプラグインと同じ形では足さない。
 - `mcp/*.json` の MCP サーバーを、`scripts/register-mcp.sh` で user スコープに登録する（登録済みなら置き換える。[MCP サーバー](#mcp)）。ネットワークや npm が使えずに失敗したときは、警告を出して先に進む。
 - 最後に、`agents/` を `~/.claude/agents` にリンクする（[サブエージェント](#agents)）。`~/.claude/agents` が実ディレクトリか、ほかの場所へのリンクの場合は、警告を出して、そのまま残す。実ディレクトリなら、中のファイルをほかの場所へ移してから `~/.claude/agents/` を消し、もう一度実行する。`claude/agents/` へ移すのは、公開してよく、`check-repo.py` の `agent-definitions` を通る定義だけにする（このリポジトリは公開している）。ほかの場所へのリンクなら、リンクを消して（リンク先は残る）もう一度実行する。
 

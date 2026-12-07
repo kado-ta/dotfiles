@@ -192,6 +192,7 @@
       "Skill(pstack:setup-pstack)",
       "Agent(pstack:poteto-agent)",
       "Agent(pstack:comment-sicko)",
+      "Agent(egm:egm-bootstrap-orchestrator)",
       "Edit(~/.local/state/mise/**)",
       "mcp__playwright__browser_run_code_unsafe",
       "mcp__playwright__browser_file_upload",
@@ -454,7 +455,8 @@
     "ruby-lsp@claude-plugins-official": true,
     "understand-anything@understand-anything": true,
     "crit@crit": true,
-    "pstack@cursor-plugins": true
+    "pstack@cursor-plugins": true,
+    "egm@egm": true
   },
   "extraKnownMarketplaces": {
     "understand-anything": {
@@ -480,6 +482,14 @@
         "source": "github",
         "repo": "kado-ta/workbook-intake",
         "ref": "9b2cb8fcc679ffb35ffd169a573cecced0bceb0f"
+      },
+      "autoUpdate": false
+    },
+    "egm": {
+      "source": {
+        "source": "github",
+        "repo": "google/elephant-goldfish-model",
+        "ref": "e295575105a0877cf5773d315001192d2993b775"
       },
       "autoUpdate": false
     }

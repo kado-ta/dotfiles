@@ -2,7 +2,7 @@
 
 入っているプラグイン・スキル・エージェント・hooks・MCP の一覧と、その状態・制約を書く。スキルの選び方の規則は [rules/SKILL_ROUTING.md](rules/SKILL_ROUTING.md)（毎回読み込まれる）、タスク別の早見表は [SKILL_CHEATSHEET.md](SKILL_CHEATSHEET.md) にある。重複の裁定の根拠は [作業文書](../docs/work/20261116_skill-role-division/research-routing.md) にある。
 
-- 時点: 2026-11-16。2026-11-23 に gstack 1.102.2.0 と pstack 0.15.46 への更新、個人スキル `/socratic-tutor`・`modern-web-guidance`・`chrome-extensions` の追加、gstack 1.103.0.0 への更新（`verify` を `build-check` に改名）を反映した。2026-11-24 に pstack 0.15.47 への更新（`reframe` の追加）を反映した。2026-11-25 に gstack 1.103.1.0・pstack 0.15.48・crit 1.8.18 への更新（スキルの増減なし）を反映した。2026-11-26 に個人スキル `/pm-assist` の追加と、gstack 1.103.3.0 への更新（スキルの増減なし）を反映した。2026-11-27 に workbook-intake 0.1.1（別リポジトリの local スコープ）の追加を反映した。2026-11-29 に個人スキル `/codex-handoff` の追加を反映し、local スコープだけのプラグインを表とスナップショットから外した（workbook-intake の行は版を「—」にして残す）。2026-12-01 に gstack 1.105.4.0（`cso` の廃止、`ship` を `gstack-ship` に改名）と pstack 0.15.50 への更新を反映した。同じ日に、gstack を `/review` 中心に絞った（KAD-86）。同じ日に、個人スキル `security-plan` の追加（KAD-88）を反映した（リンクとスナップショットはマージの後）。2026-12-04 に gstack 1.107.0.0（1.106.4.0 から既定のインストールが core のパックだけになり、50 件のスキルがリンクされなくなった）・pstack 0.15.51（`no-prose` の追加）への更新と、個人スキル `modern-web-guidance` の 1.0.3 の取り込みを反映した。同じ日に、個人エージェント `docs-researcher` と圧縮のフック `compact-language.sh` の追加（KAD-105）を反映した（`~/.claude/agents` のリンクはマージの後）。Claude Code の版は 2.1.330（2026-11-23 に確認）。各スキルの SKILL.md・設定・hooks の実物を読んで書いた。
+- 時点: 2026-11-16。2026-11-23 に gstack 1.102.2.0 と pstack 0.15.46 への更新、個人スキル `/socratic-tutor`・`modern-web-guidance`・`chrome-extensions` の追加、gstack 1.103.0.0 への更新（`verify` を `build-check` に改名）を反映した。2026-11-24 に pstack 0.15.47 への更新（`reframe` の追加）を反映した。2026-11-25 に gstack 1.103.1.0・pstack 0.15.48・crit 1.8.18 への更新（スキルの増減なし）を反映した。2026-11-26 に個人スキル `/pm-assist` の追加と、gstack 1.103.3.0 への更新（スキルの増減なし）を反映した。2026-11-27 に workbook-intake 0.1.1（別リポジトリの local スコープ）の追加を反映した。2026-11-29 に個人スキル `/codex-handoff` の追加を反映し、local スコープだけのプラグインを表とスナップショットから外した（workbook-intake の行は版を「—」にして残す）。2026-12-01 に gstack 1.105.4.0（`cso` の廃止、`ship` を `gstack-ship` に改名）と pstack 0.15.50 への更新を反映した。同じ日に、gstack を `/review` 中心に絞った（KAD-86）。同じ日に、個人スキル `security-plan` の追加（KAD-88）を反映した（リンクとスナップショットはマージの後）。2026-12-04 に gstack 1.107.0.0（1.106.4.0 から既定のインストールが core のパックだけになり、50 件のスキルがリンクされなくなった）・pstack 0.15.51（`no-prose` の追加）への更新と、個人スキル `modern-web-guidance` の 1.0.3 の取り込みを反映した。同じ日に、個人エージェント `docs-researcher` と圧縮のフック `compact-language.sh` の追加（KAD-105）を反映した（`~/.claude/agents` のリンクはマージの後）。2026-12-07 に、egm 0.2.0（試行中。KAD-6）の追加を反映した。スナップショットは、gstack 1.109.0.0 と claude-code-setup 1.0.1 を同期するときに作り直す。Claude Code の版は 2.1.330（2026-11-23 に確認）。各スキルの SKILL.md・設定・hooks の実物を読んで書いた。
 - この文書は `~/.claude` にリンクされない。Claude のコンテキストには載らない。
 - プラグインやスキルを更新したら、[更新したときの見直し](#upgrade)に従って直す。
 
@@ -35,6 +35,7 @@
 | crit | 1.8.18 | プラグイン、user。CLI は 0.24.0 | 3 | 0 | PermissionRequest | `/plugin` と Homebrew |
 | claude-code-setup | 1.0.0 | プラグイン、user | 1 | 0 | なし | `/plugin` |
 | ruby-lsp | 1.0.0 | プラグイン、user | 0（LSP だけ） | 0 | なし | `/plugin` |
+| egm | 0.2.0 | プラグイン（egm）、user。試行中（KAD-6）。マーケットプレイスは `settings.json` でコミットの SHA に固定 | 8 | 10（1 は deny） | なし | `ref` を上げる（[提供元ごとの注意](#upgrade-source)） |
 | 個人スキル | — | dotfiles の `claude/skills/` を `~/.claude/skills/` にリンク | 10 | 0 | なし | dotfiles（`modern-web-guidance`・`chrome-extensions` は `update-skills.sh`） |
 | 個人エージェント | — | dotfiles の `claude/agents/` を `~/.claude/agents/` にリンク | 0 | 1 | なし | dotfiles |
 | dotfiles の project スキル | — | dotfiles の `.claude/skills/`。dotfiles で起動したセッションだけで使える | 1 | 0 | なし | dotfiles |
@@ -166,6 +167,24 @@
 | `understand-figma` | Figma のファイルからデザインのグラフを作る | 自動 | 有効 | Figma のトークンが必要 |
 | `understand-knowledge` | Karpathy 型の LLM wiki からグラフを作る | 自動 | 有効 | — |
 
+<a name="egm"></a>
+
+## egm（8）
+
+Google の elephant-goldfish-model。2026-12-07 から試行中で、使うのは `egm-review` だけ（[KAD-6 の plan](../docs/work/20261207_KAD-6_egm-review/plan.md)）。導入を決めるまで、規則とチートシートには載せない。呼び出しは `/egm:<名前>`。8 件すべてが `disable-model-invocation: true` で、Claude が自分から起動することはない（Skill ツールが拒む。`egm-review` の中では、`egm-resolve` などの SKILL.md を読んで続けて実行する）。hooks と MCP はない。
+
+| スキル | 機能 | 起動 | 状態 | 依存・制約 |
+| --- | --- | --- | --- | --- |
+| `egm-review` | 設計文書を 5 段（全体の見直し・理解・設計の批評・中間の見直し・実装の準備）でレビューする | 明示 | 制限（試行中） | 一括モードで、`/crit-review` に出す前の `design.md`・`plan.md` に使う。1 回でエージェントが約 14 体動き、試行 1 では約 63 分・約 65 万トークンかかった。報告は英語。出力先は、プロンプトの `EGM artifact directory: tmp/egm/<ID>_<slug>` の行で変える（既定は作業ディレクトリの直下で、dotfiles では `markdown-names` が失敗する） |
+
+- 依存（2。`egm-review` の中から使われる。単独では使わない）: `egm-resolve`（レビュワーの報告から、修正の提案を選択式で当てる）、`egm-review-loop`（レビューと修正の適用を自動で繰り返す）。
+- 方針で使わない（5）。どれも、入力すれば動く。
+  - `egm-brainstorm`: 半端な考えを問いで詰めて RFC にする。`brainstorming`・`/office-hours` と同じ段階になる。
+  - `egm-draft`: 設計文書を節ごとに書く。出力先（`docs/designs/`、`design_draft.md`）が、文書の置き場所の規則と衝突する。
+  - `egm-lite`: 小さな変更向けの軽い手順。軽微な作業ではスキルを使わない規則がある。
+  - `egm-bootstrap`: ディレクトリごとに README.md を書く。実行役の `egm-bootstrap-orchestrator` は deny にしたが、止まるのは Claude がこのエージェントを選ぶことだけ。スキルは、対象のディレクトリが少なければメインの会話で、多ければ general-purpose のサブエージェントでも書くので、入力すれば動く。
+  - `egm-drift-report`: 設計文書とコードの食い違いを調べる。dotfiles には `docs/specs/` がない。業務リポジトリの `docs/specs/` で、別に試す候補。
+
 <a name="crit"></a>
 
 ## crit（3）・個人スキル（10）・project スキル（1）
@@ -233,6 +252,8 @@
 | 組み込み | `general-purpose`、`Explore`、`Plan`、`claude-code-guide`、`statusline-setup`、`web-fetch`、`claude` | 有効 |
 | understand-anything | `project-scanner`、`file-analyzer`、`architecture-analyzer`、`tour-builder`、`graph-reviewer`、`assemble-reviewer`、`domain-analyzer`、`article-analyzer`、`design-analyzer`、`knowledge-graph-guide`、`code-lesson-writer` | 有効。主に `/understand-anything:understand` が使う。`code-lesson-writer`（2.9.8 で追加）は、`autoUpdate` が true のリポジトリでは commit の後の自動更新でも確認なしで起動する |
 | pstack | `poteto-agent`、`comment-sicko` | 制限（`Agent(...)` を deny）。Agent の一覧に出ないことを 2026-11-16 に確認 |
+| egm | `egm-codebase-details`（`codebase_details`）、`egm-comprehension`（`comprehension`）、`egm-design`（`design_critic`）、`egm-implementation-readiness`（`implementation_readiness`）、`egm-inventive-catalyst`（`inventive_catalyst`）、`egm-structural`（`structural`）、`egm-style`（`style`）、`egm-zoom-out`（`zoom_out`）、`egm-synthesizer`（`synthesizer`） | 有効（試行中）。`egm-review` が使う。レビュワー 8 個はツールが `Read`・`Grep`・`Glob` で、CLAUDE.md を読まない（`omitClaudeMd: true`）。統合役の `egm-synthesizer` は `Agent` と `Write` も持つ（書き込み先を絞るのは定義の指示だけで、Claude Code は強制しない。権限の規則は効く）。どれも、動き出す前にプラグインの中の本来の定義（`agents/` の persona）を読む。説明が短く、普段の作業で誤って選ばれうる（KAD-6）。括弧の中は定義のファイル名で、skills-check はこちらで照合する（Claude Code が読むのは `plugin.json` の `agents` が指す `.claude-plugin/agents/` で、名前は frontmatter の `name`） |
+| egm | `egm-bootstrap-orchestrator`（`bootstrap_orchestrator`） | 制限（`Agent(...)` を deny）。使わないスキル `egm-bootstrap` の実行役で、`Bash`・`Write`・`Edit` を持つ |
 | 個人 | `docs-researcher` | 有効（マージの後に `setup.sh` でリンク）。ツールは読み取り系の 5 つだけ（`check-repo.py` の `agent-definitions`）。skills-check は照合しない（プラグインのエージェントだけを集める） |
 
 <a name="hooks"></a>
@@ -325,6 +346,7 @@
 | understand-anything（例: 2.9.8） | 自動更新が on なので、気づかないうちに変わる。hooks は sandbox の外で動く（2026-11-14 に承知のうえで自動更新を選んだ）。hooks が変わったら判断し直す |
 | crit（例: 1.8.15） | プラグインと CLI の版の組み合わせと、`plan-hook` の変化を見る。`update-skills.sh` は CLI の更新と cc-crit の profile テストまで実行する。個別に更新したときは、sandbox の外で `mise run crit:profile-test` を実行する。上流は 2026-11-24 に、設定を `~/.config/crit`、状態を `~/.local/state/crit` に置く XDG の配置に対応した（#1175。CLI 0.24.0 には入っていない。プラグイン 1.8.18 の `crit-cli` は両方の配置を書く）。既存のインストールは `crit migrate-xdg` を実行するまで `~/.crit` を使う。移すと、`~/.crit` の denyRead（Playwright MCP から承認を偽造させないため）が状態フォルダに当たらなくなる見込みなので、移す前に denyRead に足し、cc-crit（`COVERED_DENY_READ`・`cc-crit.sb`）も合わせる。対応した CLI に上げたら、`crit check` で使っているフォルダを確かめる |
 | pstack | [README の「スキル・プラグインのアップデート」](README.md#setup-update)の手順で、hooks・スキルの一覧・依存を見直す。新しいスキルが増えても deny は広がらない |
+| egm | 試行中（[KAD-6 の plan](../docs/work/20261207_KAD-6_egm-review/plan.md)）。`autoUpdate: false` にし、マーケットプレイスを `settings.json` の `ref` でコミットの SHA に固定している。公式ドキュメントでは、SHA の `ref` は更新でも動かないので、`update-skills.sh` でも版は変わらない見込み（上流が固定先より進んだら、実測で確かめる）。版を上げるときは、作業ブランチで、新しいコミットとの差分を読んでから `ref` を変える。読むのは `skills/*/SKILL.md`・`.claude-plugin/agents/`・`agents/`・`.claude-plugin/plugin.json` と、`plugin.json` に書かれていなくても読み込まれる直下の既定の置き場所（`hooks/hooks.json`・`.mcp.json`・`.lsp.json`・`monitors/`・`bin/`・`commands/`。0.2.0 にはどれもない）。キャッシュは版の文字列ごとに置かれ、版が同じなら更新でも置き換わらない（公式ドキュメント）。0.2.0 は複数のコミットで使われているので、`ref` を変えた後は、`installed_plugins.json` の `gitCommitSha` が新しい `ref` と同じかを確かめ、違えば入れ直す。`ref` を渡さない `claude plugin marketplace add` は、宣言と違う取得元とみなされて拒否される。`ref` を変えると、それまでの登録は宣言と違うとして無視され（`claude plugin list` の `errors` に `Marketplace egm is added but ignored` と出る）、次のセッションでは開始の時点で egm が読み込まれない。開始の後にバックグラウンドで新しい `ref` から取り直されるので、その後にプロンプトで /reload-plugins を入力するか、もう一度再起動する（2026-12-07 に、Claude Code 2.1.337 で、`ref` を足したときに確かめた） |
 | superpowers | SessionStart で注入する `using-superpowers` の変化を見る。とくに、ユーザーの指示を優先するという一文が残っているか |
 | 個人スキル `socratic-tutor` | `update-skills.sh` の対象外。上流の変更は `gh api 'repos/janestreet/agent_skills/commits?path=socratic-tutor/SKILL.md&per_page=1' --jq '.[0].sha'` で、[個人スキルの表](#crit)のコミットと比べる。写し直すときは `disable-model-invocation: true` を残し、`LICENSE.md` も比べる |
 | 個人スキル `modern-web-guidance`・`chrome-extensions` | `update-skills.sh` の手順 `modern-web-guidance`（`claude/scripts/update-modern-web-guidance.py`）は、npm に新しい版があると、最後に「取り込みを待つ更新」と表示する。何も書かないので、取り込むまで毎回出る。取り込むときは、(1) 中身を確かめる: Claude のセッションでも動く `--out <dir> --latest` で一時ディレクトリに書き、取り込み済みのスキルと比べて、SkillSpector（`--no-llm`）の要約を見る。SkillSpector 2.13.8 は sandbox の中では import に失敗し、要約が出ない（依存の anthropic SDK の `anthropic/lib/credentials/` が denyRead の `**/credentials` に当たる。2026-12-04 に確かめた）ので、通常のターミナルで `skillspector scan <dir>/modern-web-guidance --no-llm` を実行する。(2) 作業ブランチで、通常のターミナルから `/usr/bin/python3 -I -B ~/dotfiles/claude/scripts/update-modern-web-guidance.py --apply` を実行する。2 つのスキルと `mise/mise_config.toml` の版を書き（両方そろって書けたときだけ残す）、パス付きの戻し方を表示する。書いた時点で有効になり、mise は足りない版を自動で入れうる。`check-repo.py` は `.github/scripts` が sandbox から書けるので、`--apply` からは実行せず、Claude のセッション（sandbox の中）で実行する。(3) PR にし、マージしてから `mise install` を実行する。次のどれかがあると、何も書かずに失敗する: frontmatter のキー（`name`・`description`・`license`・`metadata` 以外）、SKILL.md の LF 以外の改行、読み込み時に実行する書き方（`` !`…` ``・` ```! `）、package.json の依存・インストール時のスクリプト・`modern-web-guidance` 以外の `bin`・tarball にない `bin` の参照先、変換できない npx 系の指示、`package/` の外のエントリー・`binding.gyp`、正規でないパス・ドットで始まる名前・大文字小文字だけが違う名前、`chrome-extensions` の `SKILL.md`・`skill-version.txt`・`references/**/*.md` 以外のファイル。中身を確かめてから、スクリプトの規則を直すか手で取り込む |
