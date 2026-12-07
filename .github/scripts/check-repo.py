@@ -140,6 +140,19 @@ MISE_DENY_WRITE = ("~/.config/mise", "~/dotfiles/mise", "~/.local/state/mise")
 # グローバルの設定の実体は ask にする。~/.config/mise は MISE_ASK の **/.config/mise/** が当たる。
 MISE_EDIT_DENY = ("Edit(~/.local/state/mise/**)",)
 MISE_EDIT_ASK = ("Edit(~/dotfiles/mise/**)",)
+# npm の共有のキャッシュ。sandbox の外の npm と npx は、_cacache（パッケージの情報と tarball）と _npx（npx が実行する
+# パッケージ）を信用して使う。Claude Code の既定の書き込み範囲は版で変わりうる（2.1.330 では書けた）うえ、~ で起動すると
+# allowWrite の "." に入るので、どこで起動しても書かせない。Edit を ask に緩めても Bash の守りが残るよう、denyWrite にも置く。
+NPM_CACHE = "~/.npm"
+NPM_CACHE_EDIT_DENY = "Edit(~/.npm/**)"
+# Edit の allow の規則も、allowWrite と同じく sandbox の書き込み範囲に入る（2026-12-07、2.1.337 のセッションで確かめた）。
+# 書き方の揺れで漏れないよう、Edit 系のツール名の allow の規則は、この一覧との完全一致で照らす。
+# ツール名の大文字と小文字を区別して照らすかは確かめていないので、ツール名は区別せずに拾う。
+EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
+EDIT_TOOLS_LOWER = tuple(tool.lower() for tool in EDIT_TOOLS)
+EDIT_ALLOW = ("Edit(app/**)", "Edit(src/**)", "Edit(docs/**)", "Edit(scripts/**)", "Edit(spec/**)", "Edit(test/**)",
+              "Edit(tests/**)", "Edit(.tmp/**)", "Edit(.gitignore)", "Edit(*.md)", "Edit(*.config.*)", "Edit(package.json)",
+              "Edit(tsconfig.json)", "Edit(**/.cc-pr-request.json)", "Edit(**/.cc-crit-request.json)")
 # グローバルの mise 設定（~/.config/mise/config.toml の実体）。paranoid は、グローバルの設定でだけ効く。
 MISE_GLOBAL_CONFIG = "mise/mise_config.toml"
 # config は設定を、env_files は _.source などが読むファイルを、パスではなく中身で信頼させる。true（すべて）でもよい。
@@ -461,7 +474,11 @@ PROJECT_DENY_WRITE = (
     "./setup.command",
     "./CLAUDE.md",
     "./.claude/rules",
+    "./.claude/worktrees",
 )
+# ~/dotfiles で起動したセッションから worktree の下に書かせない。worktree のセッションでは、
+# 規則の起点がその worktree なので、その中の .claude/worktrees にだけ当たる。
+PROJECT_DENY = ("Edit(/.claude/worktrees/**)",)
 
 HOOK_SCRIPT = re.compile(r"\.claude/(?:hooks|scripts)/")
 # パスの先頭がシェルの変数（$T・${T}）なら、その変数の下の階層なので外す。パスの途中の /Users/ でも、
@@ -901,8 +918,30 @@ def check_edit_permissions(root):
                for path in permissions.get("additionalDirectories", [])
                if path in ADDITIONAL_DIRECTORIES and path not in filesystem.get("allowWrite", [])]
     deny_write = filesystem.get("denyWrite", [])
-    errors += [f"{SETTINGS}: sandbox.filesystem.denyWrite lacks {path}" for path in MISE_DENY_WRITE
+    errors += [f"{SETTINGS}: sandbox.filesystem.denyWrite lacks {path}" for path in MISE_DENY_WRITE + (NPM_CACHE,)
                if path not in deny_write]
+    if NPM_CACHE_EDIT_DENY not in deny:
+        errors.append(f"{SETTINGS}: permissions.deny lacks {NPM_CACHE_EDIT_DENY}")
+    # allowWrite は許可した一覧との完全一致で照らす。重なりを文字列で判定すると、絶対パス・".."・大文字と小文字・glob で漏れる。
+    # 一覧の項目でも、additionalDirectories から外したものは残さない（両方に同じ項目を置く）。
+    allowed_dirs = [path for path in permissions.get("additionalDirectories", []) if path in ADDITIONAL_DIRECTORIES]
+    errors += [f"{SETTINGS}: sandbox.filesystem.allowWrite must not list {path}"
+               for path in filesystem.get("allowWrite", []) if path not in allowed_dirs]
+    errors += [f"{SETTINGS}: permissions.allow must not list {rule} (not in the Edit allow list)"
+               for rule in permissions.get("allow", [])
+               if rule.split("(", 1)[0].strip().lower() in EDIT_TOOLS_LOWER and rule not in EDIT_ALLOW]
+    # どれも、一つの設定で denyWrite を効かなくする。filesystem.disabled はネットワークの隔離だけを残す。
+    # allowUnsandboxedCommands の既定は true で、allow の規則に当たるコマンドは確認なしで sandbox の外でもう一度動く。
+    # failIfUnavailable の既定は false で、sandbox を起動できないとき、コマンドが sandbox なしで動く。
+    sandbox = settings.get("sandbox", {})
+    if sandbox.get("enabled") is not True:
+        errors.append(f"{SETTINGS}: sandbox.enabled must be true")
+    if filesystem.get("disabled", False) is not False:
+        errors.append(f"{SETTINGS}: sandbox.filesystem.disabled must be false or absent")
+    if sandbox.get("allowUnsandboxedCommands") is not False:
+        errors.append(f"{SETTINGS}: sandbox.allowUnsandboxedCommands must be false")
+    if sandbox.get("failIfUnavailable") is not True:
+        errors.append(f"{SETTINGS}: sandbox.failIfUnavailable must be true")
     if not guard_hook_registered(settings):
         errors.append(f"{SETTINGS}: hooks.PreToolUse lacks {GUARD_HOOK} for {'|'.join(GUARD_TOOLS)} with onFailure block")
     errors += [f"{SETTINGS}: sandbox.filesystem.{key} has an unprefixed path {path}"
@@ -1326,6 +1365,8 @@ def check_project_permissions(root):
     ]
     ask = set(settings.get("permissions", {}).get("ask", []))
     errors += [f"{PROJECT_SETTINGS}: permissions.ask lacks {rule}" for rule in PROJECT_ASK if rule not in ask]
+    deny = set(settings.get("permissions", {}).get("deny", []))
+    errors += [f"{PROJECT_SETTINGS}: permissions.deny lacks {rule}" for rule in PROJECT_DENY if rule not in deny]
     deny_write = set(settings.get("sandbox", {}).get("filesystem", {}).get("denyWrite", []))
     errors += [
         f"{PROJECT_SETTINGS}: sandbox.filesystem.denyWrite lacks {path}" for path in PROJECT_DENY_WRITE if path not in deny_write
