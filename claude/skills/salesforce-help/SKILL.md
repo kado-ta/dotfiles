@@ -26,19 +26,46 @@ https://help.salesforce.com/s/articleView?id=<id>&language=<language>&type=<type
 - `type` がなければ補わず、WebSearch で `type` 付きの URL を探す。
 - `release=` は版の指定なので外さない。
 
+<a name="fetch"></a>
+## 取得する
+
+WebFetch の prompt には、次の文をそのまま使う。
+
+```text
+Answer from the page text only, using these five labels:
+TITLE: the article title, quoted exactly; otherwise "none".
+BODY: if the page has an article heading followed by body paragraphs, quote the first sentence of each of the first two body paragraphs exactly, each under 125 characters; otherwise "none". Navigation links, a table of contents and cookie text are not body paragraphs.
+NOT_FOUND: quote exactly "We couldn't find the page you're looking for.", "We looked high and low but couldn't find that page." or "お探しのページは見つかりませんでした。" if any of them appears; otherwise "none".
+SHELL: "yes" if the only page text is a title, "Loading", "Sorry to interrupt", "CSS Error", "Refresh" and cookie-consent text; otherwise "no".
+TOC_ONLY: "yes" if the page text has navigation links or a table of contents but no body paragraphs; otherwise "no".
+Do not summarize or paraphrase quoted text.
+```
+
+記事の内容について知りたいことがあれば、その問いを prompt の最後に足す。判定と答えを 1 回の取得で得られる。
+
+応答の形は、取得する主体で違う（Claude Code 2.1.308〜2.1.337 のセッション記録で確認）。
+
+- 自分に WebFetch があるとき（docs-researcher、general-purpose、WebFetch のあるメインのセッションなど）: 上の prompt で WebFetch を呼ぶ。応答は別のモデルが prompt に答えた文だけで、ヘッダも元の本文もない。そのモデルは引用を 125 字までに抑え、全文の引用は断る。ページが 10 万字を超えると、ツールが末尾に `[WebFetch note: … to read on, call WebFetch again with the same url and offset: N.]` を付ける。
+- WebFetch がなく、web-fetch エージェントに頼むとき: エージェントはヘッダと逐語の本文を受け取るが、こちらに届くのはエージェントの報告だけなので、続きもエージェントに読ませる。依頼文には、URL と上の prompt に、次の文を足す。
+
+  ```text
+  Answer from the verbatim part of each WebFetch result only: the text inside <fetched-web-content> before "[The verbatim page text stops here", not the model-extracted summary after it. Copy the first line of each result (it starts with "Fetched") exactly. If TOC_ONLY is "yes" and that line says "truncated to the first X" (or "truncated to the first X from character Y"), call WebFetch again with the same url and offset X (or Y + X), and repeat until the line no longer says "truncated". Give one set of labels covering all the parts you read.
+  ```
+
 <a name="judge-result"></a>
 ## 取得結果を判定する
 
-判定には逐語部分だけを使う。ツールのモデル要約の「記載なし」は根拠にしない。上から順に判定し、最初に当てはまる行に従う。
+ラベルの答えで判定する。上から順に判定し、最初に当てはまる行に従う。`BODY` と `NOT_FOUND` は、引用があるときだけ根拠にする。モデルの「本文がない」「記載なし」だけでは、成功とも「記事が存在しない」とも判定しない。
 
-| WebFetch の結果 | 判定 | 次の操作 |
+| 応答 | 判定 | 次の操作 |
 |---|---|---|
 | 403 / 429 | アクセス拒否 | 再試行せず、報告する |
-| 記事の見出しと本文の段落がある | 成功 | 本文を読んで答える。`Loading` / `CSS Error` が併記されていても成功 |
-| `We couldn't find the page you're looking for.`、`We looked high and low but couldn't find that page.`、`お探しのページは見つかりませんでした。` のどれか | 記事が存在しない | `id` を確認する |
-| 全体が 150 字前後で `Loading` / `Sorry to interrupt` / `CSS Error` / `Refresh` だけ | 本文が JS でしか出ない | URL を整えていなければ、整えて 1 回だけ再取得する。整えた URL でも同じなら[本文を読めないとき](#no-body)へ |
-| ヘッダが `truncated to the first N` で、逐語部分が目次だけ | 未確定 | 結果が示す `offset` で読み進める。ヘッダに `truncated` が出なくなるまで繰り返す |
-| 最後まで目次だけで、`[Content truncated due to length...]` で終わる | 本文が読み取り範囲の外にある（JS の問題ではない） | [本文を読めないとき](#no-body)へ |
+| `BODY` に本文の段落の引用が 1 つ以上ある | 成功 | 本文を読んで答える。`Loading` / `CSS Error` が併記されていても成功 |
+| `NOT_FOUND` に `We couldn't find the page you're looking for.`、`We looked high and low but couldn't find that page.`、`お探しのページは見つかりませんでした。` のどれかの引用がある | 記事が存在しない | `id` を確認する |
+| `SHELL` が `yes` | 本文が JS でしか出ない | URL を整えていなければ、整えて 1 回だけ再取得する。整えた URL でも同じなら[本文を読めないとき](#no-body)へ |
+| `TOC_ONLY` が `yes` で、最後の応答の末尾に `[WebFetch note: … offset: N.]` がある | 未確定 | 同じ prompt と `offset` の N で読み進め、読んだ応答をまとめて上の行から判定し直す（引用はどの回のものも根拠にする）。注記が出なくなるまで繰り返す |
+| `TOC_ONLY` が `yes` で、続きがない（最後の応答に WebFetch の注記がない。web-fetch エージェントでは、最後に写した `Fetched` の行に `truncated` がない） | 本文が読み取り範囲の外にある（JS の問題ではない） | [本文を読めないとき](#no-body)へ |
+| どれにも当たらない | 本文を読めなかった | [本文を読めないとき](#no-body)へ |
 
 <a name="no-body"></a>
 ## 本文を読めないとき
@@ -56,7 +83,7 @@ https://help.salesforce.com/s/articleView?id=<id>&language=<language>&type=<type
 ## 回答に書くこと
 
 - 記事の URL
-- 読み方（WebFetch の逐語、Playwright MCP で描画した本文、検索の要約、ユーザーが貼った本文のいずれか）
+- 読み方（WebFetch の引用（直接か web-fetch エージェントか）、Playwright MCP で描画した本文、検索の要約、ユーザーが貼った本文のいずれか）
 - 確認した日付
 - 本文を読めなかった場合は、読めなかった範囲
 
