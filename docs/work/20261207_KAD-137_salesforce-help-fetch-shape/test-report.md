@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-07
 ---
 
@@ -111,4 +111,4 @@ KAD-136 の作業で、変更前の 40・41 行目（offset で読み進める�
 | 検査のテスト | `python3 -B .github/scripts/test-check-repo.py` | 272 件 OK |
 | シェルスクリプト | `git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' \| xargs -0 shellcheck -S warning` | 終了コード 0 |
 | GitHub Actions | `actionlint`、`zizmor --offline .` | どちらも終了コード 0。zizmor は指摘なし |
-| CI | `gh pr checks` | PR の後に確かめる |
+| CI | `gh pr checks`、`gh run list --commit <マージコミット>` | PR 237 では、Repository checks と Detect hook test changes が pass。Hook regression tests は、フックを変えていないので skip。マージの後の main の CI（14608ab）も success |
