@@ -148,6 +148,8 @@ local の `denyWrite`（`/**/.codex`）が効いたまま、このセッショ�
 
 ## 検証（Task 4 の Step 1、2026-12-07）
 
+`/review` の前の版。今の版の結果は[表の下](#verification-final)にある。
+
 | コマンド | 結果 |
 | --- | --- |
 | `/usr/bin/python3 -B claude/hooks/tests/test-codex-handoff.py` | 80 件 OK |
@@ -157,6 +159,115 @@ local の `denyWrite`（`/**/.codex`）が効いたまま、このセッショ�
 | `git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' \| xargs -0 shellcheck -S warning` | 終了コード 0 |
 | `actionlint` | 終了コード 0 |
 | `zizmor --offline .` | `No findings to report` |
+
+<a name="verification-final"></a>
+
+### レビューの修正と main の取り込みの後（2026-12-08）
+
+| コマンド | 版 | 結果 |
+| --- | --- | --- |
+| `/usr/bin/python3 -B claude/hooks/tests/test-codex-handoff.py`（`$TMPDIR` から） | `39e3090` | 89 件 OK |
+| `python3 -B .github/scripts/test-check-repo.py` | `39e3090` | 291 件 OK |
+| `python3 -B .github/scripts/check-repo.py` | `39e3090` と、この記録の変更 | 30 項目すべて PASS |
+| `/usr/bin/python3 -I -B bin/test-check-local.py` | `920e482`（main の取り込み） | 51 件 OK |
+| `shellcheck -S warning`（上と同じ対象）、`actionlint`、`zizmor --offline .` | `920e482` | 終了コード 0、`No findings to report` |
+
+`39e3090` は SKILL.md だけを変えたので、`920e482` で実行したものは取り直していない。
+
+<a name="implementation-review"></a>
+
+## 実装のレビュー
+
+採否は、どの回もユーザーが決めた。「Linear」とある項目の詳細は、Linear の Issue にだけ書いた。
+
+<a name="codex-review-2-5"></a>
+
+### Codex 2〜5 回目（2026-12-07）
+
+どれも HEAD `b63a3f7` で実行した（2〜4 回目は `/review` の 1 回目と並行した）。
+
+| 回 | 実行 | 結果 | 扱い |
+| --- | --- | --- | --- |
+| 2 | `codex review` | 最終メッセージなし（中断か失敗） | — |
+| 3 | `codex review` | 2 件。APFS が同じとみなす ASCII 以外の名前を git の照会が落とす（P2）。ハードリンクの別の名前を表示しうる（P3）。判定は「patch is incorrect」 | [`/review` 1 回目](#review-1) の 2・3 にまとめた |
+| 4 | 種類を判別できない回（`run`） | 最終メッセージなし（中断か失敗） | — |
+| 5 | challenge | 7 節で 53 件 | [`/review` 2 回目](#review-2) にまとめた。7 節（main との比較で見える別件）は、まだ取り込んでいなかった main の変更で、取り込みで解消した |
+
+<a name="review-1"></a>
+
+### `/review` 1 回目（2026-12-07）
+
+gstack の `/review`。指摘は 7 件（CRITICAL 3 件、INFORMATIONAL 4 件）で、すべて直した。
+
+| # | 指摘の要旨 | 採否 | 対応 |
+| --- | --- | --- | --- |
+| 1 | 直下の項目をすべて `lstat` するので、sandbox の denyRead に当たる名前（`.env` など。`lstat` も拒否される）があるだけで `prepare` が止まる（main からの後退） | 採用 | `lstat` するのを、Codex の名前と casefold で同じ名前だけにした |
+| 2 | [Codex] 長い s（U+017F）を使った名前は、APFS では同じファイルとして開かれるが、git の icase では一致しないので `agents:` に出ない | 採用 | 直下の項目すべてを照会し、casefold で照らす |
+| 3 | [Codex] ハードリンクの別の名前を、Codex が開く名前として表示しうる | 採用 | Codex の名前か、casefold が同じ名前を先にした（2 回目の 1 でさらに直した） |
+| 4 | `~/.codex/AGENTS.md` は dotfiles の `codex/` へのリンクなので、`.codex` の名前の規則では、`~` で起動したセッションから守れない | 採用 | `~/dotfiles/codex` の denyWrite と `Edit(~/dotfiles/codex/**)` の ask を足した |
+| 5 | SKILL.md が、`agents:` の行のたびにユーザーの選択を待つ（design 5.2 と食い違う） | 採用 | design に揃え、選択を待たずに進み、最後のメッセージで伝える |
+| 6 | `scope: --base` のとき「未追跡のファイルを Codex が見ない」と書くが、AGENTS のファイルは作業ツリーから読まれる | 採用 | SKILL.md の 3 に例外を書いた |
+| 7 | マージの後の人間の手順 5 の確かめの範囲が足りない | 採用 | 手順に足した。中身は Linear の KAD-42 |
+
+読んでいて気づいた既存の点は、Linear の KAD-165 と KAD-160 に起票した（KAD-160 は 3 回目の 4 で直した）。
+
+<a name="review-2"></a>
+
+### `/review` 2 回目（2026-12-07）
+
+1 回目の修正の後。Codex の 5 回目の結果を合わせた。
+
+| # | 指摘の要旨 | 採否 | 対応 |
+| --- | --- | --- | --- |
+| 1 | [Codex] ハードリンクの別の名前の git の状態（無視・印）を、Codex が開く名前に移してしまう | 採用 | 照らすのを、Codex の名前と casefold で同じ名前だけにした |
+| 2 | [Codex] 回数の上限の判定より前に照会するので、照会に失敗すると上限の確認より先に止まる | 採用 | 照会を、上限の判定の後に移した |
+| 3 | グローバルの CLAUDE.md の、sandbox が止める名前を並べた行に `.codex` がなく、終了コード 0 で終わる git の操作にも触れていない | 採用 | 足した。同じ行のほかの抜けは Linear の KAD-166 |
+| 4 | [Codex] 5 回目の残りの指摘 | 一部採用 | CLAUDE_CONFIG.md の文言を 4 か所直した（Codex が読む指示の扱いと、確かめていない経路の書き方）。無関係な直下の項目の `lstat`（1 回目の 1 と同じ）と、1 件目の照会が失敗した後の 2 件目の照会もやめた。plan の食い違いは注記した。残りは Linear の KAD-167 の 1〜23 番 |
+
+<a name="review-3"></a>
+
+### `/review` 3 回目（2026-12-07）
+
+2 回目の修正の後。指摘は 18 件。
+
+| # | 指摘の要旨 | 採否 | 対応 |
+| --- | --- | --- | --- |
+| 1 | 2 つ目の照会の失敗を黙って飛ばす書き換えを、テストが捕まえない | 採用 | subTest を足し、書き換えた写しで失敗することを確かめた |
+| 2 | plan の 2 か所（照会を呼ぶ位置）が実装と食い違う | 採用 | plan に注記した |
+| 3 | 定数の写しと一致するかのテストが、並び順しか捕まえない | 採用 | テストを消した |
+| 4 | `status:` の行が、ファイル名の見えない文字と行の区切りの文字をエスケープしない（KAD-160） | 採用 | `visible()` を通した |
+| 5 | test-report のテストの件数が古い | 採用 | [検証](#verification) に今の件数を足した |
+| 6〜12 | 7 件 | 後続 | Linear の KAD-167 の 24〜30 番 |
+| 13〜16 | 4 件 | 後続 | Linear の KAD-42 にコメントした |
+| 17、18 | 前に決めた 2 件 | 後続 | R9 の後続の Issue（既にあった Linear の KAD-154 で扱う。指摘のうち sandbox の前提のキーは、main の KAD-7 で `edit-permissions` が確かめるようになった）と、Linear の KAD-167 の 15 番 |
+
+gstack の QA の証跡は、最初に記録した時点の判定（未解決の確かめが 3 件で fail）のまま。直した後に取り直した確かめは、範囲外として KAD-167 に回した 1 件の再現を除いてすべて通ったが、証跡の記録は report のディレクトリごとに 1 回だけなので、証跡には入っていない。
+
+<a name="codex-review-6"></a>
+
+### Codex 6 回目（2026-12-08）
+
+- 実行: `codex review --base origin/main`（読み取り専用）。ブランチの 6 回目で、上限の 5 回を超える（ユーザーの依頼で実行した）。main（`b96589d`）を取り込んだ後の HEAD `626974f` で、作業ツリーはクリーンだった。
+- 結果: 3 件。全体の判定は「patch is incorrect」（1 件目による）。Claude が確かめたこと:
+  1. 取り込んだ後の `test-check-repo.py` で、`test_allow_write_similar_names_pass` の 3 つの subTest だけが失敗した（291 件中 3 件）。main の KAD-7 で、`edit-permissions` が `allowWrite` を許可した一覧との完全一致で照らすようになったため。`codex-dir` は 3 つとも PASS だった。Codex とは別に、Codex の結果を読む前に見つけていた。
+  2. SKILL.md の 3 は、`scope: --base ...` のときに `status:` に出る AGENTS のファイルを例外として確かめるよう書くが、5 の最終メッセージでは「未追跡のファイルを Codex が見ない」とだけ繰り返すよう書いている。3 の例外は、大文字と小文字を区別しないボリュームで Codex が開く別の表記（`agents.md` など）に触れていない。
+  3. `git()` は出力全体を UTF-8 として読み、読めなければ止める。直下の照会は直下のすべての名前を出すので、AGENTS のファイルがあるとき、関係のない UTF-8 でない名前でも止まる。このボリュームは UTF-8 でない名前のファイルを作れない（`Illegal byte sequence`）ので、その名前は index にだけあり、ふつうは `status:` に削除として出て、前から止まる。新しく止まるのは、その名前に skip-worktree か assume-unchanged の印があって `status:` に出ないときだけ。止める側（fail closed）の失敗。
+
+採否（2・3 はユーザーが決めた）:
+
+| # | 指摘の要旨 | 採否 | 対応 |
+| --- | --- | --- | --- |
+| 1 | 効きすぎの確かめのテストが、main を取り込むと通らない | 採用 | `codex-dir` が PASS で、FAIL は `edit-permissions` だけであることを確かめる形に変えた。取り込みで生じた衝突なので、マージのコミットに入れた |
+| 2 | 最後のメッセージで、`--base` の例外（`status:` に出た AGENTS のファイル）が伝わらない | 採用 | SKILL.md の 5 の繰り返しに例外を書き、3 の例外に大文字と小文字だけが違う名前を足した |
+| 3 | 関係のない UTF-8 でない名前で `prepare` が止まる | 後続 | 起こる条件が狭く、止める側の失敗なので直さない。Linear の KAD-167 の 12 番（5 回目の指摘）と同じで、確かめた条件をそこに補った |
+
+<a name="security-review"></a>
+
+### `/security-review`（2026-12-08）
+
+- 組み込みの `/security-review`。main との分岐点 `418dabd` から HEAD `83a8f82` までの差分。読み手はサブエージェント 1 つで、`codex-handoff` のスクリプトの全体（`status:` の行のエスケープを含む）、`check-repo.py` の `check_codex_dir`、設定の追加、`codex/setup.sh` のリンクの処理、関係する文書を読んだ。テストのファイルは、このレビューの規則で対象外。
+- 結果: 確度 0.8 以上の High・Medium の指摘はなかった。指摘がないので、偽陽性を確かめる段は行っていない。
+- 検討して報告しなかったものが 2 件あった。どちらも前からある経路と同じ能力か、記録済みの R1 の範囲。
 
 <a name="pitfall-candidates"></a>
 
@@ -173,3 +284,14 @@ local の `denyWrite`（`/**/.codex`）が効いたまま、このセッショ�
 | 2026-12-07 | H | 防げた | plan が、既存の検査の振る舞いを確かめずに前提にした（落とし穴の項目を当てたのに、当て方を誤った） | 同 7 | 後続の Issue（提案） |
 | 2026-12-07 | A | 一部 | 名前の規則で守るとき、前からあるオブジェクトを通ると、名前を通らずに中身に届くか、中身ごと別の場所に移せる | 同 1〜3 | PITFALLS.md |
 | 2026-12-07 | F | 防げた | sandbox が一部のファイルの書き換えを止めても、git のブランチの切り替えは終了コード 0 で終わり、そのファイルだけが前の中身で残ることがある。終了コードではなく、エラーの出力と `git status` で判断する | [前提の実測の Step 3](#premises-after) | PITFALLS.md |
+| 2026-12-07 | F | 防げない | sandbox の読み取りの拒否は、そのパスの `lstat`（有無と種類を見るだけ）も拒否する。ディレクトリの項目をすべて調べる処理は、関係のない秘密のファイルがあるだけで止まる | [`/review` 1 回目](#review-1) の 1 | PITFALLS.md（前提の実測。ベンダーには報告しないとユーザーが決めた） |
+| 2026-12-07 | B | 一部 | 大文字・小文字を区別しない APFS は ASCII 以外の文字（U+017F など）も畳むが、git の icase は ASCII だけを畳む。名前の照合を git に任せると見落とす | [`/review` 1 回目](#review-1) の 2 | PITFALLS.md（plan で当てた項目の再発。当て方は KAD-176） |
+| 2026-12-07 | B | 一部 | ハードリンクの別の名前: ファイルの同一性だけで照らすと、別の名前の表示や状態（git の印・無視）を取り違える | [`/review` 1 回目](#review-1) の 3、[2 回目](#review-2) の 1 | PITFALLS.md（plan で当てた項目の再発。当て方は KAD-176） |
+| 2026-12-07 | A | 一部 | 守る場所の中のファイルが別の場所へのリンクだと、書き込みはリンクの先で判定されるので、名前の規則では守れない。起動の場所によって、その先に書ける | [`/review` 1 回目](#review-1) の 4 | PITFALLS.md（plan で当てた項目の再発。当て方は KAD-176） |
+| 2026-12-07 | D | 一部 | 新しく足した、止まりうる処理を、既存の判定（回数の上限の確認など）より前に置くと、その判定の前に止まる | [`/review` 2 回目](#review-2) の 2 | PITFALLS.md |
+| 2026-12-07 | H | 一部 | 同じ種類の守りを並べたグローバルの規則の行に、新しい守りを足し忘れる | [`/review` 2 回目](#review-2) の 3 | PITFALLS.md（plan で当てた項目の再発。当て方は KAD-176） |
+| 2026-12-07 | G | 一部 | 失敗を黙って飛ばす書き換えを、テストが捕まえない | [`/review` 3 回目](#review-3) の 1 | PITFALLS.md |
+| 2026-12-07 | B | 一部 | 出力の新しい行だけをエスケープし、同じ出力の既存の行が見えない文字と行の区切りの文字を通す | [`/review` 3 回目](#review-3) の 4 | PITFALLS.md |
+| 2026-12-07 | J | 一部 | 定数の写しと一致するかのテストが、見本の設定のテストと項目を抜くテストに重なり、並び順しか捕まえない | [`/review` 3 回目](#review-3) の 3 | 戻さない |
+| 2026-12-08 | G | 防げた | 複数の検査をまとめて動かすテストが全体の終了コードを見ると、並行する変更がほかの検査を厳しくしたときに、効きすぎの確かめが通らなくなる | [Codex 6 回目](#codex-review-6) の 1 | PITFALLS.md |
+| 2026-12-08 | J | 一部 | 手順書の注意を後の段階で繰り返すとき、例外を繰り返し忘れる | [Codex 6 回目](#codex-review-6) の 2 | 戻さない |

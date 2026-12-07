@@ -183,7 +183,7 @@ design の [6 章](design.md#residual-risks) のとおり（R1: `AGENTS.md` の�
 
 - MCP のツール（sandbox の外で動く）からの `.codex` への書き込みは止めない。Playwright MCP は既存のフックが `filename`・`paths` 引数を止めている。
 - マージの後も、古いブランチのテストは sandbox の中で失敗する（Review Focus 5）。
-- R9 は、後続の Issue（settings の読み方と sandbox の前提の検査）にまとめ、Task 4 で起票する。
+- R9 は、後続の Issue（settings の読み方と sandbox の前提の検査）にまとめ、Task 4 で起票する。（Task 4 で変えた: 既にあった Linear の KAD-154 に引き継いだ。Task 4 の Step 3 の注記を参照する。）
 
 ---
 
@@ -432,7 +432,7 @@ Expected: すべて OK
 - [x] **Step 5: 文書を直す**
 
 - SKILL.md の 3（`status:` の確かめの項目の後）: `agents:` の行は、Codex が読みうる `AGENTS.override.md`・`AGENTS.md`（override があれば override が先）のうち、無視・index の印・symlink のどれかで git の差分に出ないもの。ほかの理由で見えない変更は出ない。出たら、この作業以外の変更と同じく、`wait` を始める前・コマンドを渡す前にユーザーに伝え、中身を確かめるか、片付ける（無視をやめる・印を外す）か、見送るかを選んでもらう。symlink なら先のファイルを確かめる。片付けたら `prepare` からやり直す。`prepare` から貼るまでの間の書き換えは、この行では分からない。（`/review` の後に変えた: design 5.2 に揃え、選択を待たずに 4・5 に進み、5 のメッセージで伝える。想定していないものなら貼らずに返信してもらう。片付けると決まったら `wait` を止めて `prepare` からやり直す。対象は直下の 2 つの名前と明記した。）
-- SKILL.md の 5: `agents:` の行が出ていて渡すと決めたときは、最後のメッセージにも、その名前と理由を書く。
+- SKILL.md の 5: `agents:` の行が出ていて渡すと決めたときは、最後のメッセージにも、その名前と理由を書く。（`/review` の後に足した: `scope: --base` のときも、`status:` に出る AGENTS のファイル（未追跡・変更）は Codex が作業ツリーから読む見込みなので確かめる、と 3 に書いた。Codex の 6 回目のレビューの後に、5 の最後のメッセージの繰り返しにもその例外を書き、3 の例外に大文字と小文字だけが違う名前を足した。）
 - CLAUDE_CONFIG.md の codex-handoff の節: `agents:` の行（表示だけで、守りではない。3 つの理由だけを出す）を 1 項目足す。最後の段落の「差分の外に残る経路」を、「worktree の git ディレクトリは Linear の KAD-42、Codex のプロジェクトの設定は `.codex` の節、比べる base は Linear の KAD-142」に直す。
 
 - [x] **Step 6: Commit**
@@ -472,7 +472,7 @@ Expected: すべて成功。結果を test-report に書く。
 - PR の本文に「後続の Issue に関わる変更」の節を置く: 新しい検査 `codex-dir` と定数（KAD-143）、`prepare` の `agents:` の行と位置、`git()` の `env` 引数（KAD-142）、貼るコマンドは変えていない（KAD-140）、denyWrite の追加。
 - PR の本文に、マージの後に Mac ごとに確かめることと、古いブランチの 2 つのテストの直し方を書く（Review Focus 5）。
 - R3 の測定の結果を KAD-10 にコメントする。
-- R9 の後続の Issue を起票する（CVSS は runbook に従って付ける）。
+- R9 の後続の Issue を起票する（CVSS は runbook に従って付ける）。（起票しなかった: KAD-7 の作業で起票された Linear の KAD-154 が同じ内容を含むので、そこにコメントで引き継いだ。sandbox の前提のキーは、取り込んだ main の KAD-7 で `edit-permissions` が確かめる。）
 
 - [ ] **Step 4: Crit と push**
 
