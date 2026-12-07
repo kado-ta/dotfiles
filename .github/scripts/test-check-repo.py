@@ -59,6 +59,11 @@ MISE_ASK = [f"Edit({p})" for p in MISE_CONFIG] + [f"Edit(//{p})" for p in MISE_C
 MISE_DENY_WRITE = ["~/.config/mise", "~/dotfiles/mise", "~/.local/state/mise"]
 MISE_EDIT_DENY = ["Edit(~/.local/state/mise/**)"]
 MISE_EDIT_ASK = ["Edit(~/dotfiles/mise/**)"]
+NPM_CACHE = "~/.npm"
+NPM_CACHE_EDIT_DENY = "Edit(~/.npm/**)"
+EDIT_ALLOW = ("Edit(app/**)", "Edit(src/**)", "Edit(docs/**)", "Edit(scripts/**)", "Edit(spec/**)", "Edit(test/**)",
+              "Edit(tests/**)", "Edit(.tmp/**)", "Edit(.gitignore)", "Edit(*.md)", "Edit(*.config.*)", "Edit(package.json)",
+              "Edit(tsconfig.json)", "Edit(**/.cc-pr-request.json)", "Edit(**/.cc-crit-request.json)")
 GUARD_TOOLS = ["Edit", "Write", "MultiEdit", "NotebookEdit"]
 GUARD_ERROR = "hooks.PreToolUse lacks hooks/guard-additional-dirs.sh"
 PLAYWRIGHT_DENY = [
@@ -126,7 +131,9 @@ PROJECT_DENY_WRITE = [
     "./setup.command",
     "./CLAUDE.md",
     "./.claude/rules",
+    "./.claude/worktrees",
 ]
+PROJECT_DENY = ["Edit(/.claude/worktrees/**)"]
 MWG_SKILL = "claude/skills/modern-web-guidance/SKILL.md"
 MWG_DENY = [
     "Bash(npx *modern-web-guidance*)",
@@ -206,19 +213,21 @@ def settings():
         "permissions": {
             "allow": [f"Bash({c})" for c in WRAPPER_COMMANDS] + CODEX_HANDOFF_RULES,
             "deny": list(DENY_PUSH) + CRIT_DENY + LIMA_DENY + EDIT_DENY + MISE_EDIT_DENY + PLAYWRIGHT_DENY + OBSIDIAN_DENY
-                    + [CODEX_HANDOFF_EDIT_DENY] + LINEAR_DENY,
+                    + [CODEX_HANDOFF_EDIT_DENY] + LINEAR_DENY + [NPM_CACHE_EDIT_DENY],
             "ask": list(MISE_ASK) + EDIT_ASK + MISE_EDIT_ASK + OBSIDIAN_ASK,
             "blockWritesOutsideWorkingDirectories": True,
             "additionalDirectories": ["~/.gstack/projects"],
         },
         "sandbox": {
             "enabled": True,
+            "failIfUnavailable": True,
+            "allowUnsandboxedCommands": False,
             "excludedCommands": list(WRAPPER_COMMANDS),
             "filesystem": {
                 "allowWrite": ["~/.gstack/projects"],
                 "denyRead": CRIT_DENY_READ + LIMA_DENY_READ + PLAYWRIGHT_DENY_READ + OBSIDIAN_DENY_READ,
                 "denyWrite": list(MISE_DENY_WRITE) + PLAYWRIGHT_DENY_WRITE + OBSIDIAN_DENY_WRITE
-                             + [CODEX_HANDOFF_MARKERS] + CRIT_DENY_WRITE,
+                             + [CODEX_HANDOFF_MARKERS] + CRIT_DENY_WRITE + [NPM_CACHE],
             },
         },
         "hooks": {
@@ -323,7 +332,7 @@ def check_section(out, name):
 def project_settings():
     return {
         "claudeMdExcludes": ["**/dotfiles/claude/CLAUDE.md"],
-        "permissions": {"ask": list(PROJECT_ASK)},
+        "permissions": {"ask": list(PROJECT_ASK), "deny": list(PROJECT_DENY)},
         "sandbox": {"filesystem": {"denyWrite": list(PROJECT_DENY_WRITE)}},
     }
 
@@ -1172,6 +1181,102 @@ class CheckRepoTests(unittest.TestCase):
         data["sandbox"]["filesystem"]["denyWrite"] = [p.removeprefix("~/") for p in MISE_DENY_WRITE]
         self.write_settings(data)
         self.assert_fails("FAIL edit-permissions", "denyWrite lacks ~/.config/mise")
+
+    def test_missing_npm_cache_deny_write_fails(self):
+        # sandbox の外の npm と npx は ~/.npm を信用して使う。Edit の deny を ask に緩めても Bash の守りが残るよう、両方を求める。
+        data = settings()
+        data["sandbox"]["filesystem"]["denyWrite"].remove(NPM_CACHE)
+        self.write_settings(data)
+        self.assert_fails("FAIL edit-permissions", "denyWrite lacks ~/.npm")
+
+    def test_missing_npm_cache_edit_deny_fails(self):
+        data = settings()
+        data["permissions"]["deny"].remove(NPM_CACHE_EDIT_DENY)
+        self.write_settings(data)
+        self.assert_fails("FAIL edit-permissions", "permissions.deny lacks Edit(~/.npm/**)")
+
+    def test_allow_write_outside_the_list_fails(self):
+        # 重なりを文字列で判定すると書き方の揺れで漏れるので、許可した一覧との完全一致で照らす。
+        # 接頭辞の検査を通る書き方だけを使う（失敗の理由がこの検査になるように）。
+        for path in ("~/.npm", "~/.npm/_cacache", "~/.NPM", "~/", "/", "~/../", "~/.gstack/projects/../../.npm",
+                     "~/.*", "~/.gstack", "~/.gstack/projects/"):
+            with self.subTest(path=path):
+                data = settings()
+                data["sandbox"]["filesystem"]["allowWrite"].append(path)
+                self.write_settings(data)
+                self.assert_fails("FAIL edit-permissions", f"allowWrite must not list {path}")
+
+    def test_sandbox_not_enabled_fails(self):
+        for value in (False, None, "true", 1):
+            with self.subTest(value=value):
+                data = settings()
+                data["sandbox"]["enabled"] = value
+                self.write_settings(data)
+                self.assert_fails("FAIL edit-permissions", "sandbox.enabled must be true")
+
+    def test_filesystem_isolation_disabled_fails(self):
+        # filesystem.disabled は、ネットワークの隔離を残したまま denyWrite を効かなくする。
+        for value in (True, "true", 1, None):
+            with self.subTest(value=value):
+                data = settings()
+                data["sandbox"]["filesystem"]["disabled"] = value
+                self.write_settings(data)
+                self.assert_fails("FAIL edit-permissions", "sandbox.filesystem.disabled must be false or absent")
+
+    def test_filesystem_isolation_explicitly_enabled_passes(self):
+        data = settings()
+        data["sandbox"]["filesystem"]["disabled"] = False
+        self.write_settings(data)
+        self.assert_passes()
+
+    def test_unsandboxed_commands_allowed_fails(self):
+        # 既定は true。allow の規則に当たるコマンドは、確認なしで sandbox の外でもう一度実行できる。
+        for value in (True, None, "false", 0, "absent"):
+            with self.subTest(value=value):
+                data = settings()
+                if value == "absent":
+                    del data["sandbox"]["allowUnsandboxedCommands"]
+                else:
+                    data["sandbox"]["allowUnsandboxedCommands"] = value
+                self.write_settings(data)
+                self.assert_fails("FAIL edit-permissions", "sandbox.allowUnsandboxedCommands must be false")
+
+    def test_sandbox_unavailable_fallback_fails(self):
+        # 既定は false。sandbox を起動できないとき、コマンドが sandbox なしで動く。
+        for value in (False, None, "true", 1, "absent"):
+            with self.subTest(value=value):
+                data = settings()
+                if value == "absent":
+                    del data["sandbox"]["failIfUnavailable"]
+                else:
+                    data["sandbox"]["failIfUnavailable"] = value
+                self.write_settings(data)
+                self.assert_fails("FAIL edit-permissions", "sandbox.failIfUnavailable must be true")
+
+    def test_allow_write_without_additional_directory_fails(self):
+        # 一覧の項目でも、additionalDirectories から外したら、allowWrite にも残さない（両方に同じ項目を置く）。
+        data = settings()
+        data["permissions"]["additionalDirectories"] = []
+        self.write_settings(data)
+        self.assert_fails("FAIL edit-permissions", "allowWrite must not list ~/.gstack/projects")
+
+    def test_edit_allow_outside_the_list_fails(self):
+        # Edit の allow の規則も sandbox の書き込み範囲に入るので、許可した一覧との完全一致で照らす。
+        for rule in ("Edit(~/.npm/**)", "Edit(~/**)", "Edit(//**)", "Edit(/**)", "Edit", "Edit (~/**)",
+                     "Edit(docs/../../.npm/**)", "Write(~/.npm/**)", "MultiEdit(//**)", "NotebookEdit(~/**)",
+                     # ツール名の大文字と小文字を区別して照らすかは確かめていないので、違う形も止める。
+                     "edit(~/**)", "WRITE(~/.npm/**)", "notebookedit(~/**)", "edit(docs/**)"):
+            with self.subTest(rule=rule):
+                data = settings()
+                data["permissions"]["allow"].append(rule)
+                self.write_settings(data)
+                self.assert_fails("FAIL edit-permissions", f"permissions.allow must not list {rule}")
+
+    def test_listed_edit_allow_rules_pass(self):
+        data = settings()
+        data["permissions"]["allow"] += list(EDIT_ALLOW)
+        self.write_settings(data)
+        self.assert_passes()
 
     def test_missing_guard_hook_fails(self):
         data = settings()
@@ -2641,12 +2746,33 @@ class CheckRepoTests(unittest.TestCase):
         self.write_project_settings(data)
         self.assert_fails("FAIL project-permissions", "Edit(/claude/**)")
 
+    def test_project_removed_worktrees_deny_write_fails(self):
+        # ~/dotfiles で起動したセッションから、worktree の下に Bash で書かせない。
+        data = project_settings()
+        data["sandbox"]["filesystem"]["denyWrite"].remove("./.claude/worktrees")
+        self.write_project_settings(data)
+        self.assert_fails("FAIL project-permissions", "denyWrite lacks ./.claude/worktrees")
+
+    def test_project_removed_worktrees_deny_fails(self):
+        data = project_settings()
+        data["permissions"]["deny"].remove("Edit(/.claude/worktrees/**)")
+        self.write_project_settings(data)
+        self.assert_fails("FAIL project-permissions", "permissions.deny lacks Edit(/.claude/worktrees/**)")
+
+    def test_project_worktrees_deny_moved_to_ask_fails(self):
+        # ask に緩めると、操られたセッションが承認を求めて押し通せる。
+        data = project_settings()
+        data["permissions"]["deny"].remove("Edit(/.claude/worktrees/**)")
+        data["permissions"]["ask"].append("Edit(/.claude/worktrees/**)")
+        self.write_project_settings(data)
+        self.assert_fails("FAIL project-permissions", "permissions.deny lacks Edit(/.claude/worktrees/**)")
+
     def test_project_added_restrictions_pass(self):
         # 制限を強める方向の追加は通す。
         data = project_settings()
-        data["permissions"]["ask"].append("Edit(/bin/**)")
-        data["permissions"]["deny"] = ["Bash(rm *)"]
-        data["sandbox"]["filesystem"]["denyWrite"].append("./bin")
+        data["permissions"]["ask"].append("Edit(/extra/**)")
+        data["permissions"]["deny"].append("Bash(rm *)")
+        data["sandbox"]["filesystem"]["denyWrite"].append("./extra")
         data["sandbox"]["filesystem"]["denyRead"] = ["./secrets"]
         self.write_project_settings(data)
         self.assert_passes()
