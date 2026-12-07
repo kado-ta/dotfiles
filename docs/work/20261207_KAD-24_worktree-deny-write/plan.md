@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-07
 ---
 
@@ -271,9 +271,9 @@ git commit -m "fix(claude): keep ~/dotfiles sessions from writing into worktrees
 | 権限の規則の `/path` は、worktree のセッションでは worktree を起点にする | 公式文書（permissions の「Where a pattern anchors」） | 【文書】 |
 | Edit の deny は、ファイルを編集する組み込みのツールすべてに当たり、sandbox の設定にも入る | 公式文書（permissions、sandboxing） | 【文書】 |
 | 設定の変更がセッション中に読み直される | タスク 1 の手順 5・8 | 【実測】読み直された。Bash の `mkdir` は、sandbox より前に権限の判定が拒否したので、sandbox はスクリプトの中で確かめた（[test-report の 3 章](test-report.md#task-1-checks)） |
-| worktree のセッションは、`~/dotfiles`（main のチェックアウト）のプロジェクト設定を読まない（読むと、新しい規則が自分のツリーに当たる） | タスク 3 の手順 3 | 未 |
-| Edit の deny が、大文字・小文字の違うパスと symlink を通したパスにも効く | タスク 3 の手順 6 | 未 |
-| Monitor のコマンドにも denyWrite が効く | タスク 3 の手順 5 | 未 |
+| worktree のセッションは、`~/dotfiles`（main のチェックアウト）のプロジェクト設定を読まない（読むと、新しい規則が自分のツリーに当たる） | タスク 3 の手順 3 | 【実測】使い捨ての worktree のセッションが、自分のツリーに Bash・Write・Edit で書けた（[test-report の 9 章](test-report.md#task-3-checks)） |
+| Edit の deny が、大文字・小文字の違うパスと symlink を通したパスにも効く | タスク 3 の手順 6 | 【実測】大文字・小文字の違う表記と途中の symlink は、規則の外に書ける対照と並べて、規則で拒否されたことを確かめた。末尾が symlink のファイルへの Edit は規則の外でも拒否されるので、規則の確かめにはならない（[test-report の 9 章](test-report.md#task-3-checks)） |
+| Monitor のコマンドにも denyWrite が効く | タスク 3 の手順 5 | 【実測】`Operation not permitted` で拒否された（[test-report の 9 章](test-report.md#task-3-checks)） |
 
 <a name="security-negative-tests"></a>
 
