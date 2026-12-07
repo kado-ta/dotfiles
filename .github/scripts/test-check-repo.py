@@ -89,6 +89,8 @@ WORKBOOK_SHA = "0123456789abcdef0123456789abcdef01234567"
 WORKBOOK_UV_DIRS = ["~/.cache/uv", "~/.local/share/uv"]
 WORKBOOK_DENY_WRITE = [WORKBOOK_DIR] + WORKBOOK_UV_DIRS
 WORKBOOK_DENY = [f"Read({WORKBOOK_DIR}/**)", f"Edit({WORKBOOK_DIR}/**)"] + [f"Edit({d}/**)" for d in WORKBOOK_UV_DIRS]
+EGM_SHA = "fedcba9876543210fedcba9876543210fedcba98"
+EGM_DENY = "Agent(egm:egm-bootstrap-orchestrator)"
 PROJECT_ASK = [
     "Edit(/claude/**)",
     "Edit(/zsh/**)",
@@ -281,6 +283,20 @@ def workbook_settings():
     data["permissions"]["deny"] += WORKBOOK_DENY
     data["sandbox"]["filesystem"]["denyRead"].append(WORKBOOK_DIR)
     data["sandbox"]["filesystem"]["denyWrite"] += WORKBOOK_DENY_WRITE
+    return data
+
+
+def egm_settings():
+    """egm を有効にし、マーケットプレイスを固定して、使わない実行役のエージェントを deny にした設定。"""
+    data = settings()
+    data["enabledPlugins"] = {"egm@egm": True}
+    data["extraKnownMarketplaces"] = {
+        "egm": {
+            "source": {"source": "github", "repo": "google/elephant-goldfish-model", "ref": EGM_SHA},
+            "autoUpdate": False,
+        },
+    }
+    data["permissions"]["deny"].append(EGM_DENY)
     return data
 
 
@@ -1312,6 +1328,89 @@ class CheckRepoTests(unittest.TestCase):
         data["enabledPlugins"] = {"workbook-intake@workbook-intake": True}
         self.write_settings(data)
         self.assert_fails("FAIL workbook-intake", "enabledPlugins must not enable workbook-intake@workbook-intake")
+
+    def test_egm_settings_pass(self):
+        self.write_settings(egm_settings())
+        self.assert_passes()
+
+    def test_unpinned_egm_marketplace_fails(self):
+        # インストールのとき、Claude Code は ref のない宣言を書き込んだ。ブランチやタグの ref は、取得のたびに動く。
+        # SHA の後ろに文字が続く ref も、SHA ではない。
+        for ref in ("main", "v0.2.0", EGM_SHA[:7], EGM_SHA + "0", None, int("1" * 40)):
+            with self.subTest(ref=ref):
+                data = egm_settings()
+                source = data["extraKnownMarketplaces"]["egm"]["source"]
+                if ref is None:
+                    del source["ref"]
+                else:
+                    source["ref"] = ref
+                self.write_settings(data)
+                self.assert_fails("FAIL egm", "extraKnownMarketplaces.egm.source.ref must be a 40-character commit SHA")
+
+    def test_egm_auto_update_fails(self):
+        for value in (True, None):
+            with self.subTest(value=value):
+                data = egm_settings()
+                marketplace = data["extraKnownMarketplaces"]["egm"]
+                if value is None:
+                    del marketplace["autoUpdate"]
+                else:
+                    marketplace["autoUpdate"] = value
+                self.write_settings(data)
+                self.assert_fails("FAIL egm", "extraKnownMarketplaces.egm.autoUpdate must be false")
+
+    def test_egm_other_source_fails(self):
+        # SHA だけでなく、取得元のリポジトリも固定する。null の宣言は、消したのと違って検査を飛ばさない。
+        message = "extraKnownMarketplaces.egm.source must be the GitHub repository google/elephant-goldfish-model"
+        sources = (None, {"source": "github", "repo": "example/elephant-goldfish-model", "ref": EGM_SHA},
+                   {"source": "github", "ref": EGM_SHA},
+                   {"source": "git", "url": "https://github.com/google/elephant-goldfish-model.git", "ref": EGM_SHA})
+        for source in sources:
+            with self.subTest(source=source):
+                data = egm_settings()
+                data["extraKnownMarketplaces"]["egm"]["source"] = source
+                self.write_settings(data)
+                self.assert_fails("FAIL egm", message)
+        data = egm_settings()
+        data["extraKnownMarketplaces"]["egm"] = None
+        self.write_settings(data)
+        self.assert_fails("FAIL egm", message, "extraKnownMarketplaces.egm.autoUpdate must be false")
+
+    def test_missing_egm_orchestrator_deny_fails(self):
+        # 使わないスキル egm-bootstrap の実行役で、Bash・Write・Edit を持つ。誤って選ばれると、多くのディレクトリに書きうる。
+        data = egm_settings()
+        data["permissions"]["deny"].remove(EGM_DENY)
+        self.write_settings(data)
+        self.assert_fails("FAIL egm", f"permissions.deny lacks {EGM_DENY}")
+
+    def test_egm_enabled_without_marketplace_fails(self):
+        # 宣言だけが消えても、egm は有効のまま、固定のない登録から読み込まれうる。
+        data = egm_settings()
+        del data["extraKnownMarketplaces"]["egm"]
+        self.write_settings(data)
+        self.assert_fails("FAIL egm",
+                          "extraKnownMarketplaces.egm.source must be the GitHub repository google/elephant-goldfish-model",
+                          "extraKnownMarketplaces.egm.source.ref must be a 40-character commit SHA",
+                          "extraKnownMarketplaces.egm.autoUpdate must be false")
+
+    def test_egm_declared_but_disabled_is_checked(self):
+        # 宣言が残っていれば、無効にしていても確かめる。有効にし直したときに、固定のない宣言から読み込まれないようにする。
+        data = egm_settings()
+        data["enabledPlugins"]["egm@egm"] = False
+        del data["extraKnownMarketplaces"]["egm"]["source"]["ref"]
+        data["permissions"]["deny"].remove(EGM_DENY)
+        self.write_settings(data)
+        self.assert_fails("FAIL egm", "extraKnownMarketplaces.egm.source.ref must be a 40-character commit SHA",
+                          f"permissions.deny lacks {EGM_DENY}")
+
+    def test_egm_disabled_without_marketplace_passes(self):
+        # 無効にしただけの名残は止めない。egm を外す手順は、有効化・宣言・deny をまとめて消す。
+        data = egm_settings()
+        data["enabledPlugins"]["egm@egm"] = False
+        del data["extraKnownMarketplaces"]["egm"]
+        data["permissions"]["deny"].remove(EGM_DENY)
+        self.write_settings(data)
+        self.assert_passes()
 
     def playwright_group(self, data):
         return next(g for g in data["hooks"]["PreToolUse"] if g["matcher"] == "mcp__playwright__.*")
