@@ -88,6 +88,9 @@ OBSIDIAN_DENY_WRITE = ["/**/.obsidian", "~/Obsidian/*/.gitignore"]
 OBSIDIAN_DENY_READ = ["/**/.obsidian/plugins"]
 OBSIDIAN_DENY = ["Edit(//**/.obsidian/**)", "Read(//**/.obsidian/plugins/**)"]
 OBSIDIAN_ASK = ["Edit(~/Obsidian/*/.gitignore)"]
+CODEX_DIR_DENY_WRITE = ["/**/.codex", "~/dotfiles/codex"]
+CODEX_DIR_DENY = ["Edit(//**/.codex/**)"]
+CODEX_DIR_ASK = ["Edit(~/dotfiles/codex/**)"]
 WORKBOOK_DIR = "~/Dev/workbook_intake"
 WORKBOOK_DUMMY = "/dev/null/workbook-intake-dummy"
 WORKBOOK_SHA = "0123456789abcdef0123456789abcdef01234567"
@@ -208,8 +211,8 @@ def settings():
         "permissions": {
             "allow": [f"Bash({c})" for c in WRAPPER_COMMANDS] + CODEX_HANDOFF_RULES,
             "deny": list(DENY_PUSH) + CRIT_DENY + LIMA_DENY + EDIT_DENY + MISE_EDIT_DENY + PLAYWRIGHT_DENY + OBSIDIAN_DENY
-                    + [CODEX_HANDOFF_EDIT_DENY] + LINEAR_DENY + [NPM_CACHE_EDIT_DENY],
-            "ask": list(MISE_ASK) + EDIT_ASK + MISE_EDIT_ASK + OBSIDIAN_ASK,
+                    + CODEX_DIR_DENY + [CODEX_HANDOFF_EDIT_DENY] + LINEAR_DENY + [NPM_CACHE_EDIT_DENY],
+            "ask": list(MISE_ASK) + EDIT_ASK + MISE_EDIT_ASK + OBSIDIAN_ASK + CODEX_DIR_ASK,
             "blockWritesOutsideWorkingDirectories": True,
             "additionalDirectories": ["~/.gstack/projects"],
         },
@@ -221,7 +224,7 @@ def settings():
             "filesystem": {
                 "allowWrite": ["~/.gstack/projects"],
                 "denyRead": CRIT_DENY_READ + LIMA_DENY_READ + PLAYWRIGHT_DENY_READ + OBSIDIAN_DENY_READ,
-                "denyWrite": list(MISE_DENY_WRITE) + PLAYWRIGHT_DENY_WRITE + OBSIDIAN_DENY_WRITE
+                "denyWrite": list(MISE_DENY_WRITE) + PLAYWRIGHT_DENY_WRITE + OBSIDIAN_DENY_WRITE + CODEX_DIR_DENY_WRITE
                              + [CODEX_HANDOFF_MARKERS] + CRIT_DENY_WRITE + [NPM_CACHE],
             },
         },
@@ -1340,6 +1343,56 @@ class CheckRepoTests(unittest.TestCase):
                 data["permissions"]["ask"].remove(rule)
                 self.write_settings(data)
                 self.assert_fails("FAIL obsidian-vault", f"permissions.ask lacks {rule}")
+
+    def test_missing_codex_dir_deny_write_fails(self):
+        # Codex は trusted なリポジトリの .codex/ と ~/.codex/ を sandbox の外で読み、設定・フック・MCP のサーバーを動かす。
+        for path in CODEX_DIR_DENY_WRITE:
+            with self.subTest(path=path):
+                data = settings()
+                data["sandbox"]["filesystem"]["denyWrite"].remove(path)
+                self.write_settings(data)
+                self.assert_fails("FAIL codex-dir", f"sandbox.filesystem.denyWrite lacks {path}")
+
+    def test_missing_codex_dir_deny_fails(self):
+        # denyWrite は Bash しか止めない。Edit・Write ツールは規則で止める。
+        for rule in CODEX_DIR_DENY:
+            with self.subTest(rule=rule):
+                data = settings()
+                data["permissions"]["deny"].remove(rule)
+                self.write_settings(data)
+                self.assert_fails("FAIL codex-dir", f"permissions.deny lacks {rule}")
+
+    def test_missing_codex_dir_ask_fails(self):
+        # ~/.codex/AGENTS.md は ~/dotfiles/codex へのリンクで、sandbox はリンクの先で判定する。Edit・Write ツールは ask で止める。
+        for rule in CODEX_DIR_ASK:
+            with self.subTest(rule=rule):
+                data = settings()
+                data["permissions"]["ask"].remove(rule)
+                self.write_settings(data)
+                self.assert_fails("FAIL codex-dir", f"permissions.ask lacks {rule}")
+
+    def test_allow_write_covering_codex_dir_fails(self):
+        # allowWrite に .codex を入れても denyWrite が勝つ（2026-12-07 に実測）が、二重の守りとして入れさせない。
+        for path in ["~/.codex", "~/.codex/sessions", "~/.Codex", "/Users/example/proj/./.codex/rules"]:
+            with self.subTest(path=path):
+                data = settings()
+                data["sandbox"]["filesystem"]["allowWrite"].append(path)
+                self.write_settings(data)
+                self.assert_fails("FAIL codex-dir", f"sandbox.filesystem.allowWrite {[path]} covers .codex")
+
+    def test_allow_write_similar_names_pass(self):
+        # 名前の一部に codex を含むだけの場所は、codex-dir では止めない（効きすぎの確かめ）。allowWrite は edit-permissions が
+        # 許可した一覧との完全一致で照らすので、検査全体ではなく、codex-dir が通り、ほかは edit-permissions だけが止めることを見る。
+        for path in ["~/.codex-x", "~/codex", "~/x.codex"]:
+            with self.subTest(path=path):
+                data = settings()
+                data["sandbox"]["filesystem"]["allowWrite"].append(path)
+                self.write_settings(data)
+                code, out = self.check()
+                self.assertEqual(code, 1, out)
+                self.assertIn("PASS codex-dir\n", out)
+                self.assertEqual([line for line in out.splitlines() if line.startswith("FAIL")],
+                                 ["FAIL edit-permissions"], out)
 
     def test_workbook_intake_settings_pass(self):
         self.write_settings(workbook_settings())
