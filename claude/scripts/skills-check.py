@@ -52,12 +52,16 @@ def load_json(path):
         raise Unreadable(f"{path}: {e}") from e
 
 
+def frontmatter_block(path):
+    """frontmatter の `---` の間の生の文字列。なければ None。"""
+    m = re.match(r"^---\n(.*?)\n---\n", path.read_text(encoding="utf-8"), re.S)
+    return m.group(1) if m else None
+
+
 def frontmatter(path):
     """SKILL.md の frontmatter を、キーごとの生の文字列（続きの行を含む）で返す。"""
-    text = path.read_text(encoding="utf-8")
-    m = re.match(r"^---\n(.*?)\n---\n", text, re.S)
     fields, key = {}, None
-    for line in (m.group(1) if m else "").splitlines():
+    for line in (frontmatter_block(path) or "").splitlines():
         km = re.match(r"^([A-Za-z_-]+):(.*)$", line)
         if km:
             key = km.group(1)
@@ -80,6 +84,33 @@ def skill_entry(path, provider, override):
     }
 
 
+def plugin_agents(root):
+    """Claude Code が読み込むエージェントの定義。plugin.json に agents があれば、そこに並べた .md と
+    ディレクトリの中の .md のうち、プラグインの中にあるもの（直下の agents/ は読まれない）。なければ直下の agents/*.md。
+    公式ドキュメントは agents のディレクトリを受け付けないとするが、Claude Code（2.1.337）は読み込む。"""
+    manifest = root / ".claude-plugin" / "plugin.json"
+    listed = load_json(manifest).get("agents") if manifest.is_file() else None
+    if listed is None:
+        return sorted(root.glob("agents/*.md"))
+    base = root.resolve()
+    paths = []
+    for p in (root / q for q in ([listed] if isinstance(listed, str) else listed)):
+        paths.extend(p.glob("*.md") if p.is_dir() else [p])
+    return sorted({p for p in paths if p.suffix == ".md" and p.is_file() and base in p.resolve().parents})
+
+
+def agent_entry(path):
+    """名前は frontmatter の name（プラグインのエージェントは、なければファイル名で読み込まれる）。
+    frontmatter 全体のハッシュも持つ（memory は Read・Write・Edit を足す。YAML が壊れても気づくため）。"""
+    fm, block = frontmatter(path), frontmatter_block(path)
+    name = fm.get("name", "").strip().strip("'\"") or path.stem
+    return name, {
+        "tools": digest(fm["tools"]) if "tools" in fm else None,
+        "disallowed_tools": digest(fm["disallowedTools"]) if "disallowedTools" in fm else None,
+        "frontmatter": digest(block) if block is not None else None,
+    }
+
+
 def hook_lines(data):
     lines = []
     for event, groups in (data.get("hooks") or {}).items():
@@ -96,8 +127,7 @@ def collect(repo):
     enabled = settings.get("enabledPlugins", {})
     overrides = settings.get("skillOverrides", {})
     installed = load_json(CLAUDE / "plugins" / "installed_plugins.json").get("plugins", {})
-    state = {"version": 1, "plugins": {}, "gstack": None, "skills": {}, "agents": [], "plugin_hooks": {}}
-    agents = set()
+    state = {"version": 2, "plugins": {}, "gstack": None, "skills": {}, "agents": {}, "plugin_hooks": {}}
     for name, entries in sorted(installed.items()):
         user = [e for e in entries if e.get("scope") == "user"]
         if not user:
@@ -113,7 +143,9 @@ def collect(repo):
         for skill in sorted(root.glob("skills/*/SKILL.md")):
             # skillOverrides はプラグインのスキルに効かないので、override は持たない
             state["skills"][f"{short}:{skill.parent.name}"] = skill_entry(skill, short, None)
-        agents.update(f"{short}:{agent.stem}" for agent in root.glob("agents/*.md"))
+        for agent in plugin_agents(root):
+            agent_name, entry = agent_entry(agent)
+            state["agents"][f"{short}:{agent_name}"] = entry
         if (root / "hooks" / "hooks.json").is_file():
             state["plugin_hooks"][name] = hook_lines(load_json(root / "hooks" / "hooks.json"))
 
@@ -133,7 +165,6 @@ def collect(repo):
     for skill in sorted((repo / ".claude" / "skills").glob("*/SKILL.md")):
         # 同じ名前の個人スキルがあれば、そちらが優先されるので数えない
         state["skills"].setdefault(skill.parent.name, skill_entry(skill, "project", overrides.get(skill.parent.name, "on")))
-    state["agents"] = sorted(agents)
     return state
 
 
@@ -170,10 +201,16 @@ def diff_snapshot(old, new):
             for field in ("description", "hooks"):
                 if a.get(field) != b.get(field):
                     out.append(f"skill changed: {name} {field}")
-    for agent in sorted(set(new["agents"]) - set(old["agents"])):
-        out.append(f"agent added: {agent}")
-    for agent in sorted(set(old["agents"]) - set(new["agents"])):
-        out.append(f"agent removed: {agent}")
+    for name in sorted(set(old["agents"]) | set(new["agents"])):
+        a, b = old["agents"].get(name), new["agents"].get(name)
+        if a is None:
+            out.append(f"agent added: {name}")
+        elif b is None:
+            out.append(f"agent removed: {name}")
+        else:
+            for field in ("tools", "disallowed_tools", "frontmatter"):
+                if a.get(field) != b.get(field):
+                    out.append(f"agent changed: {name} {field}")
     for name in sorted(set(old["plugin_hooks"]) | set(new["plugin_hooks"])):
         a, b = set(old["plugin_hooks"].get(name, [])), set(new["plugin_hooks"].get(name, []))
         if a != b:
@@ -272,7 +309,13 @@ def main():
             print(f"wrote {SNAPSHOT}: {len(state['plugins'])} plugins, {len(state['skills'])} skills")
             return 0
         old = load_json(args.repo / SNAPSHOT) if (args.repo / SNAPSHOT).is_file() else None
-        changes = diff_snapshot(old, state) if old else ["no snapshot: run `mise run claude:skills-snapshot` once the docs match"]
+        if old and old.get("version") != state["version"]:
+            # 形の違うスナップショットとは比べられないので、ないときと同じく作り直しを促す
+            changes = [f"snapshot version {old.get('version')} is not {state['version']}: "
+                       "run `mise run claude:skills-snapshot` once the docs match"]
+            old = None
+        else:
+            changes = diff_snapshot(old, state) if old else ["no snapshot: run `mise run claude:skills-snapshot` once the docs match"]
         docs = check_docs(args.repo, state, old)
     except Unreadable as e:
         print(f"ERROR: {e}")
