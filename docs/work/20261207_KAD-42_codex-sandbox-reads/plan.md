@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-07
 ---
 
@@ -450,7 +450,7 @@ git commit -m "feat: show AGENTS files that git does not show in codex-handoff p
 - Modify: `docs/work/20261207_KAD-42_codex-sandbox-reads/test-report.md`、`design.md`（`status`）、`plan.md`（`status`）
 - Modify: `claude/skills/security-plan/PITFALLS.md`（採用した指摘があれば）
 
-- [ ] **Step 1: リポジトリの検証を実行する**
+- [x] **Step 1: リポジトリの検証を実行する**
 
 Run（CLAUDE.md の規約。1 つずつ）:
 - `/usr/bin/python3 -B claude/hooks/tests/test-codex-handoff.py`
@@ -463,18 +463,18 @@ Run（CLAUDE.md の規約。1 つずつ）:
 
 Expected: すべて成功。結果を test-report に書く。
 
-- [ ] **Step 2: レビュー**
+- [x] **Step 2: レビュー**
 
 `/review`（Codex のレビューを提案し、並行して動かす。その Codex の `wait`・`result` が動くことで、Codex が今までどおり動くことも見る）→ `/security-review` → 採用した指摘を直す → test-report に記録（security-plan の 6 章の「落とし穴の候補」の表。plan の challenge の分も含め、PITFALLS.md に戻すものは同じ PR で戻す）。
 
-- [ ] **Step 3: 引き継ぎを書く**
+- [x] **Step 3: 引き継ぎを書く**
 
 - PR の本文に「後続の Issue に関わる変更」の節を置く: 新しい検査 `codex-dir` と定数（KAD-143）、`prepare` の `agents:` の行と位置、`git()` の `env` 引数（KAD-142）、貼るコマンドは変えていない（KAD-140）、denyWrite の追加。
 - PR の本文に、マージの後に Mac ごとに確かめることと、古いブランチの 2 つのテストの直し方を書く（Review Focus 5）。
 - R3 の測定の結果を KAD-10 にコメントする。
 - R9 の後続の Issue を起票する（CVSS は runbook に従って付ける）。（起票しなかった: KAD-7 の作業で起票された Linear の KAD-154 が同じ内容を含むので、そこにコメントで引き継いだ。sandbox の前提のキーは、取り込んだ main の KAD-7 で `edit-permissions` が確かめる。）
 
-- [ ] **Step 4: Crit と push**
+- [x] **Step 4: Crit と push**
 
 `/crit-review` のブランチの差分のレビュー → push のレビュー → `cc-safe-push` → `cc-safe-pr create` → `gh pr checks`。
 
@@ -505,4 +505,4 @@ Expected: すべて成功。結果を test-report に書く。
 
 3. **Codex のレビュー**: Claude が示すコマンドを、通常のターミナルの zsh に貼る。
 4. **作業の終わり（途中でやめるときも）**: `<worktree>/.claude/settings.local.json` を消す（worktree を消せば一緒に消える）。
-5. **マージの後（Mac ごと）**: `readlink ~/.claude/settings.json` が main のチェックアウトの `claude/settings.json` を指すことを見て、main を pull する。新しいセッションを始め、Claude に Edit・Write ツールの拒否（既存の `.codex` の下のファイルの Edit、新しい `.codex/x`・`.Codex/x` の Write）と、`.codex` でない場所で通ることを確かめさせる。Linear の KAD-42 にある確かめの項目（2026-12-07 の `/review` の後のコメント）も行う。戻したとき（revert）も、同じ手順で規則が外れたことを確かめる。
+5. **マージの後（Mac ごと）**: `readlink ~/.claude/settings.json` が main のチェックアウトの `claude/settings.json` を指すことを見て、main を pull する。新しいセッションを始め、Claude に Edit・Write ツールの拒否（既存の `.codex` の下のファイルの Edit、新しい `.codex/x`・`.Codex/x` の Write）と、`.codex` でない場所で通ることを確かめさせる。Linear の KAD-42 にある確かめの項目（2026-12-07 の `/review` の後のコメント）も行う。戻したとき（revert）も、同じ手順で規則が外れたことを確かめる。（この Mac は 2026-12-08 に済み。結果は [test-report](test-report.md#post-merge)。ほかの Mac は保留。）
