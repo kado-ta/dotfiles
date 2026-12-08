@@ -354,7 +354,7 @@ LINEAR_COMMAND = "/bin/bash ~/.claude/hooks/guard-linear-mcp.sh"
 LINEAR_MIN_TIMEOUT = 5
 LINEAR_DENY = tuple(f"mcp__claude_ai_Linear__{tool}" for tool in ("merge_diff", "submit_diff_review", "update_diff"))
 LINEAR_PREFIXES = ("mcp__claude_ai_Linear__", "mcp__plugin_linear_linear__")
-LINEAR_LISTS = ("READ_TOOLS", "ASK_TOOLS", "DENY_TOOLS")
+LINEAR_LISTS = ("LINEAR_READ", "LINEAR_ASK", "LINEAR_DENY", "NOTION_READ", "NOTION_ASK", "NOTION_DENY")
 LINEAR_OTHER_SERVER = r"\^?mcp__([A-Za-z0-9_-]+?)__\.\*"
 LINEAR_OTHER_HOOK_HINT = "other hooks use an exact tool list or mcp__<server>__.* for a server without linear in its name"
 # Obsidian の Vault。.obsidian/plugins のコードは、次に Obsidian が起動したとき sandbox の外で動き、その設定（data.json など）
@@ -1070,7 +1070,7 @@ def linear_definitions(root):
 
 
 def linear_tool_names(root):
-    """フックの Python の READ_TOOLS・ASK_TOOLS・DENY_TOOLS の名前。読めなければ例外にする（検査は失敗する）。"""
+    """フックの Python の LINEAR_LISTS の 6 つの定数の名前。読めなければ例外にする（検査は失敗する）。"""
     text = (root / "claude" / LINEAR_HOOK).read_text(encoding="utf-8")
     program = text.split("-c '", 1)[1].split("'", 1)[0]
     lists = {node.targets[0].id: ast.literal_eval(node.value.args[0]) for node in ast.parse(program).body

@@ -31,31 +31,56 @@ ng() {
 PY=(/usr/bin/python3 -I -B)
 bs=$(printf '\134')
 P=mcp__claude_ai_Linear__
+N=mcp__claude_ai_Notion__
 
-# The classification pinned here is the one in docs/work/20261202_KAD-25_linear-mcp-guard/research-linear-tools.md.
-READ_TOOLS=(get_agent_skill get_attachment get_diff get_diff_threads get_document get_issue get_issue_status
+# The classification pinned here is the one in docs/work/20261202_KAD-25_linear-mcp-guard/research-linear-tools.md
+# (Linear) and docs/work/20261208_KAD-20_notion-mcp/research-notion-tools.md (Notion).
+LINEAR_READ=(get_agent_skill get_attachment get_diff get_diff_threads get_document get_issue get_issue_status
   get_milestone get_notifications get_project get_release get_release_note get_status_updates get_team get_template
   get_triage_responsibility get_user get_workspace list_agent_skills list_comments list_custom_views list_cycles
   list_diffs list_documents list_home_resources list_issue_labels list_issue_statuses list_issues list_milestones
   list_project_labels list_projects list_release_notes list_release_pipelines list_releases list_teams list_templates
   list_users search_documentation whoami)
-ASK_TOOLS=(save_comment save_document save_issue save_issue_label save_milestone save_project save_project_label
+LINEAR_ASK=(save_comment save_document save_issue save_issue_label save_milestone save_project save_project_label
   save_release save_release_note save_status_update save_home_pin save_home_section create_attachment
   create_attachment_from_upload create_issue_label delete_attachment delete_comment delete_status_update
   delete_home_resource retire_issue_label retire_project_label restore_issue_label restore_project_label
   prepare_attachment_upload prepare_file_upload share_issue unshare_issue share_document unshare_document
   save_diff_comment delete_diff_comment resolve_diff_thread mark_notification extract_images)
-DENY_TOOLS=(merge_diff submit_diff_review update_diff)
+LINEAR_DENY=(merge_diff submit_diff_review update_diff)
+NOTION_READ=(notion-search notion-connector-search notion-fetch notion-ai-search notion-list-pages
+  notion-list-private-pages notion-list-shared-pages notion-list-favorite-pages notion-list-recent-pages
+  notion-list-page-backlinks notion-query-meeting-notes notion-query-data-sources notion-get-self notion-get-teams
+  notion-get-groups notion-get-users notion-get-tool-access notion-get-version-changes notion-view-version
+  notion-get-comments notion-get-suggested-edit notion-get-async-task notion-download-attachment
+  notion-get-file-download-urls notion-download-skill notion-get-enabled-skills notion-memory-search
+  notion-search-agents notion-query-sessions notion-search-sessions notion-get-session-status notion-wait-session
+  notion-list-session-events notion-read-session-event notion-calendar-list-calendars notion-calendar-list-events
+  notion-calendar-list-coworkers-events notion-calendar-list-calendar-resources notion-calendar-list-contacts)
+NOTION_ASK=(notion-create-pages notion-create-meeting-note notion-link-meeting-note-to-calendar-event
+  notion-update-page notion-move-pages notion-duplicate-page notion-delete-pages notion-restore-pages
+  notion-restore-version notion-create-database notion-convert-to-meetings-database notion-update-data-source
+  notion-create-view notion-update-view notion-delete-databases notion-create-comment notion-update-comment
+  notion-delete-comment notion-set-discussion-resolved notion-set-comment-reaction notion-create-suggested-edit
+  notion-resolve-suggested-edit notion-create-file-upload notion-create-attachment notion-create-folder
+  notion-update-folder notion-convert-page-to-skill notion-upload-skill notion-update-enabled-skills
+  notion-stop-session notion-calendar-create-events notion-calendar-update-events notion-calendar-cancel-events)
+NOTION_DENY=(notion-spawn-session notion-send-message-to-session)
 
-[ "${#READ_TOOLS[@]}" -eq 39 ] && ok 'read list has 39 names' || ng "read list has ${#READ_TOOLS[@]} names"
-[ "${#ASK_TOOLS[@]}" -eq 34 ] && ok 'ask list has 34 names' || ng "ask list has ${#ASK_TOOLS[@]} names"
+[ "${#LINEAR_READ[@]}" -eq 39 ] && ok 'linear read list has 39 names' || ng "linear read list has ${#LINEAR_READ[@]} names"
+[ "${#LINEAR_ASK[@]}" -eq 34 ] && ok 'linear ask list has 34 names' || ng "linear ask list has ${#LINEAR_ASK[@]} names"
+[ "${#NOTION_READ[@]}" -eq 39 ] && ok 'notion read list has 39 names' || ng "notion read list has ${#NOTION_READ[@]} names"
+[ "${#NOTION_ASK[@]}" -eq 33 ] && ok 'notion ask list has 33 names' || ng "notion ask list has ${#NOTION_ASK[@]} names"
+[ "${#NOTION_DENY[@]}" -eq 2 ] && ok 'notion deny list has 2 names' || ng "notion deny list has ${#NOTION_DENY[@]} names"
 
 # check.py writes inputs (gen: JSON of a Python expression, raw: the expression's string as is) and checks an ask
 # decision (ask <stdout-file> [options]). Options: --starts/--has/--lacks <text>, the same with -py <expression>,
 # --before <a> <b>, --max-len <n> (these read the reason with its rows joined), --clean (no control, format,
 # surrogate, private use, unassigned or separator characters left in the reason, apart from the newlines between
 # rows), --max-rows <n> and --max-width <n> (rows of the front part, before the row of the long strings, and their
-# display width, wide characters counting 2), --row-has <text> and --row-has-py <expression> (on one front row).
+# display width, wide characters counting 2), --row-has <text> and --row-has-py <expression> (on one front row),
+# --front-has <text> and --front-has-py <expression> (anywhere in the front part, joined). An ask decision also has
+# to have exactly the three output keys.
 cat >"$T/check.py" <<'EOF'
 import hashlib
 import json
@@ -64,6 +89,7 @@ import unicodedata
 
 BS = chr(92)
 P = "mcp__claude_ai_Linear__"
+N = "mcp__claude_ai_Notion__"
 BACK_START = "長い文字列の中身（"
 
 
@@ -83,7 +109,7 @@ def sha(text):
 
 
 def py(expression):
-    return eval(expression, {"P": P, "BS": BS, "ev": ev, "sha": sha})
+    return eval(expression, {"P": P, "N": N, "BS": BS, "ev": ev, "sha": sha})
 
 
 command = sys.argv[1]
@@ -96,14 +122,19 @@ if command == "raw":
         f.write(py(sys.argv[3]))
     sys.exit(0)
 if command == "lists":
-    # lists <hook> <read> <ask> <deny>: the hook's READ_TOOLS, ASK_TOOLS and DENY_TOOLS equal the pinned lists.
+    # lists <hook> <NAME=names>...: each top-level constant of the hook named NAME (a frozenset of one tuple of string
+    # literals) equals the pinned names, which are separated by spaces, and has no duplicate.
     import ast
     with open(sys.argv[2], encoding="utf-8") as f:
         program = f.read().split("-c '", 1)[1].split("'", 1)[0]
-    found = {node.targets[0].id: set(ast.literal_eval(node.value.args[0])) for node in ast.parse(program).body
-             if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "").endswith("_TOOLS")}
-    pinned = dict(zip(("READ_TOOLS", "ASK_TOOLS", "DENY_TOOLS"), (set(a.split()) for a in sys.argv[3:6])))
-    differ = ["%s: %s" % (k, sorted(found.get(k, set()) ^ v)) for k, v in pinned.items() if found.get(k) != v]
+    pinned = {}
+    for argument in sys.argv[3:]:
+        key, _, names = argument.partition("=")
+        pinned[key] = set(names.split())
+    found = {node.targets[0].id: list(ast.literal_eval(node.value.args[0])) for node in ast.parse(program).body
+             if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name) and node.targets[0].id in pinned}
+    differ = ["%s: %s" % (k, sorted(set(found.get(k, [])) ^ v)) for k, v in pinned.items()
+              if set(found.get(k, [])) != v or len(found.get(k, [])) != len(v)]
     print("; ".join(differ))
     sys.exit(1 if differ else 0)
 try:
@@ -111,6 +142,7 @@ try:
         decision = json.load(f)
     output = decision["hookSpecificOutput"]
     assert set(decision) == {"hookSpecificOutput"}, "other top-level keys"
+    assert set(output) == {"hookEventName", "permissionDecision", "permissionDecisionReason"}, "other output keys"
     assert output.get("hookEventName") == "PreToolUse", "hookEventName"
     assert output.get("permissionDecision") == "ask", "permissionDecision"
     reason = output["permissionDecisionReason"]
@@ -155,6 +187,8 @@ while i < len(args):
         problems.append("%d front rows > %s" % (len(front), value))
     elif option == "--max-width" and max(map(width, front)) > int(value):
         problems.append("a front row is %d columns > %s" % (max(map(width, front)), value))
+    elif option == "--front-has" and value not in "".join(front):
+        problems.append("the front part lacks %r" % value[:80])
     elif option == "--row-has" and not any(value in row for row in front):
         problems.append("no front row has %r" % value[:80])
 if problems:
@@ -175,10 +209,10 @@ run_hook() {
 # expect_pass <description> <input-file>: exit 0 and no output (the hook leaves the call to the normal flow).
 expect_pass() {
   run_hook "$2"
-  if [ "$status" = 0 ] && [ ! -s "$T/out" ]; then
+  if [ "$status" = 0 ] && [ ! -s "$T/out" ] && [ ! -s "$T/err" ]; then
     ok "[pass] $1"
   else
-    ng "[want pass, got exit $status and $(wc -c <"$T/out" | tr -d ' ') bytes on stdout] $1"
+    ng "[want pass, got exit $status, $(wc -c <"$T/out" | tr -d ' ') bytes on stdout and $(wc -c <"$T/err" | tr -d ' ') on stderr] $1"
   fi
 }
 
@@ -189,6 +223,8 @@ expect_block() {
   err=$(<"$T/err")
   if [ "$status" != 2 ]; then
     ng "[want block, got exit $status] $1"
+  elif [ -s "$T/out" ]; then
+    ng "[block wrote to stdout] $1"
   elif [[ "$err" != Blocked:* ]] || [[ "$err" == *Traceback* ]]; then
     ng "[block message is not a fixed Blocked: line: '$err'] $1"
   elif [ -n "${3:-}" ] && [[ "$err" == *"$3"* ]]; then
@@ -230,26 +266,45 @@ HEADER_ARGS="引数（JSON、制御文字などは ${bs}uXXXX）: "
 BACK="長い文字列の中身（画面で切れてもよい。全文は SHA-256 で確かめる）: "
 
 # The lists above are a copy; a name added only to the hook (for example to its read list) must fail here.
-if msg=$("${PY[@]}" "$T/check.py" lists "$HOOK" "${READ_TOOLS[*]}" "${ASK_TOOLS[*]}" "${DENY_TOOLS[*]}"); then
+if msg=$("${PY[@]}" "$T/check.py" lists "$HOOK" "LINEAR_READ=${LINEAR_READ[*]}" "LINEAR_ASK=${LINEAR_ASK[*]}" \
+  "LINEAR_DENY=${LINEAR_DENY[*]}" "NOTION_READ=${NOTION_READ[*]}" "NOTION_ASK=${NOTION_ASK[*]}" \
+  "NOTION_DENY=${NOTION_DENY[*]}"); then
   ok 'hook lists match the pinned classification'
 else
   ng "hook lists differ from the pinned classification: $msg"
 fi
 
-# Every read tool of the connector passes with no output: the only path that lets a call through untouched.
-for name in "${READ_TOOLS[@]}"; do
+# Every read tool of the connectors passes with no output: the only path that lets a call through untouched.
+for name in "${LINEAR_READ[@]}"; do
   input "$T/in.json" "ev(P + '$name', {})"
   expect_pass "read tool passes: $name" "$T/in.json"
 done
+for name in "${NOTION_READ[@]}"; do
+  input "$T/in.json" "ev(N + '$name', {})"
+  expect_pass "notion read tool passes: $name" "$T/in.json"
+done
 
-for name in "${ASK_TOOLS[@]}"; do
+for name in "${LINEAR_ASK[@]}"; do
   label=書き込み・変更
   [ "$name" = extract_images ] && label=外から取ってくる読み取り
   input "$T/in.json" "ev(P + '$name', {})"
   expect_ask "write tool asks: $name" "$T/in.json" --starts "Linear MCP の${label}: ${P}${name}。引数: なし"
 done
+for name in "${NOTION_ASK[@]}"; do
+  case "$name" in
+    notion-delete-pages | notion-delete-databases | notion-delete-comment | notion-restore-version) label=削除・巻き戻し ;;
+    notion-create-attachment) label=外から取ってくる書き込み ;;
+    notion-create-file-upload) label=ローカルのファイルを送る準備 ;;
+    notion-calendar-create-events | notion-calendar-update-events | notion-calendar-cancel-events)
+      label=参加者に通知しうる変更 ;;
+    *) label=書き込み・変更 ;;
+  esac
+  input "$T/in.json" "ev(N + '$name', {})"
+  expect_ask "notion write tool asks: $name" "$T/in.json" --starts "Notion MCP の${label}: ${N}${name}。引数: なし"
+done
 
-for name in "${DENY_TOOLS[@]}"; do
+# Denied tools block with the name from the table, never with the notation of the input.
+for name in "${LINEAR_DENY[@]}"; do
   input "$T/in.json" "ev(P + '$name', {'urlOrId': 'PLANTED-MARKER'})"
   expect_block "denied tool blocks: $name" "$T/in.json" PLANTED-MARKER
   if [ "$status" = 2 ] && [[ "$(<"$T/err")" == *"$name"* ]]; then
@@ -258,12 +313,53 @@ for name in "${DENY_TOOLS[@]}"; do
     ng "block message names $name"
   fi
 done
+for name in "${NOTION_DENY[@]}"; do
+  input "$T/in.json" "ev(N + '$name', {'pageId': 'PLANTED-MARKER'})"
+  expect_block "notion denied tool blocks: $name" "$T/in.json" PLANTED-MARKER
+  if [ "$status" = 2 ] && [[ "$(<"$T/err")" == *"$name"* ]]; then
+    ok "block message names $name"
+  else
+    ng "block message names $name"
+  fi
+done
+
+# A denied name is matched after folding case and - against _, on every server and with every connector prefix. The
+# message carries the name of the table, not the variant that came in.
+for prefix in 'P' 'N' "'mcp__plugin_Notion_notion__'" "'mcp__linear__'"; do
+  for name in "${LINEAR_DENY[@]}" "${NOTION_DENY[@]}"; do
+    upper=$(printf '%s' "$name" | tr '[:lower:]' '[:upper:]')
+    for variant in "$upper" "${name//_/-}" "${name//-/_}"; do
+      input "$T/in.json" "ev($prefix + '$variant', {})"
+      marker=
+      [ "$variant" != "$name" ] && marker=$variant
+      expect_block "deny variant blocks: $prefix $variant" "$T/in.json" "$marker"
+      if [ "$status" = 2 ] && [[ "$(<"$T/err")" == "Blocked: ${name} is denied:"* ]]; then
+        ok "block message names $name for $variant"
+      else
+        ng "block message names $name for $variant: $(<"$T/err")"
+      fi
+    done
+  done
+done
+input "$T/in.json" "ev(P + 'x__merge_diff', {})"
+expect_block 'deny variant blocks: a name with __ before the denied tool' "$T/in.json"
 
 # Names that only look like a read tool. Taking the part after the last __ would turn save__get_issue into get_issue.
-for name in submit_diff_evidence get_issue_v2 Get_Issue 'get_issue ' save__get_issue _get_issue __get_issue \
-  get_issue__; do
+for name in submit_diff_evidence get_issue_v2 Get_Issue 'get_issue ' save__get_issue _get_issue __get_issue; do
   input "$T/in.json" "ev(P + '$name', {})"
   expect_ask "unknown tool asks: '$name'" "$T/in.json" --starts "Linear MCP の一覧にないツール: ${P}${name}。"
+done
+# A name that ends with __ has no tool name after the last __: it blocks (it used to ask).
+input "$T/in.json" "ev(P + 'get_issue__', {})"
+expect_block "fail closed: no tool name after the last __" "$T/in.json"
+# The table of one connector does not pass the names of another, or the same name with another notation.
+for item in "N notion_search" "N Notion-Search" "N notion-search " "N get_issue" "P notion-search" \
+  "N x__notion-search" "P save__get_issue"; do
+  prefix=${item%% *}
+  name=${item#* }
+  if [ "$prefix" = N ]; then product=Notion; full=$N$name; else product=Linear; full=$P$name; fi
+  input "$T/in.json" "ev($prefix + '$name', {})"
+  expect_ask "read variant asks: $prefix '$name'" "$T/in.json" --starts "${product} MCP の一覧にないツール: ${full}。"
 done
 
 # Linear added another way (a plugin, claude mcp add, .mcp.json) and unrelated servers the matcher also reaches:
@@ -273,6 +369,16 @@ for name in mcp__plugin_linear_linear__get_issue mcp__plugin_linear_linear__save
   input "$T/in.json" "ev('$name', {})"
   expect_ask "other server asks: $name" "$T/in.json" --starts "Linear MCP のコネクタ以外のサーバー: ${name}。"
 done
+for name in mcp__plugin_Notion_notion__notion-search mcp__plugin_notion_notion__notion-fetch \
+  mcp__claude_ai_notion__notion-search mcp__notion__notion-search; do
+  input "$T/in.json" "ev('$name', {})"
+  expect_ask "other server asks: $name" "$T/in.json" --starts "Notion MCP のコネクタ以外のサーバー: ${name}。"
+done
+input "$T/in.json" "ev('mcp__linear_notion__x', {})"
+expect_ask 'other server names both products' "$T/in.json" \
+  --starts 'Linear・Notion MCP のコネクタ以外のサーバー: mcp__linear_notion__x。'
+input "$T/in.json" "ev('mcp__other__x', {})"
+expect_ask 'other server names no product' "$T/in.json" --starts 'MCP のコネクタ以外のサーバー: mcp__other__x。'
 for name in mcp__linear__merge_diff mcp__plugin_linear_linear__update_diff; do
   input "$T/in.json" "ev('$name', {})"
   expect_block "other server blocks: $name" "$T/in.json"
@@ -284,7 +390,8 @@ done
 input "$T/in.json" "ev(P + 'save_comment', {'body': 'a' * 200, 'issueId': 'KAD-1'})"
 expect_ask 'reason puts short values first' "$T/in.json" \
   --starts "Linear MCP の書き込み・変更: ${P}save_comment。${HEADER_ARGS}\"issueId\": \"KAD-1\", \"body\": （全 200 文字、" \
-  --before '"body": （全 200 文字' "$BACK" --before "$BACK" '"body": "aaa' --clean --max-rows 4 --max-width 71
+  --before '"body": （全 200 文字' "$BACK" --before "$BACK" '"body": "aaa' --clean --max-rows 4 --max-width 71 \
+  --front-has '"issueId": "KAD-1"' --front-has-py '"（全 200 文字、sha256: " + sha("a" * 200)'
 
 # Values are JSON: a quote in a body cannot fake another argument, and strings stay apart from null and arrays.
 input "$T/in.json" "ev(P + 'save_comment', {'issueId': 'KAD-1', 'body': 'x\", \"issueId\": \"KAD-9', 'a': 'null', \
@@ -453,7 +560,7 @@ input "$T/in.json" "{'tool_input': {}}"
 expect_block 'fail closed: no tool_name' "$T/in.json"
 input "$T/in.json" "{'tool_name': 1, 'tool_input': {}}"
 expect_block 'fail closed: tool_name is not a string' "$T/in.json"
-for name in Bash "$P" mcp__nosep PLANTED-MARKER; do
+for name in Bash "$P" "$N" mcp__notion__ mcp____x mcp__ mcp__nosep PLANTED-MARKER; do
   input "$T/in.json" "ev('$name', {})"
   expect_block "fail closed: tool_name '$name'" "$T/in.json" PLANTED-MARKER
 done
@@ -461,6 +568,17 @@ printf '%s' "{\"tool_name\":\"${P}get_issue\",\"tool_name\":\"${P}merge_diff\",\
 expect_block 'fail closed: duplicate key' "$T/in.json"
 printf '%s' "{\"tool_name\":\"${P}save_comment\",\"tool_input\":{\"n\":NaN}}" >"$T/in.json"
 expect_block 'fail closed: NaN' "$T/in.json"
+# A number that becomes infinite, or is written with more than 120 characters, blocks even for a read tool.
+raw "$T/in.json" "'{\"tool_name\": \"' + P + 'get_issue\", \"tool_input\": {\"n\": 1e400}}'"
+expect_block 'fail closed: non-finite number (read tool)' "$T/in.json"
+raw "$T/in.json" "'{\"tool_name\": \"' + N + 'notion-create-pages\", \"tool_input\": {\"n\": 1e400}}'"
+expect_block 'fail closed: non-finite number (write tool)' "$T/in.json"
+raw "$T/in.json" "'{\"tool_name\": \"' + P + 'get_issue\", \"tool_input\": {\"n\": 1.' + '0' * 119 + '}}'"
+expect_block 'fail closed: non-finite number: 121 characters (read tool)' "$T/in.json"
+raw "$T/in.json" "'{\"tool_name\": \"' + N + 'notion-create-pages\", \"tool_input\": {\"n\": 1.' + '0' * 119 + '}}'"
+expect_block 'fail closed: non-finite number: 121 characters (write tool)' "$T/in.json"
+raw "$T/in.json" "'{\"tool_name\": \"' + N + 'notion-create-pages\", \"tool_input\": {\"n\": 1.' + '0' * 118 + '}}'"
+expect_ask 'number: 120 characters is shown whole' "$T/in.json" --has '"n": 1.0'
 raw "$T/in.json" "'{\"tool_name\": \"' + P + 'save_comment\", \"tool_input\": {\"x\": ' + '[' * 100000 + ']' * 100000 \
 + '}}'"
 expect_block 'fail closed: deep nesting' "$T/in.json"

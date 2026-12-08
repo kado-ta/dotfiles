@@ -1,7 +1,9 @@
 #!/bin/bash
-# Linear の MCP のツールの呼び出しを判定する PreToolUse フック（matcher は、サーバー名に linear を含むツール）。
-# - コネクタ（mcp__claude_ai_Linear__ の完全一致）の読み取りの 39 個だけは、何も返さずに通常の判定に任せる。
-# - PR のマージ・承認・編集に当たる merge_diff・submit_diff_review・update_diff は、どのサーバーでも止める。
+# MCP のコネクタ（Linear・Notion）のツールの呼び出しを判定する PreToolUse フック。
+# - コネクタ（mcp__claude_ai_Linear__・mcp__claude_ai_Notion__ の完全一致）ごとの表を持つ。接頭辞を 1 回外した残り全体が
+#   その表の読み取りの一覧に完全一致する名前だけは、何も返さずに通常の判定に任せる。
+# - 表の拒否の名前（Linear の merge_diff・submit_diff_review・update_diff、Notion の notion-spawn-session・
+#   notion-send-message-to-session）は、どのサーバーでも止める。大文字・小文字と - と _ の違いは同じ名前とみなす。
 # - それ以外（一覧にない名前、コネクタ以外のサーバーの読み取りの名前を含む）は ask を返し、人間の確認に回す。
 #   名前の末尾だけで許可すると、別のサーバーの同じ名前や、__ を含む別の名前にも許可が引き継がれる。
 # 確認の画面には長い引数が出ないことがあり、理由の文も約 10 行で切られる（80 列では 72 桁で折り返し、Claude Code の
@@ -12,19 +14,20 @@
 # 制御文字・書式文字・サロゲート・見えない結合文字・引用符に似た文字などは \uXXXX にし、長さは書き換えた後で数える
 # （表記の途中と、結合文字の前では切らない）。
 # 入力を解釈できないときは、固定の文で止める（fail closed）。止める文に入力の値を入れない。
-# 区分と経緯は docs/work/20261202_KAD-25_linear-mcp-guard/。macOS の /bin/bash 3.2 と /usr/bin/python3 で動かす。
+# 区分と経緯は docs/work/20261202_KAD-25_linear-mcp-guard/ と docs/work/20261208_KAD-20_notion-mcp/。
+# macOS の /bin/bash 3.2 と /usr/bin/python3 で動かす。
 set -u
 
 # 入力は Python が最後まで読む。読まずに終わると、パイプの容量を超える入力で Claude Code 側の書き込みが失敗する。
 /usr/bin/python3 -I -B -c '
 import hashlib
 import json
+import math
 import re
 import sys
 import unicodedata
 
-CONNECTOR = "mcp__claude_ai_Linear__"
-READ_TOOLS = frozenset((
+LINEAR_READ = frozenset((
     "get_agent_skill", "get_attachment", "get_diff", "get_diff_threads", "get_document", "get_issue",
     "get_issue_status", "get_milestone", "get_notifications", "get_project", "get_release", "get_release_note",
     "get_status_updates", "get_team", "get_template", "get_triage_responsibility", "get_user", "get_workspace",
@@ -33,7 +36,7 @@ READ_TOOLS = frozenset((
     "list_project_labels", "list_projects", "list_release_notes", "list_release_pipelines", "list_releases",
     "list_teams", "list_templates", "list_users", "search_documentation", "whoami",
 ))
-ASK_TOOLS = frozenset((
+LINEAR_ASK = frozenset((
     "save_comment", "save_document", "save_issue", "save_issue_label", "save_milestone", "save_project",
     "save_project_label", "save_release", "save_release_note", "save_status_update", "save_home_pin",
     "save_home_section", "create_attachment", "create_attachment_from_upload", "create_issue_label",
@@ -42,7 +45,60 @@ ASK_TOOLS = frozenset((
     "prepare_file_upload", "share_issue", "unshare_issue", "share_document", "unshare_document",
     "save_diff_comment", "delete_diff_comment", "resolve_diff_thread", "mark_notification", "extract_images",
 ))
-DENY_TOOLS = frozenset(("merge_diff", "submit_diff_review", "update_diff"))
+LINEAR_DENY = frozenset(("merge_diff", "submit_diff_review", "update_diff"))
+NOTION_READ = frozenset((
+    "notion-search", "notion-connector-search", "notion-fetch", "notion-ai-search", "notion-list-pages",
+    "notion-list-private-pages", "notion-list-shared-pages", "notion-list-favorite-pages",
+    "notion-list-recent-pages", "notion-list-page-backlinks", "notion-query-meeting-notes",
+    "notion-query-data-sources", "notion-get-self", "notion-get-teams", "notion-get-groups", "notion-get-users",
+    "notion-get-tool-access", "notion-get-version-changes", "notion-view-version", "notion-get-comments",
+    "notion-get-suggested-edit", "notion-get-async-task", "notion-download-attachment",
+    "notion-get-file-download-urls", "notion-download-skill", "notion-get-enabled-skills", "notion-memory-search",
+    "notion-search-agents", "notion-query-sessions", "notion-search-sessions", "notion-get-session-status",
+    "notion-wait-session", "notion-list-session-events", "notion-read-session-event",
+    "notion-calendar-list-calendars", "notion-calendar-list-events", "notion-calendar-list-coworkers-events",
+    "notion-calendar-list-calendar-resources", "notion-calendar-list-contacts",
+))
+NOTION_ASK = frozenset((
+    "notion-create-pages", "notion-create-meeting-note", "notion-link-meeting-note-to-calendar-event",
+    "notion-update-page", "notion-move-pages", "notion-duplicate-page", "notion-delete-pages",
+    "notion-restore-pages", "notion-restore-version", "notion-create-database", "notion-convert-to-meetings-database",
+    "notion-update-data-source", "notion-create-view", "notion-update-view", "notion-delete-databases",
+    "notion-create-comment", "notion-update-comment", "notion-delete-comment", "notion-set-discussion-resolved",
+    "notion-set-comment-reaction", "notion-create-suggested-edit", "notion-resolve-suggested-edit",
+    "notion-create-file-upload", "notion-create-attachment", "notion-create-folder", "notion-update-folder",
+    "notion-convert-page-to-skill", "notion-upload-skill", "notion-update-enabled-skills", "notion-stop-session",
+    "notion-calendar-create-events", "notion-calendar-update-events", "notion-calendar-cancel-events",
+))
+NOTION_DENY = frozenset(("notion-spawn-session", "notion-send-message-to-session"))
+# コネクタの接頭辞（完全一致）ごとの表: 製品名、読み取り、確認、区分の例外（名前 → 区分）。
+CONNECTORS = {
+    "mcp__claude_ai_Linear__": ("Linear", LINEAR_READ, LINEAR_ASK, {"extract_images": "外から取ってくる読み取り"}),
+    "mcp__claude_ai_Notion__": ("Notion", NOTION_READ, NOTION_ASK, {
+        "notion-delete-pages": "削除・巻き戻し", "notion-delete-databases": "削除・巻き戻し",
+        "notion-delete-comment": "削除・巻き戻し", "notion-restore-version": "削除・巻き戻し",
+        "notion-create-attachment": "外から取ってくる書き込み",
+        "notion-create-file-upload": "ローカルのファイルを送る準備",
+        "notion-calendar-create-events": "参加者に通知しうる変更",
+        "notion-calendar-update-events": "参加者に通知しうる変更",
+        "notion-calendar-cancel-events": "参加者に通知しうる変更",
+    }),
+}
+# 拒否の文（名前は表の名前を入れる）。
+LINEAR_DENIED = ("%s is denied: merging, approving and editing pull requests through Linear would bypass the human "
+                 "merge and the Crit-approved cc-safe-pr path.")
+NOTION_DENIED = ("%s is denied: starting or messaging a Notion AI agent session lets the agent write without the "
+                 "confirmation of this hook.")
+
+
+def deny_key(name):
+    # 大文字・小文字と - と _ の違いを同じ名前とみなす。
+    return name.casefold().replace("-", "_")
+
+
+# すべての表の拒否の名前（deny_key）→（表の名前、拒否の文）。どのサーバーの名前にも当てる。
+DENIED = {deny_key(name): (name, text)
+          for names, text in ((LINEAR_DENY, LINEAR_DENIED), (NOTION_DENY, NOTION_DENIED)) for name in names}
 MAX_INPUT = 8 * 1024 * 1024
 # 文字の数の上限（書き換えた後）。短い値、後段で全文を出す長い文字列、その先頭と末尾、ツール名、引数名。
 SHORT, WHOLE, HEAD, TAIL, NAME_MAX, KEY_MAX = 120, 400, 300, 100, 120, 60
@@ -59,8 +115,8 @@ LOOKALIKE = frozenset(map(chr, [0x34F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x2800, 0
 BS = chr(92)
 # JSON の表記と書き換えた後の文字列を、1 文字分の表記（エスケープ 1 つか 1 文字）ごとに分ける。
 TOKEN = re.compile(BS * 2 + "U[0-9a-fA-F]{8}|" + BS * 2 + "u[0-9a-fA-F]{4}|" + BS * 2 + ".|.", re.S)
-UNCHECKED = "the Linear MCP tool input could not be checked."
-UNSHOWN = ("the Linear MCP call has more than the permission prompt can show (a list, object or number over 120 "
+UNCHECKED = "the connector MCP tool input could not be checked."
+UNSHOWN = ("the MCP call has more than the permission prompt can show (a list, object or number over 120 "
            "characters, an argument name over 60 characters, or more arguments than fit). Split it into smaller calls.")
 BACK = "長い文字列の中身（画面で切れてもよい。全文は SHA-256 で確かめる）: "
 
@@ -79,7 +135,7 @@ def read_input():
         if size <= MAX_INPUT:
             chunks.append(chunk)
     if size > MAX_INPUT:
-        raise Blocked("the Linear MCP tool input is larger than 8 MiB, so it was not checked.")
+        raise Blocked("the MCP tool input is larger than 8 MiB, so it was not checked.")
     return b"".join(chunks)
 
 
@@ -98,6 +154,16 @@ def bounded_int(text):
     if len(text) > SHORT:
         raise ValueError("integer too long")
     return int(text)
+
+
+def bounded_float(text):
+    # 長い表記と、解析の後に無限大になる数（1e400 など）は、前段に出せないので止める。
+    if len(text) > SHORT:
+        raise ValueError("number too long")
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError("non-finite number")
+    return value
 
 
 def mark(c):
@@ -265,10 +331,10 @@ def arguments(budget, tool_input):
     return [word for words in items for word in words], bodies
 
 
-def reason(label, name, tool_input):
+def reason(product, label, name, tool_input):
     tokens, whole = take(char_tokens(name), NAME_MAX)
     name_text = "".join(tokens) + ("" if whole else "（名前の残り %d 文字を省略）" % (len(name) - len(tokens)))
-    text = "Linear MCP の%s: %s。" % (label, name_text)
+    text = "%sMCP の%s: %s。" % (product + " " if product else "", label, name_text)
     if not tool_input:
         return text + "引数: なし"
     budget = ROWS - prompt_rows(name)
@@ -279,9 +345,10 @@ def reason(label, name, tool_input):
     return "\n".join(rows + ([BACK + ", ".join(bodies)] if bodies else []))
 
 
-def denied(tool):
-    return Blocked("%s is denied: merging, approving and editing pull requests through Linear would bypass the human "
-                   "merge and the Crit-approved cc-safe-pr path." % tool)
+def server_product(server):
+    # コネクタ以外のサーバーの製品名。サーバー名に製品名があれば（大文字・小文字を問わず）それを書き出しに使う。
+    lower = server.lower()
+    return "・".join(product for product in ("Linear", "Notion") if product.lower() in lower)
 
 
 def decide():
@@ -289,7 +356,7 @@ def decide():
     data = read_input()
     try:
         event = json.loads(data.decode("utf-8"), object_pairs_hook=unique_pairs, parse_constant=no_constant,
-                           parse_int=bounded_int)
+                           parse_int=bounded_int, parse_float=bounded_float)
     except Exception:
         raise Blocked(UNCHECKED)
     if not isinstance(event, dict) or not isinstance(event.get("tool_name"), str):
@@ -300,28 +367,28 @@ def decide():
         tool_input = {}
     if not isinstance(tool_input, dict):
         raise Blocked(UNCHECKED)
-    if name.startswith(CONNECTOR):
-        tool = name[len(CONNECTOR):]
-        if not tool:
-            raise Blocked(UNCHECKED)
-        if tool in DENY_TOOLS:
-            raise denied(tool)
-        if tool in READ_TOOLS:
-            return None
-        if tool == "extract_images":
-            label = "外から取ってくる読み取り"
-        elif tool in ASK_TOOLS:
-            label = "書き込み・変更"
-        else:
-            label = "一覧にないツール"
-    elif name.startswith("mcp__") and "__" in name[len("mcp__"):]:
-        tool = name.rpartition("__")[2]
-        if tool in DENY_TOOLS:
-            raise denied(tool)
-        label = "コネクタ以外のサーバー"
-    else:
+    # 名前の形: mcp__<サーバー名>__<ツール名>（最後の __ で分け、どちらも空でない）。
+    if not name.startswith("mcp__"):
         raise Blocked(UNCHECKED)
-    return reason(label, name, tool_input)
+    server, _, tool = name[len("mcp__"):].rpartition("__")
+    if not server or not tool:
+        raise Blocked(UNCHECKED)
+    # 拒否: どのサーバーでも、どの表の拒否の名前でも止める。文には表の名前を出す（入力の表記は出さない）。
+    if deny_key(tool) in DENIED:
+        table_name, text = DENIED[deny_key(tool)]
+        raise Blocked(text % table_name)
+    for prefix, (product, read, ask, exceptions) in CONNECTORS.items():
+        if name.startswith(prefix):
+            # 接頭辞を 1 回外した残り全体を、その表とだけ照らす。
+            rest = name[len(prefix):]
+            if rest in read:
+                return None
+            if rest in ask:
+                label = exceptions.get(rest, "書き込み・変更")
+            else:
+                label = "一覧にないツール"
+            return reason(product, label, name, tool_input)
+    return reason(server_product(server), "コネクタ以外のサーバー", name, tool_input)
 
 
 try:
@@ -343,6 +410,6 @@ status=$?
 # Python が起動できなかったときなど。残りの入力を読み捨ててから止める。
 if [ "$status" -ne 2 ]; then
   cat >/dev/null
-  echo "Blocked: the Linear MCP tool input could not be checked (python exited with ${status})." >&2
+  echo "Blocked: the connector MCP tool input could not be checked (python exited with ${status})." >&2
 fi
 exit 2

@@ -2079,8 +2079,9 @@ class CheckRepoTests(unittest.TestCase):
         self.assert_passes()
 
     def test_linear_tool_names_come_from_the_hook(self):
-        # 照らす名前はフックの READ_TOOLS・ASK_TOOLS・DENY_TOOLS から読む（一覧を 1 か所に保つ）。読めなければ失敗する。
-        self.assertEqual(len(load_check_repo().linear_tool_names(self.root)), 76)
+        # 照らす名前はフックの 6 つの一覧（Linear と Notion の読み取り・確認・拒否）から読む（一覧を 1 か所に保つ）。
+        # 読めなければ失敗する。
+        self.assertEqual(len(load_check_repo().linear_tool_names(self.root)), 150)
         self.write("claude/hooks/guard-linear-mcp.sh", "#!/bin/bash\n")
         self.assert_fails("FAIL linear-mcp")
 
