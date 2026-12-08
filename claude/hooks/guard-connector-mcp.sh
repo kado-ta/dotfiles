@@ -271,13 +271,18 @@ def width(text):
     return sum(1 if unicodedata.east_asian_width(c) in ("Na", "H") else 2 for c in text)
 
 
+def split_units(text):
+    """書き換えた後の文を、表記の切れ目で分けて clusters に通した単位。前段の語と後段のパスで、同じ文を同じ表記にする。"""
+    return list(clusters(m.group() for m in TOKEN.finditer(text)))
+
+
 def wrap(words):
     """COLUMNS 桁までの行に折り返す。今の行の残りに収まらない語は次の行から始め（区切りの空白は前の行の末尾に残す）、
     1 行より長い語は表記の切れ目で分けて、今の行の残りから詰める。行をそのままつなぐと、元の文に戻る（clusters が
     乗る文字のない結合文字などを表記にした分だけが違う）。"""
     rows, row, used = [], [], 0
     for index, word in enumerate(words):
-        units = list(clusters(m.group() for m in TOKEN.finditer(word)))
+        units = split_units(word)
         size = sum(map(width, units))
         if index:
             row.append(" ")
@@ -381,20 +386,19 @@ def fold(text):
     return unicodedata.normalize("NFKC", text).casefold()
 
 
-def sibling_keys(value, limit):
-    """1 つのオブジェクトの 2 つのキーの表記が fold で同じになれば止める（見た目が同じキー）。全文で出すか、展開して
-    パスに出すかによらない（パスが "links"."が" と "links"."が"."content" のように違っても、画面には同じ名前が出る）。
-    表記が limit 文字を超えるキーも止める。パスに出すキー（limit は KEY_MAX）は、後で key_text が止めるので結果は
-    同じで、長いキーを最後まで書き換えずに済む。"""
-    seen = set()
-    for key in value:
-        tokens, whole = take(char_tokens(key), limit)
-        if not whole:
-            raise Blocked(UNSHOWN)
-        folded = fold("".join(tokens))
-        if folded in seen:
-            raise Blocked(UNSHOWN)
-        seen.add(folded)
+def sibling_key(seen, key, limit):
+    """1 つのオブジェクトのキーを順に見るときに、キーの表記の fold を、そのオブジェクトの前のキーのもの（seen）と
+    照らし、同じなら止める（見た目が同じキー）。全文で出すか、展開してパスに出すかによらない（パスが "links"."が" と
+    "links"."が"."content" のように違っても、画面には同じ名前が出る）。そのキーの子に下りる前に呼ぶ。表記が limit
+    文字を超えるキーも止める。パスに出すキー（limit は KEY_MAX）は key_text も止めるので結果は同じで、長いキーを
+    最後まで書き換えずに済む。"""
+    tokens, whole = take(char_tokens(key), limit)
+    if not whole:
+        raise Blocked(UNSHOWN)
+    folded = fold("".join(tokens))
+    if folded in seen:
+        raise Blocked(UNSHOWN)
+    seen.add(folded)
 
 
 def check_keys(value):
@@ -404,8 +408,9 @@ def check_keys(value):
         for item in value:
             check_keys(item)
     elif isinstance(value, dict):
-        sibling_keys(value, SHORT)
-        for item in value.values():
+        seen = set()
+        for key, item in value.items():
+            sibling_key(seen, key, SHORT)
             check_keys(item)
 
 
@@ -424,8 +429,9 @@ def leaves(path, value):
         for index, item in enumerate(value):
             yield from leaves(path + "[%d]" % index, item)
     elif isinstance(value, dict):
-        sibling_keys(value, KEY_MAX)
+        seen = set()
         for key, item in value.items():
+            sibling_key(seen, key, KEY_MAX)
             yield from leaves(path + "." + key_text(key), item)
     else:
         # 数の表記は、解析の時点で SHORT 文字までにしている。
@@ -436,11 +442,11 @@ def arguments(budget, tool_input):
     """前段の語と、後段に出す長い文字列（パスと値）。前段は、葉の短い値を先に、長い文字列の文字数と SHA-256 を後に、
     それぞれ入力の順で出す。折り返す前の長さだけで budget 行を超えるときは、その時点で止める。NFKC と casefold で
     同じになるパスが 2 つあるか、最上位の見た目が同じキーがあれば止める（結合文字などで、見た目が同じキー）。"""
-    sibling_keys(tool_input, KEY_MAX)
     shorts, digests, longs = [], [], []
-    seen = set()
+    seen, siblings = set(), set()
     used = 0
     for key, value in tool_input.items():
+        sibling_key(siblings, key, KEY_MAX)
         for path, leaf in leaves(key_text(key), value):
             folded = fold(path)
             if folded in seen:
@@ -482,8 +488,8 @@ def reason(product, label, name, tool_input):
     # ときの守りとして、行の幅も確かめる。行の末尾に残る区切りの空白は数えない。
     if len(rows) > budget or any(width(row.rstrip(" ")) > COLUMNS for row in rows):
         raise Blocked(UNSHOWN)
-    # 後段は、前段が収まると分かってから作る。
-    bodies = [path + ": " + string_body(value) for path, value in longs]
+    # 後段は、前段が収まると分かってから作る。パスは前段と同じ表記にする（乗る文字のない結合文字などを表記にする）。
+    bodies = ["".join(split_units(path)) + ": " + string_body(value) for path, value in longs]
     return "\n".join(rows + ([BACK + ", ".join(bodies)] if bodies else []))
 
 

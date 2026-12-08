@@ -79,10 +79,10 @@ NOTION_DENY=(notion-spawn-session notion-send-message-to-session)
 # surrogate, private use, unassigned or separator characters left in the reason, apart from the newlines between
 # rows), --max-rows <n> and --max-width <n> (rows of the front part, before the row of the long strings, and their
 # display width, counted as the hook counts it: 1 column for narrow and halfwidth characters, 2 for all others),
-# --row-has <text> and --row-has-py <expression> (on one front row), --front-has/--front-lacks <text> and the same
-# with -py <expression> (anywhere in the front part, joined), --next-row-py <a> <b> (a front row has a and the front
-# row after it has b; both Python expressions). An ask decision also has to have exactly the three output keys, and
-# nothing on stderr.
+# --row-has <text> and --row-has-py <expression> (on one front row), --front-has <text> and --front-has-py
+# <expression> (anywhere in the front part, joined), --next-row-py <a> <b> (a front row has a and the front row after
+# it has b; both Python expressions). An ask decision also has to have exactly the three output keys, and nothing on
+# stderr.
 cat >"$T/check.py" <<'EOF'
 import hashlib
 import json
@@ -216,8 +216,6 @@ while i < len(args):
         problems.append("a front row is %d columns > %s" % (max(map(width, front)), value))
     elif option == "--front-has" and value not in "".join(front):
         problems.append("the front part lacks %r" % value[:80])
-    elif option == "--front-lacks" and value in "".join(front):
-        problems.append("the front part has %r" % value[:80])
     elif option == "--row-has" and not any(value in row for row in front):
         problems.append("no front row has %r" % value[:80])
 if problems:
@@ -693,16 +691,19 @@ input "$T/in.json" "ev(P + 'save_issue', {'labels': ['x' * 17 + chr(0x1f44d) + c
 expect_ask 'rows: a skin tone modifier stays on the row of its emoji' "$T/in.json" --max-width 71 \
   --row-has-py 'chr(0x1f44d) + chr(0x1f3fb)'
 # A combining mark with nothing to sit on (at the start of a string, after its opening quote) would be drawn on the
-# quote or on the end of the row before; it becomes a notation, and so do the marks after it.
+# quote or on the end of the row before; it becomes a notation, and so do the marks after it. A path is written the
+# same way in both parts.
 input "$T/in.json" "ev(P + 'save_issue', {'links': {chr(0x338) + 'id': 'x' * 130}})"
-expect_ask 'front: a leading combining mark in a key is escaped' "$T/in.json" \
-  --front-has-py '"\"links\".\"" + BS + "u0338id\": （全 130 文字"' --front-lacks-py 'chr(0x338)'
+expect_ask 'paths: a leading combining mark in a key is escaped in both parts' "$T/in.json" \
+  --front-has-py '"\"links\".\"" + BS + "u0338id\": （全 130 文字"' \
+  --before "$BACK" "\"links\".\"${bs}u0338id\": \"x" --has-py '"\"links\".\"" + BS + "u0338id\": \"" + "x" * 130 + "\""' \
+  --lacks-py 'chr(0x338)'
 input "$T/in.json" "ev(P + 'save_issue', {'title': chr(0x301) + 'abc'})"
 expect_ask 'front: a leading combining mark in a value is escaped' "$T/in.json" \
-  --front-has-py '"\"title\": \"" + BS + "u0301abc\""' --front-lacks-py 'chr(0x301)'
+  --front-has-py '"\"title\": \"" + BS + "u0301abc\""' --lacks-py 'chr(0x301)'
 input "$T/in.json" "ev(P + 'save_issue', {'title': chr(0x301) * 2 + 'abc'})"
 expect_ask 'front: marks after an escaped leading mark are escaped too' "$T/in.json" \
-  --front-has-py '"\"title\": \"" + (BS + "u0301") * 2 + "abc\""' --front-lacks-py 'chr(0x301)'
+  --front-has-py '"\"title\": \"" + (BS + "u0301") * 2 + "abc\""' --lacks-py 'chr(0x301)'
 input "$T/in.json" "ev(P + 'save_comment', {'body': chr(0x301) + 'x' * 200})"
 expect_ask 'back: a whole long string that starts with a combining mark' "$T/in.json" \
   --before "$BACK" '"body": "' --has-py '"\"body\": \"" + BS + "u0301" + "x" * 200 + "\""' --lacks-py 'chr(0x301)'
@@ -821,8 +822,12 @@ raw "$T/keys.json" "'{\"tool_name\": \"' + P + 'save_comment\", \"tool_input\": 
 pipe_expect 2 'large input: 100000 keys do not fit and block' "$T/keys.json"
 raw "$T/int.json" "'{\"tool_name\": \"' + P + 'save_comment\", \"tool_input\": {\"n\": ' + '9' * 1000000 + '}}'"
 pipe_expect 2 'large input: a 1000000-digit integer blocks' "$T/int.json"
-# The keys of an object are compared with each other before its values are walked, but an argument name over 60
-# characters is not rewritten to its end: it blocks anyway.
+# The keys of an object are compared with each other while its values are walked, so a call with many keys stops at
+# the row budget, and an argument name over 60 characters is not rewritten to its end: it blocks anyway. 128000 names
+# of 59 characters fill 8 MiB with as many characters of names as a call can have.
+raw "$T/keys.json" "'{\"tool_name\": \"' + P + 'save_comment\", \"tool_input\": {' \
++ ','.join('\"%s%07d\":0' % ('k' * 52, i) for i in range(128000)) + '}}'"
+pipe_expect 2 'large input: 128000 argument names of 59 characters block' "$T/keys.json"
 input "$T/big.json" "ev(P + 'save_comment', {'id': 'KAD-1', 'k' * (8 * 1024 * 1024 - 200): 1})"
 pipe_expect 2 'large input: an argument name of 8 MiB blocks' "$T/big.json"
 input "$T/big.json" "ev(P + 'save_comment', {'a': {'id': 'x' * 130, 'k' * (8 * 1024 * 1024 - 400): 1}})"
