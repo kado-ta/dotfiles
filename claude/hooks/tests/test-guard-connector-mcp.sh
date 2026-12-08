@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Regression tests for guard-linear-mcp.sh.
-# Usage: test-guard-linear-mcp.sh [hook-path]
+# Regression tests for guard-connector-mcp.sh.
+# Usage: test-guard-connector-mcp.sh [hook-path]
 # Backslash-u notations are built at run time (BS in Python, $bs in bash): editors and tools have turned such
 # text into the real characters before.
 set -uo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
-HOOK="${1:-${SCRIPT_DIR}/../guard-linear-mcp.sh}"
+HOOK="${1:-${SCRIPT_DIR}/../guard-connector-mcp.sh}"
 
 # Use an explicit template: plain `mktemp -d` ignores TMPDIR on macOS.
-T=$(mktemp -d "${TMPDIR:-/tmp}/test-guard-linear-mcp.XXXXXX") || {
+T=$(mktemp -d "${TMPDIR:-/tmp}/test-guard-connector-mcp.XXXXXX") || {
   echo "mktemp failed" >&2
   exit 1
 }

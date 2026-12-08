@@ -329,34 +329,49 @@ GH_WRITE_MIN_TIMEOUT = 20
 # 守りのフックに許すキー。async・asyncRewake は判断を返す前にツールを動かし、if は対象の呼び出しのときにフックを
 # 動かさないことがある。
 STRICT_HOOK_KEYS = {"type", "command", "timeout", "onFailure"}
-# Linear の MCP（claude.ai のコネクタ、ツール名 mcp__claude_ai_Linear__*）。hooks/guard-linear-mcp.sh が、コネクタの
-# 読み取りの 39 個だけを通し、PR のマージ・承認・編集に当たる 3 つを止め、それ以外を人間の確認に回す。
-# - matcher は、サーバー名に linear を含むツール（大文字・小文字を問わない）。公式のマーケットプレイスの linear
-#   プラグインはコネクタと同じ URL で、入れるとコネクタより先に使われ、ツール名が mcp__plugin_linear_linear__* に
-#   変わる。読み取りを確認なしで通すのはコネクタの完全な名前だけで、それはフックの中で判定する。
-# - 拒否の 3 つは permissions.deny にも置く（ツールが一覧から消える）。
+# Linear と Notion の MCP（claude.ai のコネクタ、ツール名 mcp__claude_ai_Linear__*・mcp__claude_ai_Notion__*）。
+# hooks/guard-connector-mcp.sh が、コネクタごとの表（フックの LINEAR_READ などの 6 つの定数）に従って、読み取りの
+# 名前（Linear 39 個・Notion 39 個）だけを通し、拒否の 5 つを止め、それ以外を人間の確認に回す。
+# - matcher は、サーバー名に linear か notion を含むツール（大文字・小文字を問わない）。公式のマーケットプレイスの
+#   linear・notion のプラグインはコネクタと同じ URL で、入れるとコネクタより先に使われ、ツール名が
+#   mcp__plugin_linear_linear__*・mcp__plugin_Notion_notion__* に変わる。matcher を名前で広げるのは、コネクタの
+#   完全な名前だけでは、プラグインや claude mcp add で足した同じサーバーが、フックを通らず確認も出ないため。読み取りを
+#   確認なしで通すのはコネクタの完全な名前だけで、それはフックの中で判定する。Linear だけ・Notion だけの matcher は、
+#   もう一方のコネクタをフックの外に出すので認めない。
+# - 拒否の 5 つは permissions.deny にも置く（ツールが一覧から消える）。Linear の 3 つ（merge_diff・submit_diff_review・
+#   update_diff）は、PR のマージ・承認・編集ができる。Notion の 2 つ（notion-spawn-session・
+#   notion-send-message-to-session）は、Notion の AI のエージェントのセッションを始めて、このフックの確認を通さずに
+#   書き込ませられる。
 # - 同じツールに当たるほかの PreToolUse のフック（引数を書き換える、判断を変える）と、PermissionRequest のフック
 #   （確認に自動で答える）があると、確認の画面の要約と実際の呼び出しが食い違うか、確認が人間に届かない。
-#   ほかのフックの matcher が Linear のツールに当たらないと確かめられるのは、完全一致の一覧（名前ごとに
-#   LINEAR_MATCHER で照らすので、将来のツールも当たる）と、ほかのサーバーの mcp__<サーバー>__.* だけ。それ以外の
+#   ほかのフックの matcher がコネクタのツールに当たらないと確かめられるのは、完全一致の一覧（名前ごとに
+#   CONNECTOR_MATCHER で照らすので、将来のツールも当たる）と、ほかのサーバーの mcp__<サーバー>__.* だけ。それ以外の
 #   正規表現は、将来のツールだけに当たるものを見本では見つけられず、JavaScript の正規表現を Python で同じ意味に
-#   評価できるとも限らないので、当たりうるとみなす。mcp__<サーバー>__.* は、フックの一覧（READ_TOOLS・ASK_TOOLS・
-#   DENY_TOOLS。フックから読む）の名前でも照らす。プラグインのフックと mod は見ない。
+#   評価できるとも限らないので、当たりうるとみなす。mcp__<サーバー>__.* は、フックの 6 つの一覧
+#   （LINEAR_READ・LINEAR_ASK・LINEAR_DENY・NOTION_READ・NOTION_ASK・NOTION_DENY。フックから読む）の名前でも、すべての
+#   接頭辞に付けて照らす。プラグインのフックと mod は見ない。
 # - onFailure は block。タイムアウトでも止まった（Claude Code 2.1.333、2026-12-02）。disableAllHooks は
 #   gh-write-hook の検査が拒む。フックは Python の起動を含めて 1 秒かからないので、timeout の下限は 5 秒にする。
-# - dotfiles の定義（claude/mcp/*.json、ルートの .mcp.json、enabledPlugins）に Linear を置かない。文字列の linear で
-#   判定するので、無関係な linear も止まる。claude/mcp/<名前>.json は、register-mcp.sh が <名前> で登録するので、
-#   ファイル名も見る。ほかのプロジェクトの .mcp.json と ~/.claude.json の登録は見ない。
-# 経緯は docs/work/20261202_KAD-25_linear-mcp-guard/。
-LINEAR_HOOK = "hooks/guard-linear-mcp.sh"
-LINEAR_MATCHER = "^mcp__.*[Ll][Ii][Nn][Ee][Aa][Rr].*__"
-LINEAR_COMMAND = "/bin/bash ~/.claude/hooks/guard-linear-mcp.sh"
-LINEAR_MIN_TIMEOUT = 5
-LINEAR_DENY = tuple(f"mcp__claude_ai_Linear__{tool}" for tool in ("merge_diff", "submit_diff_review", "update_diff"))
-LINEAR_PREFIXES = ("mcp__claude_ai_Linear__", "mcp__plugin_linear_linear__")
-LINEAR_LISTS = ("LINEAR_READ", "LINEAR_ASK", "LINEAR_DENY", "NOTION_READ", "NOTION_ASK", "NOTION_DENY")
-LINEAR_OTHER_SERVER = r"\^?mcp__([A-Za-z0-9_-]+?)__\.\*"
-LINEAR_OTHER_HOOK_HINT = "other hooks use an exact tool list or mcp__<server>__.* for a server without linear in its name"
+# - dotfiles の定義（claude/mcp/*.json、ルートの .mcp.json、enabledPlugins）に Linear・Notion を置かない。文字列の
+#   linear・notion で判定するので、無関係な linear・notion も止まる。claude/mcp/<名前>.json は、register-mcp.sh が
+#   <名前> で登録するので、ファイル名も見る。ほかのプロジェクトの .mcp.json と ~/.claude.json の登録は見ない。
+# - claude/settings.json は、重複したキーを拒む読み方でも読む。JSON の重複キーは後の値が勝つので、前の値が見えない
+#   まま、後の値だけが検査を通りうる（ほかの検査の load_settings は変えない）。
+# 経緯は docs/work/20261202_KAD-25_linear-mcp-guard/ と docs/work/20261208_KAD-20_notion-mcp/。
+CONNECTOR_HOOK = "hooks/guard-connector-mcp.sh"
+CONNECTOR_MATCHER = "^mcp__.*([Ll][Ii][Nn][Ee][Aa][Rr]|[Nn][Oo][Tt][Ii][Oo][Nn]).*__"
+CONNECTOR_COMMAND = "/bin/bash ~/.claude/hooks/guard-connector-mcp.sh"
+CONNECTOR_MIN_TIMEOUT = 5
+CONNECTOR_DENY = (
+    tuple(f"mcp__claude_ai_Linear__{tool}" for tool in ("merge_diff", "submit_diff_review", "update_diff"))
+    + tuple(f"mcp__claude_ai_Notion__{tool}" for tool in ("notion-spawn-session", "notion-send-message-to-session")))
+CONNECTOR_PREFIXES = ("mcp__claude_ai_Linear__", "mcp__plugin_linear_linear__", "mcp__claude_ai_Notion__",
+                      "mcp__plugin_Notion_notion__", "mcp__plugin_notion_notion__")
+CONNECTOR_LISTS = ("LINEAR_READ", "LINEAR_ASK", "LINEAR_DENY", "NOTION_READ", "NOTION_ASK", "NOTION_DENY")
+CONNECTOR_KEYWORDS = ("linear", "notion")
+CONNECTOR_OTHER_SERVER = r"\^?mcp__([A-Za-z0-9_-]+?)__\.\*"
+CONNECTOR_OTHER_HOOK_HINT = ("other hooks use an exact tool list or mcp__<server>__.* for a server without linear or "
+                             "notion in its name")
 # Obsidian の Vault。.obsidian/plugins のコードは、次に Obsidian が起動したとき sandbox の外で動き、その設定（data.json など）
 # には認証情報がある。.obsidian の中の symlink はリンク自体を差し替えられるので、.obsidian ごと書かせない。Vault を
 # 動かしても外れないよう、場所を問わず名前で判定する。Vault の .gitignore で .obsidian を外すと、sandbox の外の
@@ -1040,8 +1055,8 @@ def check_playwright_mcp(root):
     return errors
 
 
-def linear_hook(hook):
-    return strict_command_hook(hook, LINEAR_COMMAND, LINEAR_MIN_TIMEOUT)
+def connector_hook(hook):
+    return strict_command_hook(hook, CONNECTOR_COMMAND, CONNECTOR_MIN_TIMEOUT)
 
 
 def same_names(parent, name):
@@ -1049,8 +1064,8 @@ def same_names(parent, name):
     return sorted(path for path in parent.iterdir() if path.name.lower() == name) if parent.is_dir() else []
 
 
-def linear_definitions(root):
-    """dotfiles の MCP の定義のうち、Linear を含むもの。JSON を読んでから比べる（\\/ などのエスケープで抜けない）。"""
+def connector_definitions(root):
+    """dotfiles の MCP の定義のうち、Linear か Notion を含むもの。JSON を読んでから比べる（\\/ などのエスケープで抜けない）。"""
     errors = []
     # 大文字・小文字を区別しない macOS では、claude/MCP/ や .MCP.json なども claude/mcp/・.mcp.json として読まれる
     # ので、各階層の実際の名前を大小を問わずに照らす（Linux の CI でも見落とさない）。
@@ -1064,55 +1079,71 @@ def linear_definitions(root):
         except json.JSONDecodeError:
             errors.append(f"{rel}: cannot be parsed as JSON")
             continue
-        if "linear" in rel.lower() or "linear" in json.dumps(data).lower():
-            errors.append(f"{rel}: mentions Linear; connect Linear only as the claude.ai connector")
+        lowered = json.dumps(data).lower()
+        if any(word in rel.lower() or word in lowered for word in CONNECTOR_KEYWORDS):
+            errors.append(f"{rel}: mentions Linear or Notion; connect them only as the claude.ai connectors")
     return errors
 
 
-def linear_tool_names(root):
-    """フックの Python の LINEAR_LISTS の 6 つの定数の名前。読めなければ例外にする（検査は失敗する）。"""
-    text = (root / "claude" / LINEAR_HOOK).read_text(encoding="utf-8")
+def connector_tool_names(root):
+    """フックの Python の CONNECTOR_LISTS の 6 つの定数の名前。読めなければ例外にする（検査は失敗する）。"""
+    text = (root / "claude" / CONNECTOR_HOOK).read_text(encoding="utf-8")
     program = text.split("-c '", 1)[1].split("'", 1)[0]
     lists = {node.targets[0].id: ast.literal_eval(node.value.args[0]) for node in ast.parse(program).body
              if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
-             and node.targets[0].id in LINEAR_LISTS}
-    return {name for key in LINEAR_LISTS for name in lists[key]}
+             and node.targets[0].id in CONNECTOR_LISTS}
+    return {name for key in CONNECTOR_LISTS for name in lists[key]}
 
 
-def linear_matcher_hits(matcher, names):
-    """ほかのフックの matcher が Linear のツールに当たりうるか。当たらないと確かめられる形（完全一致の一覧と、
-    ほかのサーバーの mcp__<サーバー>__.*）でなければ、正規表現を評価せずに当たりうるとみなす。"""
+def connector_matcher_hits(matcher, names):
+    """ほかのフックの matcher が Linear か Notion のツールに当たりうるか。当たらないと確かめられる形（完全一致の
+    一覧と、ほかのサーバーの mcp__<サーバー>__.*）でなければ、正規表現を評価せずに当たりうるとみなす。"""
     if matcher not in ("", "*") and re.fullmatch(r"[A-Za-z0-9_\- ,|]*", matcher):
-        return any(re.search(LINEAR_MATCHER, part.strip()) for part in re.split(r"[|,]", matcher))
-    other = re.fullmatch(LINEAR_OTHER_SERVER, matcher)
-    return not other or "linear" in other.group(1).lower() or any(matcher_hits(matcher, name) for name in names)
+        return any(re.search(CONNECTOR_MATCHER, part.strip()) for part in re.split(r"[|,]", matcher))
+    other = re.fullmatch(CONNECTOR_OTHER_SERVER, matcher)
+    return (not other or any(word in other.group(1).lower() for word in CONNECTOR_KEYWORDS)
+            or any(matcher_hits(matcher, name) for name in names))
 
 
-def check_linear_mcp(root):
+def reject_duplicate_keys(pairs):
+    keys = [key for key, _ in pairs]
+    duplicates = sorted({key for key in keys if keys.count(key) > 1})
+    if duplicates:
+        raise ValueError(f"duplicate key {duplicates[0]!r}")
+    return dict(pairs)
+
+
+def check_connector_mcp(root):
     settings = load_settings(root)
-    errors = linear_definitions(root)
-    names = [prefix + tool for prefix in LINEAR_PREFIXES for tool in sorted(linear_tool_names(root)) + ["unknown_tool"]]
+    errors = connector_definitions(root)
+    try:
+        json.loads((root / SETTINGS).read_text(encoding="utf-8"), object_pairs_hook=reject_duplicate_keys)
+    except ValueError as error:
+        errors.append(f"{SETTINGS}: {error}; a later value would hide the earlier one from these checks")
+    names = [prefix + tool for prefix in CONNECTOR_PREFIXES
+             for tool in sorted(connector_tool_names(root)) + ["unknown_tool"]]
     hooks = settings.get("hooks", {})
     pre_tool_use = hooks.get("PreToolUse", [])
-    if not any(group.get("matcher") == LINEAR_MATCHER and any(linear_hook(hook) for hook in group.get("hooks", []))
+    if not any(group.get("matcher") == CONNECTOR_MATCHER and any(connector_hook(hook) for hook in group.get("hooks", []))
                for group in pre_tool_use):
-        errors.append(f"{SETTINGS}: hooks.PreToolUse lacks {LINEAR_HOOK} for {LINEAR_MATCHER} with onFailure block "
-                      f"(command {LINEAR_COMMAND}, timeout >= {LINEAR_MIN_TIMEOUT}, "
+        errors.append(f"{SETTINGS}: hooks.PreToolUse lacks {CONNECTOR_HOOK} for {CONNECTOR_MATCHER} with onFailure block "
+                      f"(command {CONNECTOR_COMMAND}, timeout >= {CONNECTOR_MIN_TIMEOUT}, "
                       f"keys {', '.join(sorted(STRICT_HOOK_KEYS))} only)")
     for group in pre_tool_use:
         matcher = group.get("matcher", "")
-        if linear_matcher_hits(matcher, names) and not all(linear_hook(hook) for hook in group.get("hooks", [])):
-            errors.append(f"{SETTINGS}: hooks.PreToolUse: a hook other than {LINEAR_HOOK} also runs on Linear MCP tools "
-                          f"(matcher {matcher!r}; {LINEAR_OTHER_HOOK_HINT})")
+        if connector_matcher_hits(matcher, names) and not all(connector_hook(hook) for hook in group.get("hooks", [])):
+            errors.append(f"{SETTINGS}: hooks.PreToolUse: a hook other than {CONNECTOR_HOOK} also runs on Linear or "
+                          f"Notion MCP tools (matcher {matcher!r}; {CONNECTOR_OTHER_HOOK_HINT})")
     for group in hooks.get("PermissionRequest", []):
         matcher = group.get("matcher", "")
-        if linear_matcher_hits(matcher, names):
-            errors.append(f"{SETTINGS}: hooks.PermissionRequest answers the prompt for Linear MCP tools "
-                          f"(matcher {matcher!r}); the prompt must reach the human ({LINEAR_OTHER_HOOK_HINT})")
+        if connector_matcher_hits(matcher, names):
+            errors.append(f"{SETTINGS}: hooks.PermissionRequest answers the prompt for Linear or Notion MCP tools "
+                          f"(matcher {matcher!r}); the prompt must reach the human ({CONNECTOR_OTHER_HOOK_HINT})")
     deny = set(settings.get("permissions", {}).get("deny", []))
-    errors += [f"{SETTINGS}: permissions.deny lacks {rule}" for rule in LINEAR_DENY if rule not in deny]
-    errors += [f"{SETTINGS}: enabledPlugins lists {name}; connect Linear only as the claude.ai connector"
-               for name in settings.get("enabledPlugins", {}) if "linear" in name.lower()]
+    errors += [f"{SETTINGS}: permissions.deny lacks {rule}" for rule in CONNECTOR_DENY if rule not in deny]
+    errors += [f"{SETTINGS}: enabledPlugins lists {name}; connect Linear and Notion only as the claude.ai connectors"
+               for name in settings.get("enabledPlugins", {})
+               if any(word in name.lower() for word in CONNECTOR_KEYWORDS)]
     return errors
 
 
@@ -1933,7 +1964,7 @@ CHECKS = (
     ("codex-handoff", check_codex_handoff),
     ("edit-permissions", check_edit_permissions),
     ("playwright-mcp", check_playwright_mcp),
-    ("linear-mcp", check_linear_mcp),
+    ("connector-mcp", check_connector_mcp),
     ("obsidian-vault", check_obsidian_vault),
     ("codex-dir", check_codex_dir),
     ("workbook-intake", check_workbook_intake),
