@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-07
 ---
 
@@ -203,6 +203,22 @@ created: 2026-12-07
 ### Crit（ブランチの差分）
 
 2026-12-07 に 4 ラウンドで承認された。コメントは 1 件で、`mise run claude:update` で固定したプラグインを更新できるかの質問だった。できない（上げるのは `ref` を変える PR）ことが CLAUDE_CONFIG.md の段落から読み取れなかったので、1 文を足した。上げる作業を mise タスクかスクリプトにする案は、ユーザーの判断で KAD-173 に回した。文言の補足なので、落とし穴の候補には足していない。
+
+<a name="after-merge"></a>
+
+## マージの後
+
+PR 255 は、Crit の push のレビュー（2026-12-08、コメントなしで承認。`0c7a57b`）の後に作り、2026-12-08 にマージした（main は `751cdae`）。
+
+| 確かめたこと | 方法 | 結果 |
+| --- | --- | --- |
+| PR の CI | `gh pr checks 255` | Detect hook test changes・Repository checks・Hook regression tests の 3 件とも pass |
+| main の CI | `751cdae` の push の run | Detect hook test changes・Repository checks は success。Hook regression tests は push では動かない設定なので skipped |
+| 前提（このマシン） | `claude --version`、`git -C ~/dotfiles pull`、`mise run local:check` | 2.1.337。pull は Already up to date。`local:check` はすべて OK |
+| 取り直しの前（このマシン） | README の確かめ方の 4 と同じ項目を、sandbox の中で Python で読む（git は使わず `.git/HEAD` を読む） | crit・understand-anything・cursor-plugins の登録に `ref` がなく、clone は上流の main（別のコミット）にあった。`gitCommitSha` は 3 つとも固定先と同じ。egm は登録・clone とも固定先と同じ |
+| 固定が読み込まれた（このマシン） | README の確かめ方の 2〜4（空のフォルダでセッションを起動して取り直し、同じ読み方で登録の `ref`・clone の HEAD・`gitCommitSha`・`installPath`・キャッシュとの `diff -rq` を見る） | 4 つ（crit・understand-anything・cursor-plugins・egm）とも、すべて固定先と同じ。`diff -rq` は終了コード 0。このマシンのキャッシュは変わらなかった |
+| 機能（このマシン） | README の確かめ方の 5（取り直しの後に起動したセッションで `claude plugin list`、`/skills`、`/hooks`） | 4 つとも user スコープで有効。`added but ignored` は出ない（注記は egm の前からある agents の 1 件だけ）。`/skills` に egm と pstack のスキル、`/hooks` に crit（PermissionRequest の plan-hook）と understand-anything（PostToolUse・SessionStart）のフックが出た |
+| ほかの Mac | 同上 | この記録を先に閉じるので、結果は Linear の KAD-95 に書く（ユーザーの判断）。マージの前に確かめる予定だった `claude --version` は、pull の前に確かめる |
 
 <a name="pitfall-candidates"></a>
 
