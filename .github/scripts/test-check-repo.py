@@ -78,7 +78,17 @@ PLAYWRIGHT_DENY_WRITE = ["~/.local/share/claude-mcp", "~/Library/Caches/playwrig
 PLAYWRIGHT_OUTPUT_DIR = "${HOME}/Library/Caches/playwright-mcp"
 PLAYWRIGHT_HOOK_ERROR = "hooks.PreToolUse lacks hooks/guard-playwright-mcp.sh"
 GH_WRITE_HOOK_ERROR = "hooks.PreToolUse lacks hooks/ask-gh-pr-write.sh for Bash|Monitor with onFailure block"
-CONNECTOR_MATCHER = "^mcp__.*([Ll][Ii][Nn][Ee][Aa][Rr]|[Nn][Oo][Tt][Ii][Oo][Nn]).*__"
+CONNECTOR_MATCHER = ("^mcp__(?:(?![Ll][Ii][Nn][Ee][Aa][Rr]|[Nn][Oo][Tt][Ii][Oo][Nn]).)*"
+                     "([Ll][Ii][Nn][Ee][Aa][Rr]|[Nn][Oo][Tt][Ii][Oo][Nn]).*__")
+# 前の matcher。キーワードの前の貪欲な .* が、長い名前で入力の長さの 2 乗の後戻りをする。
+OLD_CONNECTOR_MATCHER = "^mcp__.*([Ll][Ii][Nn][Ee][Aa][Rr]|[Nn][Oo][Tt][Ii][Oo][Nn]).*__"
+# matcher が当たる名前と当たらない名前の見本。
+CONNECTOR_MATCHER_HITS = ("mcp__claude_ai_Linear__save_issue", "mcp__plugin_linear_linear__save_issue",
+                          "mcp__linear__get_issue", "mcp__LINEAR-server__x", "mcp__claude_ai_Notion__notion-search",
+                          "mcp__plugin_Notion_notion__notion-fetch", "mcp__NOTION__x")
+CONNECTOR_MATCHER_MISSES = ("mcp__playwright__browser_navigate", "mcp__math__linear_solve", "mcp__docs__notion-search")
+# frontmatter に最上位のキー hooks があるスキル。
+SKILL_WITH_HOOKS = "---\nname: x\ndescription: x\nhooks:\n  PreToolUse: []\n---\n\n# x\n"
 CONNECTOR_COMMAND = "/bin/bash ~/.claude/hooks/guard-connector-mcp.sh"
 CONNECTOR_DENY = ([f"mcp__claude_ai_Linear__{tool}" for tool in ("merge_diff", "submit_diff_review", "update_diff")]
                   + [f"mcp__claude_ai_Notion__{tool}"
@@ -1957,9 +1967,11 @@ class CheckRepoTests(unittest.TestCase):
     def test_connector_hook_other_matcher_fails(self):
         # コネクタだけの matcher は、プラグインなどで足した Linear に当たらない。小文字だけの形は、コネクタの
         # claude_ai_Linear に当たらない。すべての MCP に当てると、ほかのサーバーまで確認になる。
-        # Linear だけ・Notion だけの matcher は、もう一方のコネクタに当たらない。
+        # Linear だけ・Notion だけの matcher は、もう一方のコネクタに当たらない。前の matcher は、長い名前で後戻りが
+        # 入力の長さの 2 乗になる。
         for matcher in ("mcp__claude_ai_Linear__.*", "^mcp__.*linear.*__", "mcp__.*",
-                        "^mcp__.*[Ll][Ii][Nn][Ee][Aa][Rr].*__", "^mcp__.*[Nn][Oo][Tt][Ii][Oo][Nn].*__"):
+                        "^mcp__.*[Ll][Ii][Nn][Ee][Aa][Rr].*__", "^mcp__.*[Nn][Oo][Tt][Ii][Oo][Nn].*__",
+                        OLD_CONNECTOR_MATCHER):
             with self.subTest(matcher=matcher):
                 data = settings()
                 self.connector_group(data)["matcher"] = matcher
@@ -2113,6 +2125,16 @@ class CheckRepoTests(unittest.TestCase):
         self.write("claude/hooks/guard-connector-mcp.sh", "#!/bin/bash\n")
         self.assert_fails("FAIL connector-mcp")
 
+    def test_connector_deny_matches_the_hook(self):
+        # permissions.deny に求める拒否（CONNECTOR_DENY）は、フックの拒否の一覧と同じでなければならない。フックだけに
+        # 足した拒否は permissions.deny に求められず、ツールが一覧に残る。今の雛形（実物のフック）では通る。
+        self.assertEqual(load_check_repo().check_connector_mcp(self.root), [])
+        line = 'NOTION_DENY = frozenset(("notion-spawn-session", "notion-send-message-to-session"))'
+        self.assertEqual(CONNECTOR_HOOK_TEXT.count(line), 1)
+        added = line.replace('"))', '", "notion-new-session-tool"))')
+        self.write("claude/hooks/guard-connector-mcp.sh", CONNECTOR_HOOK_TEXT.replace(line, added))
+        self.assert_fails("FAIL connector-mcp", "do not match CONNECTOR_DENY")
+
     def test_unrelated_hooks_pass(self):
         data = settings()
         data["hooks"]["PermissionRequest"] = [
@@ -2148,10 +2170,15 @@ class CheckRepoTests(unittest.TestCase):
 
     def test_linear_under_another_name_fails(self):
         # コネクタ以外で足した Linear は、コネクタより先に使われ、ツール名が変わる。JSON の \/ や大文字でも素通りさせない。
+        # linear の i を JSON の 16 ビットのエスケープで書く。生の文字列には linear が出ない。
+        unicode_escaped = '{"url": "https://mcp.l' + chr(92) + 'u0069near.app/mcp"}'
+        self.assertNotIn("linear", unicode_escaped.lower())
+        self.assertEqual(json.loads(unicode_escaped)["url"], "https://mcp.linear.app/mcp")
         for rel, text in (
             ("claude/mcp/linear.json", json.dumps({"url": "https://mcp.linear.app/mcp"})),
             ("claude/mcp/tracker.json", json.dumps({"name": "Linear"})),
             ("claude/mcp/escaped.json", '{"url": "https:\\/\\/mcp.linear.app\\/mcp"}'),
+            ("claude/mcp/unicode-escaped.json", unicode_escaped),
             # register-mcp.sh はファイル名をサーバー名にする。中身に linear がなくても、名前で拒む。
             ("claude/mcp/Linear.json", json.dumps({"url": "https://mcp.example.invalid/mcp"})),
             (".mcp.json", json.dumps({"mcpServers": {"issues": {"type": "http", "url": "https://mcp.linear.app/mcp"}}})),
@@ -2185,10 +2212,15 @@ class CheckRepoTests(unittest.TestCase):
         # Linear と同じ。コネクタ以外の Notion は、コネクタより先に使われ、ツール名が変わる。
         notion_url = "https://mcp.notion.com/mcp"
         mcp_json = json.dumps({"mcpServers": {"docs": {"type": "http", "url": notion_url}}})
+        # notion の o を JSON の 16 ビットのエスケープで書く。生の文字列には notion が出ない。
+        unicode_escaped = '{"url": "https://mcp.n' + chr(92) + 'u006ftion.com/mcp"}'
+        self.assertNotIn("notion", unicode_escaped.lower())
+        self.assertEqual(json.loads(unicode_escaped)["url"], notion_url)
         for rel, text in (
             ("claude/mcp/notion.json", json.dumps({"url": notion_url})),
             ("claude/mcp/tracker.json", json.dumps({"name": "Notion"})),
             ("claude/mcp/escaped.json", '{"url": "https:\\/\\/mcp.notion.com\\/mcp"}'),
+            ("claude/mcp/unicode-escaped.json", unicode_escaped),
             ("claude/mcp/Notion.json", json.dumps({"url": "https://mcp.example.invalid/mcp"})),
             (".mcp.json", mcp_json),
             (".MCP.json", mcp_json),
@@ -2217,14 +2249,61 @@ class CheckRepoTests(unittest.TestCase):
     def test_connector_matcher_covers_server_names(self):
         # Claude Code が作る MCP の名前（英数字・_・-）に限れば、この正規表現の結果は Python の re.search と
         # JavaScript の RegExp.prototype.test で同じになる。
-        for name in ("mcp__claude_ai_Linear__save_issue", "mcp__plugin_linear_linear__save_issue",
-                     "mcp__linear__get_issue", "mcp__LINEAR-server__x", "mcp__claude_ai_Notion__notion-search",
-                     "mcp__plugin_Notion_notion__notion-fetch", "mcp__NOTION__x"):
+        for name in CONNECTOR_MATCHER_HITS:
             with self.subTest(name=name):
                 self.assertIsNotNone(re.search(CONNECTOR_MATCHER, name))
-        for name in ("mcp__playwright__browser_navigate", "mcp__math__linear_solve", "mcp__docs__notion-search"):
+        for name in CONNECTOR_MATCHER_MISSES:
             with self.subTest(name=name):
                 self.assertIsNone(re.search(CONNECTOR_MATCHER, name))
+
+    def test_connector_matcher_same_names_as_before(self):
+        # 新しい matcher は最初のキーワードの位置で決まる。2 つのキーワードはどちらも 6 文字なので、「mcp__ の後に
+        # キーワードがあり、その後ろに __ がある」という前の matcher と同じ名前に当たる。
+        prefixes = load_check_repo().CONNECTOR_PREFIXES + (
+            "mcp__docs__", "mcp__linear__", "mcp__LINEAR-server__", "mcp__NOTION__")
+        names = [*CONNECTOR_MATCHER_HITS, *CONNECTOR_MATCHER_MISSES,
+                 *(prefix + tool for prefix in prefixes for tool in ("get_issue", "notion-search", "x")),
+                 "mcp__docs__notion__write", "mcp__docs__xlinear__y", "mcp__notion", "mcp__x__notion",
+                 "mcp____notion__", "mcp__linearnotion__", "xmcp__linear__y"]
+        for name in names:
+            with self.subTest(name=name):
+                self.assertEqual(re.search(CONNECTOR_MATCHER, name) is None,
+                                 re.search(OLD_CONNECTOR_MATCHER, name) is None)
+
+    def test_connector_matcher_is_linear_time(self):
+        # キーワードの前の貪欲な .* は、mcp__docs__ の後に notion を並べた名前で、後戻りが入力の長さの 2 乗になる。
+        # 時間は環境で揺れるので測らず、式の形と、長い名前での結果だけを確かめる。
+        self.assertNotIn("^mcp__.*(", CONNECTOR_MATCHER)
+        self.assertIsNone(re.search(CONNECTOR_MATCHER, "mcp__docs__" + "notion" * 20000))
+
+    def test_skill_frontmatter_hooks_fail(self):
+        # スキルの frontmatter に書いたフックも動くが、Linear・Notion のツールに当たるかを照らしていない。引用符で
+        # 囲んだキーと CRLF の改行でも、YAML では同じ最上位のキー hooks になる。
+        for rel, text in (
+            ("claude/skills/x/SKILL.md", SKILL_WITH_HOOKS),
+            (".claude/skills/x/SKILL.md", SKILL_WITH_HOOKS),
+            ("claude/skills/x/SKILL.md", SKILL_WITH_HOOKS.replace("\nhooks:", '\n"hooks":')),
+            ("claude/skills/x/SKILL.md", SKILL_WITH_HOOKS.replace("\nhooks:", "\n'hooks' :")),
+            ("claude/skills/x/SKILL.md", SKILL_WITH_HOOKS.replace("\n", "\r\n")),
+        ):
+            with self.subTest(rel=rel, text=text):
+                self.write(rel, text)
+                self.assert_fails("FAIL connector-mcp", f"{rel}: the frontmatter has hooks")
+                self.git("rm", "-q", "-f", rel)
+
+    def test_skill_frontmatter_hooks_in_another_case_fail(self):
+        # 大文字・小文字を区別しない macOS では、claude/Skills/ も claude/skills/ として読み込まれる。Linux の CI でも
+        # 見落とさないよう、各階層の実際の名前を大小を問わずに照らす（macOS では、その名前で報告されることを見る）。
+        (self.root / "claude/skills").rename(self.root / "claude/Skills")
+        self.write("claude/Skills/x/SKILL.md", SKILL_WITH_HOOKS, add=False)
+        self.assert_fails("FAIL connector-mcp", "claude/Skills/x/SKILL.md: the frontmatter has hooks")
+
+    def test_skill_hooks_outside_the_frontmatter_pass(self):
+        # frontmatter のない SKILL.md と、本文にだけ hooks: がある SKILL.md は通す。
+        for text in ("hooks:\n  PreToolUse: []\n", "---\nname: x\ndescription: x\n---\n\nhooks:\n  PreToolUse: []\n"):
+            with self.subTest(text=text):
+                self.write("claude/skills/x/SKILL.md", text)
+                self.assert_passes()
 
     def test_missing_mise_global_config_fails(self):
         self.git("rm", "-q", "--cached", "mise/mise_config.toml")

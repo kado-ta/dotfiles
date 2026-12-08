@@ -337,11 +337,14 @@ STRICT_HOOK_KEYS = {"type", "command", "timeout", "onFailure"}
 #   mcp__plugin_linear_linear__*・mcp__plugin_Notion_notion__* に変わる。matcher を名前で広げるのは、コネクタの
 #   完全な名前だけでは、プラグインや claude mcp add で足した同じサーバーが、フックを通らず確認も出ないため。読み取りを
 #   確認なしで通すのはコネクタの完全な名前だけで、それはフックの中で判定する。Linear だけ・Notion だけの matcher は、
-#   もう一方のコネクタをフックの外に出すので認めない。
+#   もう一方のコネクタをフックの外に出すので認めない。キーワードの前に貪欲な .* を置くと、キーワードを並べた長い名前で
+#   後戻りが入力の長さの 2 乗になるので、mcp__ の後の最初のキーワードの位置で決まる形にする。2 つのキーワードはどちらも
+#   6 文字なので、前の式（^mcp__.*(…).*__）と同じ名前に当たる。
 # - 拒否の 5 つは permissions.deny にも置く（ツールが一覧から消える）。Linear の 3 つ（merge_diff・submit_diff_review・
 #   update_diff）は、PR のマージ・承認・編集ができる。Notion の 2 つ（notion-spawn-session・
 #   notion-send-message-to-session）は、Notion の AI のエージェントのセッションを始めて、このフックの確認を通さずに
-#   書き込ませられる。
+#   書き込ませられる。フックの LINEAR_DENY・NOTION_DENY と同じ名前であることも照らす（フックだけに足した拒否を
+#   permissions.deny から漏らさない）。
 # - 同じツールに当たるほかの PreToolUse のフック（引数を書き換える、判断を変える）と、PermissionRequest のフック
 #   （確認に自動で答える）があると、確認の画面の要約と実際の呼び出しが食い違うか、確認が人間に届かない。
 #   ほかのフックの matcher がコネクタのツールに当たらないと確かめられるのは、完全一致の一覧（名前ごとに
@@ -350,6 +353,10 @@ STRICT_HOOK_KEYS = {"type", "command", "timeout", "onFailure"}
 #   評価できるとも限らないので、当たりうるとみなす。mcp__<サーバー>__.* は、フックの 6 つの一覧
 #   （LINEAR_READ・LINEAR_ASK・LINEAR_DENY・NOTION_READ・NOTION_ASK・NOTION_DENY。フックから読む）の名前でも、すべての
 #   接頭辞に付けて照らす。プラグインのフックと mod は見ない。
+# - スキルの frontmatter に書いたフックも動く（公式文書の hooks のページ）が、Linear・Notion のツールに当たるかを
+#   照らしていないので、claude/skills/*/SKILL.md と .claude/skills/*/SKILL.md の frontmatter の最上位のキー hooks を
+#   拒む（フックは claude/settings.json に登録する）。claude/agents のサブエージェントの frontmatter の hooks は、
+#   agent-definitions が拒んでいる。
 # - onFailure は block。タイムアウトでも止まった（Claude Code 2.1.333、2026-12-02）。disableAllHooks は
 #   gh-write-hook の検査が拒む。フックは Python の起動を含めて 1 秒かからないので、timeout の下限は 5 秒にする。
 # - dotfiles の定義（claude/mcp/*.json、ルートの .mcp.json、enabledPlugins）に Linear・Notion を置かない。文字列の
@@ -359,7 +366,8 @@ STRICT_HOOK_KEYS = {"type", "command", "timeout", "onFailure"}
 #   まま、後の値だけが検査を通りうる（ほかの検査の load_settings は変えない）。
 # 経緯は docs/work/20261202_KAD-25_linear-mcp-guard/ と docs/work/20261208_KAD-20_notion-mcp/。
 CONNECTOR_HOOK = "hooks/guard-connector-mcp.sh"
-CONNECTOR_MATCHER = "^mcp__.*([Ll][Ii][Nn][Ee][Aa][Rr]|[Nn][Oo][Tt][Ii][Oo][Nn]).*__"
+CONNECTOR_MATCHER = ("^mcp__(?:(?![Ll][Ii][Nn][Ee][Aa][Rr]|[Nn][Oo][Tt][Ii][Oo][Nn]).)*"
+                     "([Ll][Ii][Nn][Ee][Aa][Rr]|[Nn][Oo][Tt][Ii][Oo][Nn]).*__")
 CONNECTOR_COMMAND = "/bin/bash ~/.claude/hooks/guard-connector-mcp.sh"
 CONNECTOR_MIN_TIMEOUT = 5
 CONNECTOR_DENY = (
@@ -372,6 +380,8 @@ CONNECTOR_KEYWORDS = ("linear", "notion")
 CONNECTOR_OTHER_SERVER = r"\^?mcp__([A-Za-z0-9_-]+?)__\.\*"
 CONNECTOR_OTHER_HOOK_HINT = ("other hooks use an exact tool list or mcp__<server>__.* for a server without linear or "
                              "notion in its name")
+# スキルの frontmatter の最上位のキー hooks（引用符で囲んだものも）。YAML を読む道具はないので、行の形で見る。
+CONNECTOR_SKILL_HOOKS = re.compile(r"""(?:hooks|"hooks"|'hooks')[ \t]*:""")
 # Obsidian の Vault。.obsidian/plugins のコードは、次に Obsidian が起動したとき sandbox の外で動き、その設定（data.json など）
 # には認証情報がある。.obsidian の中の symlink はリンク自体を差し替えられるので、.obsidian ごと書かせない。Vault を
 # 動かしても外れないよう、場所を問わず名前で判定する。Vault の .gitignore で .obsidian を外すと、sandbox の外の
@@ -1085,14 +1095,19 @@ def connector_definitions(root):
     return errors
 
 
-def connector_tool_names(root):
-    """フックの Python の CONNECTOR_LISTS の 6 つの定数の名前。読めなければ例外にする（検査は失敗する）。"""
+def connector_lists(root):
+    """フックの Python の CONNECTOR_LISTS の 6 つの定数（定数名から名前の一覧へ）。読めなければ例外にする（検査は失敗する）。"""
     text = (root / "claude" / CONNECTOR_HOOK).read_text(encoding="utf-8")
     program = text.split("-c '", 1)[1].split("'", 1)[0]
     lists = {node.targets[0].id: ast.literal_eval(node.value.args[0]) for node in ast.parse(program).body
              if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
              and node.targets[0].id in CONNECTOR_LISTS}
-    return {name for key in CONNECTOR_LISTS for name in lists[key]}
+    return {key: lists[key] for key in CONNECTOR_LISTS}
+
+
+def connector_tool_names(root):
+    """フックの 6 つの一覧のすべての名前。"""
+    return {name for names in connector_lists(root).values() for name in names}
 
 
 def connector_matcher_hits(matcher, names):
@@ -1105,17 +1120,40 @@ def connector_matcher_hits(matcher, names):
             or any(matcher_hits(matcher, name) for name in names))
 
 
+def connector_skill_hooks(root):
+    """claude/skills/*/SKILL.md と .claude/skills/*/SKILL.md のうち、frontmatter に最上位のキー hooks があるもの。"""
+    # 大文字・小文字を区別しない macOS では、claude/Skills/ なども claude/skills/ として読み込まれるので、各階層の
+    # 実際の名前を大小を問わずに照らす（Linux の CI でも見落とさない）。
+    paths = sorted(path for top in [*same_names(root, "claude"), *same_names(root, ".claude")]
+                   for skills in same_names(top, "skills") if skills.is_dir()
+                   for skill in skills.iterdir() if skill.is_dir()
+                   for path in same_names(skill, "skill.md") if path.is_file())
+    errors = []
+    for path in paths:
+        # 改行を変えずに読み（read_text() は CR を LF に直す）、行ごとに CR を除いてから照らす。閉じの --- がなければ、
+        # 最後の行までを frontmatter とみなす。
+        lines = [line.replace("\r", "") for line in path.read_bytes().decode("utf-8").split("\n")]
+        if lines[0] != "---":
+            continue
+        end = next((i for i in range(1, len(lines)) if lines[i] == "---"), len(lines))
+        if any(CONNECTOR_SKILL_HOOKS.match(line) for line in lines[1:end]):
+            errors.append(f"{path.relative_to(root).as_posix()}: the frontmatter has hooks; skill hooks are not "
+                          f"checked against the Linear and Notion tools (register hooks in {SETTINGS})")
+    return errors
+
+
 def reject_duplicate_keys(pairs):
-    keys = [key for key, _ in pairs]
-    duplicates = sorted({key for key in keys if keys.count(key) > 1})
-    if duplicates:
-        raise ValueError(f"duplicate key {duplicates[0]!r}")
+    seen = set()
+    for key, _ in pairs:
+        if key in seen:
+            raise ValueError(f"duplicate key {key!r}")
+        seen.add(key)
     return dict(pairs)
 
 
 def check_connector_mcp(root):
     settings = load_settings(root)
-    errors = connector_definitions(root)
+    errors = connector_definitions(root) + connector_skill_hooks(root)
     try:
         json.loads((root / SETTINGS).read_text(encoding="utf-8"), object_pairs_hook=reject_duplicate_keys)
     except ValueError as error:
@@ -1141,6 +1179,13 @@ def check_connector_mcp(root):
                           f"(matcher {matcher!r}); the prompt must reach the human ({CONNECTOR_OTHER_HOOK_HINT})")
     deny = set(settings.get("permissions", {}).get("deny", []))
     errors += [f"{SETTINGS}: permissions.deny lacks {rule}" for rule in CONNECTOR_DENY if rule not in deny]
+    lists = connector_lists(root)
+    hook_deny = ({f"mcp__claude_ai_Linear__{tool}" for tool in lists["LINEAR_DENY"]}
+                 | {f"mcp__claude_ai_Notion__{tool}" for tool in lists["NOTION_DENY"]})
+    if hook_deny != set(CONNECTOR_DENY):
+        errors.append(f"claude/{CONNECTOR_HOOK}: LINEAR_DENY and NOTION_DENY do not match CONNECTOR_DENY in "
+                      f"check-repo.py (only in the hook: {sorted(hook_deny - set(CONNECTOR_DENY))}; "
+                      f"only in CONNECTOR_DENY: {sorted(set(CONNECTOR_DENY) - hook_deny)})")
     errors += [f"{SETTINGS}: enabledPlugins lists {name}; connect Linear and Notion only as the claude.ai connectors"
                for name in settings.get("enabledPlugins", {})
                if any(word in name.lower() for word in CONNECTOR_KEYWORDS)]
