@@ -11,10 +11,11 @@
 # 短い値（宛先など）・長い文字列ごとの文字数と SHA-256 で、ここで 70 桁（全角は 2）の行に折り返して 10 行に収める。
 # 120 文字を超える配列・オブジェクトは、葉の値ごとに、パス（"pages"[0]."content" の形）を付けて前段に出す。
 # 収まらない呼び出し、70 桁を超える行、120 文字を超えるパスと数、60 文字を超える引数名（パスに出すもの）、
-# NFKC と casefold で同じになるパスは止める（宛先などを画面の外に押し出させない）。後段は、次の行からの長い文字列の
-# 中身（400 文字までは全文、それより長ければ先頭と末尾）で、切れてもよい。
+# NFKC と casefold で同じになるパスと、全文で出す部分木の同じオブジェクトのキーは止める（宛先などを画面の外に押し出させ
+# ない。見た目が同じ名前で取り違えさせない）。後段は、次の行からの長い文字列の中身（400 文字までは全文、それより長ければ
+# 先頭と末尾）で、切れてもよい。
 # 制御文字・書式文字・サロゲート・見えない結合文字・引用符に似た文字などは \uXXXX にし、長さは書き換えた後で数える
-# （表記の途中と、結合文字の前では切らない。結合の単位が 32 個の表記を超えたら止める）。
+# （表記の途中と、結合文字の前では切らない。結合の単位が 8 個の表記を超えたら止める）。
 # 入力を解釈できないときは、固定の文で止める（fail closed）。止める文に入力の値を入れない。
 # 区分と経緯は docs/work/20261202_KAD-25_linear-mcp-guard/ と docs/work/20261208_KAD-20_notion-mcp/。
 # macOS の /bin/bash 3.2 と /usr/bin/python3 で動かす。
@@ -105,8 +106,10 @@ MAX_INPUT = 8 * 1024 * 1024
 # 文字の数の上限（書き換えた後）。短い値、後段で全文を出す長い文字列、その先頭と末尾、ツール名、引数名（パスに出す
 # キー）、パス。
 SHORT, WHOLE, HEAD, TAIL, NAME_MAX, KEY_MAX, PATH_MAX = 120, 400, 300, 100, 120, 60, 120
-# 1 つの結合の単位（文字と、その後の結合文字など）の表記の数の上限。
-CLUSTER_MAX = 32
+# 1 つの結合の単位（文字と、その後の結合文字など）の表記の数の上限。結合文字を高く重ねた単位は、ターミナルによっては
+# 上下の行（SHA-256 の行など）にはみ出して描かれうる。いちばん広い単位（10 桁の表記と全角の結合文字 7 個）も 24 桁で、
+# 行に収まる。
+CLUSTER_MAX = 8
 # 80 列のターミナルで、確認の画面がフックの欄を折り返す桁数（SCREEN）と、出す行の数（ROWS。Claude Code の 1 行目を含む）。
 # 前段は COLUMNS 桁（区切りの空白を足して COLUMNS + 1 桁）の行に、ここで折り返す。画面がさらに折り返さないよう、幅を
 # 数え違えた分の余りを残す。
@@ -122,8 +125,9 @@ BS = chr(92)
 TOKEN = re.compile(BS * 2 + "U[0-9a-fA-F]{8}|" + BS * 2 + "u[0-9a-fA-F]{4}|" + BS * 2 + ".|.", re.S)
 UNCHECKED = "the connector MCP tool input could not be checked."
 UNSHOWN = ("the MCP call has more than the permission prompt can show (an argument name over 60 characters, an argument "
-           "path over 120 characters, a number over 120 characters, a row wider than the prompt, or more arguments than "
-           "fit). Split it into smaller calls.")
+           "path over 120 characters, argument names or paths that look the same, a number over 120 characters, too "
+           "many combining characters on one character, a row wider than the prompt, or more arguments than fit). "
+           "Split it into smaller calls.")
 BACK = "長い文字列の中身（画面で切れてもよい。全文は SHA-256 で確かめる）: "
 
 
@@ -347,13 +351,37 @@ def short_value(value):
     return short_text(value)
 
 
+def fold(text):
+    # 見た目で重なるかを比べる形。結合文字の有無などで見た目が同じ表記は、同じになる。
+    return unicodedata.normalize("NFKC", text).casefold()
+
+
+def check_keys(value):
+    """全文で出す短い部分木の中で、同じオブジェクトの 2 つのキーの表記が fold で同じになれば止める（見た目が同じ
+    キー）。別のオブジェクトの同じキー（レコードの配列）はよい。部分木は SHORT 文字以内なので、たどる量は小さい。"""
+    if isinstance(value, list):
+        for item in value:
+            check_keys(item)
+    elif isinstance(value, dict):
+        seen = set()
+        for key, item in value.items():
+            folded = fold("".join(char_tokens(key)))
+            if folded in seen:
+                raise Blocked(UNSHOWN)
+            seen.add(folded)
+            check_keys(item)
+
+
 def leaves(path, value):
     """前段に出す葉（パスと値）を、入力の順に出す。文字列と、表記が SHORT 文字以内の値は葉。それより長い配列・
     オブジェクトは子に下りる。パスは、キーを JSON の文字列の表記で引用符に入れ、添字を [0] で書いてつなぐ（キーの中の
     . [ " で、別のパスに見せかけさせない）。パスが PATH_MAX 文字を超えたら止める。"""
     if len(path) > PATH_MAX:
         raise Blocked(UNSHOWN)
-    if isinstance(value, str) or short_text(value) is not None:
+    if isinstance(value, str):
+        yield path, value
+    elif short_text(value) is not None:
+        check_keys(value)
         yield path, value
     elif isinstance(value, list):
         for index, item in enumerate(value):
@@ -375,7 +403,7 @@ def arguments(budget, tool_input):
     used = 0
     for key, value in tool_input.items():
         for path, leaf in leaves(key_text(key), value):
-            folded = unicodedata.normalize("NFKC", path).casefold()
+            folded = fold(path)
             if folded in seen:
                 raise Blocked(UNSHOWN)
             seen.add(folded)
@@ -408,7 +436,8 @@ def reason(product, label, name, tool_input):
     else:
         longs = []
         rows = wrap((text + "引数: なし").split(" "))
-    # 1 つの単位が行より広いと、行の中に収まらない。行の末尾に残る区切りの空白は数えない。
+    # 1 つの単位が行より広いと、行の中に収まらない。CLUSTER_MAX の中の単位は行より狭いが、上限や表記の長さが変わった
+    # ときの守りとして、行の幅も確かめる。行の末尾に残る区切りの空白は数えない。
     if len(rows) > budget or any(width(row.rstrip(" ")) > COLUMNS for row in rows):
         raise Blocked(UNSHOWN)
     # 後段は、前段が収まると分かってから作る。

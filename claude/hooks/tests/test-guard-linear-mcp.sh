@@ -571,6 +571,15 @@ expect_ask 'nested: keys cannot fake a path' "$T/in.json" \
 # Two paths that look the same (the same after NFKC and casefold: が and か with a combining voiced sound mark) block.
 input "$T/in.json" "ev(P + 'save_issue', {'links': [{'が': 'x' * 130, 'か' + chr(0x3099): 'y' * 130}]})"
 expect_block 'nested: look-alike paths block' "$T/in.json"
+# A short subtree is shown whole, so two keys of one object in it that look the same block too, at any depth. The
+# same key in different objects (a list of records) is fine.
+input "$T/in.json" "ev(P + 'save_issue', {'a': {'が': 'x', 'か' + chr(0x3099): 'y'}})"
+expect_block 'nested: look-alike keys in a short subtree block' "$T/in.json"
+input "$T/in.json" "ev(P + 'save_issue', {'a': [{'b': {'が': 1, 'か' + chr(0x3099): 2}}]})"
+expect_block 'nested: look-alike keys deeper in a short subtree block' "$T/in.json"
+input "$T/in.json" "ev(P + 'save_issue', {'a': [{'id': 1}, {'id': 2}]})"
+expect_ask 'nested: the same key in different objects of a short subtree asks' "$T/in.json" \
+  --front-has '"a": [{"id": 1}, {"id": 2}]'
 input "$T/in.json" "ev(P + 'save_issue', {'a': [[], {}, None, True, 1.5, 'x' * 130]})"
 expect_ask 'nested: empty containers and scalars' "$T/in.json" --front-has '"a"[0]: []' --front-has '"a"[1]: {}' \
   --front-has '"a"[2]: null' --front-has '"a"[3]: true' --front-has '"a"[4]: 1.5' --front-has '"a"[5]: （全 130 文字'
@@ -595,14 +604,25 @@ expect_block 'nested: path over 120 characters blocks' "$T/in.json" PLANTED-MARK
 input "$T/in.json" "ev(P + 'save_issue', {'a': ['x' * 10] * 200 + ['y' * 200]})"
 expect_block 'nested: many items block' "$T/in.json"
 # A unit (a character with the combining marks after it) wider than a row cannot be wrapped: 'a' with 82 visargas
-# (U+0903, one column each) is 83 columns and 83 notations, nested or not.
+# (U+0903, one column each) is 83 columns and 83 notations, nested or not. It is over the limit of 8 notations a
+# unit, and wider than a row.
 input "$T/in.json" "ev(P + 'save_issue', {'labels': ['a' + chr(0x903) * 82, 'x' * 130]})"
 expect_block 'nested: wide row blocks' "$T/in.json"
 input "$T/in.json" "ev(P + 'save_issue', {'labels': 'a' + chr(0x903) * 82})"
 expect_block 'nested: wide row blocks (top level)' "$T/in.json"
-# Within 32 notations a unit can still be wider than a row: an escape (10 columns) with 31 wide combining marks is 72.
-input "$T/in.json" "ev(P + 'save_issue', {'labels': chr(0xe0100) + chr(0x3099) * 31})"
-expect_block 'rows: a unit of 32 notations wider than a row blocks' "$T/in.json"
+# A unit has at most 8 notations (a mark stacked high may be drawn over the rows around it). The widest such unit,
+# an escape (10 columns) with 7 wide combining marks, is 24 columns and stays whole on one row; 9 notations block.
+# The same limit holds at the end of a long string, which the back part shows.
+input "$T/in.json" "ev(P + 'save_issue', {'labels': chr(0xe0100) + chr(0x3099) * 7})"
+expect_ask 'unit: 8 notations in a short value ask' "$T/in.json" --max-width 71 \
+  --row-has-py 'BS + "U000e0100" + chr(0x3099) * 7'
+input "$T/in.json" "ev(P + 'save_issue', {'labels': chr(0xe0100) + chr(0x3099) * 8})"
+expect_block 'unit: 9 notations in a short value block' "$T/in.json"
+input "$T/in.json" "ev(P + 'save_comment', {'body': 'x' * 500 + 'a' + chr(0x301) * 7})"
+expect_ask 'unit: 8 notations at the end of a long string ask' "$T/in.json" \
+  --before "$BACK" '"body": "' --has-py '"…（中略）… \"" + "x" * 92 + "a" + chr(0x301) * 7 + "\""'
+input "$T/in.json" "ev(P + 'save_comment', {'body': 'x' * 500 + 'a' + chr(0x301) * 8})"
+expect_block 'unit: 9 notations at the end of a long string block' "$T/in.json"
 raw "$T/in.json" "'{\"tool_name\": \"' + P + 'save_issue\", \"tool_input\": {\"links\": [1e400, \"' + 'x' * 130 \
 + '\"]}}'"
 expect_block 'nested: non-finite number blocks' "$T/in.json"
@@ -649,7 +669,10 @@ expect_ask 'long tool name is cut and marked' "$T/in.json" \
 input "$T/in.json" "ev(N + 'x' * 600, {})"
 expect_block 'no arguments: long tool name blocks' "$T/in.json"
 input "$T/in.json" "ev(N + 'x' * 326, {})"
-expect_ask 'no arguments: long tool name fits' "$T/in.json" --has '（名前の残り 229 文字を省略）。引数: なし'
+expect_ask 'no arguments: long tool name fits' "$T/in.json" --has '（名前の残り 229 文字を省略）。引数: なし' \
+  --max-rows 3
+input "$T/in.json" "ev(N + 'x' * 327, {})"
+expect_block 'no arguments: a tool name one character longer blocks' "$T/in.json"
 
 # No tool_input, or null, is a call without arguments.
 input "$T/in.json" "ev(P + 'get_issue')"
@@ -724,7 +747,7 @@ raw "$T/huge.json" "'{\"tool_name\": \"' + P + 'save_comment\", \"tool_input\": 
 pipe_expect 2 'fail closed: input over 8 MiB is drained and blocked' "$T/huge.json"
 
 # Large nested inputs take time in proportion to their length: a value is read only up to 121 characters to decide
-# whether it is short, the leaves stop at the row budget or the path limit, a unit stops at 32 notations, and the
+# whether it is short, the leaves stop at the row budget or the path limit, a unit stops at 8 notations, and the
 # back part is built last.
 input "$T/big.json" "ev(N + 'notion-create-pages', {'pages': [{'content': 'x' * 2000000}]})"
 pipe_expect 0 'nested: large input (1): a 2 MB string in a list is read to the end' "$T/big.json"
