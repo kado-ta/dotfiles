@@ -20,6 +20,23 @@ created: 2026-12-09
 
 設定ファイル自体が切り替えの途中で読めないときの振る舞いは測っていない。セッションを閉じてから pull する手順（design の 7 章）で避ける。
 
+<a name="pre-merge"></a>
+
+## 統合前の確認（Task 4）
+
+2026-12-09、Claude Code 2.1.339、この worktree のセッション（auto mode）。コミット `2d498e8` のフック `claude/hooks/guard-connector-mcp.sh` を、worktree の `.claude/settings.local.json`（新しく作り、終わった後に消した）で、Linear・Notion・Playwright 以外のツール 1 つにだけ当てた。ユーザー設定の今のフックの登録は外していない。ターミナルの幅は 80 列より広かった。
+
+最初は easel の `mcp__easel__chart` に当てたが、短い引数の 1 回目（対照）で、確認が出ないまま実行された（図は描かれず「Not drawn」が返り、書き込みはない）。easel はプラグインの mod が登録したツールで、local 設定の PreToolUse のフックが当たらなかった見込み（原因は確かめていない。Task 0 では、同じ方法で置いた local 設定のフックが MCP のツールに効いた）。plan のとおり対照で止め、読み取りだけのコネクタのツール `mcp__claude_ai_Claude_Docs__guide`（引数 `items` は文字列の配列）に替えた。入力は、先に手元でフックに通し、前段の行数を数えてから使った。
+
+| 順 | 呼んだもの | 結果 | 人間の答え |
+| --- | --- | --- | --- |
+| 1 | `items: ["topic.index"]` | 確認が出た。理由の文は `MCP のコネクタ以外のサーバー: mcp__claude_ai_Claude_Docs__guide。` と `引数（JSON、制御文字などは \uXXXX）: "items": ["topic.index"]`（フックが読み込まれた対照） | No |
+| 2 | 7 つ目の要素が 130 文字の `items`（配列の表記が 120 文字を超える） | 確認が出た。前段に `"items"[0]`〜`"items"[5]` の短い値、`"items"[6]: （全 130 文字、sha256:` と、次の行に 64 桁の SHA-256（試験の側の値 `3afbb132…f90f` と一致）。後段に中身。引数の欄には配列の全体も出た | No |
+| 3 | 60 文字の要素 6 つ（前段がちょうど 8 行。Claude Code の 1 行目と合わせて 10 行） | 確認が出た。前段の最後の `"items"[5]` まで出た。1 つの値が 70 桁より長いので、値の途中で行が折り返された（今の Linear の表示と同じ振る舞い） | No |
+| 4 | 同じ要素を 7 つ | 確認は出ず、フックが固定の文（`Blocked: the MCP call has more than the permission prompt can show (…)`）で止めた | — |
+
+ターミナルが 80 列より広く、画面は 10 行より多くを出したので、80 列で 10 行に切られる境目は、今回は測っていない（KAD-25 の 80 列での実測に頼る）。Linear の `patch` での表示は、マージの後に確かめる（plan のマージの後の 2）。
+
 <a name="plan-challenge-1"></a>
 
 ## plan の challenge（1 回目、Codex）
