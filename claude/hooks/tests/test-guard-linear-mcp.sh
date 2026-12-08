@@ -79,8 +79,9 @@ NOTION_DENY=(notion-spawn-session notion-send-message-to-session)
 # surrogate, private use, unassigned or separator characters left in the reason, apart from the newlines between
 # rows), --max-rows <n> and --max-width <n> (rows of the front part, before the row of the long strings, and their
 # display width, wide characters counting 2), --row-has <text> and --row-has-py <expression> (on one front row),
-# --front-has <text> and --front-has-py <expression> (anywhere in the front part, joined). An ask decision also has
-# to have exactly the three output keys.
+# --front-has <text> and --front-has-py <expression> (anywhere in the front part, joined), --next-row-py <a> <b>
+# (a front row has a and the front row after it has b; both Python expressions). An ask decision also has to have
+# exactly the three output keys.
 cat >"$T/check.py" <<'EOF'
 import hashlib
 import json
@@ -137,6 +138,25 @@ if command == "lists":
               if set(found.get(k, [])) != v or len(found.get(k, [])) != len(v)]
     print("; ".join(differ))
     sys.exit(1 if differ else 0)
+if command == "exceptions":
+    # exceptions <hook>: the names with a label of their own (the fourth item of each entry of CONNECTORS) are all in
+    # the ask list of the same entry (its third item), so they are looked up before the ask list without widening it.
+    import ast
+    with open(sys.argv[2], encoding="utf-8") as f:
+        program = f.read().split("-c '", 1)[1].split("'", 1)[0]
+    values = {node.targets[0].id: node.value for node in ast.parse(program).body
+              if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)}
+    differ, found = [], 0
+    for prefix, entry in zip(values["CONNECTORS"].keys, values["CONNECTORS"].values):
+        ask = set(ast.literal_eval(values[entry.elts[2].id].args[0]))
+        names = set(ast.literal_eval(entry.elts[3]))
+        found += len(names)
+        if not names <= ask:
+            differ.append("%s: %s" % (ast.literal_eval(prefix), sorted(names - ask)))
+    if not found:
+        differ.append("no exception found")
+    print("; ".join(differ))
+    sys.exit(1 if differ else 0)
 try:
     with open(sys.argv[2], encoding="utf-8") as f:
         decision = json.load(f)
@@ -169,6 +189,12 @@ while i < len(args):
         a, b = args[i + 1], args[i + 2]
         if not (a in text and b in text and text.index(a) < text.index(b)):
             problems.append("not in order: %r, %r" % (a[:40], b[:40]))
+        i += 3
+        continue
+    if option == "--next-row-py":
+        a, b = py(args[i + 1]), py(args[i + 2])
+        if not any(a in front[k] and b in front[k + 1] for k in range(len(front) - 1)):
+            problems.append("no front row has %r with %r on the next row" % (a[:40], b[:40]))
         i += 3
         continue
     value = args[i + 1]
@@ -249,12 +275,13 @@ expect_ask() {
 }
 
 # pipe_run <input-file>: write the input through a pipe, as Claude Code does, and time the hook. A hook that exits
-# without reading the whole input makes the writer fail (SIGPIPE); a file redirect would not show that.
+# without reading the whole input makes the writer fail (SIGPIPE); a file redirect would not show that. The hook is
+# killed after 10 seconds (SIGALRM), which no expected exit status matches.
 # Sets $writer, $status and $elapsed (seconds).
 pipe_run() {
   local start end codes
   start=$("${PY[@]}" -c 'import time; print(time.time())')
-  cat "$1" | "$BASH" "$HOOK" >"$T/out" 2>"$T/err"
+  cat "$1" | /usr/bin/perl -e 'alarm shift; exec @ARGV' 10 "$BASH" "$HOOK" >"$T/out" 2>"$T/err"
   codes=("${PIPESTATUS[@]}")
   end=$("${PY[@]}" -c 'import time; print(time.time())')
   writer=${codes[0]}
@@ -272,6 +299,12 @@ if msg=$("${PY[@]}" "$T/check.py" lists "$HOOK" "LINEAR_READ=${LINEAR_READ[*]}" 
   ok 'hook lists match the pinned classification'
 else
   ng "hook lists differ from the pinned classification: $msg"
+fi
+# A name with a label of its own is looked up first, so it has to be one of the ask names of its connector.
+if msg=$("${PY[@]}" "$T/check.py" exceptions "$HOOK"); then
+  ok 'exception names are in the ask list of their connector'
+else
+  ng "exception names are not in the ask list of their connector: $msg"
 fi
 
 # Every read tool of the connectors passes with no output: the only path that lets a call through untouched.
@@ -324,11 +357,20 @@ for name in "${NOTION_DENY[@]}"; do
 done
 
 # A denied name is matched after folding case and - against _, on every server and with every connector prefix. The
-# message carries the name of the table, not the variant that came in.
+# message carries the name of the table, not the variant that came in. Both changes together are folded too:
+# MERGE-DIFF, Merge-Diff, NOTION_SPAWN_SESSION, Notion_Spawn-Session.
 for prefix in 'P' 'N' "'mcp__plugin_Notion_notion__'" "'mcp__linear__'"; do
   for name in "${LINEAR_DENY[@]}" "${NOTION_DENY[@]}"; do
     upper=$(printf '%s' "$name" | tr '[:lower:]' '[:upper:]')
-    for variant in "$upper" "${name//_/-}" "${name//-/_}"; do
+    swapped=${name//_/-}
+    [ "$swapped" = "$name" ] && swapped=${name//-/_}
+    upper_swapped=$(printf '%s' "$swapped" | tr '[:lower:]' '[:upper:]')
+    # Each word capitalized, the separators alternating and starting with the other one.
+    mixed=$("${PY[@]}" -c 'import re, sys
+name = sys.argv[1]
+parts, seps = re.split("[-_]", name), ("-_" if "_" in name else "_-")
+print(parts[0].title() + "".join(seps[i % 2] + part.title() for i, part in enumerate(parts[1:])))' "$name")
+    for variant in "$upper" "${name//_/-}" "${name//-/_}" "$upper_swapped" "$mixed"; do
       input "$T/in.json" "ev($prefix + '$variant', {})"
       marker=
       [ "$variant" != "$name" ] && marker=$variant
@@ -481,23 +523,89 @@ expect_block 'argument name: 61 characters blocks' "$T/in.json" PLANTED-MARKER
 input "$T/in.json" "ev(P + 'save_comment', {'a' + chr(7) * 10: 'v'})"
 expect_block 'argument name: 61 characters after rewriting blocks' "$T/in.json"
 
-# Lists and objects are short values (120 characters) or the call is blocked: their middle (one recipient among
-# many) has no hash to check.
+# Lists and objects up to 120 characters (after rewriting) are short values, shown whole. A longer one is shown leaf
+# by leaf in the front part, each leaf with its path (keys quoted as JSON strings, indexes as [0]), so its middle (one
+# recipient among many) is shown or has its hash there. A call whose leaves do not fit is blocked.
 input "$T/in.json" "ev(P + 'share_document', {'users': ['x' * 116]})"
 expect_ask 'list: 120 characters is shown whole' "$T/in.json" --has-py '"\"users\": [\"" + "x" * 116 + "\"]"'
 input "$T/in.json" "ev(P + 'share_document', {'users': ['PLANTED-MARKER' + 'x' * 103]})"
-expect_block 'list: 121 characters blocks' "$T/in.json" PLANTED-MARKER
+expect_ask 'list: 121 characters asks with its items' "$T/in.json" \
+  --front-has-py '"\"users\"[0]: \"PLANTED-MARKER" + "x" * 103 + "\""'
 input "$T/in.json" "ev(P + 'save_issue', {'links': {'PLANTED-MARKER': 'x' * 120}})"
-expect_block 'object over 120 characters blocks' "$T/in.json" PLANTED-MARKER
+expect_ask 'object over 120 characters asks with its items' "$T/in.json" \
+  --front-has-py '"\"links\".\"PLANTED-MARKER\": \"" + "x" * 120 + "\""'
 input "$T/in.json" "ev(P + 'share_document', {'users': ['user%02d@example.com' % i for i in range(24)], 'role': 'edit'})"
 expect_block 'list: 24 recipients block' "$T/in.json"
 for pad in 3 4; do
   input "$T/in.json" "ev(P + 'save_issue', {'labels': [BS * 600 + chr(0x202e) + 'a' * $pad]})"
-  expect_block "list: a long backslash run before a hidden character blocks (pad $pad)" "$T/in.json"
+  expect_ask "list: a long backslash run before a hidden character asks (pad $pad)" "$T/in.json" \
+    --next-row-py "'\"labels\"[0]: （全 $((601 + pad)) 文字、sha256:'" "sha(BS * 600 + chr(0x202e) + 'a' * $pad)" --clean
 done
 input "$T/in.json" "ev(P + 'save_issue', {'labels': ['a' + chr(0x202e) + chr(0xfe0f)]})"
 expect_ask 'list: hidden characters inside are rewritten' "$T/in.json" \
   --has-py '"\"labels\": [\"a" + BS + "u202e" + BS + "ufe0f\"]"' --lacks-py 'chr(0xfe0f)' --clean
+# Whether a list is shown whole goes by its length after rewriting: 115 characters before and 120 after is whole;
+# 116 before and 121 after is shown leaf by leaf.
+input "$T/in.json" "ev(P + 'share_document', {'users': ['x' * 110 + chr(0x202e)]})"
+expect_ask 'list: 120 characters after rewriting is shown whole' "$T/in.json" \
+  --front-has-py '"\"users\": [\"" + "x" * 110 + BS + "u202e\"]"' --lacks '"users"[0]'
+input "$T/in.json" "ev(P + 'share_document', {'users': ['x' * 111 + chr(0x202e)]})"
+expect_ask 'list: 121 characters after rewriting expands' "$T/in.json" \
+  --front-has-py '"\"users\"[0]: \"" + "x" * 111 + BS + "u202e\""'
+
+# Nested arguments, in the shape notion-create-pages takes: short leaves first, then the length and SHA-256 of each
+# long string (the hash on the row after its path); the back part has the long string under the same path.
+input "$T/in.json" "ev(N + 'notion-create-pages', {'parent': {'page_id': '0' * 32}, 'pages': [{'properties': \
+{'title': '週次の議事録'}, 'content': 'a' * 2000}]})"
+expect_ask 'nested: create-pages shape' "$T/in.json" \
+  --front-has-py '"\"parent\": {\"page_id\": \"" + "0" * 32 + "\"}"' \
+  --front-has '"pages"[0]."properties": {"title": "週次の議事録"}' \
+  --next-row-py '"\"pages\"[0].\"content\": （全 2000 文字、sha256:"' 'sha("a" * 2000) + "）"' \
+  --before '"parent": ' '"pages"[0]."content": （' --before '"pages"[0]."properties": ' '"pages"[0]."content": （' \
+  --before "$BACK" '"pages"[0]."content": "aaa' --max-rows 8 --max-width 71 --clean
+# Keys are quoted as JSON strings, so a key with . [ or " in it cannot pass for another path.
+input "$T/in.json" "ev(P + 'save_issue', {'pages': [{'a\".\"b': 'x' * 130}], '\"pages\"[0]': 'y' * 130})"
+expect_ask 'nested: keys cannot fake a path' "$T/in.json" \
+  --front-has-py '"\"pages\"[0].\"a" + BS + "\"." + BS + "\"b\": （全 130 文字"' \
+  --front-has-py '"\"" + BS + "\"pages" + BS + "\"[0]\": （全 130 文字"' --lacks '"pages"[0]."a"."b"'
+# Two paths that look the same (the same after NFKC and casefold: が and か with a combining voiced sound mark) block.
+input "$T/in.json" "ev(P + 'save_issue', {'links': [{'が': 'x' * 130, 'か' + chr(0x3099): 'y' * 130}]})"
+expect_block 'nested: look-alike paths block' "$T/in.json"
+input "$T/in.json" "ev(P + 'save_issue', {'a': [[], {}, None, True, 1.5, 'x' * 130]})"
+expect_ask 'nested: empty containers and scalars' "$T/in.json" --front-has '"a"[0]: []' --front-has '"a"[1]: {}' \
+  --front-has '"a"[2]: null' --front-has '"a"[3]: true' --front-has '"a"[4]: 1.5' --front-has '"a"[5]: （全 130 文字'
+# The 60-character limit is for keys in a path; a short subtree is shown whole with its keys.
+input "$T/in.json" "ev(P + 'save_issue', {'links': [{'k' * 61: 'v'}, 'x' * 130]})"
+expect_ask 'nested: short subtree keeps long keys whole' "$T/in.json" \
+  --front-has-py '"\"links\"[0]: {\"" + "k" * 61 + "\": \"v\"}"'
+input "$T/in.json" "ev(P + 'save_issue', {'links': [{'k' + chr(27) + chr(0x202e) + chr(0xfe0f): 'v' + chr(27) \
++ chr(0x202e) + chr(0xfe0f)}, {'p' + chr(27) + chr(0x202e) + chr(0xfe0f): 'w' * 130 + chr(27) + chr(0x202e) \
++ chr(0xfe0f)}]})"
+expect_ask 'nested: hidden characters in keys and values' "$T/in.json" \
+  --front-has-py '"\"links\"[0]: {\"k%s\": \"v%s\"}" % ((BS + "u001b" + BS + "u202e" + BS + "ufe0f",) * 2)' \
+  --front-has-py '"\"links\"[1].\"p%s\": （全 133 文字" % (BS + "u001b" + BS + "u202e" + BS + "ufe0f")' \
+  --has-py '"\"links\"[1].\"p%s\": \"%s%s\"" % ((BS + "u001b" + BS + "u202e" + BS + "ufe0f",) + ("w" * 130,)
++ (BS + "u001b" + BS + "u202e" + BS + "ufe0f",))' --lacks-py 'chr(0xfe0f)' --clean
+# A path is shown whole up to 120 characters (52 + 51 + 17 here); a longer one blocks.
+input "$T/in.json" "ev(P + 'save_issue', {'a' * 50: {'b' * 48: {'PLANTED-MARKER': 'x' * 130}}})"
+expect_ask 'nested: path of 120 characters is shown' "$T/in.json" \
+  --front-has-py '"\"" + "a" * 50 + "\".\"" + "b" * 48 + "\".\"PLANTED-MARKER\": （全 130 文字"'
+input "$T/in.json" "ev(P + 'save_issue', {'a' * 50: {'b' * 49: {'PLANTED-MARKER': 'x' * 130}}})"
+expect_block 'nested: path over 120 characters blocks' "$T/in.json" PLANTED-MARKER
+input "$T/in.json" "ev(P + 'save_issue', {'a': ['x' * 10] * 200 + ['y' * 200]})"
+expect_block 'nested: many items block' "$T/in.json"
+# A unit (a character with the combining marks after it) wider than a row cannot be wrapped: 'a' with 82 visargas
+# (U+0903, one column each) is 83 columns and 83 notations, nested or not.
+input "$T/in.json" "ev(P + 'save_issue', {'labels': ['a' + chr(0x903) * 82, 'x' * 130]})"
+expect_block 'nested: wide row blocks' "$T/in.json"
+input "$T/in.json" "ev(P + 'save_issue', {'labels': 'a' + chr(0x903) * 82})"
+expect_block 'nested: wide row blocks (top level)' "$T/in.json"
+# Within 32 notations a unit can still be wider than a row: an escape (10 columns) with 31 wide combining marks is 72.
+input "$T/in.json" "ev(P + 'save_issue', {'labels': chr(0xe0100) + chr(0x3099) * 31})"
+expect_block 'rows: a unit of 32 notations wider than a row blocks' "$T/in.json"
+raw "$T/in.json" "'{\"tool_name\": \"' + P + 'save_issue\", \"tool_input\": {\"links\": [1e400, \"' + 'x' * 130 \
++ '\"]}}'"
+expect_block 'nested: non-finite number blocks' "$T/in.json"
 
 # Characters that show nothing (variation selectors and other default-ignorable marks, fillers) or look like an ASCII
 # quote are rewritten too; combining marks used in Japanese (the voiced sound mark) stay.
@@ -536,6 +644,12 @@ expect_ask 'reason escapes control, format, separator and surrogate characters' 
 input "$T/in.json" "ev(P + 'a' * 200, {})"
 expect_ask 'long tool name is cut and marked' "$T/in.json" \
   --has-py '"一覧にないツール: " + P + "a" * 97 + "（名前の残り 103 文字を省略）。"'
+# Without arguments too, Claude Code's first line and the rows of the reason have to fit in 10 rows. With 326 x the
+# first line takes 7 rows (360 columns of PreToolUse:<name>) and the reason 3.
+input "$T/in.json" "ev(N + 'x' * 600, {})"
+expect_block 'no arguments: long tool name blocks' "$T/in.json"
+input "$T/in.json" "ev(N + 'x' * 326, {})"
+expect_ask 'no arguments: long tool name fits' "$T/in.json" --has '（名前の残り 229 文字を省略）。引数: なし'
 
 # No tool_input, or null, is a call without arguments.
 input "$T/in.json" "ev(P + 'get_issue')"
@@ -574,11 +688,11 @@ expect_block 'fail closed: non-finite number (read tool)' "$T/in.json"
 raw "$T/in.json" "'{\"tool_name\": \"' + N + 'notion-create-pages\", \"tool_input\": {\"n\": 1e400}}'"
 expect_block 'fail closed: non-finite number (write tool)' "$T/in.json"
 raw "$T/in.json" "'{\"tool_name\": \"' + P + 'get_issue\", \"tool_input\": {\"n\": 1.' + '0' * 119 + '}}'"
-expect_block 'fail closed: non-finite number: 121 characters (read tool)' "$T/in.json"
+expect_block 'number: a literal over 120 characters blocks (read tool)' "$T/in.json"
 raw "$T/in.json" "'{\"tool_name\": \"' + N + 'notion-create-pages\", \"tool_input\": {\"n\": 1.' + '0' * 119 + '}}'"
-expect_block 'fail closed: non-finite number: 121 characters (write tool)' "$T/in.json"
+expect_block 'number: a literal over 120 characters blocks (write tool)' "$T/in.json"
 raw "$T/in.json" "'{\"tool_name\": \"' + N + 'notion-create-pages\", \"tool_input\": {\"n\": 1.' + '0' * 118 + '}}'"
-expect_ask 'number: 120 characters is shown whole' "$T/in.json" --has '"n": 1.0'
+expect_ask 'number: a 120-character literal is not blocked' "$T/in.json" --has '"n": 1.0'
 raw "$T/in.json" "'{\"tool_name\": \"' + P + 'save_comment\", \"tool_input\": {\"x\": ' + '[' * 100000 + ']' * 100000 \
 + '}}'"
 expect_block 'fail closed: deep nesting' "$T/in.json"
@@ -608,6 +722,34 @@ pipe_expect 2 'large input: a 1000000-digit integer blocks' "$T/int.json"
 raw "$T/huge.json" "'{\"tool_name\": \"' + P + 'save_comment\", \"tool_input\": {\"body\": \"' + 'a' * (9 * 1024 * 1024) \
 + '\"}}'"
 pipe_expect 2 'fail closed: input over 8 MiB is drained and blocked' "$T/huge.json"
+
+# Large nested inputs take time in proportion to their length: a value is read only up to 121 characters to decide
+# whether it is short, the leaves stop at the row budget or the path limit, a unit stops at 32 notations, and the
+# back part is built last.
+input "$T/big.json" "ev(N + 'notion-create-pages', {'pages': [{'content': 'x' * 2000000}]})"
+pipe_expect 0 'nested: large input (1): a 2 MB string in a list is read to the end' "$T/big.json"
+if msg=$("${PY[@]}" "$T/check.py" ask "$T/out" \
+  --front-has-py '"\"pages\"[0].\"content\": （全 2000000 文字、sha256: " + sha("x" * 2000000) + "）"'); then
+  ok 'nested: large input (1): a 2 MB string in a list asks with its hash'
+else
+  ng "nested: large input (1): a 2 MB string in a list asks with its hash: $msg"
+fi
+input "$T/big.json" "ev(P + 'save_issue', {'a': [['x'] * 100000]})"
+pipe_expect 2 'nested: large input (2): 100000 items block' "$T/big.json"
+raw "$T/big.json" "'{\"tool_name\": \"' + P + 'save_issue\", \"tool_input\": {\"a\": ' + '[' * 900 + '\"' \
++ 'x' * 1000000 + '\"' + ']' * 900 + '}}'"
+pipe_expect 2 'nested: large input (3): a 1 MB string 900 levels deep blocks' "$T/big.json"
+input "$T/big.json" "ev(P + 'save_issue', {'links': ['a' + chr(0x301) * 1000000]})"
+pipe_expect 2 'nested: large input (4): a run of 1000000 combining marks blocks' "$T/big.json"
+# 1398000 escapes of 6 bytes each: just under 8 MiB of input.
+input "$T/big.json" "ev(N + 'notion-create-pages', {'pages': [{'content': chr(27) * 1398000}]})"
+pipe_expect 0 'nested: large input (5): an 8 MiB run of escapes is read to the end' "$T/big.json"
+if msg=$("${PY[@]}" "$T/check.py" ask "$T/out" \
+  --front-has-py '"\"pages\"[0].\"content\": （全 1398000 文字、sha256: " + sha(chr(27) * 1398000) + "）"'); then
+  ok 'nested: large input (5): an 8 MiB run of escapes asks with its hash'
+else
+  ng "nested: large input (5): an 8 MiB run of escapes asks with its hash: $msg"
+fi
 
 echo "---"
 echo "pass=$pass fail=$fail"

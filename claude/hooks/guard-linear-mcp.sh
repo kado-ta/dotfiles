@@ -9,10 +9,12 @@
 # 確認の画面には長い引数が出ないことがあり、理由の文も約 10 行で切られる（80 列では 72 桁で折り返し、Claude Code の
 # 1 行目を含めて 10 行。2026-12-02 に実測。Ctrl+O でも残りは出ない）。そこで、ask の理由の文を 2 段にする。前段は、区分・ツール名・
 # 短い値（宛先など）・長い文字列ごとの文字数と SHA-256 で、ここで 70 桁（全角は 2）の行に折り返して 10 行に収める。
-# 収まらない呼び出しと、120 文字を超える配列・オブジェクト・数、60 文字を超える引数名は止める（宛先などを画面の外に
-# 押し出させない）。後段は、次の行からの長い文字列の中身（400 文字までは全文、それより長ければ先頭と末尾）で、切れてもよい。
+# 120 文字を超える配列・オブジェクトは、葉の値ごとに、パス（"pages"[0]."content" の形）を付けて前段に出す。
+# 収まらない呼び出し、70 桁を超える行、120 文字を超えるパスと数、60 文字を超える引数名（パスに出すもの）、
+# NFKC と casefold で同じになるパスは止める（宛先などを画面の外に押し出させない）。後段は、次の行からの長い文字列の
+# 中身（400 文字までは全文、それより長ければ先頭と末尾）で、切れてもよい。
 # 制御文字・書式文字・サロゲート・見えない結合文字・引用符に似た文字などは \uXXXX にし、長さは書き換えた後で数える
-# （表記の途中と、結合文字の前では切らない）。
+# （表記の途中と、結合文字の前では切らない。結合の単位が 32 個の表記を超えたら止める）。
 # 入力を解釈できないときは、固定の文で止める（fail closed）。止める文に入力の値を入れない。
 # 区分と経緯は docs/work/20261202_KAD-25_linear-mcp-guard/ と docs/work/20261208_KAD-20_notion-mcp/。
 # macOS の /bin/bash 3.2 と /usr/bin/python3 で動かす。
@@ -100,8 +102,11 @@ def deny_key(name):
 DENIED = {deny_key(name): (name, text)
           for names, text in ((LINEAR_DENY, LINEAR_DENIED), (NOTION_DENY, NOTION_DENIED)) for name in names}
 MAX_INPUT = 8 * 1024 * 1024
-# 文字の数の上限（書き換えた後）。短い値、後段で全文を出す長い文字列、その先頭と末尾、ツール名、引数名。
-SHORT, WHOLE, HEAD, TAIL, NAME_MAX, KEY_MAX = 120, 400, 300, 100, 120, 60
+# 文字の数の上限（書き換えた後）。短い値、後段で全文を出す長い文字列、その先頭と末尾、ツール名、引数名（パスに出す
+# キー）、パス。
+SHORT, WHOLE, HEAD, TAIL, NAME_MAX, KEY_MAX, PATH_MAX = 120, 400, 300, 100, 120, 60, 120
+# 1 つの結合の単位（文字と、その後の結合文字など）の表記の数の上限。
+CLUSTER_MAX = 32
 # 80 列のターミナルで、確認の画面がフックの欄を折り返す桁数（SCREEN）と、出す行の数（ROWS。Claude Code の 1 行目を含む）。
 # 前段は COLUMNS 桁（区切りの空白を足して COLUMNS + 1 桁）の行に、ここで折り返す。画面がさらに折り返さないよう、幅を
 # 数え違えた分の余りを残す。
@@ -116,8 +121,9 @@ BS = chr(92)
 # JSON の表記と書き換えた後の文字列を、1 文字分の表記（エスケープ 1 つか 1 文字）ごとに分ける。
 TOKEN = re.compile(BS * 2 + "U[0-9a-fA-F]{8}|" + BS * 2 + "u[0-9a-fA-F]{4}|" + BS * 2 + ".|.", re.S)
 UNCHECKED = "the connector MCP tool input could not be checked."
-UNSHOWN = ("the MCP call has more than the permission prompt can show (a list, object or number over 120 "
-           "characters, an argument name over 60 characters, or more arguments than fit). Split it into smaller calls.")
+UNSHOWN = ("the MCP call has more than the permission prompt can show (an argument name over 60 characters, an argument "
+           "path over 120 characters, a number over 120 characters, a row wider than the prompt, or more arguments than "
+           "fit). Split it into smaller calls.")
 BACK = "長い文字列の中身（画面で切れてもよい。全文は SHA-256 で確かめる）: "
 
 
@@ -179,12 +185,6 @@ def char_tokens(text):
         yield mark(escaped) if len(escaped) == 1 else escaped
 
 
-def json_tokens(text):
-    for m in TOKEN.finditer(text):
-        token = m.group()
-        yield mark(token) if len(token) == 1 else token
-
-
 def joins(token):
     """前の文字と同じ単位にする文字（結合文字と、ハングルの中声・終声の字母）。分けると別の字に見える（「が」が「か」に）。"""
     if len(token) != 1:
@@ -194,27 +194,35 @@ def joins(token):
 
 
 def clusters(tokens):
-    """結合文字などを、前の表記につなげる。行の折り返しと切り出しで分けないため。"""
-    held = None
+    """結合文字などを、前の表記につなげる。行の折り返しと切り出しで分けないため。1 つの単位が CLUSTER_MAX 個の表記を
+    超えたら止める（単位を伸ばし続けない）。"""
+    held, count = None, 0
     for token in tokens:
         if held is not None and joins(token):
+            count += 1
+            if count > CLUSTER_MAX:
+                raise Blocked(UNSHOWN)
             held += token
             continue
         if held is not None:
             yield held
-        held = token
+        held, count = token, 1
     if held is not None:
         yield held
 
 
 def clusters_reversed(tokens):
-    """後ろから読んだ表記で、結合文字などを（元の順のまま）前の表記につなげる。"""
-    held = ""
+    """後ろから読んだ表記で、結合文字などを（元の順のまま）前の表記につなげる。1 つの単位が CLUSTER_MAX 個の表記を
+    超えたら止める。"""
+    held, count = "", 0
     for token in tokens:
+        count += 1
+        if count > CLUSTER_MAX:
+            raise Blocked(UNSHOWN)
         held = token + held
         if not joins(token):
             yield held
-            held = ""
+            held, count = "", 0
     if held:
         yield held
 
@@ -292,56 +300,119 @@ def key_text(key):
     return "\"" + "".join(tokens) + "\""
 
 
+def value_tokens(value):
+    """値の JSON の表記（書き換えた後）を、順に出す。文字列は 1 文字分の表記ずつ、数・真偽値・null は json.dumps の
+    結果を 1 つ、区切りの , と : は後ろの空白と合わせて 1 つ。読んだ分だけ作るので、大きな値や深い入れ子でも、
+    読んだ長さで止められる。"""
+    if isinstance(value, str):
+        yield "\""
+        yield from char_tokens(value)
+        yield "\""
+    elif isinstance(value, list):
+        yield "["
+        for index, item in enumerate(value):
+            if index:
+                yield ", "
+            yield from value_tokens(item)
+        yield "]"
+    elif isinstance(value, dict):
+        yield "{"
+        for index, (key, item) in enumerate(value.items()):
+            if index:
+                yield ", "
+            yield "\""
+            yield from char_tokens(key)
+            yield "\""
+            yield ": "
+            yield from value_tokens(item)
+        yield "}"
+    else:
+        yield json.dumps(value)
+
+
+def short_text(value):
+    """値の表記（書き換えた後）が SHORT 文字以内なら、その全文。超えれば None（SHORT + 1 文字分を読んだところでやめる）。"""
+    tokens, whole = take(value_tokens(value), SHORT)
+    return "".join(tokens) if whole else None
+
+
 def short_value(value):
-    """前段に出す短い値（書き換えた後で 120 文字まで）。長い文字列は None（前段に文字数と SHA-256、後段に中身）。"""
+    """前段に出す短い値（書き換えた後で 120 文字まで）。長い文字列は None（前段に文字数と SHA-256、後段に中身）。
+    文字列のほかは、leaves が葉として出したもの（short_text が None でない値）だけを受け取る。"""
     if isinstance(value, str):
         if len(value) > SHORT:
             return None
         tokens, whole = take(char_tokens(value), SHORT)
         return "\"" + "".join(tokens) + "\"" if whole else None
-    # 配列・オブジェクト・数は、中ほどを確かめる手段がないので、短い値として全文を出せなければ止める。
-    text = json.dumps(value, ensure_ascii=False)
-    tokens, whole = take(json_tokens(text), SHORT) if len(text) <= SHORT else ([], False)
-    if not whole:
+    return short_text(value)
+
+
+def leaves(path, value):
+    """前段に出す葉（パスと値）を、入力の順に出す。文字列と、表記が SHORT 文字以内の値は葉。それより長い配列・
+    オブジェクトは子に下りる。パスは、キーを JSON の文字列の表記で引用符に入れ、添字を [0] で書いてつなぐ（キーの中の
+    . [ " で、別のパスに見せかけさせない）。パスが PATH_MAX 文字を超えたら止める。"""
+    if len(path) > PATH_MAX:
         raise Blocked(UNSHOWN)
-    return "".join(tokens)
+    if isinstance(value, str) or short_text(value) is not None:
+        yield path, value
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            yield from leaves(path + "[%d]" % index, item)
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            yield from leaves(path + "." + key_text(key), item)
+    else:
+        # 数の表記は、解析の時点で SHORT 文字までにしている。
+        raise Blocked(UNSHOWN)
 
 
 def arguments(budget, tool_input):
-    """前段の語と、後段の長い文字列の中身。前段は短い値を先に、長い文字列の文字数と SHA-256 を後に、それぞれ入力の
-    順で出す。折り返す前の長さだけで budget 行を超えるときは、その時点で止める。"""
-    shorts, digests, bodies = [], [], []
+    """前段の語と、後段に出す長い文字列（パスと値）。前段は、葉の短い値を先に、長い文字列の文字数と SHA-256 を後に、
+    それぞれ入力の順で出す。折り返す前の長さだけで budget 行を超えるときは、その時点で止める。NFKC と casefold で
+    同じになるパスが 2 つあれば止める（結合文字などで、見た目が同じキー）。"""
+    shorts, digests, longs = [], [], []
+    seen = set()
     used = 0
     for key, value in tool_input.items():
-        label = key_text(key) + ":"
-        short = short_value(value)
-        if short is not None:
-            words = [label + " " + short]
-            shorts.append(words)
-        else:
-            words = digest_words(label, value)
-            digests.append(words)
-            bodies.append(label + " " + string_body(value))
-        used += sum(width(word) + 1 for word in words)
-        if used > budget * (COLUMNS + 1):
-            raise Blocked(UNSHOWN)
+        for path, leaf in leaves(key_text(key), value):
+            folded = unicodedata.normalize("NFKC", path).casefold()
+            if folded in seen:
+                raise Blocked(UNSHOWN)
+            seen.add(folded)
+            short = short_value(leaf)
+            if short is not None:
+                words = [path + ": " + short]
+                shorts.append(words)
+            else:
+                words = digest_words(path + ":", leaf)
+                digests.append(words)
+                longs.append((path, leaf))
+            used += sum(width(word) + 1 for word in words)
+            if used > budget * (COLUMNS + 1):
+                raise Blocked(UNSHOWN)
     items = shorts + digests
     for words in items[:-1]:
         words[-1] += ","
-    return [word for words in items for word in words], bodies
+    return [word for words in items for word in words], longs
 
 
 def reason(product, label, name, tool_input):
     tokens, whole = take(char_tokens(name), NAME_MAX)
     name_text = "".join(tokens) + ("" if whole else "（名前の残り %d 文字を省略）" % (len(name) - len(tokens)))
     text = "%sMCP の%s: %s。" % (product + " " if product else "", label, name_text)
-    if not tool_input:
-        return text + "引数: なし"
+    # 引数がないときも、Claude Code の 1 行目と合わせて ROWS 行に収める。
     budget = ROWS - prompt_rows(name)
-    words, bodies = arguments(budget, tool_input)
-    rows = wrap(text.split(" ")) + wrap(["引数（JSON、制御文字などは", BS + "uXXXX）:"] + words)
-    if len(rows) > budget:
+    if tool_input:
+        words, longs = arguments(budget, tool_input)
+        rows = wrap(text.split(" ")) + wrap(["引数（JSON、制御文字などは", BS + "uXXXX）:"] + words)
+    else:
+        longs = []
+        rows = wrap((text + "引数: なし").split(" "))
+    # 1 つの単位が行より広いと、行の中に収まらない。行の末尾に残る区切りの空白は数えない。
+    if len(rows) > budget or any(width(row.rstrip(" ")) > COLUMNS for row in rows):
         raise Blocked(UNSHOWN)
+    # 後段は、前段が収まると分かってから作る。
+    bodies = [path + ": " + string_body(value) for path, value in longs]
     return "\n".join(rows + ([BACK + ", ".join(bodies)] if bodies else []))
 
 
@@ -383,8 +454,11 @@ def decide():
             rest = name[len(prefix):]
             if rest in read:
                 return None
-            if rest in ask:
-                label = exceptions.get(rest, "書き込み・変更")
+            # 区分は、区分の例外、確認の一覧、一覧にないツールの順に引く。
+            if rest in exceptions:
+                label = exceptions[rest]
+            elif rest in ask:
+                label = "書き込み・変更"
             else:
                 label = "一覧にないツール"
             return reason(product, label, name, tool_input)
