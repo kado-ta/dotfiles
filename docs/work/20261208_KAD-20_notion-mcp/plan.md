@@ -15,6 +15,8 @@ created: 2026-12-08
 
 **Spec:** [design.md](design.md)（2026-12-08 に Crit で承認。2026-12-09 に plan の challenge を受けて 6.1・6.3・7 章を直した）、[research-notion-tools.md](research-notion-tools.md)（区分）、[test-report の challenge の採否](test-report.md#plan-challenge-1)
 
+2026-12-09 に、Task 6 のレビューを受けて、実装と食い違う値（`CLUSTER_MAX`、幅の数え方、`UNSHOWN` の文、幅を超える例、大きな入力 (5)、matcher）を直した。
+
 関連: Linear の KAD-20・KAD-25、[KAD-25 の plan](../20261202_KAD-25_linear-mcp-guard/plan.md)
 
 <a name="global-constraints"></a>
@@ -175,14 +177,14 @@ created: 2026-12-08
 
 - Consumes: Task 1 のフック
 - Produces:
-  - 定数 `PATH_MAX = 120`（パスの表記の文字数の上限。書き換えた後）、`CLUSTER_MAX = 32`（1 つの結合の単位の表記の数の上限）
+  - 定数 `PATH_MAX = 120`（パスの表記の文字数の上限。書き換えた後）、`CLUSTER_MAX = 8`（1 つの結合の単位の表記の数の上限）
   - `value_tokens(value)`: 値の JSON の表記（書き換えた後）を、1 文字分の表記ずつ遅延して出すジェネレーター。文字列は今の `char_tokens`、数・真偽値・null は `json.dumps` の結果、配列・オブジェクトは括弧・区切り（`, `・`: `）とキー・要素の表記を順に出す。
   - `short_text(value) -> str | None`: `take(value_tokens(value), SHORT)` で、書き換えた後の表記が 120 文字以下なら全文、超えれば None。121 文字分を読んだ時点で打ち切る（文字列の途中でも）。今の `short_value` の配列・オブジェクト・数の扱いはこれに置き換える。
   - `leaves(path, value)`: 値が文字列か、`short_text(value)` が None でなければ、`(path, value)` を 1 つ出す。それ以外の配列は `path + "[%d]" % i`、オブジェクトは `path + "." + key_text(key)` で子に下りる（入力の順）。パスの表記が `PATH_MAX` を超えたら `Blocked(UNSHOWN)`。トップレベルのパスは今の `key_text(key)`。60 文字の上限（`key_text`）は、パスに出すキーにだけ掛かる。
   - `arguments()` は、トップレベルの各引数の代わりに `leaves()` の各葉を、今と同じ規則（短い値は前段に全文、長い文字列は前段に文字数と SHA-256、予算を超えたらその時点で止める）で並べる。前段のパスのうち、`unicodedata.normalize("NFKC", p).casefold()` が同じものが 2 つあれば止める。後段の中身（`string_body`）は、前段が行の予算に収まった後に作る。
   - `clusters()`・`clusters_reversed()`: 1 つの単位が `CLUSTER_MAX` を超えたら `Blocked(UNSHOWN)`（`held` を伸ばし続けない）。
-  - `reason()`: 引数がないときも、Claude Code の 1 行目（`prompt_rows(name)`）と理由の文の行の合計が 10 行を超えれば止める。折り返した後の前段のどの行も、幅（全角は 2、ほかは 1）が `COLUMNS` を超えれば止める。
-  - `UNSHOWN` の文: `the MCP call has more than the permission prompt can show (an argument name over 60 characters, an argument path over 120 characters, a number over 120 characters, a row wider than the prompt, or more arguments than fit). Split it into smaller calls.`
+  - `reason()`: 引数がないときも、Claude Code の 1 行目（`prompt_rows(name)`）と理由の文の行の合計が 10 行を超えれば止める。折り返した後の前段のどの行も、幅（東アジアの幅が `Na`・`H` の文字は 1、ほかは 2）が `COLUMNS` を超えれば止める。
+  - `UNSHOWN` の文: `the MCP call has more than the permission prompt can show (an argument name over 60 characters, an argument path over 120 characters, argument names or paths that look the same, too many combining characters on one character, a row wider than the prompt, text that looks like the header of the second part, or more arguments than fit). Split it into smaller calls.`
 
 - [ ] **Step 1: 失敗するテストを書く（既存の件を直し、新しい件を足す）**
 
@@ -203,10 +205,10 @@ created: 2026-12-08
   | `nested: hidden characters in keys and values` | 入れ子のキーと値に ESC・U+202E・U+FE0F | `--clean`。`\u001b` などの表記がある |
   | `nested: path of 120 characters is shown` / `… over 120 characters blocks` | パスの表記がちょうど 120 文字と 121 文字になる入れ子（値は 130 文字の文字列） | ask / 2（目印が標準エラーにない） |
   | `nested: many items block` | `{'a': ['x' * 10] * 200 + ['y' * 200]}` | 2 |
-  | `nested: wide row blocks` | `{'labels': ['a' + chr(0x903) * 30, 'x' * 130]}`（幅が 70 を超える 1 単位）と、トップレベルの同じ値 | 2 |
+  | `nested: wide row blocks` | `{'labels': ['a' + chr(0x903) * 82, 'x' * 130]}`（幅が 70 を超える 1 単位。表記も 8 個を超える）と、トップレベルの同じ値 | 2 |
   | `nested: non-finite number blocks` | 生の JSON で `{"links": [1e400, "<x を 130 個>"]}` | 2 |
   | `no arguments: long tool name blocks` / `… fits` | `N + 'x' * 600`（`{}`）と、1 行目と合わせてちょうど 10 行になる長さの名前 | 2 / ask |
-  | `nested: large input …`（パイプで、締め切り 10 秒） | (1) `{'pages': [{'content': 'x' * 2_000_000}]}`、(2) `{'a': [['x'] * 100_000]}`、(3) 900 段の入れ子の配列の中に 1 MB の文字列、(4) `{'links': ['a' + chr(0x301) * 1_000_000]}`、(5) 8 MiB 近くの ESC の列を入れ子に置いたもの | (1) ask で、前段の SHA-256 が試験の側の値と同じ。(2)〜(5) 2。書き手は 0。それぞれ 5 秒未満（秒数を表示する） |
+  | `nested: large input …`（パイプで、締め切り 10 秒） | (1) `{'pages': [{'content': 'x' * 2_000_000}]}`、(2) `{'a': [['x'] * 100_000]}`、(3) 900 段の入れ子の配列の中に 1 MB の文字列、(4) `{'links': ['a' + chr(0x301) * 1_000_000]}`、(5) 8 MiB 近くの ESC の列を入れ子に置いたもの | (1) ask で、前段の SHA-256 が試験の側の値と同じ。(2)〜(4) 2。(5) ask で、前段に全文字数と SHA-256（試験の側の値と同じ）。書き手は 0。それぞれ 5 秒未満（秒数を表示する） |
 
 - [ ] **Step 2: テストを実行し、失敗を確かめる**
 
@@ -238,7 +240,7 @@ created: 2026-12-08
 - Consumes: Task 1 の 6 つの定数
 - Produces（`check-repo.py`。`LINEAR_*` を置き換える）:
   - `CONNECTOR_HOOK = "hooks/guard-connector-mcp.sh"`
-  - `CONNECTOR_MATCHER = "^mcp__.*([Ll][Ii][Nn][Ee][Aa][Rr]|[Nn][Oo][Tt][Ii][Oo][Nn]).*__"`
+  - `CONNECTOR_MATCHER = "^mcp__(?:(?![Ll][Ii][Nn][Ee][Aa][Rr]|[Nn][Oo][Tt][Ii][Oo][Nn]).)*([Ll][Ii][Nn][Ee][Aa][Rr]|[Nn][Oo][Tt][Ii][Oo][Nn]).*__"`（前の式 `^mcp__.*(…).*__` と同じ名前に当たり、後戻りが入力の長さに比例する）
   - `CONNECTOR_COMMAND = "/bin/bash ~/.claude/hooks/guard-connector-mcp.sh"`、`CONNECTOR_MIN_TIMEOUT = 5`
   - `CONNECTOR_DENY`: Linear の 3 つと `mcp__claude_ai_Notion__notion-spawn-session`・`mcp__claude_ai_Notion__notion-send-message-to-session`
   - `CONNECTOR_PREFIXES = ("mcp__claude_ai_Linear__", "mcp__plugin_linear_linear__", "mcp__claude_ai_Notion__", "mcp__plugin_Notion_notion__", "mcp__plugin_notion_notion__")`
