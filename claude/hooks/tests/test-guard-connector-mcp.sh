@@ -78,10 +78,11 @@ NOTION_DENY=(notion-spawn-session notion-send-message-to-session)
 # --before <a> <b>, --max-len <n> (these read the reason with its rows joined), --clean (no control, format,
 # surrogate, private use, unassigned or separator characters left in the reason, apart from the newlines between
 # rows), --max-rows <n> and --max-width <n> (rows of the front part, before the row of the long strings, and their
-# display width, wide characters counting 2), --row-has <text> and --row-has-py <expression> (on one front row),
-# --front-has <text> and --front-has-py <expression> (anywhere in the front part, joined), --next-row-py <a> <b>
-# (a front row has a and the front row after it has b; both Python expressions). An ask decision also has to have
-# exactly the three output keys.
+# display width, counted as the hook counts it: 1 column for narrow and halfwidth characters, 2 for all others),
+# --row-has <text> and --row-has-py <expression> (on one front row), --front-has/--front-lacks <text> and the same
+# with -py <expression> (anywhere in the front part, joined), --next-row-py <a> <b> (a front row has a and the front
+# row after it has b; both Python expressions). An ask decision also has to have exactly the three output keys, and
+# nothing on stderr.
 cat >"$T/check.py" <<'EOF'
 import hashlib
 import json
@@ -95,7 +96,7 @@ BACK_START = "長い文字列の中身（"
 
 
 def width(text):
-    return sum(2 if unicodedata.east_asian_width(c) in ("W", "F") else 1 for c in text)
+    return sum(1 if unicodedata.east_asian_width(c) in ("Na", "H") else 2 for c in text)
 
 
 def ev(name, tool_input=None):
@@ -215,6 +216,8 @@ while i < len(args):
         problems.append("a front row is %d columns > %s" % (max(map(width, front)), value))
     elif option == "--front-has" and value not in "".join(front):
         problems.append("the front part lacks %r" % value[:80])
+    elif option == "--front-lacks" and value in "".join(front):
+        problems.append("the front part has %r" % value[:80])
     elif option == "--row-has" and not any(value in row for row in front):
         problems.append("no front row has %r" % value[:80])
 if problems:
@@ -267,6 +270,8 @@ expect_ask() {
   run_hook "$file"
   if [ "$status" != 0 ]; then
     ng "[want ask, got exit $status] $desc"
+  elif [ -s "$T/err" ]; then
+    ng "[ask wrote to stderr] $desc"
   elif msg=$("${PY[@]}" "$T/check.py" ask "$T/out" "$@"); then
     ok "[ask] $desc"
   else
@@ -471,9 +476,10 @@ expect_ask 'long value is cut on whole escapes' "$T/in.json" \
 # In an 80-column terminal the prompt wraps the hook's box at 72 columns and shows 10 rows of it, Claude Code's own
 # first line (Hook PreToolUse:<name> requires confirmation for this tool:) included; Ctrl+O does not open the rest.
 # The hook wraps the front part (header, short values, then the length and SHA-256 of each long string) itself, into
-# rows of at most 70 display columns (wide characters count 2; a separating space may follow), keeps each SHA-256 on
-# one row, and blocks a call whose front part does not fit, so no argument (an update target such as id) is pushed
-# out of sight. Joined, the rows give back the text (the other checks read it joined).
+# rows of at most 70 display columns (all but narrow and halfwidth characters count 2; a separating space may follow),
+# keeps each SHA-256 on one row, and blocks a call whose front part does not fit, so no argument (an update target
+# such as id) is pushed out of sight. Joined, the rows give back the text, apart from combining marks with nothing to
+# sit on, which become notations (the other checks read it joined).
 input "$T/in.json" "ev(P + 'save_issue', {'id': 'KAD-99999', 'title': ('計測' * 52)[:103], 'priority': 4, \
 'state': 'Backlog', 'description': ''.join('body-%02d measure-80x24 ' % i for i in range(1, 26)).rstrip()})"
 expect_ask 'rows: the save_issue measured at 80 columns fits' "$T/in.json" --max-rows 8 --max-width 71 \
@@ -513,6 +519,24 @@ expect_ask 'rows: four values that each need a row fit under a short tool name' 
 input "$T/in.json" "ev('mcp__linear' + 'x' * 55 + '__save_issue', dict([('k%d' % i, 'x' * 28) for i in range(3)] \
 + [('id', 'PLANTED-MARKER' + 'x' * 14)]))"
 expect_block 'rows: the same values block under a long tool name' "$T/in.json" PLANTED-MARKER
+# Widths are counted on the safe side: only narrow and halfwidth characters count 1. The terminal's table of widths
+# is newer than the one of /usr/bin/python3 (U+2630 is wide since Unicode 16, neutral before), and a row drawn wider
+# than counted wraps on the screen and pushes the end of the front part (id here) out of the 10 rows.
+input "$T/in.json" "ev(P + 'save_issue', {'labels': [chr(0x2630) * 42] * 4 + ['a' * 41], 'id': 'KAD-7'})"
+expect_block 'width: a symbol wide in newer Unicode counts 2' "$T/in.json"
+
+# The header of the back part may not appear in the front part: a row that starts with it would look like the end of
+# the front part, and the rows after it like long strings that may be cut. A look-alike (the same after NFKC and
+# casefold) blocks too; part of the header (中身) is fine.
+input "$T/in.json" "ev(P + 'save_issue', {'labels': ['x' * 18 + '${BACK}' + 'YY', 'z' * 130], 'id': 'KAD-7'})"
+expect_block 'front: the back header inside a value blocks (list)' "$T/in.json"
+input "$T/in.json" "ev(P + 'save_issue', {'title': 'x' * 18 + '${BACK}' + 'YY', 'id': 'KAD-7'})"
+expect_block 'front: the back header inside a value blocks (short value)' "$T/in.json"
+input "$T/in.json" "ev(P + 'save_issue', {'title': ('x' * 18 + '${BACK}' + 'YY').replace(chr(0xff08), '('), \
+'id': 'KAD-7'})"
+expect_block 'front: a look-alike of the back header blocks' "$T/in.json"
+input "$T/in.json" "ev(P + 'save_issue', {'title': '中身の確認', 'id': 'KAD-7'})"
+expect_ask 'front: part of the back header in a value asks' "$T/in.json" --front-has '"title": "中身の確認", "id": "KAD-7"'
 
 # Argument names are shown whole (60 characters after rewriting) or the call is blocked: a cut name cannot be told
 # apart from another name with the same start.
@@ -577,6 +601,19 @@ input "$T/in.json" "ev(P + 'save_issue', {'a': {'が': 'x', 'か' + chr(0x3099):
 expect_block 'nested: look-alike keys in a short subtree block' "$T/in.json"
 input "$T/in.json" "ev(P + 'save_issue', {'a': [{'b': {'が': 1, 'か' + chr(0x3099): 2}}]})"
 expect_block 'nested: look-alike keys deeper in a short subtree block' "$T/in.json"
+# Sibling keys that look the same block whether each is shown whole or expanded: their paths differ ("links"."が" and
+# "links"."が"."content"), but the screen shows two arguments with the same name. The same name under other keys is
+# fine.
+input "$T/in.json" "ev(P + 'save_issue', {'links': {'が': {'id': 'safe'}, 'か' + chr(0x3099): {'content': 'x' * 130}}})"
+expect_block 'nested: look-alike sibling keys, one expanded' "$T/in.json"
+input "$T/in.json" "ev(P + 'save_issue', {'links': {'が': {'id': 'safe', 'content': 'x' * 130}, \
+'か' + chr(0x3099): {'url': 'y' * 130}}})"
+expect_block 'nested: look-alike sibling keys, both expanded' "$T/in.json"
+input "$T/in.json" "ev(P + 'save_issue', {chr(0x212a) + 'ind': {'x': '1'}, 'Kind': {'x': '2', 'y': 'z' * 130}})"
+expect_block 'nested: look-alike top-level keys, one expanded' "$T/in.json"
+input "$T/in.json" "ev(P + 'save_issue', {'links': {'a': {'id': 'x'}, 'b': {'id': 'y', 'content': 'z' * 130}}})"
+expect_ask 'nested: the same key under different keys asks' "$T/in.json" --front-has '"links"."a": {"id": "x"}' \
+  --front-has '"links"."b"."id": "y"'
 input "$T/in.json" "ev(P + 'save_issue', {'a': [{'id': 1}, {'id': 2}]})"
 expect_ask 'nested: the same key in different objects of a short subtree asks' "$T/in.json" \
   --front-has '"a": [{"id": 1}, {"id": 2}]'
@@ -604,15 +641,16 @@ expect_block 'nested: path over 120 characters blocks' "$T/in.json" PLANTED-MARK
 input "$T/in.json" "ev(P + 'save_issue', {'a': ['x' * 10] * 200 + ['y' * 200]})"
 expect_block 'nested: many items block' "$T/in.json"
 # A unit (a character with the combining marks after it) wider than a row cannot be wrapped: 'a' with 82 visargas
-# (U+0903, one column each) is 83 columns and 83 notations, nested or not. It is over the limit of 8 notations a
-# unit, and wider than a row.
+# (U+0903, counted 2 columns each) is 165 columns and 83 notations, nested or not. It is over the limit of 8
+# notations a unit, and wider than a row.
 input "$T/in.json" "ev(P + 'save_issue', {'labels': ['a' + chr(0x903) * 82, 'x' * 130]})"
 expect_block 'nested: wide row blocks' "$T/in.json"
 input "$T/in.json" "ev(P + 'save_issue', {'labels': 'a' + chr(0x903) * 82})"
 expect_block 'nested: wide row blocks (top level)' "$T/in.json"
 # A unit has at most 8 notations (a mark stacked high may be drawn over the rows around it). The widest such unit,
-# an escape (10 columns) with 7 wide combining marks, is 24 columns and stays whole on one row; 9 notations block.
-# The same limit holds at the end of a long string, which the back part shows.
+# an escape (10 columns) with 7 combining marks (2 columns each), is 24 columns and stays whole on one row; 9
+# notations block. The same limit holds in the back part, for a long string shown whole and at the end of a longer
+# one.
 input "$T/in.json" "ev(P + 'save_issue', {'labels': chr(0xe0100) + chr(0x3099) * 7})"
 expect_ask 'unit: 8 notations in a short value ask' "$T/in.json" --max-width 71 \
   --row-has-py 'BS + "U000e0100" + chr(0x3099) * 7'
@@ -623,6 +661,11 @@ expect_ask 'unit: 8 notations at the end of a long string ask' "$T/in.json" \
   --before "$BACK" '"body": "' --has-py '"…（中略）… \"" + "x" * 92 + "a" + chr(0x301) * 7 + "\""'
 input "$T/in.json" "ev(P + 'save_comment', {'body': 'x' * 500 + 'a' + chr(0x301) * 8})"
 expect_block 'unit: 9 notations at the end of a long string block' "$T/in.json"
+input "$T/in.json" "ev(P + 'save_comment', {'body': 'x' * 200 + 'a' + chr(0x301) * 7})"
+expect_ask 'unit: 8 notations in a whole long string ask' "$T/in.json" \
+  --before "$BACK" '"body": "' --has-py '"\"body\": \"" + "x" * 200 + "a" + chr(0x301) * 7 + "\""' --lacks '（中略）'
+input "$T/in.json" "ev(P + 'save_comment', {'body': 'x' * 200 + 'a' + chr(0x301) * 8})"
+expect_block 'unit: 9 notations in a whole long string block' "$T/in.json"
 raw "$T/in.json" "'{\"tool_name\": \"' + P + 'save_issue\", \"tool_input\": {\"links\": [1e400, \"' + 'x' * 130 \
 + '\"]}}'"
 expect_block 'nested: non-finite number blocks' "$T/in.json"
@@ -641,6 +684,28 @@ expect_ask 'reason rewrites invisible and quote-like characters' "$T/in.json" \
 input "$T/in.json" "ev(P + 'save_comment', {'title': 'x' * 21 + chr(0x304b) + chr(0x3099) + 'y' * 60})"
 expect_ask 'rows: a combining mark stays on the row of its base' "$T/in.json" --max-width 71 \
   --row-has-py 'chr(0x304b) + chr(0x3099)'
+# So do the halfwidth voiced sound mark (ｶﾞ) and an emoji skin tone modifier. With 18 and 17 x the pair falls on the
+# end of the row of a leaf in a list (without them in a unit, the second one went to the next row).
+input "$T/in.json" "ev(P + 'save_issue', {'labels': ['x' * 18 + chr(0xff76) + chr(0xff9e) + 'y' * 35, 'z' * 130]})"
+expect_ask 'rows: a halfwidth voiced sound mark stays on the row of its base' "$T/in.json" --max-width 71 \
+  --row-has-py 'chr(0xff76) + chr(0xff9e)'
+input "$T/in.json" "ev(P + 'save_issue', {'labels': ['x' * 17 + chr(0x1f44d) + chr(0x1f3fb) + 'y' * 35, 'z' * 130]})"
+expect_ask 'rows: a skin tone modifier stays on the row of its emoji' "$T/in.json" --max-width 71 \
+  --row-has-py 'chr(0x1f44d) + chr(0x1f3fb)'
+# A combining mark with nothing to sit on (at the start of a string, after its opening quote) would be drawn on the
+# quote or on the end of the row before; it becomes a notation, and so do the marks after it.
+input "$T/in.json" "ev(P + 'save_issue', {'links': {chr(0x338) + 'id': 'x' * 130}})"
+expect_ask 'front: a leading combining mark in a key is escaped' "$T/in.json" \
+  --front-has-py '"\"links\".\"" + BS + "u0338id\": （全 130 文字"' --front-lacks-py 'chr(0x338)'
+input "$T/in.json" "ev(P + 'save_issue', {'title': chr(0x301) + 'abc'})"
+expect_ask 'front: a leading combining mark in a value is escaped' "$T/in.json" \
+  --front-has-py '"\"title\": \"" + BS + "u0301abc\""' --front-lacks-py 'chr(0x301)'
+input "$T/in.json" "ev(P + 'save_issue', {'title': chr(0x301) * 2 + 'abc'})"
+expect_ask 'front: marks after an escaped leading mark are escaped too' "$T/in.json" \
+  --front-has-py '"\"title\": \"" + (BS + "u0301") * 2 + "abc\""' --front-lacks-py 'chr(0x301)'
+input "$T/in.json" "ev(P + 'save_comment', {'body': chr(0x301) + 'x' * 200})"
+expect_ask 'back: a whole long string that starts with a combining mark' "$T/in.json" \
+  --before "$BACK" '"body": "' --has-py '"\"body\": \"" + BS + "u0301" + "x" * 200 + "\""' --lacks-py 'chr(0x301)'
 for pair in '0x304b, 0x3099' '0x1100, 0x1161'; do
   input "$T/in.json" "ev(P + 'save_comment', {'body': 'H' * 299 + ''.join(map(chr, ($pair))) + '~' * 200 \
 + ''.join(map(chr, ($pair))) + 'T' * 99})"
@@ -653,6 +718,9 @@ input "$T/in.json" "ev(P + 'save_issue', {'n': int('9' * 120)})"
 expect_ask 'integer: 120 digits is shown whole' "$T/in.json" --has-py '"\"n\": " + "9" * 120'
 raw "$T/in.json" "'{\"tool_name\": \"' + P + 'save_issue\", \"tool_input\": {\"n\": ' + '9' * 121 + '}}'"
 expect_block 'integer: 121 digits blocks' "$T/in.json"
+# A read tool passes its input untouched, so this blocks only because the literal is stopped while parsing.
+raw "$T/in.json" "'{\"tool_name\": \"' + P + 'get_issue\", \"tool_input\": {\"n\": ' + '9' * 121 + '}}'"
+expect_block 'integer: 121 digits blocks on a read tool' "$T/in.json"
 
 # Control, format, separator and surrogate characters become notations, in keys and values alike.
 input "$T/in.json" 'ev(P + "save_comment", {"te" + chr(7) + "xt": "a" + chr(27) + "b" + chr(10) + "c" + chr(13)
@@ -660,6 +728,12 @@ input "$T/in.json" 'ev(P + "save_comment", {"te" + chr(7) + "xt": "a" + chr(27) 
 expect_ask 'reason escapes control, format, separator and surrogate characters' "$T/in.json" \
   --has-py '("\"te" + BS + "u0007xt\": \"a" + BS + "u001bb" + BS + "nc" + BS + "rd" + BS + "u0085" + BS + "u202e"
 + BS + "u200b" + BS + "u2028" + BS + "ud800e\"")' --clean
+# Right-to-left letters and digits (bidirectional classes R, AL and AN) become notations: they reorder the text
+# around them on the screen.
+input "$T/in.json" "ev(N + 'notion-update-page', {'page_id': chr(0x5d0) + ' 1 ' + chr(0x5d1), 'title': chr(0x661)})"
+expect_ask 'hidden: right-to-left letters are escaped' "$T/in.json" \
+  --has-py '"\"page_id\": \"" + BS + "u05d0 1 " + BS + "u05d1\", \"title\": \"" + BS + "u0661\""' \
+  --lacks-py 'chr(0x5d0)' --lacks-py 'chr(0x5d1)' --lacks-py 'chr(0x661)'
 
 input "$T/in.json" "ev(P + 'a' * 200, {})"
 expect_ask 'long tool name is cut and marked' "$T/in.json" \
@@ -720,13 +794,18 @@ raw "$T/in.json" "'{\"tool_name\": \"' + P + 'save_comment\", \"tool_input\": {\
 + '}}'"
 expect_block 'fail closed: deep nesting' "$T/in.json"
 
-# pipe_expect <exit> <description> <input-file>: through a pipe, within 5 seconds, the writer not cut off.
+# pipe_expect <exit> <description> <input-file>: through a pipe, within 5 seconds, the writer not cut off. Exit 2
+# also has to leave stdout empty and start stderr with Blocked:.
 pipe_expect() {
+  local err
   pipe_run "$3"
-  if [ "$writer" = 0 ] && [ "$status" = "$1" ] && awk -v t="$elapsed" 'BEGIN { exit !(t < 5) }'; then
-    ok "[$1 in ${elapsed}s] $2"
-  else
+  err=$(<"$T/err")
+  if [ "$writer" != 0 ] || [ "$status" != "$1" ] || ! awk -v t="$elapsed" 'BEGIN { exit !(t < 5) }'; then
     ng "[want writer 0 and hook $1 within 5s, got $writer and $status in ${elapsed}s] $2"
+  elif [ "$1" = 2 ] && { [ -s "$T/out" ] || [[ "$err" != Blocked:* ]]; }; then
+    ng "[block wrote to stdout or without a Blocked: line] $2"
+  else
+    ok "[$1 in ${elapsed}s] $2"
   fi
 }
 raw "$T/big.json" "'{\"tool_name\": \"' + P + 'save_comment\", \"tool_input\": {\"body\": \"' + 'a' * 2000000 + '\"}}'"
@@ -742,6 +821,12 @@ raw "$T/keys.json" "'{\"tool_name\": \"' + P + 'save_comment\", \"tool_input\": 
 pipe_expect 2 'large input: 100000 keys do not fit and block' "$T/keys.json"
 raw "$T/int.json" "'{\"tool_name\": \"' + P + 'save_comment\", \"tool_input\": {\"n\": ' + '9' * 1000000 + '}}'"
 pipe_expect 2 'large input: a 1000000-digit integer blocks' "$T/int.json"
+# The keys of an object are compared with each other before its values are walked, but an argument name over 60
+# characters is not rewritten to its end: it blocks anyway.
+input "$T/big.json" "ev(P + 'save_comment', {'id': 'KAD-1', 'k' * (8 * 1024 * 1024 - 200): 1})"
+pipe_expect 2 'large input: an argument name of 8 MiB blocks' "$T/big.json"
+input "$T/big.json" "ev(P + 'save_comment', {'a': {'id': 'x' * 130, 'k' * (8 * 1024 * 1024 - 400): 1}})"
+pipe_expect 2 'nested: large input (6): an argument name of 8 MiB blocks' "$T/big.json"
 raw "$T/huge.json" "'{\"tool_name\": \"' + P + 'save_comment\", \"tool_input\": {\"body\": \"' + 'a' * (9 * 1024 * 1024) \
 + '\"}}'"
 pipe_expect 2 'fail closed: input over 8 MiB is drained and blocked' "$T/huge.json"

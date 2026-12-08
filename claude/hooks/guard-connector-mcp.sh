@@ -8,14 +8,18 @@
 #   名前の末尾だけで許可すると、別のサーバーの同じ名前や、__ を含む別の名前にも許可が引き継がれる。
 # 確認の画面には長い引数が出ないことがあり、理由の文も約 10 行で切られる（80 列では 72 桁で折り返し、Claude Code の
 # 1 行目を含めて 10 行。2026-12-02 に実測。Ctrl+O でも残りは出ない）。そこで、ask の理由の文を 2 段にする。前段は、区分・ツール名・
-# 短い値（宛先など）・長い文字列ごとの文字数と SHA-256 で、ここで 70 桁（全角は 2）の行に折り返して 10 行に収める。
+# 短い値（宛先など）・長い文字列ごとの文字数と SHA-256 で、ここで 70 桁の行に折り返して 10 行に収める。幅は控えめに、
+# 狭い文字と半角の文字だけを 1 桁、ほか（全角と、幅の決まらない文字など）は 2 桁に数える。
 # 120 文字を超える配列・オブジェクトは、葉の値ごとに、パス（"pages"[0]."content" の形）を付けて前段に出す。
-# 収まらない呼び出し、70 桁を超える行、120 文字を超えるパスと数、60 文字を超える引数名（パスに出すもの）、
-# NFKC と casefold で同じになるパスと、全文で出す部分木の同じオブジェクトのキーは止める（宛先などを画面の外に押し出させ
-# ない。見た目が同じ名前で取り違えさせない）。後段は、次の行からの長い文字列の中身（400 文字までは全文、それより長ければ
-# 先頭と末尾）で、切れてもよい。
-# 制御文字・書式文字・サロゲート・見えない結合文字・引用符に似た文字などは \uXXXX にし、長さは書き換えた後で数える
-# （表記の途中と、結合文字の前では切らない。結合の単位が 8 個の表記を超えたら止める）。
+# 収まらない呼び出し、70 桁を超える行、120 文字を超えるパス、60 文字を超える引数名（パスに出すもの）、
+# NFKC と casefold で同じになるパスと同じオブジェクトのキー（全文で出すか展開するかによらない）、前段の中の後段の
+# 見出しの書き出しの文（NFKC と casefold で同じになるものも）は止める（宛先などを画面の外に押し出させない。見た目が
+# 同じ名前で取り違えさせない。前段の終わりを見せかけさせない）。後段は、次の行からの長い文字列の中身（400 文字までは
+# 全文、それより長ければ先頭と末尾）で、切れてもよい。
+# 制御文字・書式文字・サロゲート・見えない結合文字・引用符に似た文字・右から左に書く文字などは \uXXXX にし、長さは
+# 書き換えた後で数える（表記の途中と、結合文字・半角の濁点・絵文字の肌の色の修飾子などの前では切らない。結合の単位が
+# 8 個の表記を超えたら止める）。乗る文字のない結合文字など（文字列の初めのもの）も、表示するときに \uXXXX にする。
+# 120 文字を超える数の表記は、解析の時点で止める。
 # 入力を解釈できないときは、固定の文で止める（fail closed）。止める文に入力の値を入れない。
 # 区分と経緯は docs/work/20261202_KAD-25_linear-mcp-guard/ と docs/work/20261208_KAD-20_notion-mcp/。
 # macOS の /bin/bash 3.2 と /usr/bin/python3 で動かす。
@@ -107,8 +111,8 @@ MAX_INPUT = 8 * 1024 * 1024
 # キー）、パス。
 SHORT, WHOLE, HEAD, TAIL, NAME_MAX, KEY_MAX, PATH_MAX = 120, 400, 300, 100, 120, 60, 120
 # 1 つの結合の単位（文字と、その後の結合文字など）の表記の数の上限。結合文字を高く重ねた単位は、ターミナルによっては
-# 上下の行（SHA-256 の行など）にはみ出して描かれうる。いちばん広い単位（10 桁の表記と全角の結合文字 7 個）も 24 桁で、
-# 行に収まる。
+# 上下の行（SHA-256 の行など）にはみ出して描かれうる。いちばん広い単位（10 桁の表記と、2 桁に数える結合文字 7 個）も
+# 24 桁で、行に収まる。
 CLUSTER_MAX = 8
 # 80 列のターミナルで、確認の画面がフックの欄を折り返す桁数（SCREEN）と、出す行の数（ROWS。Claude Code の 1 行目を含む）。
 # 前段は COLUMNS 桁（区切りの空白を足して COLUMNS + 1 桁）の行に、ここで折り返す。画面がさらに折り返さないよう、幅を
@@ -125,10 +129,13 @@ BS = chr(92)
 TOKEN = re.compile(BS * 2 + "U[0-9a-fA-F]{8}|" + BS * 2 + "u[0-9a-fA-F]{4}|" + BS * 2 + ".|.", re.S)
 UNCHECKED = "the connector MCP tool input could not be checked."
 UNSHOWN = ("the MCP call has more than the permission prompt can show (an argument name over 60 characters, an argument "
-           "path over 120 characters, argument names or paths that look the same, a number over 120 characters, too "
-           "many combining characters on one character, a row wider than the prompt, or more arguments than fit). "
-           "Split it into smaller calls.")
-BACK = "長い文字列の中身（画面で切れてもよい。全文は SHA-256 で確かめる）: "
+           "path over 120 characters, argument names or paths that look the same, too many combining characters on "
+           "one character, a row wider than the prompt, text that looks like the header of the second part, or more "
+           "arguments than fit). Split it into smaller calls.")
+# 後段の見出しと、その書き出し。前段に書き出しの文（fold で同じになるものも）があれば止める。その行から後が後段に見え、
+# 前段の残りを、切れてよい中身と思わせうる。BACK は BACK_LEAD で始める。
+BACK_LEAD = "長い文字列の中身"
+BACK = BACK_LEAD + "（画面で切れてもよい。全文は SHA-256 で確かめる）: "
 
 
 class Blocked(Exception):
@@ -176,10 +183,15 @@ def bounded_float(text):
     return value
 
 
+def escape(c):
+    code = ord(c)
+    return BS + ("u%04x" % code if code < 0x10000 else "U%08x" % code)
+
+
 def mark(c):
-    if c in LOOKALIKE or unicodedata.category(c) in HIDDEN:
-        code = ord(c)
-        return BS + ("u%04x" % code if code < 0x10000 else "U%08x" % code)
+    # 右から左に書く文字（双方向の種別が R・AL・AN）も書き換える。画面で、前後の文字の並びを入れ替える。
+    if c in LOOKALIKE or unicodedata.category(c) in HIDDEN or unicodedata.bidirectional(c) in ("R", "AL", "AN"):
+        return escape(c)
     return c
 
 
@@ -190,24 +202,33 @@ def char_tokens(text):
 
 
 def joins(token):
-    """前の文字と同じ単位にする文字（結合文字と、ハングルの中声・終声の字母）。分けると別の字に見える（「が」が「か」に）。"""
+    """前の文字と同じ単位にする文字（結合文字、ハングルの中声・終声の字母、半角の濁点・半濁点、絵文字の肌の色の
+    修飾子）。分けると別の字に見える（「が」が「か」に）。"""
     if len(token) != 1:
         return False
     code = ord(token)
-    return unicodedata.category(token).startswith("M") or 0x1160 <= code <= 0x11FF or 0xD7B0 <= code <= 0xD7FF
+    return (unicodedata.category(token).startswith("M") or 0x1160 <= code <= 0x11FF or 0xD7B0 <= code <= 0xD7FF
+            or code in (0xFF9E, 0xFF9F) or 0x1F3FB <= code <= 0x1F3FF)
 
 
 def clusters(tokens):
     """結合文字などを、前の表記につなげる。行の折り返しと切り出しで分けないため。1 つの単位が CLUSTER_MAX 個の表記を
-    超えたら止める（単位を伸ばし続けない）。"""
-    held, count = None, 0
+    超えたら止める（単位を伸ばし続けない）。乗る文字のない結合文字など（初めの表記か、構造の引用符だけの表記の後のもの。
+    値の中の引用符は 2 文字の表記になる）は、引用符や前の行の末尾に重ねて描かれうるので、mark と同じ書き方の表記にし、
+    それだけで 1 つの単位にする。後に続くものも同じにする（表記にしたものの上に載せない）。表記（制御文字など）の後の
+    ものは、その表記につなげる。"""
+    held, count, bare = None, 0, True
     for token in tokens:
-        if held is not None and joins(token):
-            count += 1
-            if count > CLUSTER_MAX:
-                raise Blocked(UNSHOWN)
-            held += token
-            continue
+        if joins(token):
+            if not bare:
+                count += 1
+                if count > CLUSTER_MAX:
+                    raise Blocked(UNSHOWN)
+                held += token
+                continue
+            token = escape(token)
+        else:
+            bare = token == "\""
         if held is not None:
             yield held
         held, count = token, 1
@@ -243,13 +264,17 @@ def take(tokens, budget):
 
 
 def width(text):
-    # 表示の幅。東アジアの全角（W・F）は 2 桁に数える。
-    return sum(2 if unicodedata.east_asian_width(c) in ("W", "F") else 1 for c in text)
+    # 表示の幅。控えめに、東アジアの幅が狭い（Na）か半角（H）の文字だけを 1 桁、ほか（W・F・A・N）は 2 桁に数える。
+    # ターミナルの幅の表は /usr/bin/python3 の unicodedata より新しく、新しい版で全角になった文字（U+2630 など）を 1 桁と
+    # 数えると、画面の行が SCREEN 桁を超えて折り返され、前段の末尾が ROWS 行の外に出うる。多めに数えても、収まる量が
+    # 減るだけ。
+    return sum(1 if unicodedata.east_asian_width(c) in ("Na", "H") else 2 for c in text)
 
 
 def wrap(words):
     """COLUMNS 桁までの行に折り返す。今の行の残りに収まらない語は次の行から始め（区切りの空白は前の行の末尾に残す）、
-    1 行より長い語は表記の切れ目で分けて、今の行の残りから詰める。行をそのままつなぐと、元の文に戻る。"""
+    1 行より長い語は表記の切れ目で分けて、今の行の残りから詰める。行をそのままつなぐと、元の文に戻る（clusters が
+    乗る文字のない結合文字などを表記にした分だけが違う）。"""
     rows, row, used = [], [], 0
     for index, word in enumerate(words):
         units = list(clusters(m.group() for m in TOKEN.finditer(word)))
@@ -288,7 +313,7 @@ def digest_words(label, s):
 def string_body(s):
     """後段に出す長い文字列の中身。400 文字までは全文、それより長ければ先頭と末尾。"""
     if len(s) <= WHOLE:
-        tokens, whole = take(char_tokens(s), WHOLE)
+        tokens, whole = take(clusters(char_tokens(s)), WHOLE)
         if whole:
             return "\"" + "".join(tokens) + "\""
     head, _ = take(clusters(char_tokens(s)), HEAD)
@@ -356,19 +381,31 @@ def fold(text):
     return unicodedata.normalize("NFKC", text).casefold()
 
 
+def sibling_keys(value, limit):
+    """1 つのオブジェクトの 2 つのキーの表記が fold で同じになれば止める（見た目が同じキー）。全文で出すか、展開して
+    パスに出すかによらない（パスが "links"."が" と "links"."が"."content" のように違っても、画面には同じ名前が出る）。
+    表記が limit 文字を超えるキーも止める。パスに出すキー（limit は KEY_MAX）は、後で key_text が止めるので結果は
+    同じで、長いキーを最後まで書き換えずに済む。"""
+    seen = set()
+    for key in value:
+        tokens, whole = take(char_tokens(key), limit)
+        if not whole:
+            raise Blocked(UNSHOWN)
+        folded = fold("".join(tokens))
+        if folded in seen:
+            raise Blocked(UNSHOWN)
+        seen.add(folded)
+
+
 def check_keys(value):
-    """全文で出す短い部分木の中で、同じオブジェクトの 2 つのキーの表記が fold で同じになれば止める（見た目が同じ
-    キー）。別のオブジェクトの同じキー（レコードの配列）はよい。部分木は SHORT 文字以内なので、たどる量は小さい。"""
+    """全文で出す短い部分木の中のオブジェクトごとに、見た目が同じキーを照らす。別のオブジェクトの同じキー（レコードの
+    配列）はよい。部分木は SHORT 文字以内なので、たどる量は小さく、キーが SHORT 文字を超えることもない。"""
     if isinstance(value, list):
         for item in value:
             check_keys(item)
     elif isinstance(value, dict):
-        seen = set()
-        for key, item in value.items():
-            folded = fold("".join(char_tokens(key)))
-            if folded in seen:
-                raise Blocked(UNSHOWN)
-            seen.add(folded)
+        sibling_keys(value, SHORT)
+        for item in value.values():
             check_keys(item)
 
 
@@ -387,6 +424,7 @@ def leaves(path, value):
         for index, item in enumerate(value):
             yield from leaves(path + "[%d]" % index, item)
     elif isinstance(value, dict):
+        sibling_keys(value, KEY_MAX)
         for key, item in value.items():
             yield from leaves(path + "." + key_text(key), item)
     else:
@@ -397,7 +435,8 @@ def leaves(path, value):
 def arguments(budget, tool_input):
     """前段の語と、後段に出す長い文字列（パスと値）。前段は、葉の短い値を先に、長い文字列の文字数と SHA-256 を後に、
     それぞれ入力の順で出す。折り返す前の長さだけで budget 行を超えるときは、その時点で止める。NFKC と casefold で
-    同じになるパスが 2 つあれば止める（結合文字などで、見た目が同じキー）。"""
+    同じになるパスが 2 つあるか、最上位の見た目が同じキーがあれば止める（結合文字などで、見た目が同じキー）。"""
+    sibling_keys(tool_input, KEY_MAX)
     shorts, digests, longs = [], [], []
     seen = set()
     used = 0
@@ -436,6 +475,9 @@ def reason(product, label, name, tool_input):
     else:
         longs = []
         rows = wrap((text + "引数: なし").split(" "))
+    # 前段に後段の見出しの書き出しがあれば止める（BACK_LEAD のコメント）。
+    if fold(BACK_LEAD) in fold("".join(rows)):
+        raise Blocked(UNSHOWN)
     # 1 つの単位が行より広いと、行の中に収まらない。CLUSTER_MAX の中の単位は行より狭いが、上限や表記の長さが変わった
     # ときの守りとして、行の幅も確かめる。行の末尾に残る区切りの空白は数えない。
     if len(rows) > budget or any(width(row.rstrip(" ")) > COLUMNS for row in rows):
@@ -512,7 +554,7 @@ status=$?
 [ "$status" -eq 0 ] && exit 0
 # Python が起動できなかったときなど。残りの入力を読み捨ててから止める。
 if [ "$status" -ne 2 ]; then
-  cat >/dev/null
+  /bin/cat >/dev/null
   echo "Blocked: the connector MCP tool input could not be checked (python exited with ${status})." >&2
 fi
 exit 2
