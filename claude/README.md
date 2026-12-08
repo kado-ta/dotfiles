@@ -15,7 +15,7 @@ Claude Code の設定を管理するディレクトリ。`setup.sh` で `~/.clau
 - [サブエージェント](#agents)
 - [MCP サーバー](#mcp)
   - [Playwright MCP](#playwright-mcp)
-  - [Linear のコネクタ](#linear-mcp)
+  - [コネクタ（Linear・Notion）](#connector-mcp)
 - [workbook-intake](#workbook-intake)
   - [全 Mac に共通の設定](#workbook-intake-settings)
   - [全 Mac で行うこと](#workbook-intake-all-macs)
@@ -214,7 +214,7 @@ mise run claude:update
 | `hooks/ask-shared-tree-git.sh`   | PreToolUse（Bash）                                 | ブランチの切り替えなど作業ツリーの状態を動かす git 操作の前に、同じ作業ツリーで別の Claude セッションが動いていれば人間の承認に回す。検査できないときは何もしない                                                                         |
 | `hooks/guard-additional-dirs.sh` | PreToolUse（Edit・Write・MultiEdit・NotebookEdit） | `~/.gstack/projects`（`additionalDirectories`）が symlink に差し替えられているあいだ、Edit・Write 系のツールをすべてブロックする                                                                                                          |
 | `hooks/guard-playwright-mcp.sh`  | PreToolUse（`mcp__playwright__.*`）                | Playwright MCP の呼び出しのうち、ローカルのファイルを指す `filename`・`paths` 引数を含むものと、`url` が `file:` で始まるもの、Crit のポート（47800〜47829）を指すものをブロックする。入力を検査できないときもブロックする                |
-| `hooks/guard-linear-mcp.sh`      | PreToolUse（サーバー名に `linear` を含む MCP）     | Linear のコネクタの読み取りの 39 個だけを通し、`merge_diff`・`submit_diff_review`・`update_diff` をブロックし、それ以外（一覧にない名前、コネクタ以外のサーバー）は人間の確認に回す。確認の画面に引数の要約を出す（[詳細](#linear-mcp)） |
+| `hooks/guard-connector-mcp.sh`   | PreToolUse（サーバー名に `linear` か `notion` を含む MCP） | Linear のコネクタの読み取りの 39 個と Notion のコネクタの読み取りの 39 個だけを通し、Linear の `merge_diff`・`submit_diff_review`・`update_diff` と Notion の `notion-spawn-session`・`notion-send-message-to-session` をブロックし、それ以外（一覧にない名前、コネクタ以外のサーバー）は人間の確認に回す。確認の画面に引数の要約を出す（[詳細](#connector-mcp)） |
 | `hooks/check-vault-note.sh`      | PostToolUse（Edit・Write・MultiEdit）              | Vault（`~/Obsidian/main`）の `.md` を Edit・Write したとき、dotfiles の写しを Seatbelt の中で実行し、誤りを Claude に伝える。Vault の点検スクリプトが写しと違えば実行しない（[詳細](#vault-note-check)）                                  |
 | `hooks/herdr-agent-state.sh`     | SessionStart                                       | herdr 上で起動したセッションの開始を herdr に通知する。herdr が生成・管理するため、直接編集しない                                                                                                                                         |
 | `hooks/gh-read-token.sh`         | SessionStart                                       | sandbox 内の Bash に、作業中のリポジトリの owner 用の読み取り専用トークンを `GH_TOKEN` として渡す。git の資格情報ヘルパー（`gh-read-credential.sh`）も設定する                                                                                                                                      |
@@ -234,7 +234,7 @@ bash claude/hooks/tests/test-ask-shared-tree-git.sh
 bash claude/hooks/tests/test-gh-read-token.sh
 bash claude/hooks/tests/test-guard-additional-dirs.sh
 bash claude/hooks/tests/test-guard-playwright-mcp.sh
-bash claude/hooks/tests/test-guard-linear-mcp.sh
+bash claude/hooks/tests/test-guard-connector-mcp.sh
 bash claude/hooks/tests/test-check-vault-note.sh
 bash claude/hooks/tests/test-compact-language.sh
 /usr/bin/python3 -B claude/hooks/tests/test-judge-gh-api.py
@@ -368,37 +368,55 @@ headless のブラウザを止めるサイトもある（login.salesforce.com �
 3. `settings.json` の deny（`mcp__playwright__*` の 2 つ、`Read(~/.crit/**)`、`Edit(~/.local/share/claude-mcp/**)`、`Edit(~/Library/Caches/playwright-mcp/**)`）、denyRead の `~/.crit`、denyWrite の `~/.local/share/claude-mcp` と `~/Library/Caches/playwright-mcp`、`disabledMcpjsonServers` の `playwright`、フックの登録を消す。定義がなければ、`check-repo.py` はこれらを求めない。
 4. 入れた `~/.local/share/claude-mcp/playwright` と、出力の `~/Library/Caches/playwright-mcp` を消す。
 
-<a name="linear-mcp"></a>
+<a name="connector-mcp"></a>
 
-### Linear のコネクタ
+### コネクタ（Linear・Notion）
 
-Linear は claude.ai のコネクタ（Claude Code ではツール名 `mcp__claude_ai_Linear__*`）だけでつなぐ。`claude mcp add`・`.mcp.json`・プラグイン（公式のマーケットプレイスの `linear` など）では足さない。同じ URL のサーバーはコネクタより先に使われてツール名が変わり、deny が効かなくなるため。ほかのプロジェクトの `.mcp.json` に Linear のサーバーがあっても承認しない。設計の理由は [.claude/rules/CLAUDE_CONFIG.md](../.claude/rules/CLAUDE_CONFIG.md#linear-mcp)、経緯は [plan](../docs/work/20261202_KAD-25_linear-mcp-guard/plan.md) にある。
+Linear と Notion は、claude.ai のコネクタ（Claude Code ではツール名 `mcp__claude_ai_Linear__*`・`mcp__claude_ai_Notion__*`）だけでつなぐ。`claude mcp add`・`.mcp.json`・プラグインでは足さない。同じ URL のサーバーはコネクタより先に使われてツール名が変わり、deny が効かなくなるため。公式のマーケットプレイスの `linear` と `notion` のプラグイン、`notion-workspace-plugin` は入れない。ほかのプロジェクトの `.mcp.json` に Linear や Notion のサーバーがあっても承認しない。設計の理由は [.claude/rules/CLAUDE_CONFIG.md](../.claude/rules/CLAUDE_CONFIG.md#connector-mcp)、経緯は [KAD-25 の plan](../docs/work/20261202_KAD-25_linear-mcp-guard/plan.md) と [KAD-20 の design](../docs/work/20261208_KAD-20_notion-mcp/design.md) にある。
 
-- フック `hooks/guard-linear-mcp.sh`: コネクタの読み取りの 39 個だけを確認なしで通し、ほかは人間の確認に回す。区分は [research-linear-tools.md](../docs/work/20261202_KAD-25_linear-mcp-guard/research-linear-tools.md#classification) にある。`claude -p` など確認に答える人がいないセッションでは、書き込みは拒否される。
-- `settings.json` の `permissions.deny` の `mcp__claude_ai_Linear__merge_diff`・`submit_diff_review`・`update_diff`: GitHub の PR のマージ・承認・文面の変更とクローズに当たる。フックも、どのサーバーの同じ名前でも止める。
-- `check-repo.py` の `linear-mcp`: フックの登録と deny、Linear のツールに当たるほかの PreToolUse のフックと PermissionRequest のフックがないこと（ほかのフックの matcher は、完全一致の一覧か、サーバー名に `linear` を含まない `mcp__<サーバー>__.*` だけを通す）、dotfiles の定義（`mcp/*.json` の中身とファイル名、リポジトリのルートの `.mcp.json`、`settings.json` の `enabledPlugins`）に `linear` という文字列がないことを確かめる。ほかのプロジェクトの `.mcp.json` と `~/.claude.json` の登録は見ない。
+- フック `hooks/guard-connector-mcp.sh`: コネクタごとの表に従い、読み取りの 39 個（Linear）と 39 個（Notion）だけを確認なしで通し、ほかは人間の確認に回す。区分は [research-linear-tools.md](../docs/work/20261202_KAD-25_linear-mcp-guard/research-linear-tools.md#classification) と [research-notion-tools.md](../docs/work/20261208_KAD-20_notion-mcp/research-notion-tools.md#classification) にある。`claude -p` など確認に答える人がいないセッションでは、書き込みは拒否される。
+- `settings.json` の `permissions.deny` の 5 つ: Linear の `mcp__claude_ai_Linear__merge_diff`・`submit_diff_review`・`update_diff`（GitHub の PR のマージ・承認・文面の変更とクローズに当たる）と、Notion の `mcp__claude_ai_Notion__notion-spawn-session`・`notion-send-message-to-session`（Notion AI のエージェントの起動と指示。起動したエージェントのその後の書き込みは、このフックを通らない）。フックも、どのサーバーの同じ名前でも止める。
+- `check-repo.py` の `connector-mcp`: フックの登録と deny、Linear と Notion のツールに当たるほかの PreToolUse のフックと PermissionRequest のフックがないこと（ほかのフックの matcher は、完全一致の一覧か、サーバー名に `linear` も `notion` も含まない `mcp__<サーバー>__.*` だけを通す）、dotfiles の定義（`mcp/*.json` の中身とファイル名、リポジトリのルートの `.mcp.json`、`settings.json` の `enabledPlugins`）に `linear`・`notion` という文字列がないことを確かめる。ほかのプロジェクトの `.mcp.json` と `~/.claude.json` の登録は見ない。
 
 確認の画面の見方:
 
 - 確認の画面は、フックの欄を約 10 行まで出し、残りを `… (+N more lines)` で省く。80 列のターミナルでは、Claude Code の 1 行目（`Hook PreToolUse:<ツール名> requires confirmation for this tool:`。2 行になる）を含めて 10 行で、広いターミナルでは、もう少し出る。Ctrl+O でも広がらない（Ctrl+O が広げるのはツールの説明）。そのため、理由の文を 2 段にしている。
-- フックの欄（「Linear MCP の」で始まる理由の文）が出ないときは、No を選ぶ。ツールの設定（`requiresUserInteraction`）や ask の規則が当たると、理由の文が出なくなるという報告がある（GitHub の anthropics/claude-code の 104728 番）。
-- 前段: 「Linear MCP の<区分>: <ツール名>。」の行と、「引数（JSON、制御文字などは \uXXXX）:」から始まる行。短い値（宛先など）を先に、長い文字列ごとの全文字数と SHA-256（64 桁、1 行に収める）を後に出す。フックが 70 桁（全角は 2）の行に折り返し、80 列のターミナルで 10 行に収まらない呼び出しは止めるので、前段は画面で切れない。区分は「書き込み・変更」「外から取ってくる読み取り」「一覧にないツール」「コネクタ以外のサーバー」。
+- フックの欄（「Linear MCP の」か「Notion MCP の」で始まる理由の文）が出ないときは、No を選ぶ。ツールの設定（`requiresUserInteraction`）や ask の規則が当たると、理由の文が出なくなるという報告がある（GitHub の anthropics/claude-code の 104728 番）。
+- 前段: 「Linear MCP の<区分>: <ツール名>。」（Notion は「Notion MCP の<区分>: …」）の行と、「引数（JSON、制御文字などは \uXXXX）:」から始まる行。短い値（宛先など）を先に、長い文字列ごとの全文字数と SHA-256（64 桁、1 行に収める）を後に出す。フックが 70 桁（全角は 2）の行に折り返し、80 列のターミナルで 10 行に収まらない呼び出しは止めるので、前段は画面で切れない。区分は「書き込み・変更」「外から取ってくる読み取り」「一覧にないツール」「コネクタ以外のサーバー」に、Notion の「削除・巻き戻し」「外から取ってくる書き込み」「ローカルのファイルを送る準備」「参加者に通知しうる変更」を足したもの。コネクタ以外のサーバーは、サーバー名に含む製品名が書き出しに入る。
+- パスの読み方: 120 文字を超える配列・オブジェクトは、止めずに、葉の値ごとに前段へ出る。キーは JSON の文字列の表記で引用符に入れ、添字は `[0]` で書き、つなぐ（例: `"pages"[0]."content"`）。長い文字列の葉は、トップレベルの長い文字列と同じく、前段に文字数と SHA-256、後段に中身が出る。中ほどの値も、葉ごとに前段に出るか、SHA-256 で確かめられる。Linear の `save_issue` の `patch` も、前段に収まれば確認に回り、葉ごとに出る（収まらなければ止まる）。
 - 後段: 次の行からの「長い文字列の中身（…）」で、長い文字列の先頭・`…（中略）…`・末尾（400 文字までは全文）。画面で切れてよい。
 - 引数は JSON の表記（文字列は引用符の中）。制御文字・書式文字・見えない結合文字（異体字セレクタなど）・引用符に似た文字などは `\uXXXX` で出る。
-- 画面に出しきれない引数（前段が 10 行に収まらない、120 文字を超える配列・オブジェクト・数、60 文字を超える引数名）がある呼び出しは、確認に回さずに止める。Claude には、呼び出しを分けるよう伝わる。長い説明の一部を直す `patch`（配列）も、たいてい 120 文字を超えて止まるので、説明を直すときは `description` に全文を渡させる（前段に全文字数と SHA-256 が出る）。
+- 画面に出しきれない引数（前段が 10 行に収まらない、120 文字を超える数の表記、パスに出す 60 文字を超える引数名、パスが長すぎる、見た目が同じになるパスが 2 つある）がある呼び出しは、確認に回さずに止める。数の表記が解析の後に無限大になるものと、同じキーが 2 回ある JSON も止める（後の値が勝つので、前の値が確認の画面から隠れるため）。Claude には、呼び出しを分けるよう伝わる。プロパティの多いデータベースのページの作成のように、前段に収まらない呼び出しは、分けて呼ばせる。
 - 確認には、80 列以上のターミナルで答える。狭いと画面が前段をさらに折り返し、前段も切れうる。前段の途中で `… (+N more lines)` が出たら No を選ぶ。
 - 長い文字列の全文を確かめるときは No を選び、Claude に本文をファイルに書かせる。Claude のターンが終わってから、自分のターミナルで `shasum -a 256 <ファイル>` を実行し、同じファイルを読む（Claude に `shasum` を実行させない。その後でファイルを差し替えられる）。同じ本文で呼び直させ、確認の画面の SHA-256 が自分で出した値と 64 桁とも同じなら、読んだ本文と同じ（ファイルの末尾の改行の有無で値が変わる）。
-- `prepare_file_upload`・`prepare_attachment_upload` は、承認の前に、何を送るための準備かをチャットで確かめる。
-- Linear の確認には、理由の文が出るターミナルの画面で答える（VS Code の拡張や Remote Control の画面に理由の文が出るかは、確かめていない）。
+- 孤立サロゲートを含む長い文字列は、`\uXXXX` で出るので、同じ内容のファイルを作って SHA-256 を照らせない。確かめられないので、No を選ぶ。
+- `prepare_file_upload`・`prepare_attachment_upload`（Linear）と `notion-create-file-upload`（Notion）は、承認の前に、何を送るための準備かをチャットで確かめる。
+- Linear と Notion の確認には、理由の文が出るターミナルの画面で答える（VS Code の拡張や Remote Control の画面に理由の文が出るかは、確かめていない）。
 - 「Yes, and don't ask again」は選ばない。選んでもフックの確認は外れないが、保存された allow の規則が、フックを外した後に効く。
 
 ツールの一覧が変わったとき（Claude Code のツールの一覧で、`mcp__claude_ai_Linear__` で始まるものの数が 76 から変わった、説明や引数が変わった）は、区分を見直し、フック・回帰テスト・research を同じ PR で直す。一覧にない新しいツールは、見直すまで確認に回る。見直すときは、`/mcp` のツールの一覧の注記（`read-only`・`destructive`・`open-world`）とも照らす。注記はサーバーの申告で、フックには渡らないので、決め手にはしない（2026-12-02 には、確認なしで通す 39 個のうち `whoami` 以外が `read-only` で、確認に回すものと止めるものに `read-only` はなかった。`extract_images` は `read-only · open-world` で、取りに行く先を Claude が決められるので確認に回す）。
 
+Notion の確認で気をつけること:
+
+- `notion-delete-pages`・`notion-delete-databases` は、ゴミ箱に移すだけで完全には消さない。ゴミ箱には既定で 30 日残り、`notion-restore-pages` か Notion の画面で戻せる。最上位のページは MCP からは戻せない。
+- `notion-delete-comment` を戻せるかは書かれていないので、戻せないとみなす。最後の 1 件なら、スレッドごと消える。
+- `notion-restore-version` は、その時点より後の他人の編集も戻し、その後のコメントを消す。
+- `notion-move-pages` は、移した先の親のアクセス権を引き継ぐ（見える人が変わる）。
+- `notion-update-data-source` は、省いた選択肢を消す。
+- カレンダーの作成・更新・取り消しは、参加者に通知しうる。
+- `notion-create-attachment` は、Notion のサーバーが公開の HTTPS の URL を取りに行く。`notion-create-pages`・`notion-update-page` のアイコンにも外の画像の URL を指定できる。引数の URL を確かめる。
+- 読んだページの中身は、編集できる人なら誰でも書き換えられる。中身に誘導された書き込みは、確認の画面の宛先と本文で判断する。
+
+Notion のツールの一覧が変わったとき（接続した後の `/mcp` で、`mcp__claude_ai_Notion__` で始まる名前が、既知の 74 個と変わった、説明や引数が変わった）も、同じく区分を見直し、フック・回帰テスト・[research-notion-tools.md](../docs/work/20261208_KAD-20_notion-mcp/research-notion-tools.md#classification) を同じ PR で直す。一覧はプランで変わる（`notion-connector-search` やコメントの編集は、プランによって出ない）ので、数の差だけでは異常と決めない。`notion-fetch` が Notion の外の URL を取りに行くと分かったら、引数で分ける PR を出す。
+
 戻し方:
 
-1. 確認を保ったまま直す: フックを直す PR を出す。
-2. 前の運用（auto mode の判定）に戻す: 先に、すべてのセッションを閉じ、ユーザー・プロジェクト・local の設定に Linear の allow の規則（`mcp__claude_ai_Linear__…`）が保存されていれば消す。フックがあるあいだは保存された allow があっても確認が出るが、フックを外した後に残っていると、確認も auto mode の判定もなしに通るため。そのあと PR を revert し、main のチェックアウトで `git pull` する。deny の 3 つは revert で一緒に外れる。
-3. 急いで止める（フックが読み取りまで止めるなど）: 2 と同じく保存された allow を先に消してから、人間が main のチェックアウトの `claude/settings.json` からフックの組を外す。これは手元の一時の対応で、コミットしない（登録だけを外した PR は、`check-repo.py` の `linear-mcp` で失敗する）。続けて、フックを直す PR（登録は戻す）か、2 の revert の PR を出し、マージした後に main のチェックアウトの `claude/settings.json` の変更を戻してから `git pull` する。
+1. Notion だけを止める: 先に claude.ai の設定で Notion のコネクタを外す。全 Mac とクラウドのセッションに一度に効く。ほかのどの手順よりも先に行う。
+2. 確認を保ったまま直す: フックを直す PR を出す。
+3. 前の運用（auto mode の判定）に戻す: 先に 1 を行い、すべてのセッションを閉じ、ユーザー・プロジェクト・local の設定に Linear・Notion の allow の規則（`mcp__claude_ai_Linear__…`・`mcp__claude_ai_Notion__…`）が保存されていれば、ツール単位のものも、サーバー単位のもの（`mcp__claude_ai_Linear` など）も消す。フックがあるあいだは保存された allow があっても確認が出るが、フックを外した後に残っていると、確認も auto mode の判定もなしに通るため。そのあと PR を revert し、main のチェックアウトで `git pull` する。deny の 5 つは revert で一緒に外れる。revert で Linear のフックは前の名前に戻る。
+4. 急いで止める（フックが読み取りまで止めるなど）: 1 を行い、すべてのセッションを閉じ、3 と同じく保存された allow を先に消してから、人間が main のチェックアウトの `claude/settings.json` からフックの組を外す。これは手元の一時の対応で、コミットしない（登録だけを外した PR は、`check-repo.py` の `connector-mcp` で失敗する）。外している間は Linear の守りもないので、Linear の書き込みを使わない。続けて、フックを直す PR（登録は戻す）か、3 の revert の PR を出し、マージした後に main のチェックアウトの `claude/settings.json` の変更を戻してから `git pull` し、新しいセッションで確かめる。
+
+切り替えの `git pull`（フックの改名を含む PR など）は、すべてのセッションを閉じてから行う。動いているセッションが、読みかけの設定でフックを失わないため。
 
 [目次に戻る](#toc)
 

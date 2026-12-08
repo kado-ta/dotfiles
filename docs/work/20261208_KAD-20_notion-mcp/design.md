@@ -11,7 +11,7 @@ created: 2026-12-08
 
 - Linear の KAD-20（決定の記録は 2026-12-08 のコメント）、KAD-25（Linear のフック）、KAD-128（確認の画面の行数の制限の緩和）
 - [KAD-25 の plan](../20261202_KAD-25_linear-mcp-guard/plan.md)、[Linear のツールの区分](../20261202_KAD-25_linear-mcp-guard/research-linear-tools.md)
-- [CLAUDE_CONFIG.md の Linear の MCP](../../../.claude/rules/CLAUDE_CONFIG.md#linear-mcp)
+- [CLAUDE_CONFIG.md のコネクタの MCP](../../../.claude/rules/CLAUDE_CONFIG.md#connector-mcp)
 - [Notion のツールの区分](research-notion-tools.md)（この作業で書く）
 
 <a name="intent"></a>

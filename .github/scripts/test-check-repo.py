@@ -1948,7 +1948,7 @@ class CheckRepoTests(unittest.TestCase):
         return next(g for g in data["hooks"]["PreToolUse"] if g["matcher"] == CONNECTOR_MATCHER)
 
     def test_missing_connector_hook_fails(self):
-        # このフックがないと、Linear の書き込みは auto mode の判定だけで動く。
+        # このフックがないと、Linear と Notion の書き込みは auto mode の判定だけで動く。
         data = settings()
         data["hooks"]["PreToolUse"].remove(self.connector_group(data))
         self.write_settings(data)
@@ -2030,7 +2030,7 @@ class CheckRepoTests(unittest.TestCase):
         self.assert_fails("FAIL connector-mcp", "also runs on Linear or Notion MCP tools")
 
     def test_permission_request_hook_on_connector_tools_fails(self):
-        # PermissionRequest のフックは、確認に自動で答えられる。Linear の確認は人間に届かなければならない。
+        # PermissionRequest のフックは、確認に自動で答えられる。Linear と Notion の確認は人間に届かなければならない。
         data = settings()
         data["hooks"]["PermissionRequest"] = [
             {"matcher": "mcp__.*", "hooks": [{"type": "command", "command": "/bin/bash ~/.claude/hooks/viabash.sh"}]}]
@@ -2075,7 +2075,7 @@ class CheckRepoTests(unittest.TestCase):
                 self.assert_fails("FAIL connector-mcp", "hooks.PermissionRequest")
 
     def test_verifiable_matchers_pass(self):
-        # 完全一致の一覧と、ほかのサーバーの mcp__<サーバー>__.* は、Linear のツールに当たらないと確かめられる。
+        # 完全一致の一覧と、ほかのサーバーの mcp__<サーバー>__.* は、Linear・Notion のツールに当たらないと確かめられる。
         other = {"type": "command", "command": "/bin/bash ~/.claude/hooks/viabash.sh"}
         data = settings()
         data["hooks"]["PreToolUse"][0:0] = [{"matcher": "mcp__github__.*", "hooks": [other]},
@@ -2088,18 +2088,23 @@ class CheckRepoTests(unittest.TestCase):
         # サーバー名に notion を含む mcp__<サーバー>__.* は、Notion のツールに当たりうる。
         other = {"type": "command", "command": "/bin/bash ~/.claude/hooks/viabash.sh"}
         for matcher in ("^mcp__notion-server__.*", "mcp__Notion__.*"):
-            with self.subTest(matcher=matcher):
+            with self.subTest(event="PreToolUse", matcher=matcher):
                 data = settings()
                 data["hooks"]["PreToolUse"].insert(0, {"matcher": matcher, "hooks": [other]})
                 self.write_settings(data)
                 self.assert_fails("FAIL connector-mcp", "also runs on Linear or Notion MCP tools")
+            with self.subTest(event="PermissionRequest", matcher=matcher):
+                data = settings()
+                data["hooks"]["PermissionRequest"] = [{"matcher": matcher, "hooks": [other]}]
+                self.write_settings(data)
+                self.assert_fails("FAIL connector-mcp", "hooks.PermissionRequest")
 
     def test_duplicate_settings_key_fails(self):
         # 重複したキーは後の値が勝つので、前の値（確かめていない設定）が見えなくなる。後の値が正しくても失敗する。
         text = json.dumps(settings(), indent=2)
         text = text.rstrip().removesuffix("}") + ',\n  "permissions": ' + json.dumps(settings()["permissions"]) + "\n}"
         self.write("claude/settings.json", text)
-        self.assert_fails("FAIL connector-mcp", "duplicate")
+        self.assert_fails("FAIL connector-mcp", "duplicate key 'permissions'")
 
     def test_connector_tool_names_come_from_the_hook(self):
         # 照らす名前はフックの 6 つの一覧（Linear と Notion の読み取り・確認・拒否）から読む（一覧を 1 か所に保つ）。
@@ -2133,7 +2138,7 @@ class CheckRepoTests(unittest.TestCase):
                 self.assertIs(check_repo.matcher_hits(matcher, target), expected)
 
     def test_missing_connector_deny_fails(self):
-        # 3 つはフックでも止めるが、deny があればツールが一覧から消える。
+        # 5 つはフックでも止めるが、deny があればツールが一覧から消える。
         for rule in CONNECTOR_DENY:
             with self.subTest(rule=rule):
                 data = settings()
@@ -2207,7 +2212,7 @@ class CheckRepoTests(unittest.TestCase):
                     data = settings()
                     data["enabledPlugins"] = {plugin: enabled}
                     self.write_settings(data)
-                    self.assert_fails("FAIL connector-mcp", "enabledPlugins")
+                    self.assert_fails("FAIL connector-mcp", f"enabledPlugins lists {plugin}")
 
     def test_connector_matcher_covers_server_names(self):
         # Claude Code が作る MCP の名前（英数字・_・-）に限れば、この正規表現の結果は Python の re.search と
