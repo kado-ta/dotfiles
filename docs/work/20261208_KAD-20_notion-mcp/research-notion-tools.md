@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-08
 ---
 
@@ -88,3 +88,23 @@ KAD-20 の本文の区分表（2026-11-25、約 70 個）を、2026-12-08 に No
 - Claude Code の文書では、プラグインのツール名は `mcp__plugin_<プラグイン名>_<サーバー名>__<ツール名>`（`A-Z`・`a-z`・`0-9`・`_`・`-` 以外は `_` に置き換える）。プラグイン名にマニフェストの名前が使われるなら `mcp__plugin_Notion_notion__…` になる見込み（推測）。
 - 同じ URL のサーバーは重複とみなされ、local > project > user > プラグイン > claude.ai のコネクタの順で使われる（`claude -p`・Agent SDK・VS Code では、コネクタがプラグインより先）。
 - claude.ai のディレクトリの Notion のコネクタは「Made by Notion」で、接続先は `https://mcp.notion.com/mcp`。Claude Code でのツール名は書かれていないが、Linear のコネクタ（`mcp__claude_ai_Linear__`）と同じ規則なら `mcp__claude_ai_Notion__` になる。
+
+<a name="after-connect"></a>
+
+## 接続の後の照らし直し（2026-12-09）
+
+Plus プランのワークスペースにつないだ後の、Claude Code のツールの一覧（64 個、接頭辞 `mcp__claude_ai_Notion__`、名前はハイフンのまま）を、フックの表と比べた。測り方と引数の形は [test-report のマージの後の 4](test-report.md#post-merge-4) にある。区分は、スキーマの説明から判断した（MCP の注記は見えない）。
+
+表にない名前（7 個。フックは一覧にない名前として確認に回す）:
+
+| ツール | 説明から読める区分 |
+| --- | --- |
+| notion-get-context | 読み取り。ただし、作業の内容（必須の `intent`）を Notion に送り、Notion 側で非同期の処理（30〜60 秒の要約）を始める。返す指示（本人とワークスペースの Notion AI 向けの指示）に従うよう促す。この 1 つだけ、最初からツールの一覧に読み込まれ、サーバーの指示も作業の初めに呼ぶよう促す |
+| notion-get-setup-guide | 読み取り。返す手順に順に従うよう促す（手順に書き込みが含まれるかは書かれていない） |
+| notion-get-sidebar-tabs | 読み取り（本人のサイドバーのタブ） |
+| notion-complete-mcp-setup | 書き込み（設定の手順を終えたことを記録する。頼まれたときだけ呼ぶよう書かれている） |
+| notion-update-page-favorites | 書き込み（本人のお気に入りだけ。ページの権限は変えない） |
+| notion-update-sidebar-tabs | 書き込み（本人のタブの一覧を置き換え、省いた項目を消す） |
+| notion-update-skill-settings | 書き込み（本人の Notion Skill の設定。MCP でつないだエージェントに見せるかも変える）。`notion-update-enabled-skills` の置き換えの見込み |
+
+表にあって一覧にない名前（15 個）: 読み取りの表の `notion-ai-search`・`notion-connector-search`・`notion-list-private-pages`・`notion-list-shared-pages`・`notion-list-favorite-pages`・`notion-list-recent-pages` と、エージェントのセッションの `notion-search-agents`・`notion-query-sessions`・`notion-search-sessions`・`notion-get-session-status`・`notion-wait-session`・`notion-list-session-events`・`notion-read-session-event`。確認の表の `notion-stop-session`・`notion-update-enabled-skills`。拒否の 2 つも一覧にない（4 のとおり、理由は区別できない）。

@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-09
 ---
 
@@ -214,6 +214,50 @@ PR 257 は、2026-12-09 06:42Z に `7b05409` でマージした。
 | 5 | 3 と同じ呼び出し（画面の見え方を確かめるため） | 3 と同じ | 確認が出た。人間が画面で、1 行目のツール名と前段の 5 行が、最後の `never applied"` まで切れずに出ていることを確かめた。`sha256:` の行と後段の見出しは出なかった（値はどれも 120 文字以下） | No |
 
 plan では 2 と 3 の答えを No としていたが、許可の記録は、人間が今回だけ許した形だった。2 は画像のない文、3 は説明文にない文を置き換える `patch` にしていたので、実行されても変わるものはなかった（3 は Linear が失敗を返した）。確認が出ることと、3 の確認が新しい版でだけ出ることは、記録とフックの出力で確かめた。画面の見え方は、5 で確かめた。
+
+<a name="post-merge-4"></a>
+
+### 4. 接続の後の登録・名前・引数の形
+
+2026-12-09、Claude Code 2.1.339。人間が、すべてのセッションを閉じてから claude.ai の設定で Notion のコネクタをつなぎ、2 のセッションを worktree で `claude --continue` で開き直した（auto mode）。ほかに、Notion を使っていないセッションが 3 つ開いていた（この Mac の記録の更新時刻で見た）。
+
+- 登録: 人間が `/hooks` で、PreToolUse の先頭に `[User] /bin/bash ~/.claude/hooks/guard-connector-mcp.sh` があり、matcher が `^mcp__(?:(?![Ll][Ii][Nn][Ee][Aa][Rr]|[Nn][Oo][Tt][Ii][Oo][Nn]).)*([Ll][Ii][Nn][Ee][Aa][Rr]|[…` で始まることを確かめた。
+- 名前: 接頭辞は `mcp__claude_ai_Notion__` で、ツール名はハイフンのまま（`mcp__claude_ai_Notion__notion-fetch` など）。64 個で、すべて `notion-[a-z-]+` の形。`notion-get-context` だけは最初からツールの一覧に読み込まれ、ほかは名前で読み込む形だった。
+- フックの表との差（表は `NOTION_READ`・`NOTION_ASK`・`NOTION_DENY` をフックのファイルから読み、一覧の名前と比べた）:
+  - 読み取りの表と一覧の両方にある名前は 26 個、確認の表と一覧の両方にある名前は 31 個。
+  - 拒否の 2 つ（`notion-spawn-session`・`notion-send-message-to-session`）は一覧にない。エージェントのセッションのほかのツール（`notion-search-agents`・`notion-stop-session` など）も出ていないので、プラン（Plus）で出ていない見込み。deny・プラン・フックのどれで出ないのかは区別できない。拒否の照合で拾えない形の名前もないので、コネクタは外していない。
+  - 表にない名前は 7 個で、フックは一覧にない名前として確認に回す（[research の接続の後の照らし直し](research-notion-tools.md#after-connect)）。
+  - 表にあって一覧にない名前は 15 個。読み取りの表の 13 個（旧名の一覧の 4 つ、`notion-ai-search`、`notion-connector-search`、エージェントのセッションの 7 つ）と、確認の表の 2 つ（`notion-stop-session`、`notion-update-enabled-skills`）。
+- 引数の形: 64 個のスキーマを読んだ（ツールは呼んでいない。62 個はサブエージェントが読み、`notion-fetch`・`notion-search`・`notion-update-page`・`notion-create-comment`・`notion-create-attachment` は Claude も読んだ）。MCP の注記（`readOnlyHint` など）は見えない。
+  - どのツールにも、追跡用の引数 `instructions_version`・`skill` がある。`notion-fetch` などは `additionalProperties` が `{}` で、定義にないキーも受け付ける。
+  - 入れ子は、`notion-create-pages` の `pages`（要素ごとに `properties`・`content`・`icon`・`cover` など）、`notion-update-page` の `content_updates`（`old_str`・`new_str`）・`properties`・`position`、`notion-create-comment` の `rich_text` など。フックは、120 文字を超えれば葉ごとに出す。
+  - Notion の外の URL を受け付ける引数: `notion-create-attachment` の `source_url`（Notion のサーバーが HEAD と GET で取りに行く。フックの区分の例外「外から取ってくる書き込み」のとおり）、`notion-create-pages`・`notion-update-page` の `icon`・`cover`（外の画像の URL）、本文とコメントのリンク、`notion-create-view` のアイコン、カレンダーの `location`。どれも確認に回るツールの引数。
+  - ローカルのファイルのパスをとる引数はない（`notion-create-file-upload` と `notion-upload-skill` は、送り先の URL を返す）。
+  - `notion-fetch` の `id` は、`notion.so` の URL、`*.notion.site`、UUID、`collection://`・`view://`・`notion://docs/*`、`memory` を受け付けると書かれている。任意の Web の URL は書かれていない（5 で確かめた）。
+  - 読み取りの表で一覧にもある 26 個に、説明の上で Notion に書き込むものはない。`notion-download-skill`・`notion-get-enabled-skills` は、スキルをダウンロードして使うよう促す。
+
+<a name="post-merge-5"></a>
+
+### 5. 読み取りと書き込みの確認
+
+4 と同じセッション。許可がどこから来たかは、2 と同じく `permissionDecision` で確かめた。
+
+| 順 | 呼んだもの | 結果 | 人間の答え |
+| --- | --- | --- | --- |
+| 1 | `notion-search`（短い語句、`page_size: 3`） | 確認は出ずに結果が返った。許可は auto mode の判定（`source: config`、`reasonType: classifier`） | — |
+| 2 | `notion-fetch`（`id: https://example.com/`） | 確認は出なかった（許可は 1 と同じ形）。Notion は `validation_error`（`URL type webpage not currently supported for fetch tool.`）を返し、外の URL を取りに行かなかった。引数で分ける PR は要らない | — |
+| 3 | `notion-fetch`（人間が作った使い捨てのページの ID） | 確認は出ずに、ページ（タイトルだけの空のページ）が返った | — |
+| 4 | `notion-update-page`（同じページ、`command: update_properties`、タイトルを今と同じ値に） | 確認が出た。フックの理由の文は、手元で通した出力と同じ（前段 5 行。区分は「Notion MCP の書き込み・変更」）。許可の記録は `source: user_temporary`、`grantScope: once`、`reasonCode: hook:PreToolUse`。タイトルは同じ値なので、ページは変わっていない | Yes（今回だけ） |
+| 5 | `notion-create-comment`（同じページ、短い `markdown`） | 確認が出た。人間が画面で、`"markdown": "KAD-20 hoo` と `k test (should have been answered No; delete if shown)"` の 2 行（フックが 70 桁で折り返した理由の文）を確かめた。拒否した呼び出しでは、記録にフックの出力と `permissionDecision` が残らなかった | No |
+| 6 | `notion-get-comments`（同じページ、`include_resolved: true`） | 確認は出なかった。ディスカッションは返らず、5 のコメントは付いていない（返ったのは `suggested_edits_status: upgrade_required` だけ） | — |
+
+使い捨てのページは、人間の求めと違ってプライベートではなく、チームスペースの直下にあった（3 の `path`）。4 で Yes が選ばれた後、5 の前に人間に進め方を確かめた。拒否の 2 つがツールの一覧にないことは、4 のとおり。
+
+<a name="post-merge-6-7"></a>
+
+### 6・7. close-out とほかの Mac
+
+6 は、この記録と、グローバルの `claude/CLAUDE.md` の Tools 節の 1 行、`.claude/rules/CLAUDE_CONFIG.md` の `notion-fetch` の記述を、close-out の PR に入れた。この文書は `done` にしたので、7（ほかの Mac で、セッションを閉じて pull し、Linear の `patch`、`notion-search`、使い捨てのページへの書き込みの確認を見る）の結果は Linear の KAD-20 に書く。
 
 <a name="pitfall-candidates"></a>
 
