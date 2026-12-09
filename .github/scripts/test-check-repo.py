@@ -2121,7 +2121,7 @@ class CheckRepoTests(unittest.TestCase):
     def test_connector_tool_names_come_from_the_hook(self):
         # 照らす名前はフックの 6 つの一覧（Linear と Notion の読み取り・確認・拒否）から読む（一覧を 1 か所に保つ）。
         # 読めなければ失敗する。
-        self.assertEqual(len(load_check_repo().connector_tool_names(self.root)), 150)
+        self.assertEqual(len(load_check_repo().connector_tool_names(self.root)), 142)
         self.write("claude/hooks/guard-connector-mcp.sh", "#!/bin/bash\n")
         self.assert_fails("FAIL connector-mcp")
 

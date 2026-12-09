@@ -54,15 +54,11 @@ LINEAR_ASK = frozenset((
 ))
 LINEAR_DENY = frozenset(("merge_diff", "submit_diff_review", "update_diff"))
 NOTION_READ = frozenset((
-    "notion-search", "notion-connector-search", "notion-fetch", "notion-ai-search", "notion-list-pages",
-    "notion-list-private-pages", "notion-list-shared-pages", "notion-list-favorite-pages",
-    "notion-list-recent-pages", "notion-list-page-backlinks", "notion-query-meeting-notes",
+    "notion-search", "notion-fetch", "notion-list-pages", "notion-list-page-backlinks", "notion-query-meeting-notes",
     "notion-query-data-sources", "notion-get-self", "notion-get-teams", "notion-get-groups", "notion-get-users",
-    "notion-get-tool-access", "notion-get-version-changes", "notion-view-version", "notion-get-comments",
-    "notion-get-suggested-edit", "notion-get-async-task", "notion-download-attachment",
+    "notion-get-tool-access", "notion-get-sidebar-tabs", "notion-get-version-changes", "notion-view-version",
+    "notion-get-comments", "notion-get-suggested-edit", "notion-get-async-task", "notion-download-attachment",
     "notion-get-file-download-urls", "notion-download-skill", "notion-get-enabled-skills", "notion-memory-search",
-    "notion-search-agents", "notion-query-sessions", "notion-search-sessions", "notion-get-session-status",
-    "notion-wait-session", "notion-list-session-events", "notion-read-session-event",
     "notion-calendar-list-calendars", "notion-calendar-list-events", "notion-calendar-list-coworkers-events",
     "notion-calendar-list-calendar-resources", "notion-calendar-list-contacts",
 ))
@@ -74,8 +70,10 @@ NOTION_ASK = frozenset((
     "notion-create-comment", "notion-update-comment", "notion-delete-comment", "notion-set-discussion-resolved",
     "notion-set-comment-reaction", "notion-create-suggested-edit", "notion-resolve-suggested-edit",
     "notion-create-file-upload", "notion-create-attachment", "notion-create-folder", "notion-update-folder",
-    "notion-convert-page-to-skill", "notion-upload-skill", "notion-update-enabled-skills", "notion-stop-session",
+    "notion-convert-page-to-skill", "notion-upload-skill", "notion-update-skill-settings",
+    "notion-update-page-favorites", "notion-update-sidebar-tabs", "notion-complete-mcp-setup",
     "notion-calendar-create-events", "notion-calendar-update-events", "notion-calendar-cancel-events",
+    "notion-get-context", "notion-get-setup-guide",
 ))
 NOTION_DENY = frozenset(("notion-spawn-session", "notion-send-message-to-session"))
 # コネクタの接頭辞（完全一致）ごとの表: 製品名、読み取り、確認、区分の例外（名前 → 区分）。
@@ -89,6 +87,8 @@ CONNECTORS = {
         "notion-calendar-create-events": "参加者に通知しうる変更",
         "notion-calendar-update-events": "参加者に通知しうる変更",
         "notion-calendar-cancel-events": "参加者に通知しうる変更",
+        # 確認に回す読み取り（返す指示や手順に従うよう促す）。一覧にないツールの区分は、誰も区分していない名前に残す。
+        "notion-get-context": "作業の内容を送る読み取り", "notion-get-setup-guide": "手順を返す読み取り",
     }),
 }
 # 拒否の文（名前は表の名前を入れる）。

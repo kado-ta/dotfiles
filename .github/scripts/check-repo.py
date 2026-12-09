@@ -331,7 +331,7 @@ GH_WRITE_MIN_TIMEOUT = 20
 STRICT_HOOK_KEYS = {"type", "command", "timeout", "onFailure"}
 # Linear と Notion の MCP（claude.ai のコネクタ、ツール名 mcp__claude_ai_Linear__*・mcp__claude_ai_Notion__*）。
 # hooks/guard-connector-mcp.sh が、コネクタごとの表（フックの LINEAR_READ などの 6 つの定数）に従って、読み取りの
-# 名前（Linear 39 個・Notion 39 個）だけを通し、拒否の 5 つを止め、それ以外を人間の確認に回す。
+# 名前（Linear 39 個・Notion 27 個）だけを通し、拒否の 5 つを止め、それ以外を人間の確認に回す。
 # - matcher は、サーバー名に linear か notion を含むツール（大文字・小文字を問わない）。公式のマーケットプレイスの
 #   linear・notion のプラグインはコネクタと同じ URL で、入れるとコネクタより先に使われ、ツール名が
 #   mcp__plugin_linear_linear__*・mcp__plugin_Notion_notion__* に変わる。matcher を名前で広げるのは、コネクタの

@@ -26,9 +26,10 @@ created: 2026-12-09
 | --- | --- | --- |
 | D1 | 表にあって一覧にない 15 個（読み取り 13 個、確認 2 個）を表から消す。後から一覧に出たら「一覧にないツール」として確認に回り、そのときのスキーマで区分し直す | ユーザー（2026-12-09）。代案の「旧名だけ消す」「全部残す」は採らない |
 | D2 | `notion-get-sidebar-tabs` を読み取りに、`notion-complete-mcp-setup`・`notion-update-page-favorites`・`notion-update-sidebar-tabs`・`notion-update-skill-settings` を確認に入れる | Issue の案。スキーマの説明で確かめた（[前提の実測](#premises)） |
-| D3 | `notion-get-context`・`notion-get-setup-guide` は表に入れず、確認に回したままにする | Issue の案。返す指示や手順に従うよう促し、`notion-get-context` は作業の内容を Notion に送る |
+| D3 | `notion-get-context`・`notion-get-setup-guide` は確認の表に入れ、区分の名前（「作業の内容を送る読み取り」「手順を返す読み取り」）を付ける。読み取りだが、返す指示や手順に従うよう促し、`notion-get-context` は作業の内容を Notion に送るので、確認に回す | ユーザー（2026-12-09、`/review` の指摘で変えた）。前は Issue の案のとおり表に入れず、「一覧にないツール」として確認に回していた。`notion-get-context` はサーバーが作業のたびに呼ぶよう促すので、その見出しが日常的に出て、誰も区分していない名前の合図にならなくなる。区分の例外の名前は確認の表にもある、という既存の不変条件を保つため、表の外のままにはしない |
 | D4 | 区分は、KAD-20 の research の「区分」の節をその場で直す（README の「ツールの一覧が変わったとき」の手順のとおり） | 仮定。グローバルの文書の規則（完了した作業文書は変えない）と食い違う。[食い違い](#discrepancy) |
 | D5 | レビューは `/review` と `/security-review`。plan の challenge と実装の後の Codex のレビューは行わない。challenge をサブエージェントで代えることもしない（未実施） | ユーザー（2026-12-09）。表の名前の出し入れだけで、判定の処理を変えないため |
+| D6 | README の Linear の見直しの合図（「数が 76 から変わった」）を、Notion の行と同じく、research の区分の名前（読み取り・確認の 73 個。拒否の 3 つは一覧に出ないので含めない）と照らす形にする | ユーザー（2026-12-09、`/review` の指摘）。前からの誤りで、今の一覧は 73 個なので、合図が誤って出ていた |
 
 <a name="tables"></a>
 
@@ -37,11 +38,10 @@ created: 2026-12-09
 | 区分 | 前 | 後 | 差 |
 | --- | --- | --- | --- |
 | 読み取り（確認なしで通す） | 39 | 27 | `notion-get-sidebar-tabs` を足し、13 個を消す |
-| 確認（書き込み・変更と区分の例外） | 33 | 35 | 4 個を足し、`notion-stop-session`・`notion-update-enabled-skills` を消す |
+| 確認（書き込み・変更と区分の例外） | 33 | 37 | 4 個（D2）と `notion-get-context`・`notion-get-setup-guide`（D3）を足し、`notion-stop-session`・`notion-update-enabled-skills` を消す |
 | 拒否 | 2 | 2 | 変えない（一覧にないが、`permissions.deny` とフックの両方に残す） |
-| 表に入れない（一覧にないツールとして確認） | 7 | 2 | `notion-get-context`・`notion-get-setup-guide` |
 
-読み取りの 27 個と確認の 35 個と表に入れない 2 個で、一覧の 64 個になる。
+読み取りの 27 個と確認の 37 個で、一覧の 64 個になる。
 
 消す 15 個: `notion-ai-search`・`notion-connector-search`・`notion-list-private-pages`・`notion-list-shared-pages`・`notion-list-favorite-pages`・`notion-list-recent-pages`・`notion-search-agents`・`notion-query-sessions`・`notion-search-sessions`・`notion-get-session-status`・`notion-wait-session`・`notion-list-session-events`・`notion-read-session-event`（読み取り）、`notion-stop-session`・`notion-update-enabled-skills`（確認）。
 
@@ -53,15 +53,17 @@ created: 2026-12-09
 
 | ファイル | 変えること |
 | --- | --- |
-| `claude/hooks/guard-connector-mcp.sh` | `NOTION_READ`・`NOTION_ASK` |
-| `claude/hooks/tests/test-guard-connector-mcp.sh` | 区分の写し、数の確かめ（39・33 → 27・35）、表に入れない 17 個（D1 の 15 個と D3 の 2 個）が確認に回る試験 |
-| `claude/README.md` | フックの一覧の行（217 行目）と「コネクタ」の節（377 行目）の読み取りの数、「既知の 74 個」（411 行目）、「Notion の確認で気をつけること」に `notion-update-sidebar-tabs`・`notion-update-skill-settings` の 2 行 |
+| `claude/hooks/guard-connector-mcp.sh` | `NOTION_READ`・`NOTION_ASK`、Notion の区分の例外（D3 の 2 個） |
+| `claude/hooks/tests/test-guard-connector-mcp.sh` | 区分の写し、数の確かめ（39・33 → 27・37）、消した 15 個（D1）が一覧にないツールとして確認に回る試験、D3 の 2 個の区分の名前の試験 |
+| `claude/README.md` | フックの一覧の行（217 行目）と「コネクタ」の節（377 行目）の読み取りの数、Linear の見直しの合図（398 行目、D6）、Notion の見直しの合図（「既知の 74 個」、412 行目）、「Notion の確認で気をつけること」に `notion-update-sidebar-tabs`・`notion-update-skill-settings`・`notion-get-context` の行 |
 | `.github/scripts/check-repo.py` | コメントの「Notion 39 個」（334 行目）。検査の処理は変えない（表はフックから読む） |
-| `.github/scripts/test-check-repo.py` | フックの表の名前の総数（150 → 140）。実装の途中で、タスク 3 の検査の失敗で見つけて足した（[test-report](test-report.md#checks)） |
-| `docs/work/20261208_KAD-20_notion-mcp/research-notion-tools.md` | 「区分」の節を今の表にし、表に入れない名前と消した名前とその理由を書く（D4） |
+| `.github/scripts/test-check-repo.py` | フックの表の名前の総数（150 → 142）。実装の途中で、タスク 3 の検査の失敗で見つけて足した（[test-report](test-report.md#checks)） |
+| `.claude/rules/CLAUDE_CONFIG.md` | 「区分の例外」の行に、D3 の 2 個と理由を足す（`/review` の後） |
+| `claude/skills/security-plan/PITFALLS.md` | `/review` で採用した指摘を、既存の 3 項目に戻す（タスク 4 の 3。項目は上限の 50 個なので足さない） |
+| `docs/work/20261208_KAD-20_notion-mcp/research-notion-tools.md` | 「区分」の節を今の表にし、確認に回す読み取りと消した名前とその理由を書く（D4） |
 | `docs/work/20261209_KAD-184_notion-tool-tables/plan.md`・`test-report.md` | この plan と試験の記録 |
 
-変えないもの: `claude/settings.json`（拒否の 2 つは変えない）、`check-repo.py` の `CONNECTOR_DENY`、`.claude/rules/CLAUDE_CONFIG.md`（数と消す名前を書いていない）、`.github/workflows/ci.yaml`（`claude/hooks` と `claude/hooks/tests/test-*.sh` は、もう `changes` の判定に入っている。2026-12-09 に確かめた）。
+変えないもの: `claude/settings.json`（拒否の 2 つは変えない）、`check-repo.py` の `CONNECTOR_DENY`、`.github/workflows/ci.yaml`（`claude/hooks` と `claude/hooks/tests/test-*.sh` は、もう `changes` の判定に入っている。2026-12-09 に確かめた）。
 
 <a name="tasks"></a>
 
@@ -104,6 +106,7 @@ created: 2026-12-09
 1. `/review` → 指摘の採否を決め、直したものを test-report に記録する。
 2. `/security-review` → 同じく記録する。
 3. 採用した指摘があれば、`security-plan` の 6 章のとおり、「落とし穴の候補」に記録し、PITFALLS.md に戻す。
+4. `/review` の後に D3 を変え、D6 を足した。テストの写し（`NOTION_ASK` に D3 の 2 個、区分の名前の試験）と名前の総数（142）を先に直し、フックの表と区分の例外を直す前に失敗することを確かめる。→ 確かめ: タスク 2 と 3 の確かめをやり直す。
 
 <a name="task-5"></a>
 
@@ -118,7 +121,7 @@ created: 2026-12-09
 1. この Mac: すべてのセッションを閉じてから、`~/dotfiles` で `git pull` する（KAD-20 と同じ。動いているセッションが、書き換えの途中のフックを読まないため）。`~/.claude/hooks` が main のチェックアウトを指し、フックが PR のマージのコミットと `cmp` で一致することを確かめる。
 2. 新しいセッションで:
    - `notion-get-sidebar-tabs` が確認なしで動く。
-   - 書き込みの 4 つ（`notion-complete-mcp-setup`・`notion-update-page-favorites`・`notion-update-sidebar-tabs`・`notion-update-skill-settings`）と `notion-get-context` で確認が出る。区分の名前を見て、No で答える（実行されない）。
+   - 書き込みの 4 つ（`notion-complete-mcp-setup`・`notion-update-page-favorites`・`notion-update-sidebar-tabs`・`notion-update-skill-settings`）と `notion-get-context` で確認が出る。区分の名前（書き込みの 4 つは「書き込み・変更」、`notion-get-context` は「作業の内容を送る読み取り」）を見て、No で答える（実行されない）。
 3. 結果を Linear の KAD-184 にコメントする。ほかの Mac は、次に pull するまで、前の表のまま動く（`notion-get-sidebar-tabs` が確認に回るだけで、確認なしで通る名前は増えない）。
 
 <a name="rollback"></a>
@@ -159,8 +162,8 @@ PITFALLS: 許可を提供元まで含めた完全な名前に結び付ける →
 | 境界の外で動くもの・受け取る側 | 読む・出すもの | 境界の内側から書けるか・渡せるか | 対策 |
 | --- | --- | --- | --- |
 | Notion のサーバー → Claude（`notion-get-sidebar-tabs` の応答） | 本人のサイドバーのタブと、足せる項目の一覧（ページやデータベースの名前を含みうる） | 名前は、編集できる人なら書き換えられる | ほかの読み取り（`notion-search` など）と同じく、中身は信頼しない入力として扱う（README の「読んだページの中身」の行） |
-| Notion のサーバー → Claude（`notion-get-context`・`notion-get-setup-guide` の応答） | Notion の側の指示や手順 | ワークスペースの指示は、Notion の管理者・本人が書ける | 確認に回したままにする（D3） |
-| Claude → Notion のサーバー（`notion-get-context` の `intent`） | 作業の内容 | — | 確認に回したままにする（D3） |
+| Notion のサーバー → Claude（`notion-get-context`・`notion-get-setup-guide` の応答） | Notion の側の指示や手順 | ワークスペースの指示は、Notion の管理者・本人が書ける | 確認に回し、区分の名前を付ける（D3） |
+| Claude → Notion のサーバー（`notion-get-context` の `intent`） | 作業の内容 | — | 確認に回し、区分の名前を付ける（D3） |
 
 <a name="security-failure"></a>
 
@@ -209,6 +212,8 @@ PITFALLS: リンクで配る設定は、pull の前にセッションを閉じ�
 | `notion read tool passes: <名前>`（残す 26 個） | 同上 | 出力なしで通る | 通る |
 
 D3 の 2 個（`notion unlisted tool asks: notion-get-context` など）は、今も確認に回るので、今のフックでも通る（区分を固定する試験）。タスク 1 の 3 で見る失敗は、上の 1 + 15 + 4 + 1 = 21 件。
+
+`/review` の後（タスク 4 の 4）: D3 の 2 個は、`NOTION_ASK` の写しのループで、区分の名前（「作業の内容を送る読み取り」「手順を返す読み取り」）で始まる確認を試す。フックに区分の例外だけを足した状態で、`hook lists match the pinned classification` と、区分の例外の名前が確認の表にあることの不変条件の 2 件が失敗することを確かめる。
 
 変えるもの: [変えるファイル](#files)。
 
