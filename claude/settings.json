@@ -207,6 +207,8 @@
       "Edit(~/.local/share/uv/**)",
       "Edit(~/.npm/**)",
       "Edit(~/Library/Caches/codex-handoff/**)",
+      "mcp__claude_ai_Notion__notion-spawn-session",
+      "mcp__claude_ai_Notion__notion-send-message-to-session",
       "mcp__claude_ai_Linear__merge_diff",
       "mcp__claude_ai_Linear__submit_diff_review",
       "mcp__claude_ai_Linear__update_diff"
@@ -350,11 +352,11 @@
         ]
       },
       {
-        "matcher": "^mcp__.*[Ll][Ii][Nn][Ee][Aa][Rr].*__",
+        "matcher": "^mcp__(?:(?![Ll][Ii][Nn][Ee][Aa][Rr]|[Nn][Oo][Tt][Ii][Oo][Nn]).)*([Ll][Ii][Nn][Ee][Aa][Rr]|[Nn][Oo][Tt][Ii][Oo][Nn]).*__",
         "hooks": [
           {
             "type": "command",
-            "command": "/bin/bash ~/.claude/hooks/guard-linear-mcp.sh",
+            "command": "/bin/bash ~/.claude/hooks/guard-connector-mcp.sh",
             "timeout": 10,
             "onFailure": "block"
           }
