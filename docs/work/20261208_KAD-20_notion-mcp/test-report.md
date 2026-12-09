@@ -150,11 +150,21 @@ created: 2026-12-09
 
 2026-12-09、HEAD `cdb6f5b`（上の修正と、80 列での確認の記録の後）で実行した。報告する指摘はなかった。報告の基準に届かなかったもの 2 件（この PR が作ったものではない）は、受け入れるリスクとして Linear の KAD-20 に記録した。
 
+<a name="review-2"></a>
+
+### 修正の後の Codex のレビュー
+
+2026-12-09、HEAD `cbb94a6`（上の修正と記録の後）を、Codex のレビュー（`/codex-handoff review`。このブランチの Codex の 4 回目）で見た。判定は「patch is incorrect」、指摘は P2 が 1 件。Codex の環境では、回帰テストと `secret-content` が一時ディレクトリを作れず、確かめられなかったと報告した。
+
+| # | 出どころ | 指摘の要旨 | 採否 | 対応 |
+| --- | --- | --- | --- | --- |
+| 23 | Codex P2 | `check-repo.py` の `same_names()` が `lower()` で名前を比べるので、APFS が同じ名前とみなす ASCII 以外の綴り（長い s の U+017F など）のスキルを拾えず、そのスキルの frontmatter の `hooks` を `connector-mcp` が見落とす | 採用 | `casefold()` で比べる。同じ関数を使う MCP の定義と agents の検査も直る。ディレクトリ名とファイル名に U+017F を使った試験を足し、直す前に 2 件とも狙った理由（`connector-mcp` が PASS）で失敗することを見た |
+
 <a name="checks"></a>
 
 ## 規約の確認（plan の Task 6 の Step 1・3）
 
-2026-12-09、レビューの修正と 80 列での確認の記録の後（HEAD `cdb6f5b`）で実行した。`origin/main` は、前に取り込んだ `19830e8` から進んでいなかったので、Step 3 の新しい取り込みはない（`5225c71` の取り込みで入ったのは KAD-95 の作業文書だけで、`claude/settings.json`・`CHECKS`・試験の雛形・`enabledPlugins`・`PreToolUse` は変わっていない）。フックの回帰テストは、`$TMPDIR` から絶対パスで、新しいシェルで実行した。
+2026-12-09、レビューの修正と 80 列での確認の記録の後（HEAD `cdb6f5b`）で実行し、[修正の後の Codex のレビュー](#review-2) の 23 を直した後（HEAD `cbb94a6` に `check-repo.py` と試験の修正を足した作業ツリー）でも実行した。下は後の結果で、前の結果との違いは `test-check-repo.py` の件数（329 件 → 331 件）だけ。`origin/main` は、前に取り込んだ `19830e8` から進んでいなかったので、Step 3 の新しい取り込みはない（`5225c71` の取り込みで入ったのは KAD-95 の作業文書だけで、`claude/settings.json`・`CHECKS`・試験の雛形・`enabledPlugins`・`PreToolUse` は変わっていない）。フックの回帰テストは、`$TMPDIR` から絶対パスで、新しいシェルで実行した。
 
 | コマンド | 結果 |
 | --- | --- |
@@ -165,12 +175,12 @@ created: 2026-12-09
 | `bash claude/hooks/tests/test-gh-read-token.sh` | pass=78 fail=0 |
 | `bash claude/hooks/tests/test-guard-additional-dirs.sh` | pass=17 fail=0 |
 | `bash claude/hooks/tests/test-guard-playwright-mcp.sh` | pass=51 fail=0 |
-| `bash claude/hooks/tests/test-guard-connector-mcp.sh` | pass=513 fail=0（時間を測る 12 件は、どれも 0.22 秒以内。8 MiB の引数名、12 万 8000 個の 59 文字の引数名、900 段の入れ子など） |
+| `bash claude/hooks/tests/test-guard-connector-mcp.sh` | pass=513 fail=0（時間を測る 12 件は、どれも 0.21 秒以内。8 MiB の引数名、12 万 8000 個の 59 文字の引数名、900 段の入れ子など） |
 | `bash claude/hooks/tests/test-check-vault-note.sh` | pass=27 fail=0 skip=1（Seatbelt の部分は sandbox の中では飛ばされる。このフックは変えていない） |
 | `bash claude/hooks/tests/test-compact-language.sh` | pass=22 fail=0 |
 | `/usr/bin/python3 -B claude/hooks/tests/test-judge-gh-api.py` | OK |
 | `python3 -B .github/scripts/check-repo.py` | 32 項目すべて PASS（`connector-mcp`・`security-plan`・`markdown-links` を含む。PITFALLS.md とこの記録を直した後にも実行した） |
-| `python3 -B .github/scripts/test-check-repo.py` | 329 件 OK |
+| `python3 -B .github/scripts/test-check-repo.py` | 331 件 OK |
 | `git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' \| xargs -0 shellcheck -S warning` | 指摘なし |
 | `actionlint` | 指摘なし |
 | `zizmor --offline .` | No findings |
@@ -197,5 +207,6 @@ created: 2026-12-09
 | 2026-12-09 | G | 防げた | 出力を照らす共通の照合を、すべての試験の補助（パイプで動かすもの・確認に回すもの）に当てたか | [実装のレビューの 14](#review) | PITFALLS.md |
 | 2026-12-09 | G | 一部 | 確認の画面の行の境目を、画面の幅を決めて（80 列）実測したか | [実装のレビューの 16](#review)、[80 列での確認](#pre-merge-80-columns) | PITFALLS.md |
 | 2026-12-09 | H | 防げた | 実装の途中や修正で変えた値（定数・上限・止める文）を、plan・design・README の記述とも照らし直したか | [実装のレビューの 18](#review) | PITFALLS.md |
+| 2026-12-09 | B | 防げた | 大文字・小文字を区別しないファイルシステムの名前を、言語の `lower()`（ASCII 以外を畳みきらない）ではなく `casefold()` で照らしたか | [修正の後の Codex のレビューの 23](#review-2) | PITFALLS.md |
 
 この PR で直したものは、上の行も含めて、すべて同じ PR で PITFALLS.md の既存の項目に足した（項目は上限の 50 のままで、根拠が 3 つを超えた項目は、古い根拠を外した）。plan で照らした項目（承認の材料、2 乗の時間、写しの一致、終了コードだけで判定しない）にも、同じ種類の指摘がまた出た。
