@@ -226,7 +226,7 @@ plan では 2 と 3 の答えを No としていたが、許可の記録は、�
 - フックの表との差（表は `NOTION_READ`・`NOTION_ASK`・`NOTION_DENY` をフックのファイルから読み、一覧の名前と比べた）:
   - 読み取りの表と一覧の両方にある名前は 26 個、確認の表と一覧の両方にある名前は 31 個。
   - 拒否の 2 つ（`notion-spawn-session`・`notion-send-message-to-session`）は一覧にない。エージェントのセッションのほかのツール（`notion-search-agents`・`notion-stop-session` など）も出ていないので、プラン（Plus）で出ていない見込み。deny・プラン・フックのどれで出ないのかは区別できない。拒否の照合で拾えない形の名前もないので、コネクタは外していない。
-  - 表にない名前は 7 個で、フックは一覧にない名前として確認に回す（[research の接続の後の照らし直し](research-notion-tools.md#after-connect)）。
+  - 表にない名前は 7 個で、フックは一覧にない名前として確認に回す（[research の接続の後の照らし直し](research-notion-tools.md#after-connect)）。表を一覧に合わせる作業は、Linear の KAD-184 で行う。
   - 表にあって一覧にない名前は 15 個。読み取りの表の 13 個（旧名の一覧の 4 つ、`notion-ai-search`、`notion-connector-search`、エージェントのセッションの 7 つ）と、確認の表の 2 つ（`notion-stop-session`、`notion-update-enabled-skills`）。
 - 引数の形: 64 個のスキーマを読んだ（ツールは呼んでいない。62 個はサブエージェントが読み、`notion-fetch`・`notion-search`・`notion-update-page`・`notion-create-comment`・`notion-create-attachment` は Claude も読んだ）。MCP の注記（`readOnlyHint` など）は見えない。
   - どのツールにも、追跡用の引数 `instructions_version`・`skill` がある。`notion-fetch` などは `additionalProperties` が `{}` で、定義にないキーも受け付ける。
