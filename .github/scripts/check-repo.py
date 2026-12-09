@@ -1070,8 +1070,9 @@ def connector_hook(hook):
 
 
 def same_names(parent, name):
-    """parent の子のうち、大文字・小文字を問わずに name と同じ名前のもの。"""
-    return sorted(path for path in parent.iterdir() if path.name.lower() == name) if parent.is_dir() else []
+    """parent の子のうち、大文字・小文字を問わずに name と同じ名前のもの。APFS は ASCII 以外の文字も畳む（長い s の
+    U+017F は s と同じ名前になる）ので、lower() ではなく casefold() で比べる。"""
+    return sorted(path for path in parent.iterdir() if path.name.casefold() == name) if parent.is_dir() else []
 
 
 def connector_definitions(root):

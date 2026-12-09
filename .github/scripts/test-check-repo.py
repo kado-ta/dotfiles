@@ -2298,6 +2298,19 @@ class CheckRepoTests(unittest.TestCase):
         self.write("claude/Skills/x/SKILL.md", SKILL_WITH_HOOKS, add=False)
         self.assert_fails("FAIL connector-mcp", "claude/Skills/x/SKILL.md: the frontmatter has hooks")
 
+    def test_skill_frontmatter_hooks_in_a_non_ascii_folded_directory_fail(self):
+        # APFS は ASCII 以外の文字も畳む（長い s の U+017F は s と同じ名前になる）。lower() では畳めないので、
+        # casefold() で照らす。
+        skills = "claude/" + chr(0x17F) + "kills"
+        (self.root / "claude/skills").rename(self.root / skills)
+        self.write(f"{skills}/x/SKILL.md", SKILL_WITH_HOOKS, add=False)
+        self.assert_fails("FAIL connector-mcp", f"{skills}/x/SKILL.md: the frontmatter has hooks")
+
+    def test_skill_frontmatter_hooks_in_a_non_ascii_folded_file_fail(self):
+        rel = "claude/skills/x/" + chr(0x17F) + "KILL.md"
+        self.write(rel, SKILL_WITH_HOOKS)
+        self.assert_fails("FAIL connector-mcp", f"{rel}: the frontmatter has hooks")
+
     def test_skill_hooks_outside_the_frontmatter_pass(self):
         # frontmatter のない SKILL.md と、本文にだけ hooks: がある SKILL.md は通す。
         for text in ("hooks:\n  PreToolUse: []\n", "---\nname: x\ndescription: x\n---\n\nhooks:\n  PreToolUse: []\n"):
