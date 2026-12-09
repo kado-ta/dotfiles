@@ -110,6 +110,7 @@ https://x.com/ai_database/status/2114184481951330365?s=12
   - Claude が操作して調べるとき（公開ページのスクリーンショット・スタイル値、JS で描画される文書、ローカルの画面の確認）は Playwright MCP（`mcp__playwright__*`）を使う。`filename`・`paths` 引数は付けない（フックが止める）。user スコープの定義だけを使い、プロジェクトの `.mcp.json` や `claude mcp add` で Playwright MCP を足すことは提案しない。
   - 繰り返す確認は、そのプロジェクトの `@playwright/test` にテストとして書き、実行は人間（通常ターミナル）か CI に任せる（sandbox の中ではブラウザが起動しない。`!` もセッションによっては sandbox の中で動く）。プロジェクトに Playwright がなければ、導入は提案に留める。
 - 静的なドキュメント参照（公式ドキュメント・MDN・GitHub README など、読むだけ）は `WebFetch` を使ってよい。`settings.json` の allow リストにないドメインは、取得前に許可を求める。
+- Notion のページは Notion のコネクタ（`mcp__claude_ai_Notion__*`）で読む。WebFetch では読めない。
 - `mcp__claude-in-chrome__*` ツールは使わない。
 - サイト・API の動作を通しで確かめる依頼では、画面とローカルのサーバーは上記の Playwright MCP で調べる（ローカルでない API には使わない）。gstack の `/review` の中の画面の確認はスキルの手順に従い、sandbox で止まったら、Playwright MCP で確かめるかをユーザーに聞く。
 - 今のブランチの差分のレビューには gstack の `/review` を使う。Codex レビューの方針は「Cross-model review (Codex)」のとおりで、これを置き換えない。
