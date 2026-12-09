@@ -185,6 +185,36 @@ created: 2026-12-09
 | `actionlint` | 指摘なし |
 | `zizmor --offline .` | No findings |
 
+<a name="post-merge"></a>
+
+## マージの後（plan のマージの後）
+
+PR 257 は、2026-12-09 06:42Z に `7b05409` でマージした。
+
+<a name="post-merge-1"></a>
+
+### 1. pull と入れた版
+
+- 人間が `git -C ~/dotfiles pull --ff-only` を実行した（15:43 JST）。このとき KAD-20 の worktree のセッションは開いたままだった。そのセッションでは、pull の後にコネクタのツールを呼んでいない。
+- 確かめたこと: main のチェックアウトの HEAD は `7b05409`。`~/.claude/settings.json` と `~/.claude/hooks` は main のチェックアウトへのリンクで、フックと設定の実体は PR のものと `cmp` で同じ。
+- 2 のセッション（`claude -w KAD-20-close-out`。main の `7b05409` から作った worktree）でも、リンク先を確かめた。`~/.claude/hooks/guard-connector-mcp.sh` は、worktree のフックと `cmp` で同じ。
+
+<a name="post-merge-2"></a>
+
+### 2. 新しいセッションでの Linear の確認
+
+2026-12-09、Claude Code 2.1.339、1 のセッションとは別の新しいセッション（auto mode）。入力は、先に手元で新しいフックと古いフック（`7b05409^1` の `claude/hooks/guard-linear-mcp.sh`）に通した。許可がどこから来たかは、セッションの記録の `permissionDecision` で確かめた。
+
+| 順 | 呼んだもの | 手元のフック（新 / 旧） | 結果 | 人間の答え |
+| --- | --- | --- | --- | --- |
+| 1 | `list_issues`（`team: KAD`、`limit: 1`） | 新・旧とも出力なし（exit 0） | 確認は出ずに結果が返った。許可は auto mode の判定（`source: config`、`reasonType: classifier`） | — |
+| 2 | `extract_images`（画像のない短い文） | 新・旧とも ask（外から取ってくる読み取り） | 確認が出た。許可の記録は `source: user_temporary`、`grantScope: once`、`reasonCode: hook:PreToolUse`。画像がないので、外からは何も取っていない（`No Linear upload images found`） | Yes（今回だけ） |
+| 3 | `save_issue`（`id: KAD-20` と、説明文にない文を置き換える `patch`。配列の表記は 158 文字、値は 55 文字と 48 文字） | 新: ask。前段は 5 行で、葉ごとのパス（`"patch"[0]."op"`・`"patch"[0]."old_string"`・`"patch"[0]."new_string"`）と値 / 旧: exit 2（`a list, object or number over 120 characters`） | 確認が出た。フックの理由の文は、手元で新しいフックに通した出力と同じ。許可の記録は 2 と同じ形。Linear は `Patch failed, nothing was saved`（置き換える文がない）を返し、何も保存していない | Yes（今回だけ） |
+| 4 | 拒否の 3 つ（`merge_diff`・`submit_diff_review`・`update_diff`）を、ToolSearch で名前を指定して探した | — | `No matching deferred tools found`。ツールの一覧にない | — |
+| 5 | 3 と同じ呼び出し（画面の見え方を確かめるため） | 3 と同じ | 確認が出た。人間が画面で、1 行目のツール名と前段の 5 行が、最後の `never applied"` まで切れずに出ていることを確かめた。`sha256:` の行と後段の見出しは出なかった（値はどれも 120 文字以下） | No |
+
+plan では 2 と 3 の答えを No としていたが、許可の記録は、人間が今回だけ許した形だった。2 は画像のない文、3 は説明文にない文を置き換える `patch` にしていたので、実行されても変わるものはなかった（3 は Linear が失敗を返した）。確認が出ることと、3 の確認が新しい版でだけ出ることは、記録とフックの出力で確かめた。画面の見え方は、5 で確かめた。
+
 <a name="pitfall-candidates"></a>
 
 ## 落とし穴の候補
