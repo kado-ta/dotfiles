@@ -107,6 +107,74 @@ created: 2026-12-09
 | 29 | 理由の文の試験が、前段と後段を分けていない | 採用 | 前段だけを見る照合を足し、パス・文字数・SHA-256 が同じ行の葉を指すことを見る |
 | 30 | 統合前に、本番の matcher での Notion の読み取り・確認・拒否を試していない | 一部採用 | Notion はマージの後につなぐので、統合前は回帰テストで代える。統合前の確認に、行の予算の境界の呼び出しを足す |
 
+<a name="review"></a>
+
+## 実装のレビュー（plan の Task 6 の Step 2）
+
+2026-12-09、HEAD `b324719`（Task 5 までの差分。`origin/main` の `751cdae` と比べた）を、gstack の `/review` と Codex（`/codex-handoff full` の review と challenge。このブランチの Codex の 2 回目と 3 回目）で、並行して見た。
+
+- `/review` の読み手: Claude の Critical の読み取り、専門 4（Testing・Security・State Machines・Simplification）、横断の防御、端のケースの監査。Testing と State Machines は指摘なし（State Machines は、フックの判定の 12 の組み合わせすべてに試験があることを確かめた）。
+- Codex の review: 判定は「patch is incorrect」。指摘は P2 が 2 件（下の 1・2）。Codex の環境では、回帰テストと `secret-content` が一時ディレクトリを作れず、確かめられなかったと報告した。
+- Codex の challenge（main と比べた後退の観点）: Linear の呼び出しが、拒否や確認から通過に変わる後退はなかった（Linear の読み取りの名前は main と同じで、main の matcher に当たる名前は HEAD の matcher にも当たる）。
+
+| # | 出どころ | 指摘の要旨 | 採否 | 対応 |
+| --- | --- | --- | --- | --- |
+| 1 | Critical・Security・端のケース・Codex（review、challenge） | 後段で全文を出す 121〜400 文字の文字列に、結合の単位の上限（8 個の表記）が効かなかった（前段と、400 文字を超える文字列の先頭・末尾には効いていた） | 採用 | 全文の経路も結合の単位で数え、上限を超えれば止める（`8e4b569`）。後段のパスも、前段と同じ表記の切れ目で分ける（`6281752`） |
+| 2 | Critical・端のケース・Codex（review、challenge） | 展開するオブジェクトの兄弟のキーを照らしていなかった。見た目が同じ 2 つのキーの片方を全文で、片方を展開して出すと、止まらずに確認に回った（main では止まっていた入力） | 採用 | 最上位・展開するオブジェクト・短い部分木で、キーを順に照らしてから子に下りる（`8e4b569`・`6281752`） |
+| 3 | Critical・Codex（challenge） | 値の中に後段の見出しの文を入れると、折り返しで前段の行が見出しと同じ書き出しになり、その後ろの前段が、切れてよい後段に見えた | 採用 | 前段に見出しの書き出しの句（NFKC と casefold で同じものも）があれば止める（`8e4b569`） |
+| 4 | Codex（challenge） | 半角の濁点・半濁点と、絵文字の肌の色の修飾子が、前の文字と別の単位になり、行の折り返しで分かれうる（main からある） | 採用（ユーザーがこの PR で直すと決めた） | 前の文字と同じ単位にする（`8e4b569`） |
+| 5 | Codex（challenge） | 文字列の初めの結合文字が、開きの引用符に重なって見える（main からある） | 採用（同上） | 乗る文字のない結合文字を `\uXXXX` にする（`8e4b569`）。後段のパスも同じ（`6281752`） |
+| 6 | Codex（challenge） | 文字の幅の数え違い。ターミナルの幅の表が、フックの Python（Unicode 13）の表より新しいと、少なく数えた行が画面で折り返される（main からある） | 採用 | 東アジアの幅が狭い文字と半角の文字だけを 1 桁、ほかを 2 桁と数える（`8e4b569`） |
+| 7 | 端のケース | 右から左に書く文字（ヘブライ文字・アラビア文字）がそのまま出て、ターミナルによっては並びが入れ替わって見える | 採用（ユーザーの判断） | 双方向の種別が R・AL・AN の文字を `\uXXXX` にする（`8e4b569`） |
+| 8 | 横断の防御・端のケース | `connector-mcp` が、スキルの frontmatter に書いたフックを見ていなかった（今は当たるスキルはない） | 採用（ユーザーの判断） | `claude/skills`・`.claude/skills` の SKILL.md の frontmatter に最上位のキー `hooks` があれば失敗にする（`420e78e`）。CLAUDE.md に禁止事項を足した（`1432fb5`） |
+| 9 | 横断の防御 | `check-repo.py` の `CONNECTOR_DENY`（`permissions.deny` に置く 5 つ）は、フックの拒否の一覧の写しなのに、一致を確かめていなかった | 採用 | フックの `LINEAR_DENY`・`NOTION_DENY` を読み、一致を確かめる（`420e78e`） |
+| 10 | 横断の防御 | 止める文（`UNSHOWN`）が数の項目を挙げていたが、数は解析の段階で別の固定の文で止まり、その文には届かない（止める側なので、守りは保たれていた） | 採用 | `UNSHOWN` から数の項目を外し、後段の見出しに似た文の項目を足した（`8e4b569`）。README で書き分けた（`1432fb5`） |
+| 11 | Codex（challenge） | `check-repo.py` の重複キーの検査が、キーの数の 2 乗の時間だった | 採用 | 集合を使った 1 回の走査にした（`420e78e`） |
+| 12 | Codex（challenge） | フックの登録の matcher の正規表現が、キーワードを多く並べた名前で、後戻りが長さの 2 乗になる（main からある） | 採用（ユーザーの判断） | `mcp__` の後の最初のキーワードの位置で決まる形にした。前の式と同じ名前に当たることを、試験で比べる（`420e78e`） |
+| 13 | Codex（challenge） | Python が起動できないときの経路（入力の読み捨てと、bash の診断の出力） | 一部採用 | 読み捨てを `/bin/cat` にした。bash の診断は入力の値を含まないので残した（`8e4b569`） |
+| 14 | Codex（challenge） | 試験の補強: 読み取りの名前に 121 桁の整数を渡す件、パイプで動かす件の出力の照合、ask の標準エラーの照合、JSON のエスケープで書いた Notion の定義 | 採用 | 足した（`8e4b569`・`420e78e`） |
+| 15 | Codex（challenge） | 試験の分け方（幅を超える行と早めの打ち切りを分ける）、`check-repo.py` の名前の全件の照合の分岐 | 不採用 | 前者は守りの穴ではない。後者は、完全一致の一覧はキーワードで先に止まり、将来に備える話 |
+| 16 | Codex（challenge） | 80 列のターミナルで、行の予算の境目を実測していない | 採用（ユーザーの判断で、直した後に測る） | [80 列での確認](#pre-merge-80-columns) の A・B で測った |
+| 17 | 端のケース | 引用符を `\"` にする守りは、理由の文がそのまま描かれることを前提にしているが、その実測がない | 採用 | [80 列での確認](#pre-merge-80-columns) の C で確かめた |
+| 18 | Codex（challenge） | 文書と実装の食い違い（revert で外れる deny の数、design の 7 章のサーバー単位の allow、短い部分木の見た目が同じキーで止まること、plan の古い値、README の止まる場合・1 行目の行数・400 文字の数え方・数と重複キーの文） | 採用 | 直した（`1432fb5`） |
+| 19 | Codex（challenge） | 見た目が似た、別の文字体系の文字 | 不採用 | 見た目が同じキーの判定は NFKC と casefold の範囲とし、design の 10 章の受け入れるリスクに書いた |
+| 20 | Codex（challenge） | 補助平面の文字を書き換えた表記が JSON の表記でない。とても小さい数の表記が `0.0` と出る | 不採用 | 前者は人が読み違えない。後者は、フックに届く数は Claude Code が数にした後の表記 |
+| 21 | 端のケース | 登録の経路に関するもの | 不採用（受け入れ済み。詳細は KAD-20） | — |
+| 22 | Simplification（助言） | 短い値を作る 2 つの関数が、ほぼ同じ処理を重ねている | 不採用 | 一本化すると、短い値の上限が引用符 2 文字分変わり、境界の試験と前段の数え方に触れる。振る舞いを変えうる整理は、この PR では行わない |
+
+修正の後の規約の確認の結果は、[規約の確認](#checks) にある。
+
+<a name="security-review"></a>
+
+### `/security-review`
+
+2026-12-09、HEAD `cdb6f5b`（上の修正と、80 列での確認の記録の後）で実行した。報告する指摘はなかった。報告の基準に届かなかったもの 2 件（この PR が作ったものではない）は、受け入れるリスクとして Linear の KAD-20 に記録した。
+
+<a name="checks"></a>
+
+## 規約の確認（plan の Task 6 の Step 1・3）
+
+2026-12-09、レビューの修正と 80 列での確認の記録の後（HEAD `cdb6f5b`）で実行した。`origin/main` は、前に取り込んだ `19830e8` から進んでいなかったので、Step 3 の新しい取り込みはない（`5225c71` の取り込みで入ったのは KAD-95 の作業文書だけで、`claude/settings.json`・`CHECKS`・試験の雛形・`enabledPlugins`・`PreToolUse` は変わっていない）。フックの回帰テストは、`$TMPDIR` から絶対パスで、新しいシェルで実行した。
+
+| コマンド | 結果 |
+| --- | --- |
+| `bash claude/hooks/tests/test-protect-main-branch.sh` | pass=131 fail=0 |
+| `bash claude/hooks/tests/test-validate-command.sh` | pass=29 fail=0 |
+| `bash claude/hooks/tests/test-ask-gh-pr-write.sh` | pass=94 fail=0 |
+| `bash claude/hooks/tests/test-ask-shared-tree-git.sh` | pass=111 fail=0 |
+| `bash claude/hooks/tests/test-gh-read-token.sh` | pass=78 fail=0 |
+| `bash claude/hooks/tests/test-guard-additional-dirs.sh` | pass=17 fail=0 |
+| `bash claude/hooks/tests/test-guard-playwright-mcp.sh` | pass=51 fail=0 |
+| `bash claude/hooks/tests/test-guard-connector-mcp.sh` | pass=513 fail=0（時間を測る 12 件は、どれも 0.22 秒以内。8 MiB の引数名、12 万 8000 個の 59 文字の引数名、900 段の入れ子など） |
+| `bash claude/hooks/tests/test-check-vault-note.sh` | pass=27 fail=0 skip=1（Seatbelt の部分は sandbox の中では飛ばされる。このフックは変えていない） |
+| `bash claude/hooks/tests/test-compact-language.sh` | pass=22 fail=0 |
+| `/usr/bin/python3 -B claude/hooks/tests/test-judge-gh-api.py` | OK |
+| `python3 -B .github/scripts/check-repo.py` | 32 項目すべて PASS（`connector-mcp`・`security-plan`・`markdown-links` を含む。PITFALLS.md とこの記録を直した後にも実行した） |
+| `python3 -B .github/scripts/test-check-repo.py` | 329 件 OK |
+| `git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' \| xargs -0 shellcheck -S warning` | 指摘なし |
+| `actionlint` | 指摘なし |
+| `zizmor --offline .` | No findings |
+
 <a name="pitfall-candidates"></a>
 
 ## 落とし穴の候補
@@ -119,3 +187,15 @@ created: 2026-12-09
 | 2026-12-09 | G | 防げた | 名前を変える作業で、失敗の確かめが、狙った判定ではなく、改名の前のファイルの読み込みで失敗していないか | [challenge の #19](#plan-challenge-1) | PITFALLS.md |
 | 2026-12-09 | D | 防げた | リンクで配る設定を pull で切り替える間、動いているセッションが読みかけの設定でフックを失わないか（切り替えの前にセッションを閉じる） | [challenge の #21](#plan-challenge-1) | PITFALLS.md |
 | 2026-12-09 | G | 防げた | フックの出力の試験が、判断のキーだけでなく、出力のほかのキー（引数の書き換えなど）と、空であるべき出力先も照らしているか | [challenge の #27](#plan-challenge-1) | PITFALLS.md |
+| 2026-12-09 | G | 一部 | 同じ値を画面に出す経路（全文・先頭と末尾・パス）が複数あるとき、上限と書き換えを経路ごとに当て、経路ごとに試験を置いたか | [実装のレビューの 1](#review) | PITFALLS.md |
+| 2026-12-09 | A | 防げた | 見た目が同じ名前の照合を、表示の形（全文で出す・展開する）の組み合わせにも当てたか | [実装のレビューの 2](#review) | PITFALLS.md |
+| 2026-12-09 | A | 防げない | 承認の材料を区切る見出し（ここから先は切れてよい、など）を、入力の値で作らせないか | [実装のレビューの 3](#review) | PITFALLS.md |
+| 2026-12-09 | B | 一部 | 文字の表示の単位・向き・幅を、カテゴリーや 1 つの版の表だけで決めていないか（結合文字のカテゴリーでない修飾子、乗る文字のない結合文字、右から左に書く文字、数える側と描く側の幅の表の版の違い） | [実装のレビューの 4〜7](#review) | PITFALLS.md |
+| 2026-12-09 | C | 防げた | 長さの 2 乗の処理を、守りの本体だけでなく、検査のスクリプトとフックの登録の正規表現（後戻り）でも確かめたか | [実装のレビューの 11・12](#review) | PITFALLS.md |
+| 2026-12-09 | H | 防げた | 検査・テスト・止める文が実装の写し（一覧や理由）を持つなら、実装と一致することを確かめるか | [実装のレビューの 9・10](#review) | PITFALLS.md |
+| 2026-12-09 | A | 一部 | 同じ対象に当たるフックを登録できる場所（設定のスコープ、プラグイン、スキルとサブエージェントの frontmatter）をすべて挙げたか | [実装のレビューの 8](#review) | PITFALLS.md |
+| 2026-12-09 | G | 防げた | 出力を照らす共通の照合を、すべての試験の補助（パイプで動かすもの・確認に回すもの）に当てたか | [実装のレビューの 14](#review) | PITFALLS.md |
+| 2026-12-09 | G | 一部 | 確認の画面の行の境目を、画面の幅を決めて（80 列）実測したか | [実装のレビューの 16](#review)、[80 列での確認](#pre-merge-80-columns) | PITFALLS.md |
+| 2026-12-09 | H | 防げた | 実装の途中や修正で変えた値（定数・上限・止める文）を、plan・design・README の記述とも照らし直したか | [実装のレビューの 18](#review) | PITFALLS.md |
+
+この PR で直したものは、上の行も含めて、すべて同じ PR で PITFALLS.md の既存の項目に足した（項目は上限の 50 のままで、根拠が 3 つを超えた項目は、古い根拠を外した）。plan で照らした項目（承認の材料、2 乗の時間、写しの一致、終了コードだけで判定しない）にも、同じ種類の指摘がまた出た。
