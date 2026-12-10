@@ -48,14 +48,11 @@ LINEAR_ASK=(save_comment save_document save_issue save_issue_label save_mileston
   prepare_attachment_upload prepare_file_upload share_issue unshare_issue share_document unshare_document
   save_diff_comment delete_diff_comment resolve_diff_thread mark_notification extract_images)
 LINEAR_DENY=(merge_diff submit_diff_review update_diff)
-NOTION_READ=(notion-search notion-connector-search notion-fetch notion-ai-search notion-list-pages
-  notion-list-private-pages notion-list-shared-pages notion-list-favorite-pages notion-list-recent-pages
-  notion-list-page-backlinks notion-query-meeting-notes notion-query-data-sources notion-get-self notion-get-teams
-  notion-get-groups notion-get-users notion-get-tool-access notion-get-version-changes notion-view-version
-  notion-get-comments notion-get-suggested-edit notion-get-async-task notion-download-attachment
-  notion-get-file-download-urls notion-download-skill notion-get-enabled-skills notion-memory-search
-  notion-search-agents notion-query-sessions notion-search-sessions notion-get-session-status notion-wait-session
-  notion-list-session-events notion-read-session-event notion-calendar-list-calendars notion-calendar-list-events
+NOTION_READ=(notion-search notion-fetch notion-list-pages notion-list-page-backlinks notion-query-meeting-notes
+  notion-query-data-sources notion-get-self notion-get-teams notion-get-groups notion-get-users notion-get-tool-access
+  notion-get-sidebar-tabs notion-get-version-changes notion-view-version notion-get-comments notion-get-suggested-edit
+  notion-get-async-task notion-download-attachment notion-get-file-download-urls notion-download-skill
+  notion-get-enabled-skills notion-memory-search notion-calendar-list-calendars notion-calendar-list-events
   notion-calendar-list-coworkers-events notion-calendar-list-calendar-resources notion-calendar-list-contacts)
 NOTION_ASK=(notion-create-pages notion-create-meeting-note notion-link-meeting-note-to-calendar-event
   notion-update-page notion-move-pages notion-duplicate-page notion-delete-pages notion-restore-pages
@@ -63,15 +60,23 @@ NOTION_ASK=(notion-create-pages notion-create-meeting-note notion-link-meeting-n
   notion-create-view notion-update-view notion-delete-databases notion-create-comment notion-update-comment
   notion-delete-comment notion-set-discussion-resolved notion-set-comment-reaction notion-create-suggested-edit
   notion-resolve-suggested-edit notion-create-file-upload notion-create-attachment notion-create-folder
-  notion-update-folder notion-convert-page-to-skill notion-upload-skill notion-update-enabled-skills
-  notion-stop-session notion-calendar-create-events notion-calendar-update-events notion-calendar-cancel-events)
+  notion-update-folder notion-convert-page-to-skill notion-upload-skill notion-update-skill-settings
+  notion-update-page-favorites notion-update-sidebar-tabs notion-complete-mcp-setup notion-calendar-create-events
+  notion-calendar-update-events notion-calendar-cancel-events notion-get-context notion-get-setup-guide)
 NOTION_DENY=(notion-spawn-session notion-send-message-to-session)
+# Names taken out of the tables because the tool list after connecting (2026-12-09, Plus plan) does not have them. If
+# they come back, they ask as unknown tools until they are classified again.
+NOTION_REMOVED=(notion-ai-search notion-connector-search notion-list-private-pages notion-list-shared-pages
+  notion-list-favorite-pages notion-list-recent-pages notion-search-agents notion-query-sessions notion-search-sessions
+  notion-get-session-status notion-wait-session notion-list-session-events notion-read-session-event
+  notion-stop-session notion-update-enabled-skills)
 
 [ "${#LINEAR_READ[@]}" -eq 39 ] && ok 'linear read list has 39 names' || ng "linear read list has ${#LINEAR_READ[@]} names"
 [ "${#LINEAR_ASK[@]}" -eq 34 ] && ok 'linear ask list has 34 names' || ng "linear ask list has ${#LINEAR_ASK[@]} names"
-[ "${#NOTION_READ[@]}" -eq 39 ] && ok 'notion read list has 39 names' || ng "notion read list has ${#NOTION_READ[@]} names"
-[ "${#NOTION_ASK[@]}" -eq 33 ] && ok 'notion ask list has 33 names' || ng "notion ask list has ${#NOTION_ASK[@]} names"
+[ "${#NOTION_READ[@]}" -eq 27 ] && ok 'notion read list has 27 names' || ng "notion read list has ${#NOTION_READ[@]} names"
+[ "${#NOTION_ASK[@]}" -eq 37 ] && ok 'notion ask list has 37 names' || ng "notion ask list has ${#NOTION_ASK[@]} names"
 [ "${#NOTION_DENY[@]}" -eq 2 ] && ok 'notion deny list has 2 names' || ng "notion deny list has ${#NOTION_DENY[@]} names"
+[ "${#NOTION_REMOVED[@]}" -eq 15 ] && ok 'notion removed names: 15' || ng "notion removed names: ${#NOTION_REMOVED[@]}"
 
 # check.py writes inputs (gen: JSON of a Python expression, raw: the expression's string as is) and checks an ask
 # decision (ask <stdout-file> [options]). Options: --starts/--has/--lacks <text>, the same with -py <expression>,
@@ -333,10 +338,18 @@ for name in "${NOTION_ASK[@]}"; do
     notion-create-file-upload) label=ローカルのファイルを送る準備 ;;
     notion-calendar-create-events | notion-calendar-update-events | notion-calendar-cancel-events)
       label=参加者に通知しうる変更 ;;
+    # Reads that ask: they keep the unknown-tool label free for names nobody has classified.
+    notion-get-context) label=作業の内容を送る読み取り ;;
+    notion-get-setup-guide) label=手順を返す読み取り ;;
     *) label=書き込み・変更 ;;
   esac
   input "$T/in.json" "ev(N + '$name', {})"
   expect_ask "notion write tool asks: $name" "$T/in.json" --starts "Notion MCP の${label}: ${N}${name}。引数: なし"
+done
+# Names removed from the tables ask as unknown tools: the read names among them no longer pass.
+for name in "${NOTION_REMOVED[@]}"; do
+  input "$T/in.json" "ev(N + '$name', {})"
+  expect_ask "notion removed tool asks: $name" "$T/in.json" --starts "Notion MCP の一覧にないツール: ${N}${name}。引数: なし"
 done
 
 # Denied tools block with the name from the table, never with the notation of the input.

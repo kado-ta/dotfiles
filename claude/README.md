@@ -214,7 +214,7 @@ mise run claude:update
 | `hooks/ask-shared-tree-git.sh`   | PreToolUse（Bash）                                 | ブランチの切り替えなど作業ツリーの状態を動かす git 操作の前に、同じ作業ツリーで別の Claude セッションが動いていれば人間の承認に回す。検査できないときは何もしない                                                                         |
 | `hooks/guard-additional-dirs.sh` | PreToolUse（Edit・Write・MultiEdit・NotebookEdit） | `~/.gstack/projects`（`additionalDirectories`）が symlink に差し替えられているあいだ、Edit・Write 系のツールをすべてブロックする                                                                                                          |
 | `hooks/guard-playwright-mcp.sh`  | PreToolUse（`mcp__playwright__.*`）                | Playwright MCP の呼び出しのうち、ローカルのファイルを指す `filename`・`paths` 引数を含むものと、`url` が `file:` で始まるもの、Crit のポート（47800〜47829）を指すものをブロックする。入力を検査できないときもブロックする                |
-| `hooks/guard-connector-mcp.sh`   | PreToolUse（サーバー名に `linear` か `notion` を含む MCP） | Linear のコネクタの読み取りの 39 個と Notion のコネクタの読み取りの 39 個だけを通し、Linear の `merge_diff`・`submit_diff_review`・`update_diff` と Notion の `notion-spawn-session`・`notion-send-message-to-session` をブロックし、それ以外（一覧にない名前、コネクタ以外のサーバー）は人間の確認に回す。確認の画面に引数の要約を出す（[詳細](#connector-mcp)） |
+| `hooks/guard-connector-mcp.sh`   | PreToolUse（サーバー名に `linear` か `notion` を含む MCP） | Linear のコネクタの読み取りの 39 個と Notion のコネクタの読み取りの 27 個だけを通し、Linear の `merge_diff`・`submit_diff_review`・`update_diff` と Notion の `notion-spawn-session`・`notion-send-message-to-session` をブロックし、それ以外（一覧にない名前、コネクタ以外のサーバー）は人間の確認に回す。確認の画面に引数の要約を出す（[詳細](#connector-mcp)） |
 | `hooks/check-vault-note.sh`      | PostToolUse（Edit・Write・MultiEdit）              | Vault（`~/Obsidian/main`）の `.md` を Edit・Write したとき、dotfiles の写しを Seatbelt の中で実行し、誤りを Claude に伝える。Vault の点検スクリプトが写しと違えば実行しない（[詳細](#vault-note-check)）                                  |
 | `hooks/herdr-agent-state.sh`     | SessionStart                                       | herdr 上で起動したセッションの開始を herdr に通知する。herdr が生成・管理するため、直接編集しない                                                                                                                                         |
 | `hooks/gh-read-token.sh`         | SessionStart                                       | sandbox 内の Bash に、作業中のリポジトリの owner 用の読み取り専用トークンを `GH_TOKEN` として渡す。git の資格情報ヘルパー（`gh-read-credential.sh`）も設定する                                                                                                                                      |
@@ -374,7 +374,7 @@ headless のブラウザを止めるサイトもある（login.salesforce.com �
 
 Linear と Notion は、claude.ai のコネクタ（Claude Code ではツール名 `mcp__claude_ai_Linear__*`・`mcp__claude_ai_Notion__*`）だけでつなぐ。`claude mcp add`・`.mcp.json`・プラグインでは足さない。同じ URL のサーバーはコネクタより先に使われてツール名が変わり、deny が効かなくなるため。公式のマーケットプレイスの `linear` と `notion` のプラグイン、`notion-workspace-plugin` は入れない。ほかのプロジェクトの `.mcp.json` に Linear や Notion のサーバーがあっても承認しない。設計の理由は [.claude/rules/CLAUDE_CONFIG.md](../.claude/rules/CLAUDE_CONFIG.md#connector-mcp)、経緯は [KAD-25 の plan](../docs/work/20261202_KAD-25_linear-mcp-guard/plan.md) と [KAD-20 の design](../docs/work/20261208_KAD-20_notion-mcp/design.md) にある。
 
-- フック `hooks/guard-connector-mcp.sh`: コネクタごとの表に従い、読み取りの 39 個（Linear）と 39 個（Notion）だけを確認なしで通し、拒否の名前と、表示できない・確かめられない入力は止め、それ以外は人間の確認に回す。区分は [research-linear-tools.md](../docs/work/20261202_KAD-25_linear-mcp-guard/research-linear-tools.md#classification) と [research-notion-tools.md](../docs/work/20261208_KAD-20_notion-mcp/research-notion-tools.md#classification) にある。`claude -p` など確認に答える人がいないセッションでは、書き込みは拒否される。
+- フック `hooks/guard-connector-mcp.sh`: コネクタごとの表に従い、読み取りの 39 個（Linear）と 27 個（Notion）だけを確認なしで通し、拒否の名前と、表示できない・確かめられない入力は止め、それ以外は人間の確認に回す。区分は [research-linear-tools.md](../docs/work/20261202_KAD-25_linear-mcp-guard/research-linear-tools.md#classification) と [research-notion-tools.md](../docs/work/20261208_KAD-20_notion-mcp/research-notion-tools.md#classification) にある。`claude -p` など確認に答える人がいないセッションでは、書き込みは拒否される。
 - `settings.json` の `permissions.deny` の 5 つ: Linear の `mcp__claude_ai_Linear__merge_diff`・`submit_diff_review`・`update_diff`（GitHub の PR のマージ・承認・文面の変更とクローズに当たる）と、Notion の `mcp__claude_ai_Notion__notion-spawn-session`・`notion-send-message-to-session`（Notion AI のエージェントの起動と指示。起動したエージェントのその後の書き込みは、このフックを通らない）。フックも、どのサーバーの同じ名前でも止める。
 - `check-repo.py` の `connector-mcp`: フックの登録と deny、Linear と Notion のツールに当たるほかの PreToolUse のフックと PermissionRequest のフックがないこと（ほかのフックの matcher は、完全一致の一覧か、サーバー名に `linear` も `notion` も含まない `mcp__<サーバー>__.*` だけを通す）、dotfiles の定義（`mcp/*.json` の中身とファイル名、リポジトリのルートの `.mcp.json`、`settings.json` の `enabledPlugins`）に `linear`・`notion` という文字列がないことを確かめる。`permissions.deny` の 5 つがフックの拒否の一覧（`LINEAR_DENY`・`NOTION_DENY`）と一致することも確かめる。スキルの frontmatter（`claude/skills/*/SKILL.md` と `.claude/skills/*/SKILL.md`）に `hooks` を書くと失敗する（スキルのフックも Linear・Notion のツールで動きうるため。フックは `settings.json` に登録する）。この判定は行の形で見るので、YAML のすべての書き方は拾わない。ほかのプロジェクトの `.mcp.json` と `~/.claude.json` の登録は見ない。
 
@@ -395,7 +395,7 @@ Linear と Notion は、claude.ai のコネクタ（Claude Code ではツール�
 - Linear と Notion の確認には、理由の文が出るターミナルの画面で答える（VS Code の拡張や Remote Control の画面に理由の文が出るかは、確かめていない）。
 - 「Yes, and don't ask again」は選ばない。選んでもフックの確認は外れないが、保存された allow の規則が、フックを外した後に効く。
 
-ツールの一覧が変わったとき（Claude Code のツールの一覧で、`mcp__claude_ai_Linear__` で始まるものの数が 76 から変わった、説明や引数が変わった）は、区分を見直し、フック・回帰テスト・research を同じ PR で直す。一覧にない新しいツールは、見直すまで確認に回る。見直すときは、`/mcp` のツールの一覧の注記（`read-only`・`destructive`・`open-world`）とも照らす。注記はサーバーの申告で、フックには渡らないので、決め手にはしない（2026-12-02 には、確認なしで通す 39 個のうち `whoami` 以外が `read-only` で、確認に回すものと止めるものに `read-only` はなかった。`extract_images` は `read-only · open-world` で、取りに行く先を Claude が決められるので確認に回す）。
+ツールの一覧が変わったとき（Claude Code のツールの一覧で、`mcp__claude_ai_Linear__` で始まる名前が、[research-linear-tools.md の区分](../docs/work/20261202_KAD-25_linear-mcp-guard/research-linear-tools.md#classification) の読み取り・確認の名前の 73 個と変わった、説明や引数が変わった）は、区分を見直し、フック・回帰テスト・research を同じ PR で直す。拒否の 3 つは一覧に出ないので、73 個に含めない（2026-12-09 に確かめた）。一覧にない新しいツールは、見直すまで確認に回る。見直すときは、`/mcp` のツールの一覧の注記（`read-only`・`destructive`・`open-world`）とも照らす。注記はサーバーの申告で、フックには渡らないので、決め手にはしない（2026-12-02 には、確認なしで通す 39 個のうち `whoami` 以外が `read-only` で、確認に回すものと止めるものに `read-only` はなかった。`extract_images` は `read-only · open-world` で、取りに行く先を Claude が決められるので確認に回す）。
 
 Notion の確認で気をつけること:
 
@@ -403,12 +403,14 @@ Notion の確認で気をつけること:
 - `notion-delete-comment` を戻せるかは書かれていないので、戻せないとみなす。最後の 1 件なら、スレッドごと消える。
 - `notion-restore-version` は、その時点より後の他人の編集も戻し、その後のコメントを消す。
 - `notion-move-pages` は、移した先の親のアクセス権を引き継ぐ（見える人が変わる）。
-- `notion-update-data-source` は、省いた選択肢を消す。
+- `notion-update-data-source` は、省いた選択肢を消す。`notion-update-sidebar-tabs` も、サイドバーのタブの一覧を置き換え、省いたタブや項目を消す。
+- `notion-update-skill-settings` は、Notion Skill を、MCP でつないだエージェント（Claude Code も含む）に見せるかも変える（`use_in_connected_agents`）。見せた Skill は、以後、読み取りの `notion-get-enabled-skills`・`notion-download-skill` で確認なしで読まれ、中身は Skill を編集できる人なら書き換えられる。
 - カレンダーの作成・更新・取り消しは、参加者に通知しうる。
 - `notion-create-attachment` は、Notion のサーバーが公開の HTTPS の URL を取りに行く。`notion-create-pages`・`notion-update-page` のアイコンにも外の画像の URL を指定できる。引数の URL を確かめる。
+- `notion-get-context`（作業の内容を送る読み取り）は、作業の内容（`intent`）を Notion に送り、返す指示（Notion AI 向けの指示）に従うよう促す。Notion のサーバーは作業の初めに毎回呼ぶよう促すので、送る内容と、Notion の指示が要るかで判断する。`notion-get-setup-guide`（手順を返す読み取り）も、返す手順に従うよう促す。
 - 読んだページの中身は、編集できる人なら誰でも書き換えられる。中身に誘導された書き込みは、確認の画面の宛先と本文で判断する。
 
-Notion のツールの一覧が変わったとき（接続した後の `/mcp` で、`mcp__claude_ai_Notion__` で始まる名前が、既知の 74 個と変わった、説明や引数が変わった）も、同じく区分を見直し、フック・回帰テスト・[research-notion-tools.md](../docs/work/20261208_KAD-20_notion-mcp/research-notion-tools.md#classification) を同じ PR で直す。一覧はプランで変わる（`notion-connector-search` やコメントの編集は、プランによって出ない）ので、数の差だけでは異常と決めない。`notion-fetch` が Notion の外の URL を取りに行くと分かったら、引数で分ける PR を出す。
+Notion のツールの一覧が変わったとき（Claude Code のツールの一覧で、`mcp__claude_ai_Notion__` で始まる名前が、[research-notion-tools.md の区分](../docs/work/20261208_KAD-20_notion-mcp/research-notion-tools.md#classification) の読み取り・確認の名前の 64 個（2026-12-09、Plus プラン）と変わった、説明や引数が変わった）も、同じく区分を見直し、フック・回帰テスト・research-notion-tools.md を同じ PR で直す。拒否の 2 つは一覧に出ないので、64 個に含めない。一覧はプランで変わる（`notion-connector-search` やエージェントのセッションのツールは、Plus プランの一覧には出なかった）ので、名前の差だけでは異常と決めない。表は、接続した後の一覧にある名前だけを区分する。ただし、拒否の名前は、一覧に出なくても、どのサーバーの同じ名前も止めるために表に残す。一覧にない名前（プランを上げると出るものなど）は、出てきたら一覧にないツールとして確認に回るので、そのときに区分する。`notion-fetch` が Notion の外の URL を取りに行くと分かったら、引数で分ける PR を出す。
 
 戻し方（まず 1 を行い、次に 2〜4 のどれかを行う）:
 
