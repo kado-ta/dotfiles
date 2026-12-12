@@ -389,8 +389,8 @@ CONNECTOR_READ_PREFIXES = {"LINEAR_READ": "mcp__claude_ai_Linear__", "NOTION_REA
 # フックの表の名前の形（単一のツール名）。表と allow を一緒に変えたとき、記号入りの名前が allow の書き方として
 # 広く効かないよう、集合を作る前に確かめる。
 CONNECTOR_TOOL_NAME = re.compile(r"[a-z][a-z0-9_-]*")
-# 組み込みのツールの規則の形: ツール名（mcp で始まらない英数字）と、続けて空でない括弧の中身。中身には
-# CONNECTOR_INVISIBLE のカテゴリーの文字を含まない。正規化はしない。
+# 組み込みのツールの規則の形: ツール名（mcp で始まらない英数字）だけか、それに続けて空でない括弧の中身（`Read`・
+# `Bash(gh *)` など）。中身には CONNECTOR_INVISIBLE のカテゴリーの文字を含まない。正規化はしない。
 CONNECTOR_BUILTIN_RULE = re.compile(r"([A-Za-z][A-Za-z0-9]*)(?:\((.+)\))?", re.DOTALL)
 CONNECTOR_INVISIBLE = ("Cc", "Cf", "Zl", "Zp")
 CONNECTOR_KEYWORDS = ("linear", "notion")
@@ -1182,7 +1182,13 @@ def connector_allow(allow, lists):
     組み込みのツールの規則の形であること。規則は JSON の ASCII の表記で出す（見えない文字を見せる）。"""
     errors = [f"claude/{CONNECTOR_HOOK}: {key} has {json.dumps(name)}, which is not a single tool name "
               f"({CONNECTOR_TOOL_NAME.pattern})" for key in CONNECTOR_LISTS for name in lists[key]
-              if not (isinstance(name, str) and CONNECTOR_TOOL_NAME.fullmatch(name))]
+              if not CONNECTOR_TOOL_NAME.fullmatch(name)]
+    # 読み取りの名前は、同じ製品の確認・拒否の表に置かない。フックは読み取りの表を確認の表より先に引くので、確認の表に
+    # 残っていても確認なしで通る。この場合は、lacks の行で allow に足させない（allow の照合の前に返す）。
+    errors += [f"claude/{CONNECTOR_HOOK}: {json.dumps(name)} is in both {key} and {other}; keep each name in one list "
+               f"(a name in {key} also goes into permissions.allow and runs without a prompt)"
+               for key in CONNECTOR_READ_PREFIXES for other in (key.replace("_READ", "_ASK"), key.replace("_READ", "_DENY"))
+               for name in sorted(set(lists[key]) & set(lists[other]))]
     if not isinstance(allow, list):
         return errors + [f"{SETTINGS}: permissions.allow must be an array (it is {json_type(allow)})"]
     errors += [f"{SETTINGS}: permissions.allow[{index}] must be a string (it is {json_type(rule)})"
@@ -1242,8 +1248,14 @@ def check_connector_mcp(root):
                           f"(matcher {matcher!r}); the prompt must reach the human ({CONNECTOR_OTHER_HOOK_HINT})")
     lists = connector_lists(root)
     if isinstance(permissions, dict):
-        deny = set(permissions.get("deny", []))
-        errors += [f"{SETTINGS}: permissions.deny lacks {rule}" for rule in CONNECTOR_DENY if rule not in deny]
+        deny = permissions.get("deny", [])
+        if not isinstance(deny, list):
+            errors.append(f"{SETTINGS}: permissions.deny must be an array (it is {json_type(deny)})")
+        elif any(not isinstance(rule, str) for rule in deny):
+            errors += [f"{SETTINGS}: permissions.deny[{index}] must be a string (it is {json_type(rule)})"
+                       for index, rule in enumerate(deny) if not isinstance(rule, str)]
+        else:
+            errors += [f"{SETTINGS}: permissions.deny lacks {rule}" for rule in CONNECTOR_DENY if rule not in deny]
         errors += connector_allow(permissions.get("allow", []), lists)
     hook_deny = ({f"mcp__claude_ai_Linear__{tool}" for tool in lists["LINEAR_DENY"]}
                  | {f"mcp__claude_ai_Notion__{tool}" for tool in lists["NOTION_DENY"]})

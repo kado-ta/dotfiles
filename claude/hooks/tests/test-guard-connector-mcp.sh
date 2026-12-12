@@ -145,9 +145,9 @@ if command == "lists":
     print("; ".join(differ))
     sys.exit(1 if differ else 0)
 if command == "allow":
-    # allow <settings> <out> <LINEAR_READ names> <NOTION_READ names>: the allow rules of the settings that start with
-    # mcp__ are exactly the pinned read names with the connector prefixes (KAD-188). Writes those rules, one per line,
-    # to <out>. The settings have to parse (no duplicate key) and have the expected types.
+    # allow <settings> <LINEAR_READ names> <NOTION_READ names>: the allow rules of the settings that start with mcp__
+    # are exactly the pinned read names with the connector prefixes (KAD-188). The settings have to parse (no duplicate
+    # key) and have the expected types.
     def no_duplicates(pairs):
         keys = [k for k, _ in pairs]
         if len(keys) != len(set(keys)):
@@ -162,12 +162,10 @@ if command == "allow":
         print("cannot read permissions.allow: %r" % (e,))
         sys.exit(1)
     found = {rule for rule in allow if rule.startswith("mcp__")}
-    pinned = {P + name for name in sys.argv[4].split()} | {N + name for name in sys.argv[5].split()}
+    pinned = {P + name for name in sys.argv[3].split()} | {N + name for name in sys.argv[4].split()}
     if not pinned or found != pinned:
         print("only in the settings: %s; only in the pinned reads: %s" % (sorted(found - pinned), sorted(pinned - found)))
         sys.exit(1)
-    with open(sys.argv[3], "w", encoding="ascii") as f:
-        f.write("".join(rule + "\n" for rule in sorted(found)))
     sys.exit(0)
 if command == "exceptions":
     # exceptions <hook>: the names with a label of their own (the fourth item of each entry of CONNECTORS) are all in
@@ -351,15 +349,11 @@ for name in "${NOTION_READ[@]}"; do
 done
 
 # The MCP allow rules in claude/settings.json let these reads run without a prompt (KAD-188). They have to be exactly
-# the pinned read names above with the connector prefixes, and each of them has to pass the hook with no output, so
-# an allow rule never lets through a call the hook would ask about.
+# the pinned read names above with the connector prefixes. The loops above run each of those names through the hook
+# and expect no output, so an allow rule never lets through a call the hook would ask about.
 SETTINGS="${SCRIPT_DIR}/../../settings.json"
-if msg=$("${PY[@]}" "$T/check.py" allow "$SETTINGS" "$T/allow.txt" "${LINEAR_READ[*]}" "${NOTION_READ[*]}"); then
+if msg=$("${PY[@]}" "$T/check.py" allow "$SETTINGS" "${LINEAR_READ[*]}" "${NOTION_READ[*]}"); then
   ok 'settings allow rules for MCP tools are the pinned reads'
-  while IFS= read -r rule; do
-    input "$T/in.json" "ev('$rule', {})"
-    expect_pass "settings allow rule passes the hook: $rule" "$T/in.json"
-  done <"$T/allow.txt"
 else
   ng "settings allow rules for MCP tools differ from the pinned reads: $msg"
 fi

@@ -2289,22 +2289,61 @@ class CheckRepoTests(unittest.TestCase):
     def test_tool_name_shape_fails(self):
         extra = ["*", "B*", "Bas?", "[B]ash", chr(0xFF22) + chr(0xFF41) + chr(0xFF53) + chr(0xFF48), "Bash ",
                  "Bash(ls)\n", "mcp", "MCP", "Mcp(x)", "Bash()", "Bash(" + chr(0x200B) + ")",
-                 "Bash(ls" + chr(0x2028) + ")", "Bash(ls" + chr(0x85) + ")"]
+                 "Bash(ls" + chr(0x2028) + ")", "Bash(ls" + chr(0x2029) + ")", "Bash(ls" + chr(0x85) + ")"]
         self.write_allow(settings()["permissions"]["allow"] + extra)
         self.assertEqual(self.connector_lines(), {allow_has(rule) for rule in extra})
 
     def test_hook_read_list_added_alone_fails(self):
-        self.write_hook_replacing('"search_documentation", "whoami",', '"search_documentation", "whoami", "save_comment",')
-        self.assertEqual(self.connector_lines(), {allow_lacks("mcp__claude_ai_Linear__save_comment", "LINEAR_READ")})
+        # 確認・拒否の表にない名前を使う（両方にある名前は test_hook_read_name_in_other_list_fails）。
+        self.write_hook_replacing('"search_documentation", "whoami",', '"search_documentation", "whoami", "new_read",')
+        self.assertEqual(self.connector_lines(), {allow_lacks("mcp__claude_ai_Linear__new_read", "LINEAR_READ")})
 
     def test_hook_read_list_removed_alone_fails(self):
         self.write_hook_replacing('"notion-search", "notion-fetch", ', '"notion-search", ')
         self.assertEqual(self.connector_lines(), {allow_has("mcp__claude_ai_Notion__notion-fetch")})
 
     def test_hook_read_list_swapped_alone_fails(self):
-        self.write_hook_replacing('"notion-fetch", "notion-list-pages"', '"notion-update-page", "notion-list-pages"')
-        self.assertEqual(self.connector_lines(), {allow_lacks("mcp__claude_ai_Notion__notion-update-page", "NOTION_READ"),
+        self.write_hook_replacing('"notion-fetch", "notion-list-pages"', '"notion-new-read", "notion-list-pages"')
+        self.assertEqual(self.connector_lines(), {allow_lacks("mcp__claude_ai_Notion__notion-new-read", "NOTION_READ"),
                                                   allow_has("mcp__claude_ai_Notion__notion-fetch")})
+
+    def test_hook_read_name_in_other_list_fails(self):
+        # 読み取りの表と、同じ製品の確認・拒否の表の両方にある名前。フックは読み取りの表を先に引くので、確認の表に
+        # 残っていても確認なしで通る。allow の照合より前に失敗し、lacks の行（allow に足せという案内）は出さない。
+        for before, after, name, read_key, other_key in (
+            ('"search_documentation", "whoami",', '"search_documentation", "whoami", "save_issue",', "save_issue",
+             "LINEAR_READ", "LINEAR_ASK"),
+            ('"search_documentation", "whoami",', '"search_documentation", "whoami", "merge_diff",', "merge_diff",
+             "LINEAR_READ", "LINEAR_DENY"),
+            ('"notion-search", ', '"notion-search", "notion-update-page", ', "notion-update-page", "NOTION_READ",
+             "NOTION_ASK"),
+        ):
+            with self.subTest(name=name):
+                self.write_hook_replacing(before, after)
+                self.assertEqual(self.connector_lines(),
+                                 {f"claude/hooks/guard-connector-mcp.sh: {json.dumps(name)} is in both {read_key} and "
+                                  f"{other_key}; keep each name in one list (a name in {read_key} also goes into "
+                                  "permissions.allow and runs without a prompt)"})
+
+    def test_connector_deny_wrong_types_fail(self):
+        # deny も、オブジェクトを反復するとキーだけが見えて照合が通るので、型を確かめる（KAD-188 の /review）。
+        for name, deny, line in (
+            ("object", dict.fromkeys(CONNECTOR_DENY, False),
+             "claude/settings.json: permissions.deny must be an array (it is an object)"),
+            ("null", None, "claude/settings.json: permissions.deny must be an array (it is null)"),
+        ):
+            with self.subTest(name=name):
+                data = settings()
+                data["permissions"]["deny"] = deny
+                self.write_settings(data)
+                self.assertEqual(self.connector_lines(), {line})
+        with self.subTest(name="deny item array"):
+            data = settings()
+            data["permissions"]["deny"].append([])
+            self.write_settings(data)
+            index = len(data["permissions"]["deny"]) - 1
+            self.assertEqual(self.connector_lines(),
+                             {f"claude/settings.json: permissions.deny[{index}] must be a string (it is an array)"})
 
     def test_connector_allow_wrong_types_fail(self):
         # 型の誤りは connector-mcp の失敗の行にする（例外の error: の行にしない）。オブジェクトを反復すると、キーの
@@ -2349,14 +2388,16 @@ class CheckRepoTests(unittest.TestCase):
 
     def test_hook_read_list_bad_name_fails(self):
         # 表と allow を一緒に変えても、表の名前が単一のツール名の形でなければ失敗する（記号入りの名前は、allow の
-        # 書き方として広く効く）。
+        # 書き方として広く効く）。読み取り以外の表（allow に置かない名前）も同じ形を求める。
         for key, before, name in (("NOTION_READ", '"notion-search", ', "notion-*"),
                                   ("LINEAR_READ", '"whoami",', "get issue"),
                                   ("LINEAR_READ", '"whoami",', "Get_issue"),
-                                  ("LINEAR_READ", '"whoami",', "")):
+                                  ("LINEAR_READ", '"whoami",', ""),
+                                  ("LINEAR_ASK", '"save_comment",', "Bad*")):
             with self.subTest(name=name):
                 self.write_hook_replacing(before, before + f" {json.dumps(name)},")
-                self.write_allow(settings()["permissions"]["allow"] + [CONNECTOR_READ_PREFIXES[key] + name])
+                extra = [CONNECTOR_READ_PREFIXES[key] + name] if key in CONNECTOR_READ_PREFIXES else []
+                self.write_allow(settings()["permissions"]["allow"] + extra)
                 self.assertEqual(self.connector_lines(),
                                  {f"claude/hooks/guard-connector-mcp.sh: {key} has {json.dumps(name)}, which is not a "
                                   "single tool name ([a-z][a-z0-9_-]*)"})

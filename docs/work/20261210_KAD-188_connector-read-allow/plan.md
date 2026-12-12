@@ -147,14 +147,14 @@ created: 2026-12-10
 
 ## 戻し方
 
-急ぐとき（読み取りの表に書き込みが紛れていた、読み取りの呼び出しで困ることが起きたなど）は、先に README の戻し方の 1（claude.ai の設定でコネクタを外す）を行う。全 Mac とクラウドのセッションに一度に効く。Linear も止めるなら、Linear のコネクタも外す。
+急ぐとき（読み取りの表に書き込みが紛れていた、読み取りの呼び出しで困ることが起きたなど）は、先に README の戻し方の「急ぐとき」（claude.ai の設定でコネクタを外す）を行う。全 Mac とクラウドのセッションに一度に効く。Linear も止めるなら、Linear のコネクタも外す。
 
 この PR の allow を戻す手順:
 
 1. IDE・Remote Control・バックグラウンドを含め、すべてのセッションを閉じる。
-2. ユーザー・プロジェクト・local の設定に、Linear・Notion の allow が保存されていないかを確かめ、あれば消す（README の戻し方の 3。この PR の allow は revert で消えるので、それ以外のもの）。この作業では「Yes, and don't ask again」を使わない。
+2. ユーザー・プロジェクト・local の設定に、Linear・Notion の allow が保存されていないかを確かめ、あれば消す（README の戻し方の「保存された allow を消す」。この PR の allow は revert で消えるので、それ以外のもの）。この作業では「Yes, and don't ask again」を使わない。
 3. PR を revert し、main のチェックアウトで `git pull` する。`git status` で、`claude/settings.json` に手で直した差分や衝突がないことを確かめる。
-4. コネクタを外していたら、ここでつなぎ直す。新しいセッションで、`/permissions` にコネクタの allow がないこと、default モードで読み取りに確認が出ること、フックが確認に回す読み取りにフックの確認が出ることを確かめる。
+4. コネクタを外していたら、すべての Mac で revert を pull したこと（pull していない Mac では、Claude Code をすべて閉じたこと）を確かめてから、つなぎ直す。新しいセッションを `claude --permission-mode default` で起動し（ユーザー設定の `defaultMode` は auto）、`/permissions` にコネクタの allow がないこと、読み取りに確認が出ること、フックが確認に回す読み取りにフックの確認が出ることを確かめる。
 
 KAD-20 の PR（フック）か KAD-184 の PR（表）を戻すときは、先にこの PR を revert するか、allow を戻した後の表に合わせる（`connector-mcp` がフックの表を読み、allow と照らすため。片方だけを戻すと検査が失敗する）。KAD-184 は KAD-20 のファイルを直しているので、KAD-20 を戻すときは KAD-184 の差分も合わせて確かめる。
 
@@ -166,7 +166,7 @@ KAD-20 の PR（フック）か KAD-184 の PR（表）を戻すときは、先�
 - 全プロジェクト: ユーザー設定なので、dotfiles 以外のプロジェクトのセッションでも、66 個が確認なしで動く。読み取りの引数（検索の語・ID・URL）には、そのプロジェクトの内容が入りうる。送り先は、claude.ai でつないだワークスペース（R1）。
 - ほかの Mac: この PR で配るファイルは、pull するまでその Mac が入れた版のまま動く（R5）。
 - モードと入口: default モードでは確認が消え、auto mode では判定が消える。保証するのは対話のセッション。`claude -p`・サブエージェント・IDE・Remote Control も同じ規則で動く見込みだが、確かめない（default モードの `-p` は、今は確認に答える人がいないので読み取りも動かない見込みで、この後は動く）。
-- 残る確認: 書き込みの確認で「Yes, and don't ask again」を選ぶと、local の設定に allow が保存される（今と同じ。README の確認の画面の見方）。
+- 残る確認: 書き込みの確認で「Yes, and don't ask again」を選ぶと、allow の規則が保存される（今と同じ。README の確認の画面の見方）。
 
 <a name="security"></a>
 
