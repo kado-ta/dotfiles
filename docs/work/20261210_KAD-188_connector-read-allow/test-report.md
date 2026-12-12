@@ -37,9 +37,28 @@ dotfiles のセッションの transcript（`~/.claude/projects` の dotfiles �
 
 <a name="probe"></a>
 
-### M1〜M5: 使い捨てのディレクトリでの実測
+### C1・C2・M1〜M5: 使い捨てのディレクトリでの実測（2026-12-11〜12、Claude Code 2.1.339）
 
-（タスク 0 で書く）
+plan の[タスク 0](plan.md#task-0) のとおり、リポジトリの外に新しく作ったディレクトリで、ターミナルの対話のセッションを 3 つ使った。セッション A は allow なし、セッション B・C は `.claude/settings.local.json` に 6 つの allow を置いた。dotfiles のセッションの Claude が、そのディレクトリの transcript から、呼び出しごとに、完全なツール名・`tool_use` の ID・`permissionMode`・`permissionDecision`・結果がエラーかを読んだ（scratchpad のスクリプト。読むだけ。結果の中身は読んでいない）。確認の画面とフックの理由の文は、人間が画面の写しで示した。書き込みは呼んでいない。
+
+| ID | セッション・モード | 呼び出し（ID の末尾） | 記録 | 判定 |
+| --- | --- | --- | --- | --- |
+| C1 | A・default（allow なし） | `notion-get-self`（`5xWm5i`）、`whoami`（`4qB9ck`） | `user_temporary`・`once`・`reasonCode: unknown`。確認に Yes で答えた。結果は成功 | 前提どおり（allow がなければ確認が出る） |
+| C2 | A・auto（切り替え、allow なし） | 同じ 2 つ（`zfngAF`・`5P7YEH`） | `config`・`classifier`。結果は成功 | 前提どおり（auto mode の判定が通す） |
+| M1・M2 | B・default | 同じ 2 つ（`GXo4F9`・`YN5uEf`） | `config`・`rule`・`ruleSource: localSettings`。確認は出なかった。結果は成功 | 合格 |
+| M3a | B・default | `notion-get-users`（`GgVJJr`。サーバー名を小文字にした規則） | `user_temporary`・`once`。確認が出た（画面の写し） | 規則は当たらない |
+| M3b | B・default | `notion-get-teams`（`tm2bCr`。ツール名を大文字にした規則） | `user_temporary`・`once`。確認が出た（画面の写し） | 規則は当たらない |
+| M4 | B・default | `notion-get-setup-guide`（`DNiCfM`・`hGA8ht`）、`extract_images`（`n95rxe`。引数は画像を含まない文字列） | 画面にフックの理由の文（「Notion MCP の手順を返す読み取り」「Linear MCP の外から取ってくる読み取り」）が出て、No で答えた。記録は `toolDenialKind: user-rejected`・`toolDenialBeforeRun: true` | 合格（allow があってもフックの確認が出る） |
+| M4 | B・auto（切り替え） | `notion-get-setup-guide`（`bEbayA`）、`extract_images`（`qHyc1B`） | 同じ（画面の写しと `user-rejected`） | 合格 |
+| M5 | B・auto（切り替え） | `notion-get-self`（`3oATEF`）、`whoami`（`kkCwWM`） | `config`・`rule`・`localSettings`。結果は成功 | 合格 |
+| M5 | C・auto（auto mode で起動） | `notion-get-self`（`p8N1Ni`）、`whoami`（`FLvUzJ`） | `config`・`rule`・`localSettings`。確認は出なかった。結果は成功 | 合格 |
+
+結論:
+
+- 方式の前提（C1・M1・M2・M4）は成り立つ。同じツールで、allow がなければ確認が出て、完全な名前の allow があれば規則で通った。allow があっても、フックの確認は Notion・Linear、default・auto のどれでも出た。
+- auto mode でも、完全な名前の MCP の allow は外されず、判定を通らずに規則で通った（切り替えたセッションと、auto mode で起動したセッション）。
+- この版では、allow の名前は、サーバー名もツール名も大文字・小文字を区別して照らされた（M3）。D4 では、どちらの書き方も拒むので、plan は変わらない。
+- 拒否した呼び出しには `permissionDecision` が残らず、`toolDenialKind` が残る。セッション B の M4（default）の Notion は 2 回呼んだ（1 回目の後に、測定と関係のない貼り付けが入ったため）。どちらも同じ結果。
 
 <a name="blast-radius"></a>
 

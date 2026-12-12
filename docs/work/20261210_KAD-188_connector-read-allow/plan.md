@@ -247,13 +247,13 @@ PITFALLS: リンクで配る設定は、チェックアウトで書いた時点�
 | P1 | フックが何も返さないと、通常の判定に進み、allow に当たれば確認なしで動く | 公式文書（hooks） | 文書にある（「staying silent doesn't approve it」、通常の判定に進む） |
 | P2 | auto mode では、allow に当たる呼び出しは判定を通らない | 公式文書（permission-modes） | 文書にある。auto mode に入るときに外す allow の一覧に、MCP の規則があるかは読めた範囲に書いていない → M5 |
 | P3 | allow は、`mcp__<server>`（サーバー全体）と、`mcp__<server>__` の後の glob も受け付ける。未固定の glob（`*`・`mcp__*`）は無視される | 公式文書（permissions） | 文書にある。D3・D4 で、どれも検査で拒む |
-| C1 | 対照: allow のない `notion-get-self`・`whoami` には、default モードで確認が出る | タスク 0 の 2 | 未測定 |
-| C2 | 対照: allow のない同じ 2 つは、auto mode で判定に回る | タスク 0 の 2 | 未測定 |
-| M1 | ハイフンを含む完全な名前の allow（`mcp__claude_ai_Notion__notion-get-self`）で、default モードの確認が出ず、規則で通る | タスク 0 の 4 | 未測定 |
-| M2 | Linear の完全な名前の allow（`mcp__claude_ai_Linear__whoami`）で、確認が出ず、規則で通る | タスク 0 の 4 | 未測定 |
-| M3 | allow の名前の大文字・小文字の違いが当たるか（M3a はサーバー名、M3b はツール名） | タスク 0 の 4 | 未測定（どちらでも D4 で拒む。判定できなければ未測定のまま。結果を CLAUDE_CONFIG に書く） |
-| M4 | allow があっても、フックの ask で確認が出る（Linear と Notion、default と auto） | タスク 0 の 4（2026-12-02、2.1.333 の記録を、2.1.339 で測り直す） | 未測定 |
-| M5 | auto mode でも、完全な名前の allow は外されず、判定を通らずに規則で通る（切り替えたセッションと、auto mode で起動したセッション。両製品） | タスク 0 の 4・5 | 未測定 |
+| C1 | 対照: allow のない `notion-get-self`・`whoami` には、default モードで確認が出る | タスク 0 の 2 | 2026-12-11 に確かめた（2.1.339。[test-report](test-report.md#probe)）。`user_temporary`・`once` |
+| C2 | 対照: allow のない同じ 2 つは、auto mode で判定に回る | タスク 0 の 2 | 2026-12-11 に確かめた。`config`・`classifier` |
+| M1 | ハイフンを含む完全な名前の allow（`mcp__claude_ai_Notion__notion-get-self`）で、default モードの確認が出ず、規則で通る | タスク 0 の 4 | 2026-12-12 に確かめた。`config`・`rule`・`localSettings` |
+| M2 | Linear の完全な名前の allow（`mcp__claude_ai_Linear__whoami`）で、確認が出ず、規則で通る | タスク 0 の 4 | 2026-12-12 に確かめた。同じ |
+| M3 | allow の名前の大文字・小文字の違いが当たるか（M3a はサーバー名、M3b はツール名） | タスク 0 の 4 | 2026-12-12 に確かめた。どちらも当たらず、確認が出た（大文字・小文字を区別する）。D4 でどちらも拒むので、plan は変えない。結果を CLAUDE_CONFIG に書く |
+| M4 | allow があっても、フックの ask で確認が出る（Linear と Notion、default と auto） | タスク 0 の 4（2026-12-02、2.1.333 の記録を、2.1.339 で測り直す） | 2026-12-12 に確かめた。4 通りとも、フックの理由の文が出た |
+| M5 | auto mode でも、完全な名前の allow は外されず、判定を通らずに規則で通る（切り替えたセッションと、auto mode で起動したセッション。両製品） | タスク 0 の 4・5 | 2026-12-12 に確かめた。どちらのセッションでも `config`・`rule`・`localSettings` |
 | M6 | dotfiles の local の設定に、Linear・Notion の allow が保存されていない | `~/dotfiles/.claude/settings.local.json` を読む（worktree にはない） | 2026-12-10 に確かめた。MCP の規則はない。使い捨てのディレクトリは新しく作り、`/permissions` で確かめる（タスク 0 の 1・4） |
 
 C1・M1・M2・M4 が方式の前提。M4 が崩れると、検査の外のスコープの allow で書き込みが確認なしに動くので、止めて plan を直す（今の運用でも同じ影響があるので、別の Issue にもする）。
