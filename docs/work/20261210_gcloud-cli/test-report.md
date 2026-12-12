@@ -221,6 +221,23 @@ Grep・Glob ツールは、このセッションの道具の一覧になく、To
 
 7 が権限の規則で止まらなかったのは、plan の想定と合う。plan の[入口](plan.md#security-entry)では、Bash の守りは sandbox の denyRead・denyWrite で、3 のように権限の規則でも止まるのは、Claude Code がコマンドの引数のパスを照らす分の上乗せ。
 
+<a name="after-merge-step-7"></a>
+
+### 手順 7 のログイン（2026-12-12、最初の Mac）
+
+- 結果は、人間が通常のターミナルで実行した出力をユーザーが貼ったもの。ファイル名だけを比べ、中身は見ていない。
+- 結果: P4 は成り立つ。ログインで増えた項目は、すべて `~/.config/gcloud` の直下にできた。
+
+| 時点 | `/bin/ls -A ~/.config/gcloud` の項目 |
+| --- | --- |
+| ログインの前 | `.last_survey_prompt.yaml`・`.last_update_check.json`・`active_config`・`cc-probe.txt`・`config_sentinel`・`configurations`・`default_configs.db`・`gce`・`logs`（9 項目） |
+| ログインの後 | 前の 9 項目と、`access_tokens.db`・`credentials.db`・`legacy_credentials`（12 項目） |
+
+- 増えた 3 項目は、ログインの資格情報（`credentials.db`）、アクセストークンのキャッシュ（`access_tokens.db`）、旧形式の資格情報（`legacy_credentials`）と推測している（名前からの推測で、中身は見ていない）。
+- ADC のファイル（`application_default_credentials.json`）は出ていないので、`gcloud auth application-default login` は実行していないと見られる。実行したコマンドそのものは貼られていない。
+- `cc-probe.txt` は `rm` で消した（確認に `y` と答えた）。消した後の一覧は貼られていないので、消えたことは未確認。Claude は sandbox と権限の規則で `~/.config/gcloud` を読めないので、こちらからは確かめていない。
+- ログインの前に、古いセッションと daemon が残っていないこと（手順 1 の `lsof`）を確かめた出力も、貼られていないので未確認。
+
 <a name="pitfall-candidates"></a>
 
 ## 落とし穴の候補
