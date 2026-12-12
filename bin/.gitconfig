@@ -8,6 +8,7 @@
 	sw = switch
 	cm = commit
 	gr = grep
+	prune-merged = !git fetch --prune origin && git for-each-ref --merged origin/main --format=\"%(if)%(worktreepath)%(then)%(else)%(refname:short)%(end)\" refs/heads | grep -vx -e main -e \"\" | xargs -r git branch -D
 [merge]
 	ff = false
 [pull]
