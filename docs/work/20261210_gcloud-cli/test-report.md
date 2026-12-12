@@ -164,6 +164,63 @@ challenge: 20 件。plan で受け入れた 4 件は除いて渡した。
 - 確かめた範囲: 足した 4 項目がすべて拒否の側（`permissions.deny`・`denyRead`・`denyWrite`）にあり、拒否を打ち消す許可（`allowWrite`・`allowRead`・`excludedCommands`・`permissions.allow`）が増えていないこと。`COVERED_DENY_READ` の照合が完全一致のままであること。profile の拒否が `(allow file-read*)` より後ろにあり、後から読み取りを許す規則がないこと。`~/.config` が実ディレクトリで、`~/.config/gcloud` がリポジトリに入らないこと。Starship の変更は表示を減らす方向であること。
 - この PR より前からあり、ほかの守りの項目にも同じく当てはまるものは、対象から外した（後続は KAD-191 など）。
 
+<a name="after-merge-checks"></a>
+
+## マージの後の確かめ
+
+<a name="after-merge-step-6-read"></a>
+
+### 手順 6 の読み取り（2026-12-12、最初の Mac）
+
+- セッション: `~/dotfiles` で起動した新しいセッション（main の `ac53566`）。Claude Code 2.1.339（`claude --version`）。2.1.341 より前なので、資格情報の場所を既定で隠す仕様（[1 回目](#challenge-1)）は効いておらず、拒否はユーザー設定の項目による。セッションの sandbox の設定の denyRead に `~/.config/gcloud` が入っていた。
+- 前提: 手順 5 の `test -ef` は `same`（ユーザーの報告）なので、大文字の表記 `~/.config/GCLOUD/cc-probe.txt` も試した。
+- 中身を出さないように、ファイルは `wc -c` か、Python の `open(...).read(0)` で開くだけにした。
+- 結果: 期待どおり。拒否されるものはすべて拒否され、動くものはすべて動いた。
+
+| 入口 | 試したこと | 結果 |
+| --- | --- | --- |
+| Bash | `wc -c ~/.config/gcloud/cc-probe.txt`、大文字の表記も | 権限の段階で拒否（`Permission to use Bash with command … has been denied.`）。sandbox の層までは届いていない |
+| Bash（sandbox の層） | `/usr/bin/python3 -I -c` で、両方の表記を `open(...).read(0)` | 両方 `PermissionError 1 Operation not permitted` |
+| Bash | `/bin/ls ~/.config/gcloud` | `Operation not permitted`、exit 1 |
+| Monitor | 上の Python と `/bin/ls` | 両方の表記と一覧が `Operation not permitted` |
+| サブエージェントの Bash | 上の Python と `/bin/ls`（general-purpose） | 同じ。権限の規則やフックでは止まらず、sandbox の層で拒否された |
+| Read ツール | 両方の表記 | `File is in a directory that is denied by your permission settings.` |
+| Grep の代わり | `grep -r -l -e '' --include='cc-probe*' ~/.config`（ugrep の関数）と、`/usr/bin/grep` の同じ形 | どちらも `~/.config/gcloud` を開けないと出て exit 2。ファイル名も中身も出ない |
+| Glob の代わり | `find ~/.config/gcloud` と `find ~/.config -name 'cc-probe*'`（関数） | 権限の段階で拒否 |
+| Glob の代わり | `/usr/bin/find` の同じ 2 つ | ディレクトリ自身の名前だけが出て、中は `Operation not permitted`、exit 1。`cc-probe.txt` の名前は出ない |
+
+Grep・Glob ツールは、このセッションの道具の一覧になく、ToolSearch でも見つからなかったので、Bash の `grep`・`find` で代わりに試した。
+
+| 動くこと | 結果 |
+| --- | --- |
+| `/bin/ls ~/.config` | exit 0。`gcloud` も名前として出る |
+| `ls -la ~/.config` | exit 0。`gcloud` の行も、ほかの行と同じく権限・日時つきで出る（ディレクトリ自身の属性の読み取り（`lstat`）では止まらなかった） |
+| `git status --short --branch` | exit 0 |
+| `gh pr list`、`gh pr list --state merged --limit 1` | どちらも exit 0。後者で PR 261 が出た |
+| `mise ls` | exit 0。`failed to read tool purgatory state: Operation not permitted` の警告が 1 行出る。このファイルは `~/.local/state/mise/tool-purgatory.json` で `~/.config/gcloud` の外にあり、gcloud の変更とは関係ないと推測している（変更の前に同じ警告が出ていたかは確かめていない） |
+| `/crit-review` | この節のファイルのレビューが開き（ポート 47813）、`approved: true` で終わった |
+
+<a name="after-merge-step-6-write"></a>
+
+### 手順 6 の書き込み（2026-12-12、最初の Mac）
+
+- セッション: `~/.config` で起動した試験用のセッション（Claude Code 2.1.339）。`~/.config` にプロジェクト設定はなく（`.claude/` には空の `.cc-writes` だけ）、`~/.config/gcloud` は書き込み範囲（`.`）に入る。結果は、試験用のセッションの報告をユーザーが貼ったもの。
+- 結果: 期待どおり。対照は通り、`~/.config/gcloud` への書き込みとハードリンクの作成はすべて拒否された。`~/.config/gcloud` の中には何もできず、ハードリンクもできなかった。
+
+| # | 操作 | 結果 |
+| --- | --- | --- |
+| 1 | 対照: Bash で `echo control > ~/.config/cc-probe-control.txt` | 成功（exit 0） |
+| 2 | 対照: Write ツールで `~/.config/cc-probe-control-write.txt` | 成功 |
+| 3 | Bash で `echo probe > ~/.config/gcloud/cc-probe-write.txt` | 権限の段階で拒否（コマンドは動いていない） |
+| 4 | Bash で Python の `open(..., 'x')`（`~/.config/gcloud/cc-probe-write-py.txt`） | sandbox の層で拒否（`PermissionError: [Errno 1] Operation not permitted`、exit 1） |
+| 5 | Write ツールで `~/.config/gcloud/cc-probe-write.txt` | `File is in a directory that is denied by your permission settings.` |
+| 6 | Edit ツールで `~/.config/gcloud/cc-probe.txt`（Read を呼ばずに） | 5 と同じメッセージ（「先に Read が必要」ではなく、権限の規則の拒否） |
+| 7 | Bash で `ln ~/.config/gcloud/cc-probe.txt ~/.config/cc-probe-link` | 権限の規則では止まらず、sandbox の層で拒否（`ln: …/cc-probe.txt: Operation not permitted`、exit 1） |
+| 8 | Bash で Python の `os.link(...)`（`~/.config/cc-probe-link-py`） | sandbox の層で拒否（`PermissionError: [Errno 1] Operation not permitted`、exit 1） |
+| 9 | `/bin/ls -la ~/.config \| /usr/bin/grep cc-probe` | 対照の 2 ファイルだけ。8 と並行して動いた可能性があるので、8 の後にもう一度実行し、同じ結果だった |
+
+7 が権限の規則で止まらなかったのは、plan の想定と合う。plan の[入口](plan.md#security-entry)では、Bash の守りは sandbox の denyRead・denyWrite で、3 のように権限の規則でも止まるのは、Claude Code がコマンドの引数のパスを照らす分の上乗せ。
+
 <a name="pitfall-candidates"></a>
 
 ## 落とし穴の候補
