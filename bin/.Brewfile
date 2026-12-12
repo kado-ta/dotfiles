@@ -57,6 +57,7 @@ cask "font-hackgen"       # Starship が必要とするフォント
 cask "font-hackgen-nerd"  # Starship が必要とするフォント
 cask "font-fira-code"     # コーディング見やすいかわいいフォント
 cask "font-plemol-jp"     # 太字は Fira Code と PlemolJP Console の Medium で表示する
+cask "gcloud-cli"         # Google Cloud CLI。設定と資格情報（~/.config/gcloud）は Claude の sandbox から読み書きさせない（claude/settings.json）。
 cask "ghostty"
 cask "keepingyouawake"
 cask "obsidian"
