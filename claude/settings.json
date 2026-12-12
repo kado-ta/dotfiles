@@ -166,6 +166,7 @@
       "Read(**/.ssh/**)",
       "Read(**/.aws/**)",
       "Read(~/.aws/**)",
+      "Read(~/.config/gcloud/**)",
       "Read(~/dotfiles/aws/config)",
       "Read(~/**/credentials)",
       "Read(./secrets/**)",
@@ -205,6 +206,7 @@
       "Edit(~/Dev/workbook_intake/**)",
       "Edit(~/.cache/uv/**)",
       "Edit(~/.local/share/uv/**)",
+      "Edit(~/.config/gcloud/**)",
       "Edit(~/.npm/**)",
       "Edit(~/Library/Caches/codex-handoff/**)",
       "mcp__claude_ai_Notion__notion-spawn-session",
@@ -537,6 +539,7 @@
         "~/Dev/workbook_intake",
         "~/.cache/uv",
         "~/.local/share/uv",
+        "~/.config/gcloud",
         "~/.npm",
         "~/Library/Caches/codex-handoff",
         "~/.cc-crit"
@@ -544,6 +547,7 @@
       "denyRead": [
         "~/.aws/credentials",
         "~/dotfiles/aws/credentials",
+        "~/.config/gcloud",
         "~/.ssh/id_*",
         "~/.ssh/config",
         "~/Library/Keychains",

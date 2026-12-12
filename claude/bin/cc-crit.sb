@@ -98,6 +98,9 @@
 ; workbook-intake の受取用フォルダ（外から受け取った Excel のブック）。読むのはプラグインのフックと xlide だけ。
 ; denyRead: ~/Dev/workbook_intake
 (deny file-read* (subpath (home-path "/Dev/workbook_intake")))
+; gcloud の設定の場所。ログインの資格情報と ADC がある。
+; denyRead: ~/.config/gcloud
+(deny file-read* (subpath (home-path "/.config/gcloud")))
 ; 以下は permissions.deny の Read(...) に相当する。
 (deny file-read*
   (regex #"/\.env[^/]*$")
