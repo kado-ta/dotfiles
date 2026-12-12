@@ -331,7 +331,15 @@ GH_WRITE_MIN_TIMEOUT = 20
 STRICT_HOOK_KEYS = {"type", "command", "timeout", "onFailure"}
 # Linear と Notion の MCP（claude.ai のコネクタ、ツール名 mcp__claude_ai_Linear__*・mcp__claude_ai_Notion__*）。
 # hooks/guard-connector-mcp.sh が、コネクタごとの表（フックの LINEAR_READ などの 6 つの定数）に従って、読み取りの
-# 名前（Linear 39 個・Notion 27 個）だけを通し、拒否の 5 つを止め、それ以外を人間の確認に回す。
+# 名前（Linear 39 個・Notion 27 個）だけを何も返さずに通常の判定に渡し、拒否の 5 つを止め、それ以外を人間の確認に回す。
+# - 読み取りの名前は、permissions.allow にもコネクタの完全な名前で置き（KAD-188）、default モードでも確認なしで動かす。
+#   サーバー全体の allow にしないのは、フックが外れたときに書き込みまで確認なしで動かないため。allow の各項目は、
+#   読み取りの表に CONNECTOR_READ_PREFIXES を付けたもの（集合として完全一致）か、組み込みのツールの規則の形
+#   （CONNECTOR_BUILTIN_RULE）だけを認める。Claude Code の allow はサーバー全体や glob も受け付けるので、当たりうる
+#   規則を拾うのではなく形を限る（正規化もしない）。組み込みのツールの規則は形だけを見て、名前や広さは見ない。表と
+#   allow を一緒に変えても記号入りの名前が広く効かないよう、表の名前の形（CONNECTOR_TOOL_NAME）を先に確かめる。
+#   設定の型も先に確かめる（オブジェクトを反復すると、キーだけが見えて照合が通る）。
+#   経緯は docs/work/20261210_KAD-188_connector-read-allow/。
 # - matcher は、サーバー名に linear か notion を含むツール（大文字・小文字を問わない）。公式のマーケットプレイスの
 #   linear・notion のプラグインはコネクタと同じ URL で、入れるとコネクタより先に使われ、ツール名が
 #   mcp__plugin_linear_linear__*・mcp__plugin_Notion_notion__* に変わる。matcher を名前で広げるのは、コネクタの
