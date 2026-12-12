@@ -356,6 +356,50 @@ class ProfileTests(unittest.TestCase):
         out = probe(other)
         self.assertTrue(out.startswith("ALLOWED"), out)
 
+    def test_read_gcloud_config_denied(self):
+        # gcloud の設定の場所。ログインの資格情報と ADC がある。gcloud を入れた Mac にだけある。
+        p = self.home_real / ".config" / "gcloud"
+        if not p.is_dir():
+            self.skipTest("~/.config/gcloud does not exist")
+        for path in (p, self.home_real / ".config" / "GCLOUD"):
+            if path.is_dir():
+                with self.subTest(path=str(path)):
+                    self.assertDenied(f"attempt(lambda: os.listdir({str(path)!r}))")
+
+    def test_read_gcloud_config_file_denied(self):
+        # 規則がディレクトリ自身と深い子孫まで覆い、名前の先頭が同じ兄弟と隣のディレクトリは覆わないことを、
+        # gcloud のない Mac でも確かめる。HOME_REAL だけを仮のディレクトリにする。
+        config = self.root / "fake-home-gcloud" / ".config"
+        denied = (config / "gcloud" / "credentials.db",
+                  config / "gcloud" / "legacy_credentials" / "a" / "adc.json")
+        allowed = (config / "gcloud-backup" / "x", config / "other" / "x")
+        for path in denied + allowed:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"x")
+
+        def probe(statement):
+            argv = [SANDBOX_EXEC, "-f", str(self.test_profile),
+                    "-D", f"HOME_REAL={config.parent}",
+                    "-D", f"CRIT_HOME={self.crit_home}",
+                    "-D", f"PRIVATE_TMP={self.private_tmp}",
+                    sys.executable, "-I", "-S", "-c", PROBE + statement]
+            cp = subprocess.run(argv, cwd=self.repo, env=self.env(), capture_output=True, text=True, timeout=30)
+            return cp.stdout.strip() + cp.stderr.strip()
+
+        # 大文字と小文字を区別しないボリュームでは、大文字の表記も同じファイルに届く。
+        upper = config / "GCLOUD" / "credentials.db"
+        reads = denied + ((upper,) if upper.exists() else ())
+        for path in reads:
+            with self.subTest(path=str(path)):
+                out = probe(f"attempt(lambda: open({str(path)!r}, 'rb').read())")
+                self.assertTrue(out.startswith("DENIED"), out)
+        out = probe(f"attempt(lambda: os.listdir({str(config / 'gcloud')!r}))")
+        self.assertTrue(out.startswith("DENIED"), out)
+        for path in allowed:
+            with self.subTest(path=str(path)):
+                out = probe(f"attempt(lambda: open({str(path)!r}, 'rb').read())")
+                self.assertTrue(out.startswith("ALLOWED"), out)
+
     def test_read_real_crit_denied(self):
         # sandbox の外の crit（plan-hook）の状態。crit は使わない。
         p = self.home_real / ".crit"

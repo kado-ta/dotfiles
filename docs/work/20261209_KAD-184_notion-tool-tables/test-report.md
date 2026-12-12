@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-09
 ---
 
@@ -137,6 +137,55 @@ created: 2026-12-09
   - `check-repo.py` の matcher の検査は、照らす名前が 15 個減っても見逃しを生まない（完全一致の一覧はフックの matcher で照らし、`mcp__<サーバー>__.*` はサーバー名で判定する）。
 - 採用した指摘: なし。
 
+<a name="post-merge"></a>
+
+## マージの後（2026-12-10）
+
+PR 259 は、2026-12-10 08:15Z に `9082127` でマージした。plan の [マージの後](plan.md#post-merge) の 1〜3 を行った。
+
+<a name="post-merge-1"></a>
+
+### 1. pull と入れた版
+
+main のチェックアウトを pull した後に、worktree のセッションで確かめた。`origin/main` は `9082127`。`~/.claude/hooks` は main のチェックアウトの `claude/hooks` を指し、フックは `git show 9082127:claude/hooks/guard-connector-mcp.sh` と `cmp` で一致した。worktree のセッションからは `git -C ~/dotfiles` を実行できないので、マージのコミットの中身と比べた。締めくくりのセッションでも、同じ結果だった。
+
+<a name="post-merge-2"></a>
+
+### 2. 新しいセッションでの確認
+
+この Mac の新しいセッション（権限モードは default で、auto mode ではない）で、各ツールを呼んだ。区分の名前は、画面で見たものと、transcript の記録（フックの出力と `permissionDecision`）で確かめた。
+
+| 呼んだもの（引数） | 結果 | 人間の答え | 確かめ方 |
+| --- | --- | --- | --- |
+| `notion-get-sidebar-tabs`（なし） | フックは何も出さずに通した。ただし、Claude Code 自身の MCP のツールの許可の確認（「Do you want to proceed?」。フックの見出しはない）が毎回出た | 4 回のうち 3 回は Yes（応答が返った）、1 回は No | 画面 |
+| `notion-complete-mcp-setup`（`completed_setup: "setup_prompt"`） | 「Notion MCP の書き込み・変更」で確認が出た | 誤って Yes。実行され（応答は `{}`）、Notion に setup_prompt の完了の記録が残った。取り消すツールはない | 画面 |
+| `notion-update-page-favorites`（存在しないページ、`favorited: false`） | 「Notion MCP の書き込み・変更」で確認が出た | No（実行されない） | 画面 |
+| `notion-update-sidebar-tabs`（今の 3 タブをそのまま） | フックが止めた（確認の画面に出しきれない呼び出し）。フックだけに同じ入力を渡し、前段が 10 行に収まらずに止まることも確かめた | —（実行されない） | 画面、フックの出力 |
+| `notion-update-sidebar-tabs`（ホームのタブ 1 つだけ） | 「Notion MCP の書き込み・変更」で確認が出た。通ればほかの 2 タブが消える入力で、ユーザーの判断で呼んだ | No（実行されない） | 画面 |
+| `notion-update-skill-settings`（存在しない Skill の URL、`settings: {}`） | 「Notion MCP の書き込み・変更」で確認が出た | 判断の基準が分からないまま Yes。Notion が `validation_error`（設定を 1 つ以上指定する）で拒み、変わったものはない | transcript（画面では確かめていない） |
+| `notion-get-context`（試験用の `intent`） | 「Notion MCP の作業の内容を送る読み取り」で確認が出た | No（実行されない） | 画面 |
+
+Yes で答えた書き込みの 2 件は、transcript で `user_temporary`・`once`・`hook:PreToolUse`（人の操作）だった。確認のダイアログは、開いた時点で 1. Yes が選ばれている。plan のマージの後の 2 は No で答える前提で、承認されたときに変わるものを入力で抑えていなかった。`notion-complete-mcp-setup` には、承認されても何も変わらない入力がない（[落とし穴の候補](#pitfall-candidates)）。
+
+<a name="post-merge-3"></a>
+
+### 3. 完了の条件との照らし合わせ
+
+- 書き込みの 4 つと `notion-get-context` が確認に回る: 満たす。区分の名前も plan の D3 のとおり。`notion-update-sidebar-tabs` は、今の構成を渡すとフックが止め、小さい入力なら確認に回る。
+- `notion-get-sidebar-tabs` が確認なしで動く: フックの判定としては満たす（フックの確認は出ない）。画面では、Claude Code 自身の許可の確認が出る。設定に Notion のツールの allow がないため。Issue の「読み取りのツールでも毎回確認が出る」は、この PR では、フックの「一覧にないツール」の確認が Claude Code の通常の確認に変わっただけで、確認自体はなくならない。ほかの Notion の読み取りも同じと見ている（推測。試していない）。
+
+結果は Linear の KAD-184 にコメントした。ほかの Mac は、次に pull するまで前の表のまま動く（確認なしで通る名前は増えない）。
+
+<a name="post-merge-follow-ups"></a>
+
+### 後続
+
+| 件 | 置き場所 |
+| --- | --- |
+| Notion の読み取りを、Claude Code の許可の確認なしで動かす（名前ごとの allow） | Linear の KAD-188 |
+| `notion-update-sidebar-tabs` は一覧全体を渡す決まりなので、今の 3 タブでもフックの表示の上限で止まり、使えない（止まる向きなので、守りは弱まらない） | Linear の KAD-128（フックの 10 行の制限を緩めるかを決める）にコメントした |
+| 区分を、done の作業文書（research）ではなく仕様書（`docs/specs/`）に置く（plan の [食い違い](plan.md#discrepancy)） | Linear の KAD-189 |
+
 <a name="pitfall-candidates"></a>
 
 ## 落とし穴の候補
@@ -146,5 +195,8 @@ created: 2026-12-09
 | 2026-12-09 | I | 一部 | 確認の見出しを「誰も区分していない」の合図に使うなら、日常的に呼ばれる名前に同じ見出しを使わない（慣れで合図が効かなくなる） | [`/review` の 4](#review-findings) | PITFALLS.md（人間の承認の 1 項目目） |
 | 2026-12-09 | H | 一部 | 一覧と照らす見直しの合図は、数ではなく名前で照らし、一覧に出ないもの（拒否で外れる名前など）を含むかを書く | [`/review` の 1〜3](#review-findings) | PITFALLS.md（方式の「代表の見本の名前だけで」の項目。根拠が 3 つを超えるので、最も古い KAD-25 を外した） |
 | 2026-12-09 | E | 一部 | 1 回の承認が、以後の確認なしの読み取りに届く経路（接続したエージェントに見せる設定など）を作るなら、文書でそのことを伝える | [`/review` の 5](#review-findings) | PITFALLS.md（Claude Code の「承認の画面の種類」の項目） |
+| 2026-12-10 | G | 防げた | 人間に確認の画面で答えてもらう確かめを、No で答える前提にしない（画面は承認が選ばれた状態で開く）。承認されても変わらないか戻せる入力にし、そういう入力がない操作は呼ばずに、守りに同じ入力を直接渡して確かめる | [マージの後の 2](#post-merge-2) | PITFALLS.md（テストの「マージの後にしか確かめられない守り」の項目） |
 
 PITFALLS.md は項目が上限（50 個）なので、項目を足さずに既存の項目に追記した。plan の確かめの節は、この 3 つの項目のどれも当てていなかった（見直しの手順と確認の見出しを、守りの対象と見ていなかった）。「一部」としたのは、項目の近くの観点（全件で照らす、承認の材料）は当てていたため。
+
+2026-12-10 の行は、レビューの指摘ではなく、マージの後の確かめで分かったことを、締めくくりの PR で記録した。これも既存の項目に追記し、項目は増やしていない。「防げた」としたのは、KAD-20 のマージの後の確かめで、No の前提の確認が承認されたことと、承認されても変わらない入力にしていたことが、記録にあったため（[KAD-20 の test-report のマージの後の 2](../20261208_KAD-20_notion-mcp/test-report.md#post-merge-2)）。
