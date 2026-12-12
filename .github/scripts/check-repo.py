@@ -376,6 +376,15 @@ CONNECTOR_DENY = (
 CONNECTOR_PREFIXES = ("mcp__claude_ai_Linear__", "mcp__plugin_linear_linear__", "mcp__claude_ai_Notion__",
                       "mcp__plugin_Notion_notion__", "mcp__plugin_notion_notion__")
 CONNECTOR_LISTS = ("LINEAR_READ", "LINEAR_ASK", "LINEAR_DENY", "NOTION_READ", "NOTION_ASK", "NOTION_DENY")
+# permissions.allow に置く読み取りの規則の接頭辞（コネクタの完全な名前だけ。プラグインの接頭辞は含めない）。
+CONNECTOR_READ_PREFIXES = {"LINEAR_READ": "mcp__claude_ai_Linear__", "NOTION_READ": "mcp__claude_ai_Notion__"}
+# フックの表の名前の形（単一のツール名）。表と allow を一緒に変えたとき、記号入りの名前が allow の書き方として
+# 広く効かないよう、集合を作る前に確かめる。
+CONNECTOR_TOOL_NAME = re.compile(r"[a-z][a-z0-9_-]*")
+# 組み込みのツールの規則の形: ツール名（mcp で始まらない英数字）と、続けて空でない括弧の中身。中身には
+# CONNECTOR_INVISIBLE のカテゴリーの文字を含まない。正規化はしない。
+CONNECTOR_BUILTIN_RULE = re.compile(r"([A-Za-z][A-Za-z0-9]*)(?:\((.+)\))?", re.DOTALL)
+CONNECTOR_INVISIBLE = ("Cc", "Cf", "Zl", "Zp")
 CONNECTOR_KEYWORDS = ("linear", "notion")
 CONNECTOR_OTHER_SERVER = r"\^?mcp__([A-Za-z0-9_-]+?)__\.\*"
 CONNECTOR_OTHER_HOOK_HINT = ("other hooks use an exact tool list or mcp__<server>__.* for a server without linear or "
@@ -1143,6 +1152,45 @@ def connector_skill_hooks(root):
     return errors
 
 
+def json_type(value):
+    """失敗の文に出す JSON の値の型。"""
+    if value is None:
+        return "null"
+    for kind, name in ((bool, "a boolean"), (dict, "an object"), (list, "an array"), (str, "a string")):
+        if isinstance(value, kind):
+            return name
+    return "a number"
+
+
+def connector_builtin_rule(rule):
+    """rule が組み込みのツールの規則の形か（MCP の規則でないことを形で確かめるだけで、名前や広さは見ない）。"""
+    match = CONNECTOR_BUILTIN_RULE.fullmatch(rule)
+    return bool(match) and not match.group(1).casefold().startswith("mcp") and (
+        match.group(2) is None or all(unicodedata.category(c) not in CONNECTOR_INVISIBLE for c in match.group(2)))
+
+
+def connector_allow(allow, lists):
+    """permissions.allow の各項目が、フックの読み取りの名前に正規の接頭辞を付けたもの（集合として完全一致）か、
+    組み込みのツールの規則の形であること。規則は JSON の ASCII の表記で出す（見えない文字を見せる）。"""
+    errors = [f"claude/{CONNECTOR_HOOK}: {key} has {json.dumps(name)}, which is not a single tool name "
+              f"({CONNECTOR_TOOL_NAME.pattern})" for key in CONNECTOR_LISTS for name in lists[key]
+              if not (isinstance(name, str) and CONNECTOR_TOOL_NAME.fullmatch(name))]
+    if not isinstance(allow, list):
+        return errors + [f"{SETTINGS}: permissions.allow must be an array (it is {json_type(allow)})"]
+    errors += [f"{SETTINGS}: permissions.allow[{index}] must be a string (it is {json_type(rule)})"
+               for index, rule in enumerate(allow) if not isinstance(rule, str)]
+    if errors:
+        return errors
+    reads = {prefix + name: key for key, prefix in CONNECTOR_READ_PREFIXES.items() for name in lists[key]}
+    present = set(allow)
+    errors += [f"{SETTINGS}: permissions.allow lacks {json.dumps(rule)}, a read in {key} of claude/{CONNECTOR_HOOK}"
+               for rule, key in sorted(reads.items()) if rule not in present]
+    errors += [f"{SETTINGS}: permissions.allow has {json.dumps(rule)}; allow only the reads in "
+               f"{' and '.join(CONNECTOR_READ_PREFIXES)} of claude/{CONNECTOR_HOOK} by their full names, and built-in "
+               "tool rules such as Bash(...)" for rule in allow if rule not in reads and not connector_builtin_rule(rule)]
+    return errors
+
+
 def reject_duplicate_keys(pairs):
     seen = set()
     for key, _ in pairs:
@@ -1159,6 +1207,12 @@ def check_connector_mcp(root):
         json.loads((root / SETTINGS).read_text(encoding="utf-8"), object_pairs_hook=reject_duplicate_keys)
     except ValueError as error:
         errors.append(f"{SETTINGS}: {error}; a later value would hide the earlier one from these checks")
+    # 型を先に確かめる（オブジェクトでない値を get や反復で読むと、例外になるか、キーだけが見えて照合が通る）。
+    if not isinstance(settings, dict):
+        return errors + [f"{SETTINGS}: the top level must be an object (it is {json_type(settings)})"]
+    permissions = settings.get("permissions", {})
+    if not isinstance(permissions, dict):
+        errors.append(f"{SETTINGS}: permissions must be an object (it is {json_type(permissions)})")
     names = [prefix + tool for prefix in CONNECTOR_PREFIXES
              for tool in sorted(connector_tool_names(root)) + ["unknown_tool"]]
     hooks = settings.get("hooks", {})
@@ -1178,9 +1232,11 @@ def check_connector_mcp(root):
         if connector_matcher_hits(matcher, names):
             errors.append(f"{SETTINGS}: hooks.PermissionRequest answers the prompt for Linear or Notion MCP tools "
                           f"(matcher {matcher!r}); the prompt must reach the human ({CONNECTOR_OTHER_HOOK_HINT})")
-    deny = set(settings.get("permissions", {}).get("deny", []))
-    errors += [f"{SETTINGS}: permissions.deny lacks {rule}" for rule in CONNECTOR_DENY if rule not in deny]
     lists = connector_lists(root)
+    if isinstance(permissions, dict):
+        deny = set(permissions.get("deny", []))
+        errors += [f"{SETTINGS}: permissions.deny lacks {rule}" for rule in CONNECTOR_DENY if rule not in deny]
+        errors += connector_allow(permissions.get("allow", []), lists)
     hook_deny = ({f"mcp__claude_ai_Linear__{tool}" for tool in lists["LINEAR_DENY"]}
                  | {f"mcp__claude_ai_Notion__{tool}" for tool in lists["NOTION_DENY"]})
     if hook_deny != set(CONNECTOR_DENY):
