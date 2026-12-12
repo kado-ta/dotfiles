@@ -150,6 +150,42 @@ plan の[タスク 0](plan.md#task-0) のとおり、リポジトリの外に新
 
 1 回目に採らなかった指摘の再判定（他の承認経路、重複、排他性、ask・deny、配る版）は、上の表のとおり、文言と手順で扱った。方式（形の許可リスト）は変えていないので、3 回目の challenge は行わず、実装の後のレビュー（タスク 4）で Codex を提案する。
 
+<a name="implementation"></a>
+
+## 実装の試験（タスク 1・2、2026-12-11〜12）
+
+<a name="red"></a>
+
+### 実装の前の失敗（タスク 1）
+
+`test-check-repo.py` に足したテスト 17 件を、実装の前の `check-repo.py`（a46462b）に当てた。26 の確かめ（subTest を含む）が失敗し、2 件が通った。実装の前の実行では名前だけを記録していたので、2026-12-12 に、コミットしたテスト（d3f5813）を一時の場所で前の検査に当て直し、理由を集めた（同じ 26 件が失敗した）。
+
+| テスト | 実装の前の結果 | 理由 |
+| --- | --- | --- |
+| N1a `test_connector_allow_missing_all_reads_fails`、N1b `test_connector_allow_missing_one_read_fails`（2）、N2 `test_connector_allow_extra_name_fails`、N3 `test_connector_allow_wide_rule_fails`、N4a `test_connector_allow_other_spelling_fails`、N4b `test_connector_allow_spelling_replaces_read_fails`、N5 `test_other_server_mcp_allow_fails`、N6 `test_tool_name_shape_fails`、N7a〜c `test_hook_read_list_added_alone_fails`・`removed_alone`・`swapped_alone`、N9 `test_hook_read_list_bad_name_fails`（4）、P3 `test_connector_allow_fix_from_message_passes` | 失敗（終了コード 0） | 前の検査は allow を照らさないので、すべての検査が PASS だった |
+| N8b `test_connector_allow_missing_or_empty_fails`（2）、N8 `test_connector_allow_wrong_types_fail` の `allow` が null・文字列・オブジェクト、項目が数（4） | 失敗（終了コード 1 だが、`connector-mcp` は PASS） | ほかの検査（`push-permissions`・`codex-handoff` の allow の照合、型の誤りでの例外）だけが失敗した |
+| N8 `test_connector_allow_wrong_types_fail` のルートが配列、`permissions` が配列・null（3） | 失敗（`connector-mcp` の行が違う） | 前の検査は型を確かめずに例外（`AttributeError`）の行を出した |
+| P2 `test_builtin_rules_with_keywords_pass`、`test_connector_reads_come_from_both_hook_lists` | 通った | 効きすぎの確かめと、テストの前提の確かめ（前の検査も止めない） |
+
+- 土台（テストの共通の設定に 66 個を足した）だけを変えたとき、既存の 331 件は通った。
+- フックの回帰テスト（`test-guard-connector-mcp.sh`）は、`claude/settings.json` に allow を足す前、521 件が通り、新しい確かめ（allow の `mcp__` の規則と、写しの表の集合が一致すること）の 1 件が失敗した。
+
+<a name="green"></a>
+
+### 実装の後の結果（タスク 2）
+
+検査・allow・テスト・フックのコメントを d3f5813 にまとめた。コミットの前に、次を実行した。
+
+| コマンド | 結果 |
+| --- | --- |
+| `python3 -B .github/scripts/check-repo.py` | 終了コード 0（すべて PASS） |
+| `python3 -B .github/scripts/test-check-repo.py` | 348 件 OK |
+| `bash claude/hooks/tests/test-guard-connector-mcp.sh` | pass=588 fail=0（allow の 66 個をすべてフックに通し、何も返さないことを確かめた） |
+| ほかのフックの回帰テスト 9 本と `test-judge-gh-api.py` | すべて fail=0・OK（`test-check-vault-note.sh` は skip=1） |
+| `shellcheck -S warning`（追跡しているシェルスクリプト）、`actionlint`、`zizmor --offline .` | 終了コード 0、指摘なし |
+
+`test-check-vault-note.sh` の Seatbelt の部分（sandbox の外で実行するもの）は実行していない。この作業で変えたフックは `guard-connector-mcp.sh` のコメントだけで、点検フックとその profile は変えていない。
+
 <a name="pitfall-candidates"></a>
 
 ## 落とし穴の候補
