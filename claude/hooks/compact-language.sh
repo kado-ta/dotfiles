@@ -11,6 +11,7 @@
 # - precompact の文の箇条書きのうち、初めの 3 つは claude/CLAUDE.md の Compaction policy の写し。
 #   .github/scripts/check-repo.py の compaction-policy は、CLAUDE.md の項目がここにあるかだけを照らす（ここで消した
 #   項目は止めるが、ここにだけ足した項目は止めない）。どちらかを変えたら、もう一方も直す。
+# 仕様書は docs/specs/compact-language.md。振る舞いを変えたら、同じ PR で仕様書も直す。
 
 /bin/cat >/dev/null 2>&1 || exit 0
 
