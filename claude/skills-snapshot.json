@@ -383,6 +383,14 @@
       "provider": "gstack",
       "user_invocable": true
     },
+    "ja-doc-writing": {
+      "description": "sha256:bda56c211a704b1b",
+      "dmi": false,
+      "hooks": null,
+      "override": "on",
+      "provider": "personal",
+      "user_invocable": true
+    },
     "modern-web-guidance": {
       "description": "sha256:9d6677815983e05b",
       "dmi": false,
