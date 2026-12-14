@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-10
 ---
 
@@ -272,6 +272,58 @@ origin/main（ce2298b。gcloud-cli の PR とその後の記録、git の prune-
 | --- | --- | --- |
 | 検査の診断の出し方（不正な allow の項目を、値で示す） | `.github/scripts/check-repo.py` の `connector_allow` | 採らない（既存の検査と同じ出し方で、公開の範囲は広がらない。理由の詳細は Linear の KAD-188） |
 | 戻し方の文書で、つなぎ直す条件に、pull していない Mac の例外がある（PITFALLS.md の入れる順序と戻す順序の項目と食い違う） | `claude/README.md` の戻し方、plan の戻し方の手順 4 | 採る。例外を消し、すべての Mac が pull した後だけにした（閉じただけの Mac も、次に起動すると古い設定を読む） |
+
+<a name="post-merge"></a>
+
+## マージの後（2026-12-14）
+
+PR 267 は、2026-12-14 10:51Z に `13358fe` でマージした。plan の [マージの後](plan.md#post-merge) の 1〜5 を、この Mac で行った（Claude Code 2.1.346）。transcript は、scratchpad のスクリプトで読んだ（読むだけ）。
+
+<a name="post-merge-deploy"></a>
+
+### 1・2. 配る版と pull
+
+- GitHub の main（`git ls-remote` で HTTPS で読んだ）は、マージの後も `13358fe` のままで、進んでいなかった。
+- `~/dotfiles` の main のチェックアウトは、すべてのセッションを閉じた後に pull した（19:52 JST、fast-forward で `13358fe`）。手で直した差分は `biome/biome.jsonc` だけで、この PR が配るファイルではない。
+- `~/.claude/settings.json` と `~/.claude/hooks/guard-connector-mcp.sh` は main のチェックアウトを指していて、`git show 13358fe:<path> | cmp -` で一致した。
+- user の設定の MCP の規則は、allow が 66 個（Linear 39・Notion 27）、deny が 5 個（Linear 3・Notion 2）で、ask はなかった。dotfiles のプロジェクトと local の設定に、MCP の規則はない。
+
+<a name="post-merge-sessions"></a>
+
+### 3・4. 新しいセッションでの確かめ
+
+pull の後に起動した 2 つのセッション（どちらも cwd は dotfiles）で、Claude がツールを呼び、transcript の `permissionMode` と `permissionDecision` を読んだ。起動のときの表示、`/permissions`、`/hooks`、確認の画面は、人間が画面で確かめた。書き込みは呼んでいない。
+
+| 手順 | セッション・モード | 呼び出し（ID の末尾） | 記録 | 判定 |
+| --- | --- | --- | --- | --- |
+| 3 | 1 つ目・default（`claude --permission-mode default` で 19:53 JST に起動） | — | 起動のときに、設定のエラーは出なかった。`/permissions` に 66 個の allow と 5 個の deny が user の設定として出て、`/hooks` に `guard-connector-mcp.sh` の登録が出た（画面） | 合格 |
+| 3 | 同じ | `notion-get-sidebar-tabs`（`uKMQyf`）、`get_issue`（`R8LYuL`） | `accept`・`config`・`rule`・`ruleSource: userSettings`。確認は出なかった。結果は成功 | 合格 |
+| 3 | 同じ | `notion-get-setup-guide`（`vyRSA3`。`guide_name: updates`）、`extract_images`（`6hgjcS`。画像を含まない文字列） | 画面にフックの理由の文（「Notion MCP の手順を返す読み取り」「Linear MCP の外から取ってくる読み取り」）が出て、No で答えた。記録は `toolDenialKind: user-rejected`・`toolDenialBeforeRun: true` | 合格 |
+| 4 | 2 つ目・auto（`claude --permission-mode auto` で 20:00 JST に起動。記録の `permissionMode` はすべて `auto`） | `notion-get-sidebar-tabs`（`wtb2em`）、`get_issue`（`yWssw2`） | `accept`・`config`・`rule`・`ruleSource: userSettings`。auto mode の判定（`classifier`）は使われなかった。結果は成功 | 合格 |
+
+- 手順 3 は、新しく作ったディレクトリではなく、dotfiles で起動したセッションで行った。dotfiles のプロジェクトと local の設定に MCP の規則がないので、判定は user の設定の規則だけで決まる。
+- 手順 3 で transcript を読んだスクリプトは、1 回目に Notion の結果の中身（`mcpMeta` の `structuredContent`。サイドバーの構成）も出した。判定の記録だけを出すように直して、読み直した。
+- auto mode でのフックの確認は、タスク 0 の [M4](#probe) で確かめたので、マージの後には測っていない（plan の手順 4 は読み取りだけ）。
+
+<a name="post-merge-goal"></a>
+
+### 完了の条件との照らし合わせ
+
+- 新しい対話のセッションで、読み取りが default モードで確認なしで動き、auto mode で判定を通らずに動く: 満たす（3・4）。
+- フックが確認に回す名前には、allow があっても確認が出る: 満たす（3。auto mode はタスク 0 の M4）。
+- `connector-mcp` の否定テスト、フックの回帰テスト、リポジトリの検査: PR 267 の最後の head（95962ad）の CI と、[実装の後の結果](#green)・[修正の後の結果](#review-after-fix) のとおり通った。
+
+結果は Linear の KAD-188 にコメントした（手順 5）。ほかの Mac は、pull するまでその Mac が入れた版のまま動く。pull すると、KAD-20・KAD-184 を含む main の全体が入る。
+
+<a name="post-merge-follow-ups"></a>
+
+### 後続
+
+| 件 | 置き場所 |
+| --- | --- |
+| Linear のツールの一覧にある、どの表にもない 5 個 | Linear の KAD-190 |
+| `test-cc-crit.py` の SIGTERM のテストの穴（偽の HOME を使うのに、一覧の設定ファイルの場所を差し替えていない） | Linear の KAD-205 |
+| 採らなかったレビューの指摘の経路（組み込みのツールの規則の形で通る規則、MCP サーバーの登録を自動で承認する設定） | Linear の KAD-188 のコメント |
 
 <a name="pitfall-candidates"></a>
 
