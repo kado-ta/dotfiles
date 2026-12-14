@@ -25,7 +25,7 @@ Claude は Bash から Codex を実行しない（auto モードの判定で拒�
 - 引数が `review`・`full`・`challenge` のどれかなら、それを使う。
 - それ以外（空を含む）なら、Claude が選ぶ。セキュリティの境界か設計判断を含む変更なら `full`（review の後に challenge）、それ以外は `review`。challenge の指摘を直した後のやり直しは `challenge`。
 - どれにしたかと理由を、コマンドを渡す前に示す。Claude が自分からこのスキルを使うときも同じ。
-- Claude が自分から使うとき（ユーザーが `/codex-handoff` や Codex のレビューを頼んでいないとき）は、グローバルの CLAUDE.md の Cross-model review (Codex) の節（Codex レビューを提案する）に従う。実行してよいかは、先に 2〜4 を済ませ、5 で示すコマンドを添えて確かめる。見送られたら、`wait` のタスクを止め、示したコマンドは貼らないよう伝える。この作業では、もう提案しない（直した結果、新しく Codex の条件に当たるようになったときを除く）。ただし、実装の前の plan の challenge（`security-plan` の 5 章）の見送りは、実装の後の提案に及ばない。このあとで Claude が `/review` を始めるときは、[`/review` と並行するとき](#with-review) の手順で進める。
+- Claude が自分から使うとき（ユーザーが `/codex-handoff` や Codex のレビューを頼んでいないとき）は、グローバルの CLAUDE.md の Cross-model review (Codex) の節（Codex レビューを提案する）に従う。実行してよいかは、先に 2〜4 を済ませ、5 で示すコマンドを添えて確かめる。見送られたら、`wait` のタスクを止め、示したコマンドは貼らないよう伝える。この作業では、もう提案しない（直した結果、新しく Codex の条件に当たるようになったときを除く）。ただし、実装の前の plan の challenge（`security-plan` の 5 章）と、初見読みのレビューの観点だけの challenge（`~/.claude/rules/SKILL_ROUTING.md` の初見読みのレビューの項目）の見送りは、実装の後の提案に及ばない。このあとで Claude が `/review` を始めるときは、[`/review` と並行するとき](#with-review) の手順で進める。
 
 PR の base が default branch でないときは、スクリプトは default branch と比べるので、review を `prepare` で渡さない（challenge は base によらないので `prepare challenge` で渡せる）。[base が default branch でないとき](#other-base) の手順で渡す。
 
@@ -35,7 +35,7 @@ PR の base が default branch でないときは、スクリプトは default b
 
 Write ツールで、リポジトリのルートの `.gstack/tmp/codex-challenge.md` に書き、全文をチャットにも示す。
 
-- 変更前と比べた後退や、壊れる入力を、具体的に挙げるよう頼む。重大なものだけ、などと絞らずに全件を挙げてもらう。
+- 変更前と比べた後退や、壊れる入力を、具体的に挙げるよう頼む。重大なものだけ、などと絞らずに全件を挙げてもらう。初見読みのレビューの観点だけの challenge では、後退と壊れる入力の代わりに、写した観点の節で対象の文書を読むよう頼む。
 - 攻撃者として迂回を探せ、という書き方はしない（OpenAI 側の判定で拒否されることがある）。
 
 `prepare` は、このファイルの中身を sandbox の中で読み、渡すコマンドに埋め込む（貼った時点ではファイルを読まない）。そのため、challenge を含むコマンドはプロンプトの分だけ長くなる。長さの上限は 8000 文字。symlink やハードリンクのファイル、symlink を通る場所は拒否する。
