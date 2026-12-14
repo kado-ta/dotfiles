@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-15
 ---
 
@@ -44,6 +44,7 @@ Claude は、`ja-doc-reader` を、ツールを使わずに 2 つの文を写す
 - このリポジトリの `paths` 付きの rules は、`.claude/rules/CLAUDE_CONFIG.md`（`claude/**`・`.claude/**`・`.github/scripts/**`）と `claude/rules/TERRAFORM.md`（`*.tf`・`*.tfvars`）の 2 つ。試行で `ja-doc-reader` が読んだ `docs/specs/` と `tmp/kad200/` には、どちらも当たらない。
 - Claude は、問いに auto memory を入れなかった。auto memory は、Claude Code がプロジェクトごとに読み込む `MEMORY.md` である。答えの一覧に `MEMORY.md` は出なかった。Claude は、8,672 トークンという量からも、auto memory は読み込まれていなかったと見ているが、これは推測である。この抜けは、[最後のレビュー](#final-review)の F9 で分かった。
 - Claude が確かめたのは worktree の写しで、ユーザーレベルの定義（`~/.claude/agents/JA_DOC_READER.md`）では確かめていない。マージの後に、Claude は、ユーザーレベルの定義で同じ確かめ方を 1 回行い、問いに auto memory も入れる。
+- マージの後の 2026-12-15 に、Claude は、ユーザーレベルの定義で同じ確かめ方を 1 回行った。定義は、マージした版の `claude/agents/JA_DOC_READER.md` と `cmp` で一致した。作業ディレクトリの `.claude/agents/` に、同じ名前の定義はなかった。Claude は、問いに、`MEMORY.md` の KAD-200 を含む行を写す問いと、文脈にあるものを挙げる問いを足した。`ja-doc-reader` は、CLAUDE.md の文・JA_WRITING の文・`MEMORY.md` の行のどれにも「文脈にない」と答えた。文脈にあるものとしては、エージェントの定義・auto mode の拒否の規則・gitStatus・環境の情報・ツールの定義を挙げた。この起動のトークンは 9,988 だった。Claude は、ユーザーレベルの定義でも、CLAUDE.md・rules・auto memory は読み込まれていなかったと判断した。
 
 <a name="cost"></a>
 
