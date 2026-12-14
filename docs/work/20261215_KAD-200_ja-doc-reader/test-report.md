@@ -42,6 +42,8 @@ Claude は、`ja-doc-reader` を、ツールを使わずに 2 つの文を写す
 - 結論: 起動の時点で、ユーザーレベルの CLAUDE.md と `~/.claude/rules` の rules は読み込まれていなかった。仮定 A1 は成り立った。
 - この確かめ方は、エージェント自身の答えに頼る。ファイルを読んだ後に `paths` 付きの rules が読み込まれるかは、見ていない。
 - このリポジトリの `paths` 付きの rules は、`.claude/rules/CLAUDE_CONFIG.md`（`claude/**`・`.claude/**`・`.github/scripts/**`）と `claude/rules/TERRAFORM.md`（`*.tf`・`*.tfvars`）の 2 つ。試行で `ja-doc-reader` が読んだ `docs/specs/` と `tmp/kad200/` には、どちらも当たらない。
+- Claude は、問いに auto memory を入れなかった。auto memory は、Claude Code がプロジェクトごとに読み込む `MEMORY.md` である。答えの一覧に `MEMORY.md` は出なかった。Claude は、8,672 トークンという量からも、auto memory は読み込まれていなかったと見ているが、これは推測である。この抜けは、[最後のレビュー](#final-review)の F9 で分かった。
+- Claude が確かめたのは worktree の写しで、ユーザーレベルの定義（`~/.claude/agents/JA_DOC_READER.md`）では確かめていない。マージの後に、Claude は、ユーザーレベルの定義で同じ確かめ方を 1 回行い、問いに auto memory も入れる。
 
 <a name="cost"></a>
 
@@ -264,6 +266,39 @@ Claude は、plan を `superpowers:executing-plans` で実行し、実行の記�
 
 Task 5 は、Q2 で後続の Issue に決まったので行わなかった。Task 3 の Step 7 は、不採用が半分に当たらないので行わなかった。
 
+<a name="final-review"></a>
+
+## 最後のレビュー（`/review` と Codex）
+
+2026-12-15 に、Claude は、HEAD `584a47d` のブランチの差分を gstack の `/review` で読み、並行して Codex のレビューを 1 回動かした。Codex の実行は、このブランチで 1 回目で、上限は 5 回である。
+
+- `/review` の読み手: 専門レビュワーの security・testing・simplification・cross-cutting の 4 つと、境界の条件の監査。境界の条件の監査は、`/review` の手順が起動するサブエージェントのレビューで、壊れる入力と失敗の仕方を探す。security と testing は指摘を返さなかった。simplification は助言を 1 件、cross-cutting は 7 件、境界の条件の監査は 11 件を返した。
+- 動作確認: Claude は、`check-repo.py` の実行、`omitClaudeMd` の誤った値を止める 2 つのテスト、`/crit-review` の除外の文の数、観点の節の文字数の 4 つを確かめた。4 つとも期待どおりで、観点の節は 491 文字だった。証跡は、Git の管理外の `.gstack/tmp/qa-reports/` にある。
+- Codex: 指摘は 5 件で、優先度は P2 が 4 件、P3 が 1 件だった。P0 と P1 はなかった。Codex の全体の判定は「patch is incorrect」だった。
+- 止める指摘（CRITICAL）は、どの読み手も返さなかった。指摘は、指示の文の食い違いと抜けだった。
+
+人間は、2026-12-15 に、次の表の Claude の案のとおりに採否を決めた。「出どころ」の列の C1〜C5 は、Codex の 5 件の指摘の番号である。
+
+| # | 指摘 | 出どころ | 採否 | 対応 |
+| --- | --- | --- | --- | --- |
+| F1 | 人間が書いた文書を Claude が一部だけ変えると、`/crit-review` の段落の「Claude が書いたか変えた」と「人間が書いた文書には当てはめない」の両方に当たる | C4・境界の条件の監査・cross-cutting | 採用 | 除く文書を「人間が書き、Claude が変えずに開くだけの文書」と書いた。設計書の[呼び出し元の役割](design.md#caller)の意図に合わせた。また、Claude が一部だけを変えた文書では、変えた箇所の指摘だけを採否の対象にし、ほかの箇所の指摘は作業の報告に挙げる、と書いた。この決まりは設計書になく、JA_WRITING の「書き足し」に合わせた |
+| F2 | 採らない指摘を伝えるとだけ書き、採る指摘で直してから Crit で開くと書いていない | C1 | 採用 | 設計書の呼び出し元の役割のとおり、採る指摘で直してから開く、と書いた |
+| F3 | 観点だけの Codex の challenge を見送ると、codex-handoff の 1 の「この作業では、もう提案しない」によって、実装の後の Codex のレビューも提案されなくなる | C2・C5・cross-cutting・境界の条件の監査 | 採用 | codex-handoff の 1 の例外に、この challenge を足した。SKILL_ROUTING に、この challenge は作業ごとに 1 回にし、観点の節と、対象の文書と用語集のパスだけを書く、と書いた。codex-handoff の 2 に、この challenge では、後退と壊れる入力の代わりに、観点の節で文書を読むよう頼む、と書いた。SKILL_ROUTING の Codex の項目から、初見読みのレビューの項目を指した |
+| F4 | プロジェクトに同じ名前で同じツールの定義があると、ツールの照合では見分けられない | C3 | 採用 | 作業ディレクトリの `.claude/agents/` に `name: ja-doc-reader` の定義があるときも使わない、と書いた |
+| F5 | 返った報告をデータとして扱う、と書いていない | 境界の条件の監査・cross-cutting | 採用 | `docs-researcher` の項目と同じ文を足した |
+| F6 | 「Builder check の後に」と書いたが、brainstorming は、小さな変更の設計書では Builder check を行わない | 境界の条件の監査・cross-cutting | 採用 | 「Builder check を行ったときは、その後に」と書いた |
+| F7 | もう一度起動しない条件の文が、SKILL_ROUTING と `/crit-review` で違う。SKILL_ROUTING の文からは、ブランチの差分のレビューを除くかが決まらない | 境界の条件の監査 | 採用 | 両方を「一度通した文書は、直した後も、次のラウンドで開き直すときも」にそろえた。SKILL_ROUTING にも、ファイルのレビューで開く前に読ませると書き、除く場合を書いた |
+| F8 | SKILL_ROUTING の表の「複雑」の行と、SKILL_CHEATSHEET の「複雑な機能開発」の流れが、`writing-plans` から `/crit-review` へ直接進む | cross-cutting | 採用 | 2 つの行に `ja-doc-reader` を足した。設計書の[文書の更新](design.md#docs-update)は、設計とレビューに関わる行に足すとしていたが、plan は新機能開発の行だけにしていた。例の行は変えていない |
+| F9 | 仮定 A1 の確かめで、auto memory を問いに入れず、ユーザーレベルの定義でも確かめていない | 境界の条件の監査 | 採用 | [仮定 A1 の結果](#a1)に書き足した。マージの後に確かめる |
+| N1 | 報告の長さに上限がない | 境界の条件の監査 | 不採用 | 試行の報告は 8,109 文字と 9,856 文字で、Task 3 で上限を設けないと決めた |
+| N2 | ネットワークのツールを持つエージェントでも、`omitClaudeMd` が検査を通る | 境界の条件の監査 | 不採用 | そうしたエージェントは今ない。ドメインの許可は、権限の規則でも効く |
+| N3 | この変更を高リスクとすべき | 境界の条件の監査 | 不採用 | 設計書の[検査の変更](design.md#check-change)で、高リスクとしないと決めた。security の専門レビュワーも指摘を返さなかった |
+| N4 | 使い道を書いていない Glob を持たせている | 境界の条件の監査 | 不採用 | 設計書で決めたツールで、egm-comprehension と同じ組み合わせである。試行もこのツールで行った |
+| N5 | SKILL_ROUTING の Exit criteria の「別のレビューを重ねるのは、ユーザーが指定したときと、高リスクのときだけ」とぶつかる | cross-cutting | 不採用 | 併用は人間が Q1 で決めたので、ユーザーが指定したときに当たる |
+| N6 | 会話の圧縮で、文書を通したことの記録が消えうる | 境界の条件の監査・cross-cutting | 不採用 | 起きても、`ja-doc-reader` が 1 回余分に動くだけである |
+| N7 | `AGENT_FLAGS` は 1 件だけの表で、値を使わない代入がある | simplification | 不採用 | plan が決めた形である。この指摘は助言で、止める指摘ではない |
+| N8 | ブランチの差分で直した仕様書には、初見読みのレビューが効かない | 境界の条件の監査 | 不採用 | 設計書の[組み込み](design.md#integration)で、ブランチの差分のレビューを除くと決めた。F7 で文を明確にした |
+
 <a name="kad-199"></a>
 
 ## KAD-199 の確かめ
@@ -290,6 +325,8 @@ KAD-199（Phase 3）は、DOCUMENTS.md の見出しの対応を使った設計�
 | `actionlint` | 終了コード 0 |
 | `zizmor --offline .` | 終了コード 0。指摘なし |
 | `/usr/bin/python3 -B claude/scripts/skills-check.py check` | 終了コード 1。差は SKILL_INVENTORY の `/copy` の 1 件だけで、変える前と同じ。`/copy` は KAD-174 で扱う |
+
+[最後のレビュー](#final-review)の指摘で直した後に、Claude は、同じ日に上の表の 6 つのコマンドをもう一度実行した。結果は上の表と同じで、`test-check-repo.py` は 355 件 OK だった。
 
 <a name="follow-up"></a>
 
