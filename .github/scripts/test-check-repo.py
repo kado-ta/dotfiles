@@ -3,6 +3,7 @@
 一時ディレクトリに git リポジトリを作り、すべての検査を通る最小構成に違反を 1 つずつ入れて確かめる。
 """
 
+import ast
 import contextlib
 import importlib.util
 import io
@@ -96,6 +97,35 @@ CONNECTOR_DENY = ([f"mcp__claude_ai_Linear__{tool}" for tool in ("merge_diff", "
 CONNECTOR_HOOK_ERROR = "hooks.PreToolUse lacks hooks/guard-connector-mcp.sh"
 # connector-mcp は、ほかのフックの matcher をフックの一覧の名前で照らすので、雛形には本物のフックを置く。
 CONNECTOR_HOOK_TEXT = (SCRIPT.parents[2] / "claude/hooks/guard-connector-mcp.sh").read_text(encoding="utf-8")
+CONNECTOR_READ_PREFIXES = {"LINEAR_READ": "mcp__claude_ai_Linear__", "NOTION_READ": "mcp__claude_ai_Notion__"}
+
+
+def hook_reads(text):
+    """フックの LINEAR_READ・NOTION_READ に接頭辞を付けた規則から、一覧の名前へ（テストが自分で読む。
+    check-repo.py の connector_lists は使わない）。"""
+    program = text.split("-c '", 1)[1].split("'", 1)[0]
+    reads = {}
+    for node in ast.parse(program).body:
+        if (isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
+                and node.targets[0].id in CONNECTOR_READ_PREFIXES):
+            key = node.targets[0].id
+            reads.update({CONNECTOR_READ_PREFIXES[key] + name: key for name in ast.literal_eval(node.value.args[0])})
+    return dict(sorted(reads.items()))
+
+
+# KAD-188: permissions.allow に置くコネクタの読み取り（雛形の allow にも置く）。
+CONNECTOR_READS = hook_reads(CONNECTOR_HOOK_TEXT)
+
+
+def allow_lacks(rule, list_name):
+    return (f"claude/settings.json: permissions.allow lacks {json.dumps(rule)}, a read in {list_name} of "
+            "claude/hooks/guard-connector-mcp.sh")
+
+
+def allow_has(rule):
+    return (f"claude/settings.json: permissions.allow has {json.dumps(rule)}; allow only the reads in LINEAR_READ "
+            "and NOTION_READ of claude/hooks/guard-connector-mcp.sh by their full names, and built-in tool rules "
+            "such as Bash(...)")
 OBSIDIAN_DENY_WRITE = ["/**/.obsidian", "~/Obsidian/*/.gitignore"]
 OBSIDIAN_DENY_READ = ["/**/.obsidian/plugins"]
 OBSIDIAN_DENY = ["Edit(//**/.obsidian/**)", "Read(//**/.obsidian/plugins/**)"]
@@ -227,7 +257,7 @@ REAL_GITLEAKS = shutil.which("gitleaks")
 def settings():
     return {
         "permissions": {
-            "allow": [f"Bash({c})" for c in WRAPPER_COMMANDS] + CODEX_HANDOFF_RULES,
+            "allow": [f"Bash({c})" for c in WRAPPER_COMMANDS] + CODEX_HANDOFF_RULES + list(CONNECTOR_READS),
             "deny": list(DENY_PUSH) + CRIT_DENY + LIMA_DENY + EDIT_DENY + MISE_EDIT_DENY + PLAYWRIGHT_DENY + OBSIDIAN_DENY
                     + CODEX_DIR_DENY + [CODEX_HANDOFF_EDIT_DENY] + CONNECTOR_DENY + [NPM_CACHE_EDIT_DENY],
             "ask": list(MISE_ASK) + EDIT_ASK + MISE_EDIT_ASK + OBSIDIAN_ASK + CODEX_DIR_ASK,
@@ -2167,6 +2197,238 @@ class CheckRepoTests(unittest.TestCase):
                 data["permissions"]["deny"].remove(rule)
                 self.write_settings(data)
                 self.assert_fails("FAIL connector-mcp", f"permissions.deny lacks {rule}")
+
+    # KAD-188: permissions.allow の規則は、フックの読み取りの名前に正規の接頭辞を付けたもの（完全一致）か、組み込みの
+    # ツールの規則の形だけ。断片の一致では照らさず、connector-mcp の節の行の集合を比べる（get_issue の行が
+    # get_issue_status の行にも一致するため）。
+
+    def connector_lines(self):
+        """check-repo.py を動かし、connector-mcp の節が FAIL であることを確かめて、その節の行（字下げを除く）の集合を返す。"""
+        code, out = self.check()
+        self.assertEqual(code, 1, out)
+        section = check_section(out, "connector-mcp")
+        self.assertTrue(section.startswith("FAIL connector-mcp\n"), out)
+        return {line.removeprefix("  ").removesuffix("\n") for line in section.splitlines(keepends=True)[1:]}
+
+    def write_allow(self, allow):
+        data = settings()
+        data["permissions"]["allow"] = allow
+        self.write_settings(data)
+
+    def write_hook_replacing(self, old, new):
+        self.assertEqual(CONNECTOR_HOOK_TEXT.count(old), 1)
+        self.write("claude/hooks/guard-connector-mcp.sh", CONNECTOR_HOOK_TEXT.replace(old, new))
+
+    def test_connector_reads_come_from_both_hook_lists(self):
+        # 雛形の 66 個が両方の一覧から読めている（以下のテストの前提）。
+        self.assertEqual(sum(key == "LINEAR_READ" for key in CONNECTOR_READS.values()), 39)
+        self.assertEqual(sum(key == "NOTION_READ" for key in CONNECTOR_READS.values()), 27)
+        self.assertIn("mcp__claude_ai_Linear__get_issue", CONNECTOR_READS)
+        self.assertIn("mcp__claude_ai_Notion__notion-fetch", CONNECTOR_READS)
+
+    def test_connector_allow_missing_all_reads_fails(self):
+        self.write_allow([rule for rule in settings()["permissions"]["allow"] if rule not in CONNECTOR_READS])
+        self.assertEqual(self.connector_lines(), {allow_lacks(rule, key) for rule, key in CONNECTOR_READS.items()})
+
+    def test_connector_allow_missing_one_read_fails(self):
+        for rule, key in (("mcp__claude_ai_Linear__get_issue", "LINEAR_READ"),
+                          ("mcp__claude_ai_Notion__notion-fetch", "NOTION_READ")):
+            with self.subTest(rule=rule):
+                self.write_allow([r for r in settings()["permissions"]["allow"] if r != rule])
+                self.assertEqual(self.connector_lines(), {allow_lacks(rule, key)})
+
+    def test_connector_allow_extra_name_fails(self):
+        # 確認の名前、区分の例外、拒否の名前、表にない名前。
+        extra = ["mcp__claude_ai_Linear__save_issue", "mcp__claude_ai_Notion__notion-get-context",
+                 "mcp__claude_ai_Notion__notion-spawn-session", "mcp__claude_ai_Notion__notion-unlisted-tool"]
+        self.write_allow(settings()["permissions"]["allow"] + extra)
+        self.assertEqual(self.connector_lines(), {allow_has(rule) for rule in extra})
+
+    def test_connector_allow_wide_rule_fails(self):
+        extra = ["mcp__claude_ai_Notion", "mcp__claude_ai_Notion__*", "mcp__claude_ai_Notion__notion-get-*",
+                 "mcp__claude_ai_Linear__get_*", "mcp__*", "mcp__claude_ai_*"]
+        self.write_allow(settings()["permissions"]["allow"] + extra)
+        self.assertEqual(self.connector_lines(), {allow_has(rule) for rule in extra})
+
+    def test_connector_allow_other_spelling_fails(self):
+        fetch = "mcp__claude_ai_Notion__notion-fetch"
+        extra = [
+            "mcp__claude_ai_notion__notion-fetch",
+            "mcp__claude_ai_Notion__NOTION-FETCH",
+            "MCP__claude_ai_Notion__notion-fetch",
+            " " + fetch,
+            fetch + " ",
+            chr(0xFEFF) + fetch,
+            "mcp__claude_ai_Notion__notion-" + chr(0x200B) + "fetch",
+            chr(0xFF4D) + chr(0xFF43) + chr(0xFF50) + "__claude_ai_Notion__notion-fetch",
+            "mcp__claude_ai_Notion__notion-" + chr(0xFF0A),
+            fetch + "\n",
+            fetch + "(x)",
+            fetch + "()",
+            "mcp__plugin_Notion_notion__notion-fetch",
+            "mcp__plugin_linear_linear__get_issue",
+            "mcp__plugin_Notion_notion",
+        ]
+        self.write_allow(settings()["permissions"]["allow"] + extra)
+        lines = self.connector_lines()
+        self.assertEqual(lines, {allow_has(rule) for rule in extra})
+        # 見えない文字・改行・全角の文字は、JSON の ASCII の表記で出す。
+        self.assertTrue(all(line.isascii() for line in lines), lines)
+
+    def test_connector_allow_spelling_replaces_read_fails(self):
+        fetch = "mcp__claude_ai_Notion__notion-fetch"
+        lowered = "mcp__claude_ai_notion__notion-fetch"
+        self.write_allow([lowered if rule == fetch else rule for rule in settings()["permissions"]["allow"]])
+        self.assertEqual(self.connector_lines(), {allow_lacks(fetch, "NOTION_READ"), allow_has(lowered)})
+
+    def test_other_server_mcp_allow_fails(self):
+        # ほかのサーバーの MCP の allow を足すのは方針の変更（plan の D4）。
+        self.write_allow(settings()["permissions"]["allow"] + ["mcp__playwright__browser_snapshot"])
+        self.assertEqual(self.connector_lines(), {allow_has("mcp__playwright__browser_snapshot")})
+
+    def test_tool_name_shape_fails(self):
+        extra = ["*", "B*", "Bas?", "[B]ash", chr(0xFF22) + chr(0xFF41) + chr(0xFF53) + chr(0xFF48), "Bash ",
+                 "Bash(ls)\n", "mcp", "MCP", "Mcp(x)", "Bash()", "Bash(" + chr(0x200B) + ")",
+                 "Bash(ls" + chr(0x2028) + ")", "Bash(ls" + chr(0x2029) + ")", "Bash(ls" + chr(0x85) + ")"]
+        self.write_allow(settings()["permissions"]["allow"] + extra)
+        self.assertEqual(self.connector_lines(), {allow_has(rule) for rule in extra})
+
+    def test_hook_read_list_added_alone_fails(self):
+        # 確認・拒否の表にない名前を使う（両方にある名前は test_hook_read_name_in_other_list_fails）。
+        self.write_hook_replacing('"search_documentation", "whoami",', '"search_documentation", "whoami", "new_read",')
+        self.assertEqual(self.connector_lines(), {allow_lacks("mcp__claude_ai_Linear__new_read", "LINEAR_READ")})
+
+    def test_hook_read_list_removed_alone_fails(self):
+        self.write_hook_replacing('"notion-search", "notion-fetch", ', '"notion-search", ')
+        self.assertEqual(self.connector_lines(), {allow_has("mcp__claude_ai_Notion__notion-fetch")})
+
+    def test_hook_read_list_swapped_alone_fails(self):
+        self.write_hook_replacing('"notion-fetch", "notion-list-pages"', '"notion-new-read", "notion-list-pages"')
+        self.assertEqual(self.connector_lines(), {allow_lacks("mcp__claude_ai_Notion__notion-new-read", "NOTION_READ"),
+                                                  allow_has("mcp__claude_ai_Notion__notion-fetch")})
+
+    def test_hook_read_name_in_other_list_fails(self):
+        # 読み取りの表と、同じ製品の確認・拒否の表の両方にある名前。フックは読み取りの表を先に引くので、確認の表に
+        # 残っていても確認なしで通る。allow の照合より前に失敗し、lacks の行（allow に足せという案内）は出さない。
+        for before, after, name, read_key, other_key in (
+            ('"search_documentation", "whoami",', '"search_documentation", "whoami", "save_issue",', "save_issue",
+             "LINEAR_READ", "LINEAR_ASK"),
+            ('"search_documentation", "whoami",', '"search_documentation", "whoami", "merge_diff",', "merge_diff",
+             "LINEAR_READ", "LINEAR_DENY"),
+            ('"notion-search", ', '"notion-search", "notion-update-page", ', "notion-update-page", "NOTION_READ",
+             "NOTION_ASK"),
+        ):
+            with self.subTest(name=name):
+                self.write_hook_replacing(before, after)
+                self.assertEqual(self.connector_lines(),
+                                 {f"claude/hooks/guard-connector-mcp.sh: {json.dumps(name)} is in both {read_key} and "
+                                  f"{other_key}; keep each name in one list (a name in {read_key} also goes into "
+                                  "permissions.allow and runs without a prompt)"})
+
+    def test_connector_deny_wrong_types_fail(self):
+        # deny も、オブジェクトを反復するとキーだけが見えて照合が通るので、型を確かめる（KAD-188 の /review）。
+        for name, deny, line in (
+            ("object", dict.fromkeys(CONNECTOR_DENY, False),
+             "claude/settings.json: permissions.deny must be an array (it is an object)"),
+            ("null", None, "claude/settings.json: permissions.deny must be an array (it is null)"),
+        ):
+            with self.subTest(name=name):
+                data = settings()
+                data["permissions"]["deny"] = deny
+                self.write_settings(data)
+                self.assertEqual(self.connector_lines(), {line})
+        with self.subTest(name="deny item array"):
+            data = settings()
+            data["permissions"]["deny"].append([])
+            self.write_settings(data)
+            index = len(data["permissions"]["deny"]) - 1
+            self.assertEqual(self.connector_lines(),
+                             {f"claude/settings.json: permissions.deny[{index}] must be a string (it is an array)"})
+
+    def test_connector_allow_wrong_types_fail(self):
+        # 型の誤りは connector-mcp の失敗の行にする（例外の error: の行にしない）。オブジェクトを反復すると、キーの
+        # 文字列だけが見えて照合が通るため。
+        for name, mutate, line in (
+            ("top level array", lambda data: [data], "claude/settings.json: the top level must be an object (it is an array)"),
+            ("permissions array", lambda data: {**data, "permissions": [data["permissions"]]},
+             "claude/settings.json: permissions must be an object (it is an array)"),
+            ("permissions null", lambda data: {**data, "permissions": None},
+             "claude/settings.json: permissions must be an object (it is null)"),
+            ("allow null", lambda data: {**data, "permissions": {**data["permissions"], "allow": None}},
+             "claude/settings.json: permissions.allow must be an array (it is null)"),
+            ("allow string", lambda data: {**data, "permissions": {**data["permissions"],
+                                                                  "allow": "mcp__claude_ai_Linear__get_issue"}},
+             "claude/settings.json: permissions.allow must be an array (it is a string)"),
+            ("allow object", lambda data: {**data, "permissions": {**data["permissions"],
+                                                                  "allow": dict.fromkeys(CONNECTOR_READS, True)}},
+             "claude/settings.json: permissions.allow must be an array (it is an object)"),
+        ):
+            with self.subTest(name=name):
+                self.write_settings(mutate(settings()))
+                self.assertEqual(self.connector_lines(), {line})
+        with self.subTest(name="allow item number"):
+            data = settings()
+            data["permissions"]["allow"].append(1)
+            self.write_settings(data)
+            index = len(data["permissions"]["allow"]) - 1
+            self.assertEqual(self.connector_lines(),
+                             {f"claude/settings.json: permissions.allow[{index}] must be a string (it is a number)"})
+
+    def test_connector_allow_missing_or_empty_fails(self):
+        # キーがなければ空とみなし、66 個が足りないと失敗する（型の誤りにはしない）。
+        expected = {allow_lacks(rule, key) for rule, key in CONNECTOR_READS.items()}
+        with self.subTest(name="missing"):
+            data = settings()
+            del data["permissions"]["allow"]
+            self.write_settings(data)
+            self.assertEqual(self.connector_lines(), expected)
+        with self.subTest(name="empty"):
+            self.write_allow([])
+            self.assertEqual(self.connector_lines(), expected)
+
+    def test_hook_read_list_bad_name_fails(self):
+        # 表と allow を一緒に変えても、表の名前が単一のツール名の形でなければ失敗する（記号入りの名前は、allow の
+        # 書き方として広く効く）。読み取り以外の表（allow に置かない名前）も同じ形を求める。
+        for key, before, name in (("NOTION_READ", '"notion-search", ', "notion-*"),
+                                  ("LINEAR_READ", '"whoami",', "get issue"),
+                                  ("LINEAR_READ", '"whoami",', "Get_issue"),
+                                  ("LINEAR_READ", '"whoami",', ""),
+                                  ("LINEAR_ASK", '"save_comment",', "Bad*")):
+            with self.subTest(name=name):
+                self.write_hook_replacing(before, before + f" {json.dumps(name)},")
+                extra = [CONNECTOR_READ_PREFIXES[key] + name] if key in CONNECTOR_READ_PREFIXES else []
+                self.write_allow(settings()["permissions"]["allow"] + extra)
+                self.assertEqual(self.connector_lines(),
+                                 {f"claude/hooks/guard-connector-mcp.sh: {key} has {json.dumps(name)}, which is not a "
+                                  "single tool name ([a-z][a-z0-9_-]*)"})
+
+    def test_builtin_rules_with_keywords_pass(self):
+        # 止めてはいけない組み込みのツールの規則（linear・notion・mcp を中身に含むもの、空白・glob・日本語を含むもの）。
+        self.write_allow(settings()["permissions"]["allow"] + [
+            "WebFetch(domain:linear.app)", "WebFetch(domain:www.notion.com)", "Bash(notion-cli *)", "Bash(gh *)",
+            "Bash(gh pr view *)", "Read", "Read(docs/日本語/**)", "Skill(review)", "Skill(superpowers:brainstorming)",
+            "ListMcpResourcesTool", "WebFetch(domain:docs.claude.com)", "Bash(mcp-inspector *)"])
+        self.assert_passes()
+
+    def test_connector_allow_fix_from_message_passes(self):
+        # 失敗の文だけで直せる: lacks の規則を足し、has の規則を消す（元の入力は使わない）。
+        data = settings()
+        data["permissions"]["allow"].remove("mcp__claude_ai_Linear__get_issue")
+        data["permissions"]["allow"].append("mcp__claude_ai_Linear__save_issue")
+        self.write_settings(data)
+        lines = self.connector_lines()
+        fixes = [re.fullmatch(r'claude/settings\.json: permissions\.allow (lacks|has) ("(?:[^"\\]|\\.)*")[,;] .*', line)
+                 for line in lines]
+        self.assertTrue(fixes and all(fixes), lines)
+        for fix in fixes:
+            rule = json.loads(fix.group(2))
+            if fix.group(1) == "lacks":
+                data["permissions"]["allow"].append(rule)
+            else:
+                data["permissions"]["allow"].remove(rule)
+        self.write_settings(data)
+        self.assert_passes()
+        self.assertTrue(set(settings()["permissions"]["allow"]) <= set(data["permissions"]["allow"]))
 
     def test_linear_under_another_name_fails(self):
         # コネクタ以外で足した Linear は、コネクタより先に使われ、ツール名が変わる。JSON の \/ や大文字でも素通りさせない。

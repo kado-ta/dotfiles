@@ -34,6 +34,8 @@ import re
 import sys
 import unicodedata
 
+# 読み取りの表（LINEAR_READ・NOTION_READ）の名前は、claude/settings.json の permissions.allow にも、コネクタの完全な
+# 名前で置く（KAD-188。check-repo.py の connector-mcp が照らす）。表を変えたら allow も同じに変える。
 LINEAR_READ = frozenset((
     "get_agent_skill", "get_attachment", "get_diff", "get_diff_threads", "get_document", "get_issue",
     "get_issue_status", "get_milestone", "get_notifications", "get_project", "get_release", "get_release_note",
