@@ -254,6 +254,14 @@ c98e8cb の作業ツリーを見せた。終了コードは 0。このブラン�
 
 origin/main（ce2298b。gcloud-cli の PR とその後の記録、git の prune-merged の alias の PR）を取り込んだ。`claude/` は sandbox の中の git から書けないので、`git merge-tree` の木の `PITFALLS.md` を解いたものに差し替えてマージのコミット（ce894ba）を作り、作業ツリーへの反映は通常のターミナルの `git merge --ff-only` で行った。衝突は、同じ項目に両方が足した文をすべて残し、根拠を 1 項目 3 つまで（古いものを外す）にして解いた。マージの木を一時の場所に書き出し、`check-repo.py`（終了コード 0）、`test-check-repo.py`（OK）、`test-guard-connector-mcp.sh`（fail=0）を確かめた。`test-cc-crit.py` は 1 件（SIGTERM のテスト）が失敗したが、main の木だけでも同じく失敗し、この Mac の cc-crit の設定によるもので、マージとは関係がない。
 
+作業ツリーに反映し、PITFALLS.md に採った指摘を戻した後（6246731）にも、`check-repo.py`（終了コード 0）、`test-check-repo.py`（350 件 OK）、フックの回帰テスト 10 本と `test-judge-gh-api.py`（すべて fail=0・OK。`test-check-vault-note.sh` は skip=1）、`shellcheck`・`actionlint`・`zizmor`（指摘なし）を動かし直した。
+
+<a name="security-review"></a>
+
+### `/security-review`（2026-12-14）
+
+対象は merge-base から 6246731 までの差分。洗い出しのサブエージェントは、指摘を挙げなかった（`NO FINDINGS`）。誤検知を除く段の対象はなく、採る指摘もない。洗い出しが見た範囲は、allow の 66 個が読み取りの表と完全に一致して確認の表と重ならないこと、フックの判定の順序が変わっていないこと、検査が MCP の規則を組み込みのツールの規則の形で通さないこと（名前の文字の範囲と、括弧の前で区切ること）、表と設定の型の検査、新しいコードに外の入力を実行・解釈する箇所がないこと。サーバー名の取り違えと、確認なしになった読み取りが持ち込む文は、受け入れたリスク（Linear の KAD-20・KAD-188）として扱い、指摘にしなかった。
+
 <a name="pitfall-candidates"></a>
 
 ## 落とし穴の候補
