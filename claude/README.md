@@ -415,7 +415,7 @@ Notion のツールの一覧が変わったとき（Claude Code のツールの�
 
 戻し方:
 
-- 急ぐとき（読み取りの表に書き込みが紛れていた、読み取りの呼び出しで困ることが起きた、フックが読み取りまで止めるなど）は、ほかのどの手順よりも先に、claude.ai の設定でコネクタを外す（Notion だけなら Notion、Linear も止めるなら Linear も）。全 Mac とクラウドのセッションに一度に効く。つなぎ直すのは、すべての Mac で、直した版か revert を pull したこと（pull していない Mac では、Claude Code をすべて閉じたこと）を確かめてからにする（古い allow や表が残った Mac で、読み取りが確認なしで動くため）。下の手順 3 の確かめは、つなぎ直した後に行う。
+- 急ぐとき（読み取りの表に書き込みが紛れていた、読み取りの呼び出しで困ることが起きた、フックが読み取りまで止めるなど）は、ほかのどの手順よりも先に、claude.ai の設定でコネクタを外す（Notion だけなら Notion、Linear も止めるなら Linear も）。全 Mac とクラウドのセッションに一度に効く。つなぎ直すのは、すべての Mac で、直した版か revert を pull したことを確かめてからにする（古い allow や表が残った Mac で、読み取りが確認なしで動くため。Claude Code を閉じただけの Mac も、次に起動すると古い設定を読む）。下の手順 3 の確かめは、つなぎ直した後に行う。
 - 保存された allow を消す（下のどの手順でも先に行う）: IDE の拡張・Remote Control・バックグラウンドのものも含め、すべてのセッションを閉じる。プロジェクト・local の設定に Linear・Notion の allow の規則（`mcp__claude_ai_Linear__…`・`mcp__claude_ai_Notion__…`。サーバー単位の `mcp__claude_ai_Linear` なども）が保存されていれば消す。ユーザー設定（`~/.claude/settings.json` は main のチェックアウトの `claude/settings.json` へのリンク）に保存されたものは、main のチェックアウトで `git status` と `git diff` を見て確かめ、コミットしていない変更がないようにする。この PR の 66 個は revert で消えるので、それ以外のもの（「Yes, and don't ask again」で保存されたものなど）が対象。フックがあるあいだは保存された allow があっても確認が出るが、フックを外した後に残っていると、確認も auto mode の判定もなしに通る。
 
 `permissions.allow` の 66 個を戻す（KAD-188。読み取りに default モードで確認が出る運用に戻す）:

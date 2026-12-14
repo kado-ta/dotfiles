@@ -154,7 +154,7 @@ created: 2026-12-10
 1. IDE・Remote Control・バックグラウンドを含め、すべてのセッションを閉じる。
 2. ユーザー・プロジェクト・local の設定に、Linear・Notion の allow が保存されていないかを確かめ、あれば消す（README の戻し方の「保存された allow を消す」。この PR の allow は revert で消えるので、それ以外のもの）。この作業では「Yes, and don't ask again」を使わない。
 3. PR を revert し、main のチェックアウトで `git pull` する。`git status` で、`claude/settings.json` に手で直した差分や衝突がないことを確かめる。
-4. コネクタを外していたら、すべての Mac で revert を pull したこと（pull していない Mac では、Claude Code をすべて閉じたこと）を確かめてから、つなぎ直す。新しいセッションを `claude --permission-mode default` で起動し（ユーザー設定の `defaultMode` は auto）、`/permissions` にコネクタの allow がないこと、読み取りに確認が出ること、フックが確認に回す読み取りにフックの確認が出ることを確かめる。
+4. コネクタを外していたら、すべての Mac で revert を pull したことを確かめてから、つなぎ直す（Claude Code を閉じただけの Mac も、次に起動すると古い allow を読む）。新しいセッションを `claude --permission-mode default` で起動し（ユーザー設定の `defaultMode` は auto）、`/permissions` にコネクタの allow がないこと、読み取りに確認が出ること、フックが確認に回す読み取りにフックの確認が出ることを確かめる。
 
 KAD-20 の PR（フック）か KAD-184 の PR（表）を戻すときは、先にこの PR を revert するか、allow を戻した後の表に合わせる（`connector-mcp` がフックの表を読み、allow と照らすため。片方だけを戻すと検査が失敗する）。KAD-184 は KAD-20 のファイルを直しているので、KAD-20 を戻すときは KAD-184 の差分も合わせて確かめる。
 
