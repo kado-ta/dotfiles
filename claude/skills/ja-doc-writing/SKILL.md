@@ -41,6 +41,7 @@ description: Use when writing or rewriting a document in Japanese — a spec, de
 - 条件と動作の組が 3 つ以上あるときは、表にする（列は「条件」「主体」「動作」）。
 - 仮定と未決事項は、番号を付けて節にまとめる。要件の文の末尾に「仮定（A1）」「未決（Q3）」のように番号を書き、要件と未決事項を番号で行き来できるようにする。仮定の印は 1 つの形にそろえる。
 - 実測の結果には、日付と、ツールの版を文で書く。
+- 機能の仕様書を `docs/specs/` に新しく書くときは、[SPEC_TEMPLATE.md](SPEC_TEMPLATE.md) の見出しと、要件・受け入れ条件の書き方に従う。用語集には、このテンプレートを使わない。
 
 <a name="rewrite"></a>
 
