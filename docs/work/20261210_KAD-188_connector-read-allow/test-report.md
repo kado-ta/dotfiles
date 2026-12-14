@@ -252,7 +252,7 @@ c98e8cb の作業ツリーを見せた。終了コードは 0。このブラン�
 
 ### main の取り込み
 
-origin/main（ce2298b。gcloud-cli の PR とその後の記録、git の prune-merged の alias の PR）を取り込んだ。`claude/` は sandbox の中の git から書けないので、`git merge-tree` の木の `PITFALLS.md` を解いたものに差し替えてマージのコミット（ce894ba）を作り、作業ツリーへの反映は通常のターミナルの `git merge --ff-only` で行った。衝突は、同じ項目に両方が足した文をすべて残し、根拠を 1 項目 3 つまで（古いものを外す）にして解いた。マージの木を一時の場所に書き出し、`check-repo.py`（終了コード 0）、`test-check-repo.py`（OK）、`test-guard-connector-mcp.sh`（fail=0）を確かめた。`test-cc-crit.py` は 1 件（SIGTERM のテスト）が失敗したが、main の木だけでも同じく失敗し、この Mac の cc-crit の設定によるもので、マージとは関係がない。
+origin/main（ce2298b。gcloud-cli の PR とその後の記録、git の prune-merged の alias の PR）を取り込んだ。`claude/` は sandbox の中の git から書けないので、`git merge-tree` の木の `PITFALLS.md` を解いたものに差し替えてマージのコミット（ce894ba）を作り、作業ツリーへの反映は通常のターミナルの `git merge --ff-only` で行った。衝突は、同じ項目に両方が足した文をすべて残し、根拠を 1 項目 3 つまで（古いものを外す）にして解いた。マージの木を一時の場所に書き出し、`check-repo.py`（終了コード 0）、`test-check-repo.py`（OK）、`test-guard-connector-mcp.sh`（fail=0）を確かめた。`test-cc-crit.py` は 1 件（SIGTERM のテスト）が失敗したが、main の木だけでも同じく失敗し、マージとは関係がない。このテストは、偽の HOME を使うのに、一覧の設定ファイル（deny-read-dirs）の場所を差し替えていないので、一覧のある Mac では本物の一覧を偽の HOME で読んで失敗する（テストの穴。cc-crit の設定は正しい。後続は Linear の KAD-205）。
 
 作業ツリーに反映し、PITFALLS.md に採った指摘を戻した後（6246731）にも、`check-repo.py`（終了コード 0）、`test-check-repo.py`（350 件 OK）、フックの回帰テスト 10 本と `test-judge-gh-api.py`（すべて fail=0・OK。`test-check-vault-note.sh` は skip=1）、`shellcheck`・`actionlint`・`zizmor`（指摘なし）を動かし直した。
 
@@ -261,6 +261,17 @@ origin/main（ce2298b。gcloud-cli の PR とその後の記録、git の prune-
 ### `/security-review`（2026-12-14）
 
 対象は merge-base から 6246731 までの差分。洗い出しのサブエージェントは、指摘を挙げなかった（`NO FINDINGS`）。誤検知を除く段の対象はなく、採る指摘もない。洗い出しが見た範囲は、allow の 66 個が読み取りの表と完全に一致して確認の表と重ならないこと、フックの判定の順序が変わっていないこと、検査が MCP の規則を組み込みのツールの規則の形で通さないこと（名前の文字の範囲と、括弧の前で区切ること）、表と設定の型の検査、新しいコードに外の入力を実行・解釈する箇所がないこと。サーバー名の取り違えと、確認なしになった読み取りが持ち込む文は、受け入れたリスク（Linear の KAD-20・KAD-188）として扱い、指摘にしなかった。
+
+<a name="review-codex-5"></a>
+
+### Codex（5 回目、review、2026-12-14）
+
+対象は 25c09df（`codex review --base origin/main`、終了コード 0）。このブランチの Codex は 5 回で上限に達した。指摘は 2 件（どちらも P2）。
+
+| 指摘 | 場所 | 採否 |
+| --- | --- | --- |
+| 検査の診断の出し方（不正な allow の項目を、値で示す） | `.github/scripts/check-repo.py` の `connector_allow` | 採らない（既存の検査と同じ出し方で、公開の範囲は広がらない。理由の詳細は Linear の KAD-188） |
+| 戻し方の文書で、つなぎ直す条件に、pull していない Mac の例外がある（PITFALLS.md の入れる順序と戻す順序の項目と食い違う） | `claude/README.md` の戻し方、plan の戻し方の手順 4 | 採る。例外を消し、すべての Mac が pull した後だけにした（閉じただけの Mac も、次に起動すると古い設定を読む） |
 
 <a name="pitfall-candidates"></a>
 
@@ -286,3 +297,4 @@ origin/main（ce2298b。gcloud-cli の PR とその後の記録、git の prune-
 | 2026-12-12 | D | 一部 | 戻し方で外部の切り離しを戻すのは、すべての端末が戻した版を取り込んでから。戻した後の確かめは、権限モードを起動の引数で明示する | [レビューの採否](#review-decisions)（戻し方） | PITFALLS.md（入れる順序と戻す順序の項目の、KAD-188 の括弧に足す） |
 | 2026-12-12 | H | 一部 | 検査の式で省ける部分は、文書でも省けると書く | [レビューの採否](#review-decisions)（括弧のない規則） | 戻さない |
 | 2026-12-12 | J | 防げない | 届かない型の確かめ、文書の中の参照の番号のずれ | [レビューの採否](#review-decisions) | 戻さない |
+| 2026-12-14 | H | 一部 | 戻す手順の条件に例外を足すと、同じ作業で書いた教訓（すべての端末が取り込んでから）と食い違う。手順を直したら、教訓と照らし直す | [Codex（5 回目）](#review-codex-5) | 戻さない（教訓は、同じ PR で PITFALLS.md の入れる順序と戻す順序の項目に書いた） |
