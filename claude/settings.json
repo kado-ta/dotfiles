@@ -560,6 +560,7 @@
       ]
     },
     "credentials": {
+      "preset": "standard",
       "envVars": [
         {
           "name": "GITHUB_TOKEN",
