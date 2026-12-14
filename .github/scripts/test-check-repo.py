@@ -3596,6 +3596,24 @@ class CheckRepoTests(unittest.TestCase):
                 self.write(AGENT_FILE, text)
                 self.assert_passes()
 
+    def test_agent_definition_omit_claude_md_passes(self):
+        # omitClaudeMd はサブエージェントを CLAUDE.md を読まずに始めるだけで、ツールも権限も足さないので通す。
+        self.write(AGENT_FILE, AGENT_DEF.replace("model: inherit\n", "model: inherit\nomitClaudeMd: true\n"))
+        self.assert_passes()
+
+    def test_agent_definition_omit_claude_md_other_values_fail(self):
+        # 通す値は true だけ。false は既定と同じなのでキーごと省く。YAML が真偽値に読む別の綴り・引用符・後ろの
+        # 空白やコメントも止める。
+        for value in ("false", "True", "TRUE", "yes", "on", '"true"', "'true'", "true ", "true # x"):
+            with self.subTest(value=value):
+                self.write(AGENT_FILE, AGENT_DEF.replace("model: inherit\n", f"model: inherit\nomitClaudeMd: {value}\n"))
+                self.assert_fails("FAIL agent-definitions", "omitClaudeMd")
+
+    def test_agent_definition_true_on_other_keys_fails(self):
+        # true を通すのは omitClaudeMd だけ。ほかのキーの true は、これまでどおり文字列でない値として止める。
+        self.write(AGENT_FILE, AGENT_DEF.replace("model: inherit\n", "model: true\n"))
+        self.assert_fails("FAIL agent-definitions", "model")
+
     def test_agent_definition_unknown_key_fails(self):
         # permissionMode などは権限を変える。許可リストにないキーはすべて止める。
         for line in ("permissionMode: bypassPermissions\n", "disallowedTools: Bash\n", "mcpServers: x\n"):
