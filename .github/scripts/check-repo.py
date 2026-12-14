@@ -146,6 +146,10 @@ MISE_EDIT_ASK = ("Edit(~/dotfiles/mise/**)",)
 # allowWrite の "." に入るので、どこで起動しても書かせない。Edit を ask に緩めても Bash の守りが残るよう、denyWrite にも置く。
 NPM_CACHE = "~/.npm"
 NPM_CACHE_EDIT_DENY = "Edit(~/.npm/**)"
+# sandbox の中のコマンドから資格情報（SSH・AWS・Google Cloud など）を隠す preset。既定も "standard" だが、既定値の変更に
+# 左右されないよう明示する。"none" は一つの設定で、明示の拒否で止めていない資格情報を sandbox の中から読ませる。
+# user・managed 設定でだけ効く。
+CREDENTIALS_PRESET = "standard"
 # Edit の allow の規則も、allowWrite と同じく sandbox の書き込み範囲に入る（2026-12-07、2.1.337 のセッションで確かめた）。
 # 書き方の揺れで漏れないよう、Edit 系のツール名の allow の規則は、この一覧との完全一致で照らす。
 # ツール名の大文字と小文字を区別して照らすかは確かめていないので、ツール名は区別せずに拾う。
@@ -1009,6 +1013,14 @@ def check_edit_permissions(root):
                for key in SANDBOX_PATH_LISTS for path in filesystem.get(key, [])
                if not path.startswith(("~/", "/"))]
     return errors
+
+
+def check_credentials_preset(root):
+    # キーがないときも失敗にする（既定値に頼らない）。表記の揺れと型の違いも、完全一致で止める。
+    preset = load_settings(root).get("sandbox", {}).get("credentials", {}).get("preset")
+    if preset != CREDENTIALS_PRESET:
+        return [f'{SETTINGS}: sandbox.credentials.preset must be "{CREDENTIALS_PRESET}"']
+    return []
 
 
 def playwright_aliases(root):
@@ -2009,6 +2021,7 @@ CHECKS = (
     ("gh-write-hook", check_gh_write_hook),
     ("codex-handoff", check_codex_handoff),
     ("edit-permissions", check_edit_permissions),
+    ("credentials-preset", check_credentials_preset),
     ("playwright-mcp", check_playwright_mcp),
     ("connector-mcp", check_connector_mcp),
     ("obsidian-vault", check_obsidian_vault),

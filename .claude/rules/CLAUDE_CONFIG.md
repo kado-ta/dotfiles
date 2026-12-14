@@ -108,6 +108,19 @@ Edit・Write ツールは sandbox の外で動くので、`permissions` の規�
 
 経緯は [docs/work/20261114_edit-write-rules/research-edit-write.md](../../docs/work/20261114_edit-write-rules/research-edit-write.md) を参照する。この規則の外に残る経路と、次の作業の候補は、その [8 章](../../docs/work/20261114_edit-write-rules/research-edit-write.md#residual-risks) にある。paranoid とフックの経緯と、受け入れたリスクは、[docs/work/20261116_sandbox-path-gaps/design.md](../../docs/work/20261116_sandbox-path-gaps/design.md) を参照する。
 
+<a name="credentials-preset"></a>
+
+## sandbox の資格情報の preset
+
+`claude/settings.json` の `sandbox.credentials.preset` を `"standard"` と明示している。`"standard"` は、ホームフォルダの決まった場所にある SSH・AWS・Google Cloud・Azure・Okta・Vault・Terraform・GnuPG・Claude Code のログイントークンを、sandbox の中のコマンドから隠す。macOS の Keychain は対象外で（Claude Code 2.1.346 の本体の説明）、Read ツールなど sandbox の外で動くものにも効かないので、明示の `permissions.deny` の Read の規則と `sandbox.filesystem.denyRead` は残す。
+
+- 既定も `"standard"`（Claude Code 2.1.341 から）だが、既定値の変更に左右されないよう明示する。`"none"` は一つの設定で、上の場所のうち、明示の Read の deny と `denyRead` で止めていないものを、sandbox の中から読ませる。`check-repo.py` の `credentials-preset` が、値が `"standard"` と完全一致すること（キーがないときも失敗）を確かめる。
+- preset は user 設定と managed 設定でだけ効き、project 設定（`.claude/settings.json`・`.claude/settings.local.json`）では無視される。`.claude/settings.json` に置くと、`project-permissions` も失敗する。
+- preset を知らない版（2.1.341 より前）がこのキーをどう扱うかは、確かめていない。2.1.346 は、誤りのある設定ファイルを丸ごと読み込まない（本体の文）。ユーザー設定が丸ごと外れると、deny・フック・sandbox の設定もすべて効かなくなるので、ほかの Mac では pull の前に `claude --version` が 2.1.341 以上であることを確かめる。起動時に Settings Error が出たら、`Continue without these settings` を選ばずに `Exit and fix manually` を選び、原因を直す。
+- 明示すると起動時の資格情報の通知（「Sandboxed commands can't read your …」）が止まるかは、公式文書に書かれていない。マージ後に新しいセッションで確かめ、結果を Linear の KAD-195 に書く。
+
+経緯は [docs/work/20261212_KAD-195_credentials-preset/plan.md](../../docs/work/20261212_KAD-195_credentials-preset/plan.md) を参照する。
+
 <a name="codex-handoff"></a>
 
 ## Codex の受け渡し（codex-handoff）

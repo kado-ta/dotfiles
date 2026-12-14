@@ -245,6 +245,7 @@ def settings():
                 "denyWrite": list(MISE_DENY_WRITE) + PLAYWRIGHT_DENY_WRITE + OBSIDIAN_DENY_WRITE + CODEX_DIR_DENY_WRITE
                              + [CODEX_HANDOFF_MARKERS] + CRIT_DENY_WRITE + [NPM_CACHE],
             },
+            "credentials": {"preset": "standard"},
         },
         "hooks": {
             "PreToolUse": [
@@ -1282,6 +1283,30 @@ class CheckRepoTests(unittest.TestCase):
                     data["sandbox"]["failIfUnavailable"] = value
                 self.write_settings(data)
                 self.assert_fails("FAIL edit-permissions", "sandbox.failIfUnavailable must be true")
+
+    def test_credentials_preset_not_standard_fails(self):
+        # 既定は "standard" だが、既定に頼らず明示する。"none" は一つの設定で、明示の拒否で止めていない資格情報を
+        # sandbox の中から読ませる。
+        # 表記の揺れと型の違いも、完全一致で止める。
+        for value in ("none", "Standard", " standard", "", None, 0, "absent", "no-credentials"):
+            with self.subTest(value=value):
+                data = settings()
+                if value == "absent":
+                    del data["sandbox"]["credentials"]["preset"]
+                elif value == "no-credentials":
+                    del data["sandbox"]["credentials"]
+                else:
+                    data["sandbox"]["credentials"]["preset"] = value
+                self.write_settings(data)
+                self.assert_fails("FAIL credentials-preset", 'sandbox.credentials.preset must be "standard"')
+
+    def test_credentials_preset_with_env_vars_passes(self):
+        # claude/settings.json と同じく、envVars と並べても通る。
+        data = settings()
+        data["sandbox"]["credentials"]["envVars"] = [
+            {"name": name, "mode": "deny"} for name in ("GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")]
+        self.write_settings(data)
+        self.assert_passes()
 
     def test_allow_write_without_additional_directory_fails(self):
         # 一覧の項目でも、additionalDirectories から外したら、allowWrite にも残さない（両方に同じ項目を置く）。
