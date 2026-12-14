@@ -283,7 +283,7 @@ git diff --no-index -- claude/hooks/vault/check_note.py "$new"
 | `DOCS_RESEARCHER.md` | `docs-researcher` | 公式ドキュメントを 2 件以上か長い文書で確かめる調査を、日本語で、項目ごとの出典と記載の有無を付けて返す。ツールは読み取り系だけ。振り分けは [rules/SKILL_ROUTING.md](rules/SKILL_ROUTING.md) |
 
 - ファイル名は、リポジトリの Markdown の規則（英大文字と `_`）に合わせる。Claude Code は frontmatter の `name` で区別するので、ファイル名と一致しなくてよい。
-- `check-repo.py` の `agent-definitions` が、frontmatter のキー（`name`・`description`・`tools`・`model` だけ）と、`tools` が読み取り系の 5 つ（`Read`・`Grep`・`Glob`・`WebFetch`・`WebSearch`）からであることを確かめる。`Skill` は入れない（読み込むスキル次第で、読むだけという前提を確かめられないため。`salesforce-help` の手順は `Read` で読む）。値は、YAML が書いたとおりの文字列に読む 1 行の平文だけを通す。`tools` を省くと、使えるツールをすべて引き継ぐので止める。ツールを足すときは、検査の `AGENT_TOOLS` も変える。
+- `check-repo.py` の `agent-definitions` が、frontmatter のキー（`name`・`description`・`tools`・`model`・`omitClaudeMd` だけ）と、`tools` が読み取り系の 5 つ（`Read`・`Grep`・`Glob`・`WebFetch`・`WebSearch`）からであることを確かめる。`Skill` は入れない（読み込むスキル次第で、読むだけという前提を確かめられないため。`salesforce-help` の手順は `Read` で読む）。値は、YAML が書いたとおりの文字列に読む 1 行の平文だけを通す。`tools` を省くと、使えるツールをすべて引き継ぐので止める。ツールを足すときは、検査の `AGENT_TOOLS` も変える。`omitClaudeMd` は、値が `true` のときだけ通す。このキーは、サブエージェントを CLAUDE.md を読まずに始めるだけで、ツールも権限も足さない。
 - プロジェクトの `.claude/agents/` に同じ名前の定義があると、そちらが優先される。
 
 [目次に戻る](#toc)

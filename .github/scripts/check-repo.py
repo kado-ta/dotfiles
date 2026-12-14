@@ -500,8 +500,11 @@ COMPACTION_PREFIX = "- コンテキスト圧縮時は、次を要約に必ず残
 # なったりする）。Skill は外した（読み込むスキル次第で、読むだけという前提を確かめられないため）。
 # ツールを足すときは AGENT_TOOLS も変える。Claude Code が読むかを確かめていない形（.md 以外、下のディレクトリ）も止める。
 # ただし、git が無視する .md 以外のファイル（Finder の .DS_Store など）は飛ばす。.md は、無視されていても読まれるので照らす。
+# omitClaudeMd は、サブエージェントを CLAUDE.md を読み込まずに始めるキーで、ツールも権限も足さない。値が true の
+# ときだけ通す（AGENT_FLAGS。false は既定と同じなので、キーごと省く）。KAD-200。
 AGENT_DIR = "claude/agents"
-AGENT_KEYS = ("name", "description", "tools", "model")
+AGENT_KEYS = ("name", "description", "tools", "model", "omitClaudeMd")
+AGENT_FLAGS = {"omitClaudeMd": "true"}
 AGENT_REQUIRED = ("name", "description", "tools")
 AGENT_TOOLS = ("Read", "Grep", "Glob", "WebFetch", "WebSearch")
 AGENT_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
@@ -1517,6 +1520,12 @@ def agent_definition_errors(rel, text):
             errors.append(f"{rel}:{lineno}: duplicate key {key}")
         elif key not in AGENT_KEYS:
             errors.append(f"{rel}:{lineno}: key {key} is not allowed (allowed: {', '.join(AGENT_KEYS)})")
+        elif key in AGENT_FLAGS:
+            if value != AGENT_FLAGS[key]:
+                errors.append(f"{rel}:{lineno}: {key} must be exactly 'true' "
+                              "(leave the key out instead of setting it to false)")
+            else:
+                fields[key] = value
         elif (not AGENT_VALUE.fullmatch(value) or ": " in value or " #" in value
               or value.lower() in AGENT_NON_STRING):
             errors.append(f"{rel}:{lineno}: the value of {key} must be plain text that YAML reads as the same string "
