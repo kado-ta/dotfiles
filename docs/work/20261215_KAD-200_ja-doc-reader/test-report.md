@@ -237,4 +237,22 @@ Claude は、`ja-doc-reader` を、ツールを使わずに 2 つの文を写す
 
 ## 試行の後に決めたこと
 
-人間が採否と Q1〜Q3 を決めた後に、Claude が書く。
+2026-12-15 に、人間は、この記録を Crit で読み、次のとおり決めた。
+
+- 仕様書の指摘の採否: 表の案のまま。人間は、表の行にコメントを付けなかった。plan の [Task 3](plan.md#task-3) の Step 6 のとおり、案のままの行にはコメントが要らない。
+- Q1: 併用。設計書は brainstorming の Builder check の後に `ja-doc-reader`、plan と仕様書は `ja-doc-reader` を使う。
+- Q2: 仕様書は、この PR では直さず、後続の Issue で直す。人間は、この PR が終わったら、後続の Issue の実施を提案するよう Claude に求めた。Issue の案は [後続の Issue の案](#follow-up)にある。
+- Q3: 呼び出し元は、文書を直した後に `ja-doc-reader` をもう一度起動しない。`model` は `inherit` のままにする。人間のコメントは「起動しない。」で、同じ行の案の `model` には異論を付けなかった。
+
+plan の Task 3 の Step 7（エージェントの本文を直してやり直す）は、行わなかった。起動 R1 の指摘で不採用になったのは 8 件（44 件の 18%）で、「半分以上」に当たらないため。
+
+<a name="follow-up"></a>
+
+## 後続の Issue の案
+
+人間が Linear のチーム KAD に起票する。
+
+- タイトル: compact-language の仕様書を、初見読みのレビューの指摘で直す
+- 内容: KAD-200 の試行で採用した、[仕様書の指摘](#spec-findings)の表の「採用」と「一部採用」の 37 行で、`docs/specs/compact-language.md` を直す。フックと回帰テストの振る舞いは変えない。
+- 先に決めること: 表の行 7。PreCompact の文の箇条の 4 行目（返答の言語）を要件にするか。要件にするなら、Compaction policy の照合とは別の見張りを置くか。
+- 確かめること: `bash claude/hooks/tests/test-compact-language.sh` と `python3 -B .github/scripts/check-repo.py` が通ること。直した版を Crit で開く前に、決めた組み込みのとおり `ja-doc-reader` を通すこと。
