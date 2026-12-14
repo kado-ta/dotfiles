@@ -246,6 +246,51 @@ Claude は、`ja-doc-reader` を、ツールを使わずに 2 つの文を写す
 
 plan の Task 3 の Step 7（エージェントの本文を直してやり直す）は、行わなかった。起動 R1 の指摘で不採用になったのは 8 件（44 件の 18%）で、「半分以上」に当たらないため。
 
+<a name="execution"></a>
+
+## 実行の記録の要約
+
+Claude は、plan を `superpowers:executing-plans` で実行し、実行の記録 `.superpowers/sdd/plan/progress.md` に、タスクの完了と、plan から外れた判断（Ruling）を書いた。実行の記録は Git の管理外にある。plan から外れた判断は次の 7 つ。
+
+| タスク | 判断 | 理由 |
+| --- | --- | --- |
+| 全体 | 最後のレビューは、`code-reviewer.md` ではなく gstack の `/review` で行う | SKILL_ROUTING が、今のブランチの差分のレビューを `/review` だけにしているため。plan の全体の制約に書いたとおり |
+| Task 2 | SKILL_INVENTORY の時点の段落には、最後の文の後ではなく、ほかの追記と同じ位置に足した。エージェントの表は、`docs-researcher` の行に足さずに行を分けた | 近くの書き方に合わせた。2 つのエージェントは、状態とリンクの方法が違う |
+| Task 3 | 報告の全体の長さには上限を設けない | 「Claude が決めたこと」の節のとおり |
+| Task 3 | test-report に、未決 Q1〜Q3 への Claude の案も書いた | 人間が、Crit で数と一緒に読めるようにするため |
+| Task 3 | 人間が写しを消す前に、Task 4 を始めた | Task 4 は写しを使わないため |
+| Task 4 | `/crit-review` の段落を「その版」から「その文書」にし、直した版と次のラウンドではもう一度通さないと書いた。SKILL_ROUTING にも、直した後は起動しないと書いた | plan の文のままだと、直した版を通していないことになり、Q3 とぶつかるため |
+| Task 4 | SKILL_ROUTING の項目に、Builder check と `ja-doc-reader` は目的が違うので重ねて使うことに当たらない、と書いた | 起動 R5 の Major 11 が、併用が「同じ目的のスキルを重ねない」の例外かを問うたため |
+
+Task 5 は、Q2 で後続の Issue に決まったので行わなかった。Task 3 の Step 7 は、不採用が半分に当たらないので行わなかった。
+
+<a name="kad-199"></a>
+
+## KAD-199 の確かめ
+
+KAD-199（Phase 3）は、DOCUMENTS.md の見出しの対応を使った設計書と plan を書いて確かめるまで、開いたままにしている。この作業の結果は次のとおり。
+
+- 設計書と plan は、DOCUMENTS.md の見出しの対応で、日本語の見出しに英語の名前を括弧で残して書いた。plan のタスクの見出しは `### Task N: 〈日本語の名前〉` にした。
+- `task-brief` は、plan の Task 1〜7 を切り出した。7 回とも終了コード 0 で、各ファイルの 1 行目はそのタスクの見出しで、ほかのタスクの見出しを含まなかった。
+- `task-start` は、Task 1・2・3・4・6 で、そのタスクの指示のファイルと BASE のコミットを出した。`task-done` は、Task 1・2・4 で、テストのコマンドを実行して完了の行を実行の記録に足した。
+- `executing-plans` の pre-flight は、日本語の「受け渡し（Interfaces）」の項目から、タスクの間の受け渡しを読めた。
+- 気づいたこと: 切り出した指示の末尾に、次のタスクの見出しの直前に置いた `<a name="task-N"></a>` の行が入る。指示の中身は変わらないので、害はない。
+
+<a name="validation"></a>
+
+## 検査の結果
+
+2026-12-15 に、Claude が worktree で実行した。
+
+| コマンド | 結果 |
+| --- | --- |
+| `python3 -B .github/scripts/check-repo.py` | 終了コード 0。PASS 以外の行なし |
+| `python3 -B .github/scripts/test-check-repo.py` | 355 件 OK。終了コード 0 |
+| `git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' \| xargs -0 shellcheck -S warning` | 終了コード 0 |
+| `actionlint` | 終了コード 0 |
+| `zizmor --offline .` | 終了コード 0。指摘なし |
+| `/usr/bin/python3 -B claude/scripts/skills-check.py check` | 終了コード 1。差は SKILL_INVENTORY の `/copy` の 1 件だけで、変える前と同じ。`/copy` は KAD-174 で扱う |
+
 <a name="follow-up"></a>
 
 ## 後続の Issue の案
