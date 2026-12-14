@@ -49,6 +49,35 @@ docs/
   - ADR: MADR の項目（`status` / `date` / `decision-makers` など）。`status` の値は `proposed` / `accepted` / `rejected` / `deprecated` / `superseded by ADR-NNNN`。
 - 関連リンク（Issue・ADR・仕様書・前の作業）は YAML ヘッダーではなく、本文の「関連」欄に書く。
 
+## Headings
+
+superpowers の writing-plans が書く plan と、brainstorming が書く設計書を日本語で書くときは、見出しと項目名を次の表の形にする。英語で書く文書と、リポジトリに見出しの規則がある文書には当てはめない。英語の名前を括弧で残すのは、executing-plans・subagent-driven-development とレビュワーのプロンプトが、節を英語の名前で探すため。
+
+| writing-plans の名前 | 日本語で書く形 |
+| --- | --- |
+| `# [Feature Name] Implementation Plan` | `# 〈作るもの〉実装計画` |
+| `> **For agentic workers:** …` | `> [!NOTE]` の中に、実行に使うスキルの名前（`superpowers:executing-plans` など）を入れた文を日本語で書く |
+| `**Goal:**`・`**Architecture:**`・`**Tech Stack:**`・`**Spec:**` | `**目的（Goal）:**`・`**方針（Architecture）:**`・`**使うもの（Tech Stack）:**`・`**根拠（Spec）:**` |
+| `## Global Constraints` | `## 全体の制約（Global Constraints）` |
+| `## Review Focus` | `## レビューの観点（Review Focus）` |
+| `## File Structure` | `## 作るもの・変えるもの（File Structure）` |
+| `### Task N: [Component Name]` | `### Task N: 〈日本語の名前〉`。`Task`・空白・番号は、半角のまま見出しの先頭に置く。`task-brief` が、`Task <番号>` で始まる見出しだけをタスクとして探すため |
+| `**Files:**`（`Create:`・`Modify:`・`Test:`） | `**ファイル（Files）:**`（`作る（Create）:`・`変える（Modify）:`・`テスト（Test）:`） |
+| `**Interfaces:**`（`Consumes:`・`Produces:`） | `**受け渡し（Interfaces）:**`（`受け取るもの（Consumes）:`・`渡すもの（Produces）:`） |
+| `- [ ] **Step N: …**` | `- [ ] **Step N: 〈日本語〉**` |
+| `Run:`・`Expected:` | `実行（Run）:`・`期待する結果（Expected）:` |
+
+brainstorming は設計書の見出しを決めておらず、英語の名前で求める節は Approaches だけ。設計書の見出しは次の表の形にする。ほかのスキル（epic-slicing・security-plan など）が設計書に求める節は、そのスキルの指示の位置に、表の見出しに足して置く。
+
+| brainstorming が求める内容 | 日本語の見出し |
+| --- | --- |
+| intent and the why | `## 背景と意図` |
+| goals, non-goals, anti-goals | `## 目的・非ゴール・アンチゴール`（アンチゴールは、技術的には動いても失敗とみなす結果） |
+| constraints | `## 制約` |
+| Approaches | `## 案の比較（Approaches）` |
+| the parts of the how they decided | `## 設計` |
+| what's left to the builder | `## 実装者に任せること` |
+
 ## Workflow
 
 - 作業が完了したら `status` を `done` にし、以後は編集しない。後続の作業は新しいディレクトリを作り、前の作業へリンクする。
