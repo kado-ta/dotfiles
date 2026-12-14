@@ -186,6 +186,74 @@ plan の[タスク 0](plan.md#task-0) のとおり、リポジトリの外に新
 
 `test-check-vault-note.sh` の Seatbelt の部分（sandbox の外で実行するもの）は実行していない。この作業で変えたフックは `guard-connector-mcp.sh` のコメントだけで、点検フックとその profile は変えていない。
 
+<a name="review"></a>
+
+## 実装の後のレビュー（タスク 4、2026-12-12）
+
+対象は、merge-base（9082127）から c98e8cb までの差分。`/review` と Codex（`/codex-handoff full`）を並行して動かし、指摘を合わせて採否を決めた（ユーザーが推奨のとおりに決めた）。
+
+<a name="review-gstack"></a>
+
+### `/review`（gstack）
+
+- 読み手: 専門レビュー 4 つ（security・testing・simplification・cross-cutting）、敵対的レビュー（Claude のサブエージェント）、smoke の確認 2 件（作業ツリーの写しで `check-repo.py` を動かす。写しのまま、と、サーバー全体の allow を足したもの）。gstack の Codex は無効にしているので動かさず、Codex は codex-handoff で動かした。
+- 結果: 11 件（CRITICAL 1、INFORMATIONAL 10）と、main との衝突 1 件。専門レビューは security 0 件、testing 2 件、simplification 1 件（助言）、cross-cutting 2 件。PR Quality Score 8/10。ゲートに当たる差分はなかった。
+- 修正の後、smoke の 2 件を同じコマンドで取り直し、どちらも契約どおりだった（写しのまま: 終了コード 0、`connector-mcp` が PASS。サーバー全体の allow: 終了コード 1、`connector-mcp` の has の行）。
+- 記録は `completed: true`、`converged: false`（修正した回。修正の後の `/review` の 2 回目は行っていない）。修正の後は `/security-review` で見る。
+
+<a name="review-codex"></a>
+
+### Codex（3・4 回目、review と challenge）
+
+c98e8cb の作業ツリーを見せた。終了コードは 0。このブランチの Codex の実行は 4 回目（上限 5）。challenge では、受け入れ済みの R1・R6 と KAD-190 を除いた。
+
+- review: 3 件。拒否した allow の値を失敗の文に出すこと、コネクタをつなぎ直す時期、README の `claude -p` の言い切り。
+- challenge: KAD-188 の差分だけを main に入れるなら、66 個のほかに確認が消える直接の呼び出しは見つからなかった（main と HEAD のフックに 715 の入力を当て、結果が一致した）。このブランチの内容で main を置き換えると、main に後から入った gcloud の守りが消える（マージで両方を残せば問題ない）。ほかに、検査の受け入れる範囲、型の確かめの順序、テストの照らし方、戻し方、文書と検査の食い違いの指摘。
+
+<a name="review-decisions"></a>
+
+### 採否
+
+| 指摘の種類 | 出どころ | 採否 | 対応 |
+| --- | --- | --- | --- |
+| README が、確かめていない `claude -p` の動きを言い切っている（CRITICAL） | 敵対的レビュー・Codex | 採る | 「見込み（確かめていない）」に直した |
+| 読み取りの表と、同じ製品の確認・拒否の表の重なりを検査していない（フックは読み取りの表を先に引く） | 敵対的レビュー・Codex | 採る | `connector-mcp` で失敗にし、このときは allow に足せという行を出さない。README の直し方の文に、区分を確かめる旨を足した |
+| `permissions.deny` の型を確かめていない | 敵対的レビュー・Codex・自分 | 採る | 文字列の配列であることを確かめる |
+| 否定テストの不足（Zp、確認の表の名前の形）、フックのテストの重複したループ | テスト・Codex | 採る | テストを足し、ループを消した |
+| 表の名前の検査の届かない `isinstance` | cross-cutting・Codex | 採る | 外した |
+| 括弧のない組み込みの規則も通るのに、文書は括弧が要ると書いている | cross-cutting・Codex | 採る | コメント・README・CLAUDE_CONFIG に、括弧を省けると書いた |
+| 戻し方: コネクタをつなぎ直す時期、確かめる権限モードの指定、ユーザー設定の確かめ方 | Codex | 採る | README と plan を直した |
+| README の「どの権限モードでも」が強すぎる | Codex | 採る | ほかのスコープの ask・deny がない場合に限った |
+| plan の README への参照のずれ、確かめていない保存先の記述 | 自分 | 採る | plan を直した |
+| main との衝突（`PITFALLS.md`） | Codex | 採る | main を取り込み、両方の記述を残した（[main の取り込み](#merge-main)） |
+| 拒否した allow の値を失敗の文に出す | Codex | 採らない | 値はコミットする `settings.json` の中身で、ファイルは `secret-content` が調べる（challenge の 2 回目と同じ判断） |
+| 検査が形だけを見る規則の範囲 | 敵対的レビュー・Codex | 採らない | plan の D4 の範囲。詳細は Linear の KAD-188 |
+| 登録の経路の設定（R6 の前提） | 敵対的レビュー | 採らない | 登録の経路は KAD-20・KAD-25 の範囲。詳細は Linear の KAD-188 |
+| 新たに拒否される表記、表を空にするなどの壊し方、前からある型と重複キーの読み方 | Codex | 採らない | D4 の範囲か、検査が失敗するか、この PR の前からある |
+| 66 個を 1 つずつ消すテスト、行の出現回数 | Codex | 採らない | 実行の時間に対して得るものが小さい |
+| 間接の影響（ほかのスコープのフック、auto の切り替わり）、戻し方の運用全般 | Codex | 採らない | 推測か、前からある構成 |
+| `json_type` を省く（簡素化の助言） | simplification | 採らない | テストが文を固定していて、型の名前があると直しやすい |
+
+<a name="review-after-fix"></a>
+
+### 修正の後の結果（c008487）
+
+新しいテスト（重なり 3、deny の型 3）は、修正の前の検査では 6 件とも失敗した（重なりは lacks の行だけが出て、deny は例外か別の行）。修正の後は通った。足した否定テストが効くことは、検査を 1 か所ずつ壊した写しでも確かめた（Zp をカテゴリーから外すと Zp のテストが、名前の形の検査を読み取りの表だけにすると確認の表のテストが失敗した）。
+
+| コマンド | 結果 |
+| --- | --- |
+| `python3 -B .github/scripts/check-repo.py` | 終了コード 0 |
+| `python3 -B .github/scripts/test-check-repo.py` | 350 件 OK |
+| `bash claude/hooks/tests/test-guard-connector-mcp.sh` | pass=522 fail=0（allow のループを消した分、66 件減った） |
+| ほかのフックの回帰テスト 9 本と `test-judge-gh-api.py` | すべて fail=0・OK（`test-check-vault-note.sh` は skip=1）。`test-ask-shared-tree-git.sh` の時間の判定は、`test-check-repo.py` と並べて動かした 1 回目に 2.023 秒で失敗し、単独で 3 回動かすと 1.62〜1.72 秒で通った（この PR では変えていないフック） |
+| `shellcheck -S warning`、`actionlint`、`zizmor --offline .` | 終了コード 0、指摘なし |
+
+<a name="merge-main"></a>
+
+### main の取り込み
+
+origin/main（ce2298b。gcloud-cli の PR とその後の記録、git の prune-merged の alias の PR）を取り込んだ。`claude/` は sandbox の中の git から書けないので、`git merge-tree` の木の `PITFALLS.md` を解いたものに差し替えてマージのコミット（ce894ba）を作り、作業ツリーへの反映は通常のターミナルの `git merge --ff-only` で行った。衝突は、同じ項目に両方が足した文をすべて残し、根拠を 1 項目 3 つまで（古いものを外す）にして解いた。マージの木を一時の場所に書き出し、`check-repo.py`（終了コード 0）、`test-check-repo.py`（OK）、`test-guard-connector-mcp.sh`（fail=0）を確かめた。`test-cc-crit.py` は 1 件（SIGTERM のテスト）が失敗したが、main の木だけでも同じく失敗し、この Mac の cc-crit の設定によるもので、マージとは関係がない。
+
 <a name="pitfall-candidates"></a>
 
 ## 落とし穴の候補
@@ -204,3 +272,9 @@ plan の[タスク 0](plan.md#task-0) のとおり、リポジトリの外に新
 | 2026-12-11 | G | 一部 | 検査の失敗の照らし方は、断片の一致でなく、その検査の節の行の集合を完全一致で比べる（短い名前が長い名前の行にも一致する） | [challenge の 2 回目](#challenge-2)（テストの照らし方） | PITFALLS.md（終了コードだけで判定しない項目に根拠を足す） |
 | 2026-12-11 | F | 一部 | 実機の測定は、同じツールで守りの有無を比べ、合格の条件を記録の出所まで決め、失敗したときに実データを変えない呼び出しで測る | [challenge の 2 回目](#challenge-2)（対照、合格の条件、実データ） | PITFALLS.md（実機で測る項目に根拠を足す） |
 | 2026-12-11 | D | 一部 | リンクで配る設定は、pull の前に、配るコミットと、そのコミットで検査が通ったことを結び付ける | [challenge の 2 回目](#challenge-2)（検査した版と配る版） | PITFALLS.md（リンクで配る設定の項目に根拠を足す） |
+| 2026-12-12 | D | 一部 | 前段の判定が先に引く表と後の表の両方に同じ名前があると、後の表の区分は効かない。表から許可を作る検査は、表どうしが重ならないことも確かめる | [レビューの採否](#review-decisions)（表の重なり） | PITFALLS.md（照合の解釈の項目の、表の値の形の文に足す） |
+| 2026-12-12 | G | 一部 | 型の確かめは、照らす入れ物すべて（許可だけでなく拒否も）に当てる。文字のカテゴリーを限る検査の否定テストは、限ったカテゴリーごとに入れ、形の検査はすべての表で試す | [レビューの採否](#review-decisions)（deny の型、否定テストの不足） | PITFALLS.md（集合の照合のテストの項目に足す） |
+| 2026-12-12 | F | 一部 | 確かめていない入口の動きを、利用者向けの文書でも言い切らない（plan で範囲を限っても、README の文が強くなった） | [レビューの採否](#review-decisions)（`claude -p` の言い切り、「どの権限モードでも」） | PITFALLS.md（権限の判定の実測の文に足す。plan で当てた項目の指摘がまた出た） |
+| 2026-12-12 | D | 一部 | 戻し方で外部の切り離しを戻すのは、すべての端末が戻した版を取り込んでから。戻した後の確かめは、権限モードを起動の引数で明示する | [レビューの採否](#review-decisions)（戻し方） | PITFALLS.md（入れる順序と戻す順序の項目の、KAD-188 の括弧に足す） |
+| 2026-12-12 | H | 一部 | 検査の式で省ける部分は、文書でも省けると書く | [レビューの採否](#review-decisions)（括弧のない規則） | 戻さない |
+| 2026-12-12 | J | 防げない | 届かない型の確かめ、文書の中の参照の番号のずれ | [レビューの採否](#review-decisions) | 戻さない |
