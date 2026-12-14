@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Regression tests for compact-language.sh and its registration in settings.json.
 # Usage: test-compact-language.sh [hook-path] [settings-path]
+# Spec: docs/specs/compact-language.md cites these case names; update its acceptance criteria when you rename a case.
 set -uo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
