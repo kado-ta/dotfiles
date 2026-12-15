@@ -12,7 +12,7 @@ created: 2026-12-15
 - Linear の KAD-211（決めることの Q1〜Q4、過去のクローズアウトで起きたこと）
 - [DOCUMENTS.md](../../../claude/rules/DOCUMENTS.md)（作業文書の置き方と `status`）
 - [crit-review の 6 節](../../../claude/skills/crit-review/SKILL.md#push-review)（push のレビュー）
-- [commit-staged-pr のフェーズ 2](../../../claude/skills/commit-staged-pr/SKILL.md#phase-2)（`cc-safe-push` と `cc-safe-pr` の結果ごとの対応）
+- グローバルの CLAUDE.md の Git / GitHub 節（`cc-safe-push` と `cc-safe-pr` の結果ごとの対応）
 
 <a name="readers"></a>
 
@@ -121,7 +121,7 @@ created: 2026-12-15
 
 | 案 | 中身 | トレードオフ |
 | --- | --- | --- |
-| A: SKILL.md 1 枚 | `claude/skills/<名前>/SKILL.md` に手順を番号付きで書く。`status` の書き換えは Edit ツールで行う。push と PR は、`crit-review` の 6 節と、`commit-staged-pr` のフェーズ 2 の結果の表を指して従い、手順を写さない。 | ファイルが 1 つで、作るのも直すのも軽い。ラッパーの扱いが変わっても、直す場所は元のスキルの 1 か所で済む。`status` の書き換えの抜けは、手順の最後で全ファイルを確かめて防ぐ。 |
+| A: SKILL.md 1 枚 | `claude/skills/<名前>/SKILL.md` に手順を番号付きで書く。`status` の書き換えは Edit ツールで行う。push と PR は、`crit-review` の 6 節と、グローバルの CLAUDE.md の Git / GitHub 節を指して従い、手順を写さない。 | ファイルが 1 つで、作るのも直すのも軽い。ラッパーの扱いが変わっても、直す場所は元のスキルの 1 か所で済む。`status` の書き換えの抜けは、手順の最後で全ファイルを確かめて防ぐ。 |
 | B: SKILL.md とスクリプト | A に加えて、作業文書のディレクトリの特定と、`status` の書き換えと、書き換えた結果を照らす処理を、Python のスクリプトにする。 | 書き換えの結果は決まった形になる。しかし、確認の画面なしで動かすには `permissions.allow` に規則を足す必要があり、これは高リスクに当たる。書き換えるのは 1 ファイルにつき 1 行で、スクリプトにする利点は小さい。 |
 | C: 既存のスキルを広げる | `commit-staged-pr` にクローズアウトの入り口を足し、コミットから PR までを任せる。 | `commit-staged-pr` は、人間がステージしたものだけをコミットし、Claude が `git add` しないことを前提にしている。Claude が自分で直してコミットするクローズアウトとは、この前提が合わない。 |
 
@@ -173,7 +173,7 @@ created: 2026-12-15
 
 ### Claude が決めたこと
 
-次の C1〜C14 は、人間に聞かずに、Claude が決めた。Crit での承認のときに、人間が確かめる。
+次の C1〜C18 は、人間に聞かずに、Claude が決めた。Crit での承認のときに、人間が確かめる。C15〜C18 と、C11・C13・C14 の後半は、2026-12-15 の `/review` と Codex のレビューの指摘を受けて足した。人間は、指摘の採否を聞く問いで、それを採ると答えた。
 
 - C1: Claude は、開けておく扱いの Issue では、クローズアウトの PR の本文の末尾に `Refs: <ID>` と書く。閉じる扱いの Issue では書かない。`Refs:` を書くと、GitHub 連携はマージで Issue を Done にしない（[A1](#a1)）。書かなければ、GitHub 連携はマージで Issue を Done にする（[A2](#a2)）。D3 の「状態を変えない」を保ったまま、KAD-199 のような戻し忘れを防ぐためである。
 - C2: 作業ツリーが main のチェックアウトなら、Claude は、人間に `claude -w <ID>-close-out` で worktree のセッションを始めるよう頼んで終える。`~/.claude/` の設定とスキルが main のチェックアウトへのリンクで、KAD-188 の誤りが起きた場所だからである。
@@ -187,10 +187,19 @@ created: 2026-12-15
   - pull の後に始めたセッションでしか確かめられない手順があり、今のセッションが pull の前に始まった。
 - C9: Claude は、Issue の扱いを、plan・test-report・Issue の本文とコメントに、この Issue で行うと書かれた、まだ済んでいない作業があるかで決める。例は、後の Phase の作業である。ほかの Mac の手順は、D4 で扱うので、この作業に数えない。そのような作業があれば開けておく扱いに、なければ閉じる扱いにする。plan が「ほかの Mac が済むまで開けておく」と書いていても、Claude は、D4 で扱ったうえで閉じる扱いにし、plan と違う扱いにしたことを人間に伝える。資料どうしの書き方が食い違うときは、Claude は人間に聞いて待つ。Claude は、決めた扱いと根拠を、push のレビューの前にチャットで示す。D5 で 3 が選ばれたときは、C9 によらず開けておく扱いにする。
 - C10: スキルは epic.md を書き換えない。作業文書のディレクトリに epic.md があれば、Claude は、そのディレクトリは `epic-slicing` のスキルが扱うと伝えて終える。`epic-slicing` は、最後のスライスの PR か中止のときに、epic.md を `done` にするからである。2026-12-15 の時点で、`docs/work/` に epic.md はない。
-- C11: 作業文書のディレクトリのすべての作業文書の `status` がすでに `done` のとき、Claude は、クローズアウトが済んでいると伝えて終える。`docs/<ID>-close-out` のブランチが、手元か GitHub にすでにあるときも、Claude は、そのことを伝えて終える。スキルを呼び直したときに、`done` の作業文書を書き換えず、作りかけのブランチと重ならないためである。このスキルができる前に開けたままにした Issue（KAD-20 など）も、作業文書がすべて `done` なので、この規則で終える。
+- C11: 作業文書のディレクトリのすべての作業文書の `status` がすでに `done` のとき、Claude は、クローズアウトが済んでいると伝えて終える。`docs/<ID>-close-out` のブランチが、手元か GitHub にすでにあるときも、Claude は、そのことを伝えて終える。スキルを呼び直したときに、`done` の作業文書を書き換えず、作りかけのブランチと重ならないためである。Claude は、作業文書の `status` を、手元の作業ツリーと、fetch した後の `origin/main` の両方で確かめる。ブランチは、手元のブランチ、GitHub のブランチ、それを head にする開いている PR で確かめる。マージ済みのクローズアウトのブランチは GitHub で消えていることがあり、古い作業ツリーの作業文書は `in-progress` のままのことがあるからである。マージ済みのクローズアウトの PR は、終える理由にしない。[D5](#d5) で 3 が選ばれたクローズアウトの後に、直してからもう一度クローズアウトできるようにするためである。済んだクローズアウトは、`origin/main` の作業文書の `done` で見分ける。このスキルができる前に開けたままにした Issue のうち、KAD-20 と KAD-95 は、作業文書がすべて `done` なので、この規則で終える。KAD-7 は、作業文書が `in-progress` のままなので、この規則では終えない。人間が KAD-7 のクローズアウトを頼めば、Claude は、このスキルの規則（D4 と C9）で扱う。
 - C12: Claude は、後続のタスクを作る前に、チーム KAD の完了していない Issue を、タイトルの語と元の Issue の ID で探す。同じ内容の Issue が見つかったら、Claude は、作らずにその Issue を示し、人間に聞いて待つ。人間が後続のタスクの案を了承しなかったら、Claude は、ほかの Mac の手順を Linear のコメントの「残りの作業」に書く。
-- C13: Issue に Security のラベルがあれば、Claude は、push のレビューを開く前に、作業文書と PR の文面に、直す前のセキュリティの穴の詳細がないことを確かめる。
-- C14: Claude は、`gh pr checks` で CI が終わるまで待つ。CI が失敗したら、Claude は、原因を報告し、Linear にコメントする前に、人間に聞いて待つ。グローバルの CLAUDE.md が、PR の作成後に CI の結果を確かめてから完了とすると決めているからである。
+- C13: 次の 3 つのどれかに当たれば、Claude は、コミットの前に、作業文書とコミットメッセージの案に、直す前のセキュリティの穴の詳細がないことを確かめる。push のレビューを開く前には、PR の文面も確かめる。Security のラベルは弱点を扱う Issue にだけ付くので、守りを強める作業の確かめが失敗したことを、ラベルだけでは拾えないからである。
+  - マージの後の手順の確かめが失敗した。
+  - Issue に Security のラベルがある。
+  - 作業が、`claude/rules/SKILL_ROUTING.md` の区分のセキュリティの境界に触れる。
+
+  確かめが失敗した手順の出力に、守りを迂回する手順や再現の手順が入るときは、Claude は、test-report には要点だけを書き、出力は Linear のコメントに書く。ルートの CLAUDE.md が、直す前の穴の詳細を Linear の Issue にだけ書くと決めているからである。
+- C14: Claude は、`gh pr checks` で CI が終わるまで待つ。CI が失敗したら、Claude は、原因を報告し、Linear にコメントする前に、人間に聞いて待つ。グローバルの CLAUDE.md が、PR の作成後に CI の結果を確かめてから完了とすると決めているからである。`gh pr checks` がチェックを 1 件も返さないときは、Claude は、通ったとみなさず、待ってからもう一度確かめる。PR を作った直後は、チェックがまだ登録されていないことがあるからである。
+- C15: 4 でブランチを作った後に検査が失敗したら、Claude は、終えずに、原因を報告して待つ。Claude が書いた箇所が原因なら、Claude が直す。ほかが原因なら、人間が直す。直した後に、Claude は検査をやり直す。4 の後に終えると、スキルを呼び直しても C11 の既存のブランチの規則で終えるので、クローズアウトを続けられないからである。C8 の「終える前に何も書かない」は、4 より前に終えるときだけに当たる。
+- C16: 1 で、作業ツリーにコミットしていない変更（`git status --porcelain` の出力）があれば、Claude は、その変更を伝えて終える。7 では、Claude は、変えたファイルだけをステージし、ステージした変更がそのファイルだけであることを確かめてからコミットする。ブランチを作る git の操作はステージと作業ツリーの変更を引き継ぐので、ほかの作業の変更がクローズアウトのコミットに入らないようにするためである。
+- C17: Claude は、機能の PR を、head のブランチ名に ID を含む PR と、plan・test-report に出る PR から決める。`docs/<ID>-close-out` の PR は除く。`gh pr list` の全文検索だけでは、ID をブランチ名にだけ含む PR を見落とし、ほかの Issue の PR も拾うからである。開いている機能の PR があれば、Claude は、その PR を伝えて終える。マージせずに閉じた PR があるか、どれが機能の PR かを決められなければ、Claude は、候補を示して聞いて待つ。
+- C18: Claude は、人間の答えを、test-report にそのまま書く。ただし、ホームの絶対パスは `~/` に、Linear の URL は ID に置き換え、秘密の値は書かない。`claude/setup.sh` の出力などはホームの絶対パスを含み、そのまま書くと 7 の `check-repo.py` が失敗するからである。Linear の URL を書かないのは、ルートの CLAUDE.md の規則である。Claude は、main のチェックアウトの HEAD を書く前に、そのブランチが main で、HEAD が機能の PR のマージを含むことを確かめる。含まなければ、Claude は、書かずに伝えて待つ。
 
 <a name="flow"></a>
 
@@ -204,28 +213,29 @@ Claude は、次の 1〜10 を順に行う。1 は、D1 の始まりであるマ
    - Claude は、作業ツリーが main のチェックアウトでないことを確かめる（[C2](#claude-calls)）。
    - Claude は、`docs/work/*_<ID>_*` に当たる作業文書のディレクトリを探す。2 個以上あれば、Claude は候補を示し、どれか 1 つを人間に聞いて待つ。
    - Claude は、[C3](#claude-calls)・[C10](#claude-calls)・[C11](#claude-calls) に当たれば終える。
-2. マージを確かめる。Claude は、機能の PR がすべて、GitHub でマージ済みであることを、`gh` で確かめる。機能の PR を特定する方法は、実装者に任せる。
+   - Claude は、作業ツリーにコミットしていない変更がないことを確かめる（[C16](#claude-calls)）。
+2. マージを確かめる。Claude は、機能の PR がすべて、GitHub でマージ済みであることを、`gh` で確かめる。機能の PR は、[C17](#claude-calls) のとおりに決める。
 3. マージの後の手順を集め、結果を得る。
    - Claude は、plan から、マージの後の手順と、plan がクローズアウトの PR に割り当てた変更を抜き出す。KAD-20 で、グローバルの CLAUDE.md に 1 行を足したのが、割り当てた変更の例である。マージの後の手順がなければ、Claude は 4 に進む。
    - Claude は、手順を、この Mac の手順とほかの Mac の手順に分ける。Claude は、この Mac の手順を、さらに、人間が行う手順と Claude が行う手順に分ける。plan が手順の主体を書いていれば、Claude はそれに従う。書いていなければ、Claude は、sandbox の中で行える手順を Claude が行う手順にし、ほかを人間が行う手順にする。pull は、人間が通常のターミナルで main のチェックアウトに行う手順で、Claude は pull しない。
    - Claude は、人間が行う手順の一覧を示し、どの手順が済んだかと、その結果を人間に聞いて待つ。
    - Claude は、[C8](#claude-calls) に当たれば終える。
-   - Claude は、Claude が行う手順を行う。Claude が行う手順は、読むか実行するだけの確かめで、リポジトリのファイルを書き換えない。リポジトリのファイルを書き換える手順は、plan が割り当てた変更として、6 で行う。
+   - Claude は、Claude が行う手順を行う。Claude が行う手順は、読むか実行するだけの確かめで、リポジトリのファイルを書き換えない。リポジトリのファイルを書き換える手順は、plan が割り当てた変更として、6 で行う。その変更の後でしか確かめられない手順も、Claude は、6 で変更の後に行う。例は、KAD-211 の、スナップショットを作り直した後の `skills-check.py check` である。
    - 確かめが失敗したか、結果を判定できない手順があれば、Claude は [D5](#d5) のとおり人間に聞いて待つ。
-4. ブランチを作る。Claude は、今の HEAD をそのまま起点にして、`docs/<ID>-close-out` のブランチを、作業ツリーのファイルを書き換えない方法で作る。今の HEAD は、機能の PR のうち最後にマージされたものの head のコミットか、そのマージを含む main のコミットでなければならない。そうでなければ、Claude は、今の HEAD を伝えて終える。Claude は、HTTPS の fetch で `origin/main` を新しくし、今の HEAD が `origin/main` に含まれることを確かめる。含まれなければ、Claude は、状態を伝えて終える。`origin/main` が古いと、push のレビューの範囲に、マージ済みの機能のコミットが入るからである。
+4. ブランチを作る。Claude は、今の HEAD をそのまま起点にして、`docs/<ID>-close-out` のブランチを、作業ツリーのファイルを書き換えない方法で作る。今の HEAD は、機能の PR のうち最後にマージされたものの head のコミットか、そのマージを含む main のコミットでなければならない。そうでなければ、Claude は、今の HEAD を伝えて終える。Claude は、HTTPS の fetch で `origin/main` を新しくし、今の HEAD が `origin/main` に含まれることを確かめる。含まれなければ、Claude は、状態を伝えて終える。`origin/main` が古いと、push のレビューの範囲に、マージ済みの機能のコミットが入るからである。Claude は、`origin/main` の作業文書の `status` も確かめ、すべて `done` なら終える（[C11](#claude-calls)）。Claude は、ブランチを作った後に、今のブランチの名前が `docs/<ID>-close-out` であることを確かめる。違えば、Claude は、状態を伝えて終える。
 5. 後続のタスクを決める。Claude は、ほかの Mac の手順を [D4](#d4) の表で扱う。作業の中で見つけた、ほかの後続の作業も、Claude は同じく案を示して了承を待つ（[D3](#d3)、[C7](#claude-calls)、[C12](#claude-calls)）。
 6. 作業文書を直す。
-   - マージの後の手順があれば、Claude は、その結果を test-report の新しい節に書く。節には、日付・Claude Code の版・人間が pull した後の main のチェックアウトの HEAD のコミット・手順ごとの結果を書く。test-report がなければ、Claude は作る。マージの後の手順がなければ、Claude は節を書かない。
+   - マージの後の手順があれば、Claude は、その結果を test-report の新しい節に書く。節には、日付・Claude Code の版・人間が pull した後の main のチェックアウトの HEAD のコミット・手順ごとの結果を書く。test-report がなければ、Claude は作る。マージの後の手順がなければ、Claude は節を書かない。HEAD と人間の答えは、[C18](#claude-calls) のとおりに書く。
    - Claude は、plan がクローズアウトの PR に割り当てた変更を行う。変更が `docs/work/` の外に及ぶときは、Claude は、行う前に人間に伝えて、了承を待つ。
    - Claude は、作業文書のディレクトリのすべての作業文書の `status` を `done` にする。[D5](#d5) で 3 が選ばれたときは、`done` にしない。
    - Claude は、最後に、すべての作業文書の `status` を読み、上の扱いのとおりになっていることを確かめる。違っていれば、Claude は直して、もう一度読む。
-7. 検査とコミットをする。Claude は、ルートの CLAUDE.md の規約にある検査のうち、変えたファイルに当たるものを実行する。Markdown だけを変えたときは、`.github/scripts/check-repo.py`・`.github/scripts/test-check-repo.py`・shellcheck・actionlint・`zizmor --offline .` である。Claude は、Conventional Commits の形でコミットする。`docs/work/` の外を変えたときは、Claude は [C4](#claude-calls) のとおり、AI のレビューを規模とリスクの区分に従って扱う。
+7. 検査とコミットをする。Claude は、ルートの CLAUDE.md の規約にある検査のうち、変えたファイルに当たるものを実行する。Markdown だけを変えたときは、`.github/scripts/check-repo.py`・`.github/scripts/test-check-repo.py`・shellcheck・actionlint・`zizmor --offline .` である。検査が失敗したら、Claude は [C15](#claude-calls) のとおり待つ。Claude は、[C13](#claude-calls) に当たれば、作業文書とコミットメッセージの案を確かめる。Claude は、[C16](#claude-calls) のとおりにステージを確かめ、Conventional Commits の形でコミットする。`docs/work/` の外を変えたときは、Claude は [C4](#claude-calls) のとおり、AI のレビューを規模とリスクの区分に従って扱う。
 8. push のレビューを開く。
    - Claude は、Issue の扱いを [C9](#claude-calls) で決め、根拠と一緒にチャットで示す。
-   - Claude は、[C13](#claude-calls) に当たれば、作業文書と PR の文面を確かめる。
+   - Claude は、[C13](#claude-calls) に当たれば、PR の文面を確かめる。
    - Claude は、PR のタイトル・本文・base の案を作り、`/crit-review` の 6 節の push のレビューを開く（[C5](#claude-calls)）。本文に入れるものは、[入れるもの](#contents)にある。
    - push のレビューにコメントが付いたら、Claude は、`/crit-review` の 6 節の「コミットを増やさない進め方」に従って直し、push のレビューを開き直す。
-9. push と PR を作る。push のレビューで承認されたら、Claude は、HEAD が `APPROVED FOR PUSH:` の行の SHA と一致することを確かめる。一致しなければ、Claude は push のレビューを開き直す。一致すれば、Claude は、`cc-safe-push`、`cc-safe-pr create` の順に実行する。結果ごとの対応は、`commit-staged-pr` のフェーズ 2 の表に従う。Claude は、`gh pr checks` で CI の結果を確かめる（[C14](#claude-calls)）。
+9. push と PR を作る。push のレビューで承認されたら、Claude は、HEAD が `APPROVED FOR PUSH:` の行の SHA と一致することを確かめる。一致しなければ、Claude は push のレビューを開き直す。一致すれば、Claude は、`cc-safe-push`、`cc-safe-pr create` の順に実行する。拒否か失敗のときは、Claude は、グローバルの CLAUDE.md の Git / GitHub 節に従う。人間が代わりに push したら、Claude は、`cc-safe-pr create` から続ける。Claude は、`gh pr checks` で CI の結果を確かめる（[C14](#claude-calls)）。
 10. Linear に記録する。
     - Claude は、Issue にコメントを書く。
     - Claude は、Issue の今の状態を読み、Issue の扱いと照らす。開けておく扱いで、今の状態が完了の種類（Done・Canceled）なら、ずれている。このとき、Claude は、人間が Issue を In Progress に戻す必要があることを、チャットの報告で伝える。閉じる扱いなら、Claude は、今の状態と、クローズアウトの PR のマージで Done になる見込みであることを伝える（[A2](#a2)）。
@@ -245,21 +255,25 @@ Claude は、次の 1〜10 を順に行う。1 は、D1 の始まりであるマ
 | 作業文書のディレクトリが 2 個以上ある | Claude | 候補を示し、どれか 1 つを人間に聞いて待つ。 |
 | 作業文書のディレクトリがないか、plan がない | Claude | そのことを伝えて終える（[C3](#claude-calls)）。 |
 | 作業文書のディレクトリに epic.md がある | Claude | `epic-slicing` が扱うと伝えて終える（[C10](#claude-calls)）。 |
-| すべての作業文書が `done` か、`docs/<ID>-close-out` のブランチがすでにある | Claude | そのことを伝えて終える（[C11](#claude-calls)）。 |
-| 機能の PR に、マージされていないものがある | Claude | どの PR かを伝えて終える。 |
+| すべての作業文書が手元で `done` か、4 の fetch の後の `origin/main` で `done` か、`docs/<ID>-close-out` のブランチかそれを head にする開いている PR がすでにある | Claude | そのことを伝えて終える（[C11](#claude-calls)）。 |
+| 作業ツリーに、コミットしていない変更がある | Claude | その変更を伝えて終える（[C16](#claude-calls)）。 |
+| 機能の PR に、開いているものがある | Claude | どの PR かを伝えて終える（[C17](#claude-calls)）。 |
+| マージせずに閉じた PR があるか、どれが機能の PR かを決められない | Claude | 候補を示して聞いて待つ（[C17](#claude-calls)）。 |
 | 人間が行う手順がある | Claude | 一覧を示し、済んだかと結果を聞いて待つ。 |
 | [C8](#claude-calls) の 2 つの条件のどちらかに当たる | Claude | 手順を示し、何も書かずに終える。 |
 | 確かめが失敗したか、結果を判定できない | Claude | 失敗した手順と出力を示し、[D5](#d5) の 3 つのどれにするかを聞いて待つ。 |
-| 今の HEAD が起点の条件に合わないか、`origin/main` に含まれない | Claude | 状態を伝えて終える。 |
+| 今の HEAD が起点の条件に合わないか、`origin/main` に含まれないか、作ったブランチの名前が `docs/<ID>-close-out` でない | Claude | 状態を伝えて終える。 |
 | ほかの Mac の手順が 3 か所のほかの文書にだけ書かれているか、書かれているかを決められない | Claude | 根拠にした箇所を示して、聞いて待つ。 |
 | 後続のタスクの案がある | Claude | 案を示し、了承を待つ。 |
 | 同じ内容の Issue が見つかった | Claude | その Issue を示し、聞いて待つ（[C12](#claude-calls)）。 |
 | plan が割り当てた変更が、`docs/work/` の外に及ぶ | Claude | 行う前に伝えて、了承を待つ。 |
-| 検査が失敗した | Claude | 原因を報告して終える。 |
+| main のチェックアウトのブランチが main でないか、HEAD が機能の PR のマージを含まない | Claude | HEAD を書かずに伝えて待つ（[C18](#claude-calls)）。 |
+| 検査が失敗した | Claude | 原因を報告して待ち、直した後に検査をやり直す（[C15](#claude-calls)）。 |
 | 資料どうしの書き方が食い違い、Issue の扱いを決められない | Claude | 聞いて待つ（[C9](#claude-calls)）。 |
 | push のレビューにコメントが付いた | Claude | 直してから、push のレビューを開き直す。 |
 | HEAD が `APPROVED FOR PUSH:` の行の SHA と一致しない | Claude | push のレビューを開き直す。 |
-| `cc-safe-push` か `cc-safe-pr` が、終了コード 2 で止めたか、失敗した | Claude | `commit-staged-pr` のフェーズ 2 の表に従う。別の方法で push しない。 |
+| `cc-safe-push` か `cc-safe-pr` が、終了コード 2 で止めたか、失敗した | Claude | グローバルの CLAUDE.md の Git / GitHub 節に従う。別の方法で push しない。 |
+| `gh pr checks` がチェックを 1 件も返さない | Claude | 通ったとみなさず、待ってからもう一度確かめる（[C14](#claude-calls)）。 |
 | CI が失敗した | Claude | 原因を報告し、Linear にコメントする前に聞いて待つ（[C14](#claude-calls)）。 |
 | 開けておく扱いの Issue が、完了の種類の状態にある | Claude | 状態を変えずに、人間が In Progress に戻す必要があることを報告する。 |
 
@@ -272,7 +286,7 @@ Claude は、次の 1〜10 を順に行う。1 は、D1 の始まりであるマ
 - 概要: 機能の PR の番号と、クローズアウトの理由。
 - 変更: 変えたすべてのファイルと、変えた中身。plan が割り当てた `docs/work/` の外の変更も含める。
 - 確かめたこと: マージの後の手順の結果の要点と、実行した検査とその結果。
-- 補足: ブランチの起点、後続のタスクの ID、ほかの Mac の扱い、Issue の扱い。
+- 補足: ブランチの起点、後続のタスクの ID、ほかの Mac の扱い、Issue の扱い。後続のタスクの ID には、`Refs:`・`Fixes` などの語を付けない。Linear の連携は、そのような語でつないだ ID を PR につなぐ（[A1](#a1)）ので、後続のタスクがクローズアウトの PR につながらないようにするためである。
 - 開けておく扱いのときだけ、末尾に `Refs: <ID>`（[C1](#claude-calls)）。
 
 Linear のコメントには、次を入れる。Claude は、PR を「PR 279」の形で書き、`#` を付けない。番号付きの項目は「3 番」と書き、ファイル名にはパスを付ける（[制約](#constraints)）。
@@ -313,7 +327,6 @@ Claude は、後続のタスクを、チーム KAD・プロジェクト dotfiles
 
 - SKILL.md の description の文面と、起動の試験。superpowers の `writing-skills` の手順に従う。description は、dotfiles でクローズアウトを頼まれたときに起動し、`commit-staged-pr` と `finishing-a-development-branch` と重ならないように書く。
 - リポジトリが dotfiles であることと、作業ツリーが main のチェックアウトであることの判定の方法。
-- 機能の PR を特定する方法。plan・test-report・`gh pr list` のどれを使うか。
 - ブランチを作る git のコマンド。条件は、作業ツリーのファイルを書き換えないことと、[流れ](#flow)の 4 の起点にすることである。
 - 今のセッションが pull の前に始まったかを判定する方法。判定できなければ、人間に聞いてよい。
 - ほかの Mac で行う手順が pull だけかを、plan の文から判定する方法。

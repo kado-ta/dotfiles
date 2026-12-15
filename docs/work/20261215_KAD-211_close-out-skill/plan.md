@@ -33,7 +33,7 @@ created: 2026-12-15
 
 読み手は、設計書の[読み手](design.md#readers)と同じく、ルートの CLAUDE.md・グローバルの CLAUDE.md・`claude/rules/`・`claude/skills/` を知っている Claude と人間である。この plan は、そこにあるツールとスキル（Crit、`cc-safe-push`、`cc-safe-pr`、Codex、`/sync-skill-docs` など）を説明しない。
 
-この plan は、設計書の[用語](design.md#terms)の語を、設計書の定義のまま使う。その語は、クローズアウト、機能の PR、クローズアウトの PR、作業文書、作業文書のディレクトリ、マージの後の手順、後続のタスク、push のレビュー、Issue の扱い（閉じる扱いと開けておく扱い）、終える、待つである。設計書の D1〜D5 は[人間が決めたこと](design.md#decisions)に、C1〜C14 は [Claude が決めたこと](design.md#claude-calls)にある。次の語は、この plan で定義する。
+この plan は、設計書の[用語](design.md#terms)の語を、設計書の定義のまま使う。その語は、クローズアウト、機能の PR、クローズアウトの PR、作業文書、作業文書のディレクトリ、マージの後の手順、後続のタスク、push のレビュー、Issue の扱い（閉じる扱いと開けておく扱い）、終える、待つである。設計書の D1〜D5 は[人間が決めたこと](design.md#decisions)に、C1〜C18 は [Claude が決めたこと](design.md#claude-calls)にある。C15〜C18 は、Task 4 のレビューの指摘を受けて足した。次の語は、この plan で定義する。
 
 | 語 | 意味 |
 | --- | --- |
