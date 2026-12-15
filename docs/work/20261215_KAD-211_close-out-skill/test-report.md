@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-15
 ---
 
@@ -314,3 +314,43 @@ Claude は、直した後の作業ツリーで、[検査](#checks)の 6 つを�
 push の前に、`origin/main` が、このブランチの起点 `357d861` より 9 コミット進んでいた。その中に、棚卸しを gstack 1.111.7.0 に合わせた PR 284 がある。2026-12-15 に、人間が通常のターミナルで `origin/main`（`29b5f72`）をこのブランチにマージした。sandbox の中の Bash は worktree の `claude/` に書けないためである。マージは、`claude/SKILL_INVENTORY.md` の冒頭の「時点」の行でぶつかった。Claude は、main 側の gstack 1.111.7.0 と modern-web-guidance 1.0.5 の文の後に、このブランチの close-out の追加の文を置いて解消し、マージをコミットした（`60fb477`）。解消した棚卸しと main 側の棚卸しの違いは、このブランチが起点から加えた違いと同じ 8 行だけだった。
 
 Claude は、マージの後の作業ツリーで、[検査](#checks)の 6 つをやり直した。`check-repo.py`（33 項目すべて PASS）、`test-check-repo.py`（355 件 OK）、shellcheck・actionlint・`zizmor --offline .` は、終了コード 0 だった。`skills-check.py check` は、終了コード 0 で、`RESULT: no differences` だった。[検査](#checks)の節の gstack の差は PR 284 で、`/copy` の差は main のコミット `a6c4b50` で、それぞれ消えた。そのため、[検査](#checks)の節に書いた、スナップショットの作り直しの前に棚卸しを gstack に合わせる作業は、もう要らない。
+
+<a name="after-merge-results"></a>
+
+## マージの後の手順の結果
+
+2026-12-15 に、Claude は、Claude Code 2.1.347 のセッションで、close-out スキルを使って KAD-211 のクローズアウトを行った。このクローズアウトは、close-out スキルの最初の実使用である（plan の P4）。セッションは、人間が `claude -w KAD-211-close-out` で始めた。人間が pull した後の `~/dotfiles` は main ブランチで、HEAD は `6e02729` である。`6e02729` は、機能の PR（PR 286）のマージのコミットである。
+
+Claude は、`~/dotfiles` のブランチと HEAD を、`~/dotfiles/.git/HEAD` と `~/dotfiles/.git/refs/heads/main` を Read ツールで読んで確かめた。close-out スキルの手順 6 は `git -C ~/dotfiles` で確かめると書いているが、worktree のガードがそのコマンドを拒否したためである。worktree のガードは、worktree で始めたセッションで、Claude Code が worktree の外を対象にする git のコマンドを拒否する仕組みである。
+
+次の表は、plan の[マージの後の手順](plan.md#after-merge)の 1〜5 の結果である。人間の答えは、そのまま書いた。
+
+| 手順 | 行ったもの | 結果 |
+| --- | --- | --- |
+| 1. セッションをすべて閉じ、`~/dotfiles` の main を pull し、`claude/setup.sh` と `mise run local:check` を実行する | 人間 | 人間の答えは、pull と `claude/setup.sh` が「済んだ」、`mise run local:check` が「通った」。Claude は、`ls -l` で、`~/.claude/skills/close-out` が `~/dotfiles/claude/skills/close-out/` へのリンクであることを確かめた |
+| 2. `claude -w KAD-211-close-out` で新しいセッションを始め、クローズアウトを頼む | 人間 | 人間は「KAD-211 のクローズアウトを実行して」と頼んだ。このセッションを始めた時点への人間の答えは「pull の後に始めた」 |
+| 3. Claude が Skill ツールで close-out を呼んだかを、画面で確かめる | 人間 | 人間の答えは「呼ばれていた」。Claude は、最初の操作として、Skill ツールで close-out を呼んだ |
+| 4. スキルの一覧のスナップショットを作り直す | 人間がスクリプトを実行し、Claude が確かめた | 下の「スナップショットの作り直し」にある |
+| 5. ほかの Mac で 1 を行う | なし | 後続のタスクの KAD-217 に切り出した。下の「ほかの Mac」にある |
+
+<a name="after-merge-snapshot"></a>
+
+### スナップショットの作り直し
+
+- 人間に渡す前に、Claude は、この worktree の `claude/scripts/` に sandbox の中の Bash から書けないことを確かめた。`touch` は `Operation not permitted` で失敗した。sandbox の外で人間が動かすスクリプトを、sandbox の中のコマンドが書き換えられないことを確かめるためである。
+- 作り直す前に、Claude は `/usr/bin/python3 -B claude/scripts/skills-check.py check` を実行した。終了コードは 1 で、差は `skill added: close-out (personal)` の 1 件だけだった。
+- 人間は、通常のターミナルで `cd "$HOME" && /usr/bin/python3 -I -B ~/dotfiles/.claude/worktrees/KAD-211-close-out/claude/scripts/skills-check.py snapshot` を実行した。人間の答えは「実行した（wrote と出た）」である。
+- 作り直した後に、Claude は同じ `check` を実行した。終了コードは 0 で、出力は `RESULT: no differences` だった。`claude/skills-snapshot.json` の差分は、close-out の項目の 8 行の追加だけだった。
+
+<a name="after-merge-other-macs"></a>
+
+### ほかの Mac
+
+ほかの Mac の手順は、plan のマージの後の手順の 1 である。`claude/setup.sh` は個人スキルを 1 つずつ `~/.claude/skills/` にリンクするので、ほかの Mac は pull だけでは close-out を使えない。`claude/README.md` の「新規セットアップ」は、`claude/setup.sh` が個人スキルをリンクすることを書いている。しかし、セットアップ済みの Mac がマージの後に行う手順は、`claude/README.md`・`.claude/rules/CLAUDE_CONFIG.md`・`docs/runbooks/` のどれにも書かれていない。そのため、Claude は、close-out スキルの「ほかの Mac」の表の 3 行目に従って、後続のタスクの案を示した。人間が了承したので、Claude は KAD-217 を Backlog に作った。
+
+<a name="after-merge-findings"></a>
+
+### 最初の実使用で見つかったこと
+
+1. worktree のガードが、close-out スキルの手順 6 の `git -C ~/dotfiles` のコマンドを拒否した。close-out スキルは `claude -w` で始めたセッションで使うので、毎回ここで止まる見込みである。机上の試験では、試し手がコマンドを実行しないので、見つけられなかった。plan の[受け入れるリスク](plan.md#residual-risks)の 1 つ目に当たる。人間が了承したので、Claude は、手順 6 を直す後続のタスク KAD-218 を Backlog に作った。
+2. KAD-211 の Issue の Agent notes は、`claude/skills/` が `~/.claude/skills` からリンクされているので、人間が pull した時点でスキルが使えるようになる、と書いている。実際には、`~/.claude/skills` はディレクトリで、`claude/setup.sh` が個人スキルを 1 つずつリンクする。plan のマージの後の手順の 1 は `claude/setup.sh` を実行するので、このクローズアウトには影響しなかった。Claude は、Issue の本文を変えていない。

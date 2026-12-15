@@ -223,6 +223,14 @@
       "provider": "claude-code-setup",
       "user_invocable": true
     },
+    "close-out": {
+      "description": "sha256:d68e7088661ab63c",
+      "dmi": false,
+      "hooks": null,
+      "override": "on",
+      "provider": "personal",
+      "user_invocable": true
+    },
     "code-style": {
       "description": "sha256:04ed2cc51f33aa05",
       "dmi": false,
