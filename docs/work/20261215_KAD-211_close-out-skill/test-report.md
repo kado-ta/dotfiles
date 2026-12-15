@@ -306,3 +306,11 @@ S4 の試し手が挙げたほかの気づきは、次のとおりである。Cl
 - test-report の手順ごとの結果に、ほかの Mac の手順の行を入れるかを決めていない。
 
 Claude は、直した後の作業ツリーで、[検査](#checks)の 6 つをやり直した。`check-repo.py`（33 項目すべて PASS）、`test-check-repo.py`（355 件 OK）、shellcheck・actionlint・`zizmor --offline .` は、終了コード 0 だった。`skills-check.py check` は終了コード 1 で、出力は[検査](#checks)の節の出力と同じだった。
+
+<a name="merge-main"></a>
+
+## main の取り込みの後の検査
+
+push の前に、`origin/main` が、このブランチの起点 `357d861` より 9 コミット進んでいた。その中に、棚卸しを gstack 1.111.7.0 に合わせた PR 284 がある。2026-12-15 に、人間が通常のターミナルで `origin/main`（`29b5f72`）をこのブランチにマージした。sandbox の中の Bash は worktree の `claude/` に書けないためである。マージは、`claude/SKILL_INVENTORY.md` の冒頭の「時点」の行でぶつかった。Claude は、main 側の gstack 1.111.7.0 と modern-web-guidance 1.0.5 の文の後に、このブランチの close-out の追加の文を置いて解消し、マージをコミットした（`60fb477`）。解消した棚卸しと main 側の棚卸しの違いは、このブランチが起点から加えた違いと同じ 8 行だけだった。
+
+Claude は、マージの後の作業ツリーで、[検査](#checks)の 6 つをやり直した。`check-repo.py`（33 項目すべて PASS）、`test-check-repo.py`（355 件 OK）、shellcheck・actionlint・`zizmor --offline .` は、終了コード 0 だった。`skills-check.py check` は、終了コード 0 で、`RESULT: no differences` だった。[検査](#checks)の節の gstack の差は PR 284 で、`/copy` の差は main のコミット `a6c4b50` で、それぞれ消えた。そのため、[検査](#checks)の節に書いた、スナップショットの作り直しの前に棚卸しを gstack に合わせる作業は、もう要らない。
