@@ -117,7 +117,7 @@
     }
   },
   "gstack": {
-    "version": "1.109.0.0"
+    "version": "1.111.7.0"
   },
   "plugin_hooks": {
     "crit@crit": [
@@ -192,7 +192,7 @@
       "user_invocable": true
     },
     "autoplan": {
-      "description": "sha256:b9678e99de34071f",
+      "description": "sha256:c3289c70cee96adb",
       "dmi": false,
       "hooks": "sha256:100661e8a4deef7c",
       "override": "off",
@@ -200,7 +200,7 @@
       "user_invocable": true
     },
     "careful": {
-      "description": "sha256:5a7d5e48d2887962",
+      "description": "sha256:9815c8e378740c93",
       "dmi": false,
       "hooks": "sha256:69f1bd0c590d030f",
       "override": "user-invocable-only",
@@ -376,7 +376,7 @@
       "user_invocable": true
     },
     "gstack-upgrade": {
-      "description": "sha256:5966eea32f7e8d2b",
+      "description": "sha256:f1024987d4180f20",
       "dmi": false,
       "hooks": null,
       "override": "on",
@@ -400,7 +400,7 @@
       "user_invocable": true
     },
     "office-hours": {
-      "description": "sha256:33d38d115f39722b",
+      "description": "sha256:204c5a4a545075b6",
       "dmi": false,
       "hooks": null,
       "override": "user-invocable-only",
@@ -912,7 +912,7 @@
       "user_invocable": true
     },
     "qa": {
-      "description": "sha256:e9203458deac3f34",
+      "description": "sha256:cddc07d54c352ec8",
       "dmi": false,
       "hooks": null,
       "override": "off",
