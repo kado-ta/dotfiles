@@ -22,8 +22,8 @@
 | --- | --- |
 | 軽微 | スキルを使わない。テストか確認コマンドを実行して終える |
 | 通常 | 振る舞いを変えるなら `test-driven-development`。PR の前に `/review` |
-| 複雑 | `brainstorming` → `writing-plans` → `ja-doc-reader` → `/crit-review <plan>` → 実装 → `/review`（Claude が始めるときは、Codex レビューを始める前に提案し、並行して動かす）→ push の前に `/crit-review` の push のレビュー |
-| 高リスク | 規模の構成に次を足す。実装の前に変更の影響を確かめる（`/pstack:blast-radius` を提案する）。セキュリティの境界に触れるなら、design・plan を書くときに `security-plan` を使い、実装の前に plan の challenge（`/codex-handoff challenge`）を提案する。実装の後は `/security-review`。ロールバックの手順。Codex レビューの提案 |
+| 複雑 | `brainstorming` → `writing-plans` → `ja-doc-reader` → `/crit-review <plan>` → 実装 → `/review --deep`（Claude が始めるときは、Codex レビューを始める前に提案し、並行して動かす）→ push の前に `/crit-review` の push のレビュー |
+| 高リスク | 規模の構成に次を足す。`/review` には `--deep` を付ける。実装の前に変更の影響を確かめる（`/pstack:blast-radius` を提案する）。セキュリティの境界に触れるなら、design・plan を書くときに `security-plan` を使い、実装の前に plan の challenge（`/codex-handoff challenge`）を提案する。実装の後は `/security-review`。ロールバックの手順。Codex レビューの提案 |
 
 ## Overlapping skills
 

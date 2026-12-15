@@ -5,7 +5,7 @@ description: |
   Trigger immediately for: modals/dialogs/popovers, tables, dark mode, anchor positioning, container queries, view transitions, scroll-driven animations, parallax/reveals, forms, validation, autofill, accessibility, custom selects, scrollbars, CWV (LCP, INP, CLS), content-visibility, fetch priority, image optimization, security, passkeys, HTML sanitization, web components, dates/timezones, built-in AI, WebAssembly, standard HTML/CSS/DOM in frameworks, etc.
   DO NOT trigger for: backend (SQL, ORMs, API routes), infra/scripts (CI/CD, Docker, Actions, Python/Go, Git), or tooling/trivial (Vite, tsconfig, ESLint, tests, copy/renames, 3P docs), etc.
 ---
-<!-- claude/scripts/update-modern-web-guidance.py が、npm の modern-web-guidance@1.0.3 の skills/modern-web-guidance/SKILL.md から生成した、変更済みの写し（Apache-2.0、LICENSE.md）。mise で固定した CLI を、npx を使わず、テレメトリを止めて実行するように変えた。手で編集しない。 -->
+<!-- claude/scripts/update-modern-web-guidance.py が、npm の modern-web-guidance@1.0.5 の skills/modern-web-guidance/SKILL.md から生成した、変更済みの写し（Apache-2.0、LICENSE.md）。mise で固定した CLI を、npx を使わず、テレメトリを止めて実行するように変えた。手で編集しない。 -->
 
 # Modern Web Guidance
 
@@ -21,12 +21,12 @@ Run `modern-web-guidance` using a **2–5 word action-oriented English query** f
 - **Example**: Search `"light dismiss dialog"` or `"responsive data table"`, **not** `"dialog"` (too terse), `"responsive table dark mode"` (compound — split into two searches), or `"close React settings modal on outside click"` (framework/app noise).
 
 ```sh
-DISABLE_TELEMETRY=1 modern-web-guidance search "<query>" --skill-version 2026_11_26-0b45137d
+DISABLE_TELEMETRY=1 modern-web-guidance search "<query>" --skill-version 2026_12_03-43a3eefc
 ```
 
 > **Note**: Returns `[{ "id", "description" }, ...]`. Judge results by their `description` fields:
 > - **Match found**: Call `retrieve` directly—do not also run `list`.
-> - **Weak or empty results**: If `search` returns `[]` or unrelated descriptions, **rephrase `search` once** using the concrete HTML/CSS/UI component noun or synonym (e.g., `dialog`, `modal`, `popover`, `table`, `form`) before falling back to `list` (or use `list` once for broad UI audits).
+> - **Weak or empty results**: If `search` returns `[]` or unrelated descriptions, **rephrase `search` once** using the concrete HTML/CSS/UI component noun or synonym (e.g., `dialog`, `modal`, `popover`, `table`, `form`) before falling back to `list --categories` to see categories, then `list -c <name>` for a slice (or use `list` once for broad UI audits).
 > - **Topic not covered**: If no `description` matches after rephrasing, proceed without retrieving unrelated guides.
 
 ### Step 2. Retrieve Best Practices
