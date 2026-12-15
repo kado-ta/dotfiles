@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-07
 ---
 
@@ -382,6 +382,9 @@ V1〜V8 を test-report に書く（close-out の PR）。
   タイトルから `[CVSS 7.7]` を外す。それまでは点数を残す。
 - [ ] Linear の状態は、PR のマージで自動で変わったかを先に確かめる。すべての Mac がそろう前に Done になっていたら、In Progress に戻し、そろってから Done にする。
 - [ ] 作業文書（design・plan・test-report）を `status: done` にする（close-out の PR）。
+
+> [!NOTE]
+> 2026-12-15 のクローズアウトで、ユーザーの判断で、ほかの Mac の手順（Task 5 の Step 6 と、この Task の掃除と入れ直し）と点数を KAD-220 に移し、KAD-7 を閉じる扱いにした（[test-report の 9.3](test-report.md#after-merge-other-macs)）。
 
 ---
 

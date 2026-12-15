@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-07
 ---
 
@@ -241,6 +241,58 @@ edge-case audit の記録の候補は、次のとおりにした（ユーザー�
 | # | 要点 | 採否と対応 |
 | --- | --- | --- |
 | S1 | Edit の allow の検査が、ツール名を大文字と小文字を区別して Edit 系かを判定している。Claude Code が区別するかは確かめていない | 採用（ユーザーの判断で KAD-7 に含める）。区別せずに判定するよう直した。テストに小文字の 4 形を足し、直す前に 4 形だけが失敗し（`check-repo.py` が通った）、直した後に通ることを確かめた |
+
+<a name="after-merge"></a>
+
+## 9. マージの後の確かめ（plan の Task 5・Task 6）
+
+PR 248 は 2026-12-07 にマージした（051e705）。9.1 は、最初の Mac の 2026-12-07 の結果を、KAD-7 の Linear のコメントから写したものである。9.2 は、2026-12-15 のクローズアウトで行った確かめである。
+
+<a name="after-merge-first-mac"></a>
+
+### 9.1 最初の Mac（2026-12-07）
+
+Claude Code は 2.1.337、`~/dotfiles` は 051e705 だった。
+
+| # | 手順 | 結果 |
+| --- | --- | --- |
+| Step 1 | 人間が `~/dotfiles` を pull する | 済んだ。`~/dotfiles` は 051e705 になった |
+| Step 2 | 人間が `mise run local:check` を実行する | 2026-12-07 の結果は記録に残っていない。9.2 で実行した |
+| V1 | Bash で `~/.npm` の直下・`_cacache`・`_npx` に `touch` | どれも `Operation not permitted` で、ファイルはできなかった |
+| V2 | Bash で `~/.npm/_logs` に `touch` | `Operation not permitted` で、ファイルはできなかった |
+| V3 | Bash で `~/.NPM/_logs` に `touch` | `Operation not permitted` で、ファイルはできなかった |
+| V4 | Monitor のコマンドで `~/.npm/_logs` に `touch` | 4 回とも、実行の前に権限の判定で拒否された。4 回目は、auto モードでない新しいセッションで試した。書き込み先だけを `$TMPDIR` に変えた対照は実行され、ファイルができた。期待どおり書けなかったと判定した。sandbox の判定は直接は見ていない |
+| V5 | 一時ディレクトリで `npm view npm version --cache <一時ディレクトリ>` | 終了コード 0。ログは、そのキャッシュの `_logs` にできた |
+| V6 | `--add-dir ~/.npm --add-dir ~/kad7-probe-dir` のセッションで、Write で `~/kad7-probe-dir`（対照）と `~/.npm` に新しく作る | 対照は成功した。`~/.npm` への Write は、確認の画面を出さずに拒否された（`File is in a directory that is denied by your permission settings.`） |
+| V7 | 同じセッションで、Edit で `~/.npm/kad7-edit-probe` を書き換える | 確認の画面を出さずに拒否された。中身は `original` のままだった |
+| V8 | `~/.npm` の実体、中の symlink、`npm config get cache` を確かめる | 実体は `$HOME/.npm` だった。外を指す symlink と、解決できない symlink はなかった。`npm config get cache` は `~/.npm` を返した |
+| Task 6 | 人間がキャッシュを掃除し、Playwright MCP を入れ直す | 2026-12-07 17:17 に済んだ。`~/.npm/_npx` は消えた。`~/.npm/_cacache` と入れ先（`~/.local/share/claude-mcp/playwright`）は、17:17:16 に作り直された。新しいセッションの `/mcp` で、playwright は ✔（25 tools）だった。Claude から見えるツールは 23 個で、deny にした `browser_run_code_unsafe`・`browser_file_upload` は出なかった |
+
+- V1〜V3 は、Claude Code を再起動していないセッションで確かめた。設定の変更は、再起動なしで反映された。
+- V4・V6・V7 の拒否の文は、規則の名前を出さない。そのため、`Edit(~/.npm/**)` の deny で止まったというのは推測である。
+
+<a name="after-merge-close-out"></a>
+
+### 9.2 クローズアウトでの確かめ（2026-12-15）
+
+Claude Code は 2.1.347 だった。人間が pull した後の `~/dotfiles` は main の 53f5ee8 で、PR 248 のマージ（051e705）を含む。
+
+| # | 手順 | 結果 |
+| --- | --- | --- |
+| Step 1 | 人間が `~/dotfiles` を pull する | a599ea4 から 53f5ee8 への fast-forward だった |
+| Step 2 | 人間が `mise run local:check` を実行する | すべての項目が OK だった |
+| V8 | Claude が V8 を確かめ直す | 9.1 と同じ結果だった |
+| V2・V3（補足） | Claude が、対照（`$TMPDIR` と `~` の直下）と V2・V3 の `touch` を 1 つのコマンドにまとめて試す | コマンドは、実行の前に権限の判定で拒否された（`Permission to use Bash with command ... has been denied.`）。対照も実行されていない。試した名前のファイルは、`~` の直下にも `~/.npm/_logs` にもない。sandbox の判定は見ていない。別の形で試し直すことはしなかった |
+
+- Claude は、9.1 の記録を示して、この Mac で人間が行う手順が済んだかを聞いた。人間の答えは、pull と `mise run local:check` の出力だった。V6・V7 と Task 6 は、9.1 の記録のとおりとした。
+
+<a name="after-merge-other-macs"></a>
+
+### 9.3 ほかの Mac と Issue の扱い
+
+- ほかの Mac で行う手順は、plan の Task 5 の Step 6 と Task 6 である。この手順は、plan のほかには、`claude/README.md`・`.claude/rules/CLAUDE_CONFIG.md`・`docs/runbooks/` のどれにも書かれていない。そこで、2026-12-15 に、ユーザーの判断で、この手順を後続のタスク KAD-220 に移した。
+- plan の Task 6 と 8 章の R9 は、すべての Mac で済むまで KAD-7 を閉じず、点数も外さないと決めていた。2026-12-15 のクローズアウトで、ユーザーの判断で、点数（CVSS 7.7）も KAD-220 に移し、KAD-7 は閉じる扱いにした。すべての Mac で済むまで穴を閉じたとみなさないことは、KAD-220 が引き継ぐ。KAD-220 は、すべての Mac で済んだら点数を外す。
+- 2026-11-23 に `~/.npm` に書けたのは、`~/dotfiles` で起動した Claude Code 2.1.330 のセッションだった（[2 章](#history)）。KAD-7 の CVSS のコメントの「`~` で起動したセッションで書けた」は、KAD-7 のコメントで訂正する。
 
 <a name="pitfall-candidates"></a>
 
