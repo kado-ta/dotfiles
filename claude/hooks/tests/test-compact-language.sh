@@ -28,7 +28,7 @@ ng() {
   echo "FAIL $1"
 }
 
-# Claude Code runs the registered command with /bin/bash (bash 3.2 on macOS), so the tests do too.
+# The registered command runs the hook with /bin/bash (bash 3.2 on macOS), so the tests do too.
 RUN_BASH=/bin/bash
 
 # A missing hook is not a reason to stop: every case below then fails on its own.
