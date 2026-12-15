@@ -49,6 +49,8 @@ Claude Code の設定を管理するディレクトリ。`setup.sh` で `~/.clau
 
 最初に入れるときは `setup.sh`、入れた後に gstack・プラグイン・crit の CLI を新しくするときは `update-skills.sh` を使う。`setup.sh` はインストール済みのプラグインと gstack をスキップするので、更新には使えない。サードパーティのマーケットプレイスのプラグインは、コミットに固定しているので、どちらでも入れ替わらない（[サードパーティのマーケットプレイスの固定](#marketplace-pins)）。
 
+`setup.sh` を実行する前と、`~/dotfiles` で `git pull` する前に、人間は `claude --version` で Claude Code が 2.1.341 以上であることを確かめる。下回るなら、人間は先に Claude Code を更新する。ユーザー設定は `sandbox.credentials.preset` を含む。`sandbox.credentials.preset` は、sandbox の中のコマンドから資格情報の決まった場所を隠すかを決める設定で、Claude Code 2.1.341 以降で効く。2.1.341 より前の版がこのキーをどう扱うかは確かめていない。Claude Code 2.1.346 は、誤りのある設定ファイルを丸ごと読み込まない。古い版がこのキーを誤りとみなすと、ユーザー設定が丸ごと外れ、deny・フック・sandbox の設定がすべて効かなくなるおそれがある。起動時に Settings Error（設定ファイルの誤りを知らせる画面）が出たら、人間は `Continue without these settings` を選ばずに `Exit and fix manually` を選び、原因を直す。理由は [.claude/rules/CLAUDE_CONFIG.md](../.claude/rules/CLAUDE_CONFIG.md#credentials-preset) にある。
+
 <a name="setup-new"></a>
 
 ### 新規セットアップ（`setup.sh`）
@@ -117,7 +119,7 @@ mise run claude:update
 
 新しい Mac で `setup.sh` を実行した後と、`ref` を変えた PR をマージした後と、`~/dotfiles` で固定の前のコミットやブランチを checkout した後に、各 Mac で行う（`~/.claude/settings.json` はそのチェックアウトのリンクなので、固定のない宣言が効き、上流の最新から取り直されうる）。対象は user スコープで有効にしたプラグインのマーケットプレイス（crit・understand-anything・cursor-plugins・egm）。workbook-intake は [プラグインの版を上げる](#workbook-intake-update) に従い、下の add・install も実行しない（使うプロジェクトでだけ local スコープで入れるため）。`ref` を変えると、settings の宣言と登録の記録（`~/.claude/plugins/known_marketplaces.json`）が食い違い、取り直すまで、そのマーケットプレイスのプラグインは読み込まれない（"added but ignored"）。版（`plugin.json` の `version`）が同じなら、取り直してもキャッシュは入れ替わらないので、版の文字列ではなく `gitCommitSha` で確かめる。
 
-1. `claude --version` が 2.1.324 以上であることを確かめる（下回るなら、先に Claude Code を更新する。SHA の `ref` を読めない版での扱いは確かめていない）。Claude Code のセッションと IDE をすべて閉じる。`ref` を変えた後なら、通常のターミナルで `git -C ~/dotfiles pull` と、`~/dotfiles` で `mise run local:check` を実行する。そのうえで、4 の 1 行目で登録を見る。登録が既に `ref` と同じマーケットプレイス（やり直しのときなど）は、2・3 を飛ばして 4 から行い、4 が合うまでセッションを起動しない。登録が `ref` と同じなら、セッションの開始の時点でキャッシュから読み込まれ、照らす前の中身のフックが動くため（登録が違えば、取り直すまで読み込まれない）。
+1. `claude --version` が 2.1.341 以上であることを確かめる（下回るなら、先に Claude Code を更新する。SHA の `ref` を読めない版での扱いは確かめていない）。SHA の `ref` に要るのは 2.1.324 以上だが、pull で取り込むユーザー設定の `sandbox.credentials.preset` に 2.1.341 以上が要る（[セットアップと更新](#setup)）。Claude Code のセッションと IDE をすべて閉じる。`ref` を変えた後なら、通常のターミナルで `git -C ~/dotfiles pull` と、`~/dotfiles` で `mise run local:check` を実行する。そのうえで、4 の 1 行目で登録を見る。登録が既に `ref` と同じマーケットプレイス（やり直しのときなど）は、2・3 を飛ばして 4 から行い、4 が合うまでセッションを起動しない。登録が `ref` と同じなら、セッションの開始の時点でキャッシュから読み込まれ、照らす前の中身のフックが動くため（登録が違えば、取り直すまで読み込まれない）。
 2. 空のフォルダ（そこにも親のフォルダにも `.mcp.json` がない）で Claude Code を 1 つだけ対話で起動し、メッセージを 1 つ送って、1 分以上開いておく。セッションが始まった後に、Claude Code が裏で、宣言した `ref` から取り直す（新しい Mac では clone して入れる）。
 3. 通常のターミナルで次を実行し、各マーケットプレイスが `<repo>@<SHA>`（SHA は `settings.json` の `ref`）で出るまで待つ。全部出たら、もう 1 分待ってからセッションを閉じる（一覧への登録とプラグインの取得は別の段階なので、一覧に出た後も取得が続く見込み）。5 分待っても出ないものがあれば、セッションを閉じてから、下の「うまくいかないとき」の 1 つ目に進む。
 
