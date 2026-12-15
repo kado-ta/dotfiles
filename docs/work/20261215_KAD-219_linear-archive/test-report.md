@@ -129,3 +129,28 @@ Claude が採否を決め、plan を直した。指摘の記号は、Codex の�
 | 4-7・4-9 | 一部を採る | コマンドの失敗の後に書き込まないことは、テストで jq を失敗させられないので、コードを読んで確かめる。mise からの通しの確かめは、マージの後の手順の 6 で行う |
 | 5-1〜5-3・5-5・5-6 | 採る | マージの後の手順とロールバックの順序・中止の条件・戻すときの子を直した |
 | 5-4 | 一部を採る | Task 4 の取り込みの再開を採った。元のスクリプトの扱いは変えない。Claude の環境に API キーがなく、テストは curl を差し替え、プロキシを `127.0.0.1:9` にするため |
+
+<a name="original-script-run"></a>
+
+## 元のスクリプトでのテスト（Task 2 の Step 2）
+
+2026-12-15 に、元のスクリプトを `config/linear/linear-archive.sh` に置き、`/bin/bash config/linear/test-linear-archive.sh` を、macOS 26.7.1 の `/bin/bash` 3.2.57 と `/usr/bin/jq` 1.7.1 で、Claude Code の sandbox の中で動かした。17 個のうち 14 個が FAIL し、`test_dry_run_sends_no_archive`・`test_no_targets`・`test_list_error_stops` の 3 個が OK になった。plan の見込みと同じである。
+
+FAIL した 14 個の、最初に外れた確かめと、plan の表の「元のスクリプト」の列の理由との照合は、次のとおり。
+
+| テスト | 最初に外れた確かめ | 列の理由と合うか |
+| --- | --- | --- |
+| `test_targets_and_order` | 標準出力 | 合う。並びが違い、子孫が新しい KAD-18 を対象にした |
+| `test_run_stops_at_first_failure` | `archived:` の行 | 合う。並びが違い、失敗の後も続けた |
+| `test_run_archives_all` | 最初の 10 行 | 合う。並びが違う |
+| `test_days_boundary` | 対象 | 合う。2 件とも対象にし、`date` を呼ばなかった |
+| `test_api_failure_kinds` | 行 b の `API エラー:` の理由 | おおむね合う。行 b は curl の終了コードを理由に出さないことで外れた。行 c〜y の多くは、応答の形と `success` の値を確かめずに続けたことで外れた |
+| `test_other_team_stops` | 終了コード | 合う。チームを確かめなかった |
+| `test_closed_time_fields` | 対象 | 合う。閉じた時刻のない子 KAD-22 の親 KAD-21 を対象にした |
+| `test_key_handling` | curl の呼び出しの数 | 一部合う。最初は、KAD-18 も対象にしたことで数が 12 になって外れた。続く確かめで、引数と環境変数に API キーがあった |
+| `test_trace_hides_key` | 標準エラー | 合う。トレースにキーが出た |
+| `test_api_url_is_fixed` | 送り先 | 合う。`LINEAR_API_URL` を読んだ |
+| `test_path_ignores_caller_jq` | 印のファイル | 合う。呼ぶ側の `PATH` の jq を使った |
+| `test_refuses_inside_claude_code` | 終了コード | 合う。`CLAUDECODE` を見なかった |
+| `test_title_control_characters` | `KAD-` で始まる行の数 | 合う。制御文字をそのまま出した |
+| `test_arguments` | `--days`（値なし）の終了コード | 合う。終了コード 1 で終わり、`07` と 6 桁の値を受け付けた |
