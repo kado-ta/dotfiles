@@ -80,7 +80,7 @@ Linear の KAD-201 の作業で、「使わない表記」の列から prh の�
 | 作業ツリー | git が、チェックアウトしたファイルを置くディレクトリ。 | working tree | ワーキングツリー | — |
 | worktree | `git worktree` で作る、2 つ目以降の作業ツリー。`claude -w` で始めたセッションが使う。 | `git worktree` | ワークツリー | — |
 | フック | Claude Code が、ツールの呼び出しの前後などに実行する、設定に登録したコマンド。 | 設定の `hooks`、`PreToolUse` など | — | git・mise・Crit の hooks は、「git の hooks」のように、どのツールのものかを付けて書く |
-| フックの入力 | フックが標準入力で受け取る JSON。ツール名と引数を含む。 | `tool_name`・`tool_input` を含む JSON | — | — |
+| フックの入力 | フックが標準入力で受け取る JSON。 | フックの種類ごとのキーを含む JSON。例: `PreToolUse` の `tool_name`・`tool_input`、`PreCompact` の `trigger` | — | 含むキーは、フックの種類で変わる。フックの種類は、設定の `hooks` の直下のキー（`PreToolUse`・`PreCompact` など）で、各コマンドの `type` のキー（`command` など）とは別のもの |
 | 引数 | ツールの呼び出しに渡す値。 | `tool_input` | — | 「入力」だけで、引数を指さない |
 
 <a name="risks"></a>
