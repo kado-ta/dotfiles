@@ -33,7 +33,7 @@ created: 2026-12-15
 
 読み手は、設計書の[読み手](design.md#readers)と同じく、ルートの CLAUDE.md・グローバルの CLAUDE.md・`claude/rules/`・`claude/skills/` を知っている Claude と人間である。この plan は、そこにあるツールとスキル（Crit、`cc-safe-push`、`cc-safe-pr`、Codex、`/sync-skill-docs` など）を説明しない。
 
-この plan は、設計書の[用語](design.md#terms)の語を、設計書の定義のまま使う。その語は、クローズアウト、機能の PR、クローズアウトの PR、作業文書、作業文書のディレクトリ、マージの後の手順、後続のタスク、push のレビュー、Issue の扱い（閉じる扱いと開けておく扱い）、終える、待つである。設計書の D1〜D5 は[人間が決めたこと](design.md#decisions)に、C1〜C18 は [Claude が決めたこと](design.md#claude-calls)にある。C15〜C18 は、Task 4 のレビューの指摘を受けて足した。次の語は、この plan で定義する。
+この plan は、設計書の[用語](design.md#terms)の語を、設計書の定義のまま使う。その語は、クローズアウト、機能の PR、クローズアウトの PR、作業文書、作業文書のディレクトリ、マージの後の手順、後続のタスク、push のレビュー、Issue の扱い（閉じる扱いと開けておく扱い）、終える、待つである。設計書の D1〜D5 は[人間が決めたこと](design.md#decisions)に、C1〜C19 は [Claude が決めたこと](design.md#claude-calls)にある。C15〜C19 は、Task 4 のレビューの指摘を受けて足した。次の語は、この plan で定義する。
 
 | 語 | 意味 |
 | --- | --- |
@@ -68,8 +68,8 @@ created: 2026-12-15
 - frontmatter は `name: close-out` と `description` だけにする。`hooks` を書くと、`check-repo.py` の `connector-mcp` が失敗する。`allowed-tools` は、権限を広げるので書かない。
 - description は 1 行で書き、1024 文字以下にする。説明の文は英語で書き、`Use when` で始める。description に書くのは、起動する場面の条件、依頼の例、起動しない場面だけにする。依頼の例は、`commit-staged-pr` と同じく、日本語のまま「」で引く。
 - SKILL.md は、frontmatter を含めて 160 行以下にし、本文は日本語で書く。今の個人スキルで最も長い `codex-handoff` の SKILL.md は、frontmatter を含めて 155 行である。
-- SKILL.md は、設計書の D1〜D5 と C1〜C14 を変えない。変える必要が出たら、Claude は、実装を止めて人間に聞く。
-- SKILL.md は、push と PR の結果ごとの対応を写さず、`crit-review` の 6 節と `commit-staged-pr` のフェーズ 2 を名前で指す。
+- SKILL.md は、設計書の D1〜D5 と C1〜C14 を変えない。変える必要が出たら、Claude は、実装を止めて人間に聞く。Task 4 のレビューの後、人間の承認を得て、C9・C11・C13・C14・C17 を変え、C15〜C19 を足した。経緯は test-report の[レビュー](test-report.md#review)と [Codex の 2 回目のレビュー](test-report.md#codex-2)の節にある。
+- SKILL.md は、push と PR の結果ごとの対応を写さず、`crit-review` の 6 節と `commit-staged-pr` のフェーズ 2 を名前で指す。Task 4 のレビューの後、人間の承認を得て、`commit-staged-pr` のフェーズ 2 の代わりに、グローバルの CLAUDE.md の Git / GitHub 節を指すように変えた。フェーズ 2 の表は `cc-safe-pr` の結果だけを扱うためである。経緯は test-report の[レビュー](test-report.md#review)の 7 にある。
 - SKILL.md の語は、設計書の用語の節の表記にそろえる。
 - Claude は、`claude/` の下のファイルを Edit・Write ツールで書く。sandbox は、Bash からの `claude/` への書き込みを止める。Edit・Write ツールで `claude/` に書くたびに、確認の画面が出る。
 - dotfiles は公開リポジトリなので、Claude は、SKILL.md にも架空の作業にも、業務の用語・ほかのリポジトリの名前・Linear の URL・`/Users/` で始まる絶対パスを書かない。`~` で始まるパスは書いてよい。

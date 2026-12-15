@@ -35,9 +35,9 @@ description: Use when the user asks, in the dotfiles repository, for the close-o
    - origin の URL が GitHub の `kado-ta/dotfiles` でなければ、終える。
    - Issue の ID を、引数か今のブランチ名から決める。`claude -w KAD-123-close-out` で始めたセッションのブランチは `worktree-KAD-123-close-out` になる。引数とブランチ名の ID が食い違うか、決められなければ、聞いて待つ。
    - `git rev-parse --show-toplevel` が `~/dotfiles` なら main のチェックアウトなので、`claude -w <ID>-close-out` で始めるよう頼んで終える。
-   - `docs/work/*_<ID>_*` の作業文書のディレクトリを探す。2 個以上あれば、候補を示して聞いて待つ。[終えるときと待つとき](#stops)の表の、ディレクトリ・plan・epic.md・`done`・既存のブランチの行に当たれば、終える。既存のブランチは、`git branch --list docs/<ID>-close-out`、`gh pr list --head docs/<ID>-close-out --state open`、`gh api 'repos/{owner}/{repo}/git/ref/heads/docs/<ID>-close-out'` で確かめる。`origin/main` の作業文書は、4 の fetch の後に確かめる。
+   - `docs/work/*_<ID>_*` の作業文書のディレクトリを探す。2 個以上あれば、候補を示して聞いて待つ。[終えるときと待つとき](#stops)の表の、ディレクトリ・plan・epic.md・`done`・既存のブランチの行に当たれば、終える。既存のブランチは、`git branch --list docs/<ID>-close-out`、`gh pr list --head docs/<ID>-close-out --state all --json number,state`、`gh api 'repos/{owner}/{repo}/git/ref/heads/docs/<ID>-close-out'` で確かめる。マージ済みの PR だけがあり、ブランチが手元にも GitHub にも残っていなければ、続ける。`origin/main` の作業文書は、4 の fetch の後に確かめる。
    - `git status --porcelain` が空でなければ、コミットしていない変更を伝えて終える。
-2. マージを確かめる。`gh pr list --state all --limit 1000 --json number,title,headRefName,state` から、head のブランチ名に ID を含む PR（ID の前後が英数字でない）を挙げ、`docs/<ID>-close-out` を除く。plan と test-report に出る PR も加え、これを機能の PR とする。開いている PR があれば、その PR を伝えて終える。マージせずに閉じた PR があるか、どれが機能の PR かを決められなければ、候補を示して聞いて待つ。
+2. マージを確かめる。`gh pr list --state all --limit 1000 --json number,title,headRefName,state` から、head のブランチ名に ID を含む PR（ID の前後が英数字でない）を挙げ、`docs/<ID>-close-out` を除く。plan と test-report がこの Issue の作業の PR として挙げる PR も加え、これを機能の PR とする。前例や関連として挙げたほかの Issue の PR と、試験の例に出る PR は加えない。開いている PR があれば、その PR を伝えて終える。マージせずに閉じた PR があるか、どれが機能の PR かを決められなければ、候補を示して聞いて待つ。
 3. マージの後の手順を集め、結果を得る。
    - plan の「人間が sandbox の外で行う手順」の節のうちマージの後に行う手順と、「マージの後」の節やタスクのステップから、マージの後の手順と、plan がクローズアウトの PR に割り当てた変更を抜き出す。マージの後の手順がなければ、4 に進む。
    - 手順を、この Mac の手順とほかの Mac の手順に分ける。この Mac の手順を、人間が行う手順と Claude が行う手順に分ける。plan が主体を書いていれば従う。書いていなければ、sandbox の中で読むか実行するだけで済む確かめを Claude が行い、ほかを人間が行う。pull は人間が行う。
@@ -51,9 +51,10 @@ description: Use when the user asks, in the dotfiles repository, for the close-o
    - 今のブランチが `worktree-` で始まれば `git branch -m docs/<ID>-close-out` で名前を変える。`could not lock config file` と終了コード 128 が出ても名前は変わるので、後ろにコマンドをつながない。ほかのブランチなら、`git switch -c docs/<ID>-close-out` で作る。どちらも作業ツリーのファイルを書き換えない。その後、`git branch --show-current` が `docs/<ID>-close-out` でなければ、状態を伝えて終える。
 5. 後続のタスクを決める。ほかの Mac の手順を[ほかの Mac](#other-macs)の表で扱う。作業の中で見つけたほかの後続の作業も、案を示して了承を待つ。作る前に、チーム KAD の完了していない Issue を、タイトルの語と元の ID で探す。同じ内容の Issue があれば、作らずに示して聞いて待つ。了承されなければ、ほかの Mac の手順を Linear のコメントの「残りの作業」に書く。了承されたものは、PR の文面を作る前に作る。
 6. 作業文書を直す。
-   - マージの後の手順があれば、test-report に新しい節を足す。test-report がなければ作る。節には、日付、`claude --version` の結果、人間が pull した後の `~/dotfiles` の HEAD（`git -C ~/dotfiles rev-parse --short HEAD`）、手順ごとの結果を書く。`git -C ~/dotfiles branch --show-current` が `main` でないか、その HEAD が機能の PR のマージを含まなければ（`git -C ~/dotfiles merge-base --is-ancestor <マージのコミット> HEAD`）、書かずに伝えて待つ。人間の答えは、そのまま書く。ただし、ホームの絶対パスは `~/` に、Linear の URL は ID に置き換え、秘密の値は書かない。確かめが失敗した手順の出力に、守りを迂回する手順や再現の手順が入るときは、要点だけを書き、出力は手順 10 の Linear のコメントに書く。
    - plan がクローズアウトの PR に割り当てた変更を行う。`docs/work/` の外に及ぶなら、行う前に伝えて了承を待つ。plan が、人間が通常のターミナルで実行するスクリプトで行うと書いていれば、この作業ツリーの絶対パスを入れたコマンドを渡し、結果を待つ。
-   - 作業文書のディレクトリのすべての作業文書の `status` を `done` にする。開けておく扱いでも `done` にする。`done` にしないのは、3 で「3」が選ばれたときだけである。
+   - 3 で 6 に回した確かめを行う。失敗したか、結果を判定できなければ、手順と出力を示し、次のどれにするかを聞いて待つ。人間が直すのを待って確かめをやり直すか、3 の「2」か、3 の「3」である。ブランチを作った後なので、3 の「1」（終える）は使わない。
+   - マージの後の手順があれば、test-report に新しい節を足す。test-report がなければ作る。節には、日付、`claude --version` の結果、人間が pull した後の `~/dotfiles` の HEAD（`git -C ~/dotfiles rev-parse --short HEAD`）、手順ごとの結果を書く。6 に回した確かめの結果と、人間が選んだものも書く。`git -C ~/dotfiles branch --show-current` が `main` でないか、その HEAD が機能の PR のマージを含まなければ（`git -C ~/dotfiles merge-base --is-ancestor <マージのコミット> HEAD`）、書かずに伝えて待つ。人間の答えは、そのまま書く。ただし、ホームの絶対パスは `~/` に、Linear の URL は ID に置き換え、秘密の値は書かない。確かめが失敗した手順の出力に、守りを迂回する手順や再現の手順が入るときは、要点だけを書き、出力は手順 10 の Linear のコメントに書く。
+   - 作業文書のディレクトリのすべての作業文書の `status` を `done` にする。開けておく扱いでも `done` にする。`done` にしないのは、3 か 6 で「3」が選ばれたときだけである。
    - 最後に、すべての作業文書の `status` を読み直す。違っていれば直して、もう一度読む。
 7. 検査とコミットをする。
    - ルートの CLAUDE.md の規約の検査のうち、変えたファイルに当たるものを実行する。Markdown だけなら、`check-repo.py`・`test-check-repo.py`・shellcheck・actionlint・`zizmor --offline .` である。検査が失敗したら、原因を報告して待つ。Claude が書いた箇所が原因なら直し、ほかが原因なら人間が直すのを待って、検査をやり直す。
@@ -61,11 +62,11 @@ description: Use when the user asks, in the dotfiles repository, for the close-o
    - 変えたファイルだけを `git add` し、`git diff --cached --name-only` がそのファイルだけであることを確かめてから、Conventional Commits でコミットする。
    - `docs/work/` だけを変えたときは、AI のレビュー（`/review`・Codex）を提案しない。`docs/work/` の外を変えたときは、`claude/rules/SKILL_ROUTING.md` の規模とリスクの区分に従う。
 8. push のレビューを開く。
-   - [Issue の扱い](#issue-handling)を決め、根拠と一緒にチャットで示す。
+   - [Issue の扱い](#issue-handling)を決め、根拠と一緒にチャットで示す。Issue の今の状態も読み、開けておく扱いで Done か Canceled なら、人間が In Progress に戻す必要もここで伝える。
    - 7 の 2 つ目の確かめに当たるときは、PR の文面にも、直す前の穴の詳細がないことを確かめる。
    - `docs/work/` の外を変えたときは、先に `/crit-review` でブランチの差分のレビューを開く。`docs/work/` だけなら省く。
    - PR のタイトル・本文・base の案を作り、`/crit-review` の 6 節の push のレビューを開く。コメントが付いたら、6 節の「コミットを増やさない進め方」で直し、開き直す。
-9. push と PR を作る。HEAD が `APPROVED FOR PUSH:` の行の SHA と一致しなければ、push のレビューを開き直す。一致すれば、`cc-safe-push`、`cc-safe-pr create` の順に実行する。拒否か失敗のときは、グローバルの CLAUDE.md の Git / GitHub 節に従う。人間が代わりに push したら、`cc-safe-pr create` から続ける。`gh pr checks` で CI が終わるまで待つ。チェックが 1 件も出なければ、通ったとみなさず、待ってからもう一度確かめる。CI が失敗したら、失敗したジョブと原因を報告し、Linear に書く前に聞いて待つ。
+9. push と PR を作る。HEAD が `APPROVED FOR PUSH:` の行の SHA と一致しなければ、push のレビューを開き直す。一致すれば、`cc-safe-push`、`cc-safe-pr create` の順に実行する。`cc-safe-push` が `SSH authentication failed` で失敗したら、人間に頼む前に 1 回だけ再実行する（ルートの CLAUDE.md の PR のワークフロー）。ほかの拒否か失敗のときは、グローバルの CLAUDE.md の Git / GitHub 節に従う。人間が代わりに push したら、`cc-safe-pr create` から続ける。`gh pr checks` で CI が終わるまで待つ。チェックが 1 件も出なければ、通ったとみなさず、待ってからもう一度確かめる。CI が失敗したら、失敗したジョブと原因を報告し、Linear に書く前に聞いて待つ。
 10. Linear に記録する。Issue にコメントを書く。Issue の今の状態を読み、扱いと照らす。開けておく扱いで、状態が Done か Canceled なら、人間が In Progress に戻す必要を報告で伝える。閉じる扱いなら、今の状態と、クローズアウトの PR のマージで Done になる見込みを伝える。報告を返して終える。
 
 <a name="stops"></a>
@@ -80,13 +81,14 @@ description: Use when the user asks, in the dotfiles repository, for the close-o
 | 作業文書のディレクトリが 2 個以上 | 候補を示して聞いて待つ |
 | 作業文書のディレクトリか plan がない | そのことを伝えて終える。Linear にも書かない |
 | 作業文書のディレクトリに epic.md がある | `epic-slicing` が扱うと伝えて終える |
-| すべての作業文書が手元で `done` か、4 の fetch の後の `origin/main` で `done` か、`docs/<ID>-close-out` のブランチかそれを head にする開いている PR が手元か GitHub にある | 済んでいるか作りかけであることを伝えて終える |
+| すべての作業文書が手元で `done` か、4 の fetch の後の `origin/main` で `done` か、`docs/<ID>-close-out` を head にする開いている PR があるか、マージ済みの PR のない `docs/<ID>-close-out` のブランチが手元か GitHub にある | 済んでいるか作りかけであることを伝えて終える |
+| `docs/<ID>-close-out` を head にするマージ済みの PR があり、そのブランチが手元か GitHub に残っている | 済んでいるか、「3」を選んだクローズアウトのやり直しであることを伝える。やり直しなら、人間がブランチを手元と GitHub から消してから頼み直すよう伝えて終える |
 | コミットしていない変更がある | 変更を伝えて終える |
 | 開いている機能の PR がある | その PR を伝えて終える |
 | マージせずに閉じた PR があるか、機能の PR を決められない | 候補を示して聞いて待つ |
 | 人間が行う手順がある | 一覧を示し、手順ごとに聞いて待つ |
 | 手順 3 の、セッションを作り直す 2 つの条件のどちらかに当たる | 残る手順と `claude -w <ID>-close-out` を伝え、何も書かずに終える |
-| 確かめが失敗したか、判定できない | 手順と出力を示し、3 つの選択肢を聞いて待つ |
+| 確かめが失敗したか、判定できない | 手順と出力を示し、3 つの選択肢を聞いて待つ。6 では、「1」の代わりに、人間が直すのを待って確かめをやり直す |
 | HEAD が起点の条件に合わないか、`origin/main` に含まれないか、作ったブランチの名前が違う | 状態を伝えて終える |
 | ほかの Mac の手順の扱いを表で決められない | 根拠の箇所を示して聞いて待つ |
 | 後続のタスクの案があるか、同じ内容の Issue がある | 示して了承を待つ |
@@ -96,7 +98,7 @@ description: Use when the user asks, in the dotfiles repository, for the close-o
 | 資料どうしが食い違い、Issue の扱いを決められない | 聞いて待つ |
 | push のレビューにコメントが付いた | 直して開き直す |
 | HEAD が `APPROVED FOR PUSH:` の SHA と一致しない | 開き直す |
-| `cc-safe-push` か `cc-safe-pr` が拒否したか、失敗した | グローバルの CLAUDE.md の Git / GitHub 節に従う。別の方法で push しない |
+| `cc-safe-push` か `cc-safe-pr` が拒否したか、失敗した | `SSH authentication failed` なら 1 回だけ再実行する。ほかはグローバルの CLAUDE.md の Git / GitHub 節に従う。別の方法で push しない |
 | `gh pr checks` がチェックを返さない | 通ったとみなさず、待ってからもう一度確かめる |
 | CI が失敗した | 原因を報告し、Linear に書く前に聞いて待つ |
 
@@ -106,7 +108,7 @@ description: Use when the user asks, in the dotfiles repository, for the close-o
 
 - plan・test-report・Issue の本文とコメントに、この Issue で行うと書かれた、まだ済んでいない作業（後の Phase の作業など）があれば、開けておく扱いにする。なければ、閉じる扱いにする。ほかの Mac の手順は、この作業に数えない。
 - plan が「ほかの Mac が済むまで開けておく」と書いていても、ほかの Mac の手順を表で扱ったうえで閉じる扱いにし、plan と違う扱いにしたことを伝える。
-- 手順 3 で「3」が選ばれたときは、開けておく扱いにする。
+- 手順 3 か 6 で「3」が選ばれたときは、開けておく扱いにする。
 - 開けておく扱いでは、PR の本文の末尾に `Refs: <ID>` を書く。GitHub 連携は、`Refs:` のある PR のマージでは Issue を Done にしない。閉じる扱いでは書かない。書かなければ、GitHub 連携はマージで Issue を Done にする。
 
 <a name="other-macs"></a>
