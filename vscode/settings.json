@@ -433,5 +433,6 @@
     // ローカルファイルプロトコルの扱いに対する確認ダイアログを表示しない。
     "security.promptForLocalFileProtocolHandling": false,
     "spreadjs.ribbonMode": "classic",
-    "xml.server.vmargs": "-Xmx1024M"
+    "xml.server.vmargs": "-Xmx1024M",
+    "claudeCode.newLook": true
 }
