@@ -191,6 +191,14 @@ MWG_DENY = [
     "Bash(npm *modern-web-guidance*)",
     "Bash(deno *modern-web-guidance*)",
 ]
+# Linear の閉じた Issue のアーカイブ（linear-archive）。check-repo.py の定数と同じ値。
+LINEAR_ARCHIVE_FILES = ("config/linear/linear-archive.sh", "config/linear/linear-archive-run.sh")
+LINEAR_ARCHIVE_DENY = ("Bash(mise *linear:archive*)", "Edit(~/.config/linear/**)", "Edit(~/dotfiles/config/linear/**)")
+LINEAR_ARCHIVE_DENY_WRITE = ("~/.config/linear", "~/dotfiles/config/linear")
+LINEAR_ARCHIVE_TASK = "linear:archive"
+LINEAR_ARCHIVE_TASK_RUN = '/bin/bash -p "$HOME/.config/linear/linear-archive-run.sh"'
+LINEAR_ARCHIVE_TASK_TOML = (f'\n[tasks."{LINEAR_ARCHIVE_TASK}"]\ndescription = "Archive closed Linear issues"\n'
+                            f"run = '{LINEAR_ARCHIVE_TASK_RUN}'\n")
 SECURITY_PLAN_PITFALLS = "claude/skills/security-plan/PITFALLS.md"
 # 圧縮のフックの文と、グローバルの CLAUDE.md の Compaction policy の照合（compaction-policy）。
 COMPACTION_HOOK = "claude/hooks/compact-language.sh"
@@ -252,6 +260,14 @@ FAKE_VERSION_OUTPUT = {
     "gitleaks": "8.30.1\n",
 }
 REAL_GITLEAKS = shutil.which("gitleaks")
+
+
+def linear_archive_settings():
+    """settings() に、アーカイブのスクリプトとタスクがあるあいだに求める規則を足したもの。"""
+    data = settings()
+    data["permissions"]["deny"] += LINEAR_ARCHIVE_DENY
+    data["sandbox"]["filesystem"]["denyWrite"] += LINEAR_ARCHIVE_DENY_WRITE
+    return data
 
 
 def settings():
@@ -3512,6 +3528,71 @@ class CheckRepoTests(unittest.TestCase):
         data["permissions"]["deny"] += MWG_DENY
         self.write_settings(data)
         self.assert_passes()
+
+    def write_linear_archive(self, scripts=LINEAR_ARCHIVE_FILES, task=LINEAR_ARCHIVE_TASK_TOML, rules=True):
+        """アーカイブのスクリプト（実行できるモード）・mise のタスク・規則を置く。None や空のものは置かない。"""
+        for rel in scripts:
+            self.write(rel, "#!/bin/bash\n", 0o755)
+        if task:
+            self.write("mise/mise_config.toml", PARANOID_CONFIG + task)
+        if rules:
+            self.write_settings(linear_archive_settings())
+
+    def assert_linear_archive_lacks_rules(self, *extra):
+        self.assert_fails("FAIL linear-archive",
+                          *(f"permissions.deny lacks {rule}" for rule in LINEAR_ARCHIVE_DENY),
+                          *(f"sandbox.filesystem.denyWrite lacks {value}" for value in LINEAR_ARCHIVE_DENY_WRITE),
+                          *extra)
+
+    def test_linear_archive_without_rules_fails(self):
+        self.write_linear_archive(scripts=LINEAR_ARCHIVE_FILES[:1], task=None, rules=False)
+        self.assert_linear_archive_lacks_rules()
+
+    def test_linear_archive_launcher_only_without_rules_fails(self):
+        self.write_linear_archive(scripts=LINEAR_ARCHIVE_FILES[1:], task=None, rules=False)
+        self.assert_linear_archive_lacks_rules()
+
+    def test_linear_archive_task_only_without_rules_fails(self):
+        self.write_linear_archive(scripts=(), rules=False)
+        self.assert_linear_archive_lacks_rules(*(f"{rel}: not tracked" for rel in LINEAR_ARCHIVE_FILES))
+
+    def test_linear_archive_with_rules_passes(self):
+        self.write_linear_archive()
+        self.assertIn("PASS linear-archive", self.assert_passes())
+
+    def test_linear_archive_without_files_passes(self):
+        self.assertIn("PASS linear-archive", self.assert_passes())
+
+    def test_linear_archive_task_without_script_fails(self):
+        self.write_linear_archive(scripts=LINEAR_ARCHIVE_FILES[:1])
+        self.assert_fails("FAIL linear-archive", f"{LINEAR_ARCHIVE_FILES[1]}: not tracked")
+
+    def test_linear_archive_task_with_env_fails(self):
+        self.write_linear_archive(task=LINEAR_ARCHIVE_TASK_TOML + 'env = { X = "1" }\n')
+        self.assert_fails("FAIL linear-archive", "only description and run")
+
+    def test_linear_archive_wrong_run_fails(self):
+        self.write_linear_archive(task=LINEAR_ARCHIVE_TASK_TOML.replace("/bin/bash -p ", "/bin/bash "))
+        self.assert_fails("FAIL linear-archive", f"linear:archive must be {LINEAR_ARCHIVE_TASK_RUN}")
+
+    def test_linear_archive_script_not_executable_fails(self):
+        self.write_linear_archive()
+        self.write(LINEAR_ARCHIVE_FILES[0], "#!/bin/bash\n", 0o644)
+        self.assert_fails("FAIL linear-archive", f"{LINEAR_ARCHIVE_FILES[0]}: mode 100644")
+
+    def test_linear_archive_linear_domain_fails(self):
+        self.write_linear_archive()
+        data = linear_archive_settings()
+        data["sandbox"]["network"] = {"allowedDomains": ["api.linear.app"]}
+        self.write_settings(data)
+        self.assert_fails("FAIL linear-archive", "api.linear.app")
+
+    def test_linear_archive_unrelated_domain_passes(self):
+        self.write_linear_archive()
+        data = linear_archive_settings()
+        data["sandbox"]["network"] = {"allowedDomains": ["notlinear.app"]}
+        self.write_settings(data)
+        self.assertIn("PASS linear-archive", self.assert_passes())
 
     def test_security_plan_pitfalls_with_existing_evidence_passes(self):
         # 根拠はちょうど上限の 3 つ。本文の数字で始まるコードスパン（`2>&1`）は根拠とみなさない。

@@ -212,6 +212,9 @@
       "Bash(sf deploy *)",
       "Bash(terraform apply *)",
       "Bash(terraform destroy *)",
+      "Bash(mise *linear:archive*)",
+      "Edit(~/.config/linear/**)",
+      "Edit(~/dotfiles/config/linear/**)",
       "Bash(npx *modern-web-guidance*)",
       "Bash(pnpx *modern-web-guidance*)",
       "Bash(pnpm *modern-web-guidance*)",
@@ -607,6 +610,8 @@
         "~/.local/share/uv",
         "~/.config/gcloud",
         "~/.npm",
+        "~/.config/linear",
+        "~/dotfiles/config/linear",
         "~/Library/Caches/codex-handoff",
         "~/.cc-crit"
       ],

@@ -471,6 +471,14 @@ MWG_DENY = (
     "Bash(npm *modern-web-guidance*)",
     "Bash(deno *modern-web-guidance*)",
 )
+# Linear の閉じた Issue のアーカイブ（KAD-219）。スクリプトかタスクがあるあいだは、Claude が誤ってタスクを実行しない
+# ための deny の規則と、API キーを受け取るスクリプトと参照のファイルを書き換えさせない書き込みの禁止を求める。
+# deny の規則は見張りで、守りの境界ではない。理由は .claude/rules/CLAUDE_CONFIG.md の linear-archive の節。
+LINEAR_ARCHIVE_FILES = ("config/linear/linear-archive.sh", "config/linear/linear-archive-run.sh")
+LINEAR_ARCHIVE_DENY = ("Bash(mise *linear:archive*)", "Edit(~/.config/linear/**)", "Edit(~/dotfiles/config/linear/**)")
+LINEAR_ARCHIVE_DENY_WRITE = ("~/.config/linear", "~/dotfiles/config/linear")
+LINEAR_ARCHIVE_TASK = "linear:archive"
+LINEAR_ARCHIVE_TASK_RUN = '/bin/bash -p "$HOME/.config/linear/linear-archive-run.sh"'
 # security-plan の落とし穴リスト。根拠は作業ディレクトリの名前で書き、項目と根拠は読める数に抑える（SKILL.md の 6 章）。
 # 各項目の「（根拠:」より後ろだけを見る。そこにある数字で始まるコードスパンを作業ディレクトリの名前とみなし、形と、
 # docs/work の名前との一致（大小を区別する。APFS でも CI と揃える）を確かめる。集計の根拠も数に入れる。
@@ -1426,6 +1434,47 @@ def check_modern_web_guidance(root):
             for rule in MWG_DENY if rule not in deny]
 
 
+def check_linear_archive(root):
+    modes = tracked_modes(root)
+    config_path = root / MISE_GLOBAL_CONFIG
+    tasks = tomllib.loads(config_path.read_text(encoding="utf-8")).get("tasks", {}) if config_path.exists() else {}
+    present = [rel for rel in LINEAR_ARCHIVE_FILES if rel in modes or (root / rel).exists()]
+    if LINEAR_ARCHIVE_TASK in tasks:
+        present.append(f"the mise task {LINEAR_ARCHIVE_TASK} in {MISE_GLOBAL_CONFIG}")
+    if not present:
+        return []
+    required = f"(required while {' and '.join(present)} exists)"
+    settings = load_settings(root)
+    deny = settings.get("permissions", {}).get("deny", [])
+    deny_write = settings.get("sandbox", {}).get("filesystem", {}).get("denyWrite", [])
+    errors = [f"{SETTINGS}: permissions.deny lacks {rule} {required}" for rule in LINEAR_ARCHIVE_DENY if rule not in deny]
+    errors += [f"{SETTINGS}: sandbox.filesystem.denyWrite lacks {value} {required}"
+               for value in LINEAR_ARCHIVE_DENY_WRITE if value not in deny_write]
+    if LINEAR_ARCHIVE_TASK in tasks:
+        task = tasks[LINEAR_ARCHIVE_TASK]
+        # env や dir などを足すと、起動用のスクリプトに渡る環境や場所が変わる。
+        if not isinstance(task, dict) or set(task) != {"description", "run"}:
+            found = sorted(task) if isinstance(task, dict) else type(task).__name__
+            errors.append(f"{MISE_GLOBAL_CONFIG}: the mise task {LINEAR_ARCHIVE_TASK} must have only description and run "
+                          f"(found: {found})")
+        else:
+            if not isinstance(task["description"], str):
+                errors.append(f"{MISE_GLOBAL_CONFIG}: the description of the mise task {LINEAR_ARCHIVE_TASK} must be a string")
+            if task["run"] != LINEAR_ARCHIVE_TASK_RUN:
+                errors.append(f"{MISE_GLOBAL_CONFIG}: the run of the mise task {LINEAR_ARCHIVE_TASK} "
+                              f"must be {LINEAR_ARCHIVE_TASK_RUN}")
+        for rel in LINEAR_ARCHIVE_FILES:
+            if rel not in modes:
+                errors.append(f"{rel}: not tracked {required}")
+            elif modes[rel] != "100755":
+                errors.append(f"{rel}: mode {modes[rel]} (needs 100755) {required}")
+    # Linear の API に sandbox の中から届かせない。キーがなくても、ほかの経路で得たキーで送れるため。
+    domains = settings.get("sandbox", {}).get("network", {}).get("allowedDomains", [])
+    errors += [f"{SETTINGS}: sandbox.network.allowedDomains has {domain} {required}" for domain in domains
+               if isinstance(domain, str) and (domain.lower() == "linear.app" or domain.lower().endswith(".linear.app"))]
+    return errors
+
+
 def check_security_plan(root):
     path = root / SECURITY_PLAN_PITFALLS
     if not path.exists():
@@ -2115,6 +2164,7 @@ CHECKS = (
     ("egm", check_egm),
     ("marketplace-pins", check_marketplace_pins),
     ("modern-web-guidance", check_modern_web_guidance),
+    ("linear-archive", check_linear_archive),
     ("security-plan", check_security_plan),
     ("compaction-policy", check_compaction_policy),
     ("agent-definitions", check_agent_definitions),
