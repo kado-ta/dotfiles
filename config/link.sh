@@ -53,6 +53,14 @@ ln -snfv "$SCRIPT_DIR/sf/plugins.txt" "$SF_DIR/"
 ln -snfv "$SCRIPT_DIR/sf/sync-plugins.sh" "$SF_DIR/"
 ln -snfv "$SCRIPT_DIR/sf/unsignedPluginAllowList.json" "$SF_DIR/"
 
+# linear
+# ~/.config/linear/ には、リポジトリの外の 1Password の参照のファイル（linear-archive.env）も置くため、ファイル単位でリンクする。
+LINEAR_DIR="$CONFIG_DIR/linear"
+echo "LINEAR_DIR: $LINEAR_DIR"
+if [ ! -d $LINEAR_DIR ]; then mkdir $LINEAR_DIR; fi
+ln -snfv "$SCRIPT_DIR/linear/linear-archive.sh" "$LINEAR_DIR/"
+ln -snfv "$SCRIPT_DIR/linear/linear-archive-run.sh" "$LINEAR_DIR/"
+
 # herdr
 # ~/.config/herdr/ にはログ・ソケット・セッションの状態も置かれるため、ファイル単位でリンクする。
 HERDR_DIR="$CONFIG_DIR/herdr"

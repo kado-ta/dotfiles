@@ -38,6 +38,13 @@ java = "temurin-21"
 description = "Salesforce CLI のプラグインを ~/.config/sf/plugins.txt に同期する"
 run = '"$HOME/.config/sf/sync-plugins.sh"'
 
+# スクリプトの実体は config/linear/ 。 config/link.sh でリンクする。
+# 起動用のスクリプトが、リポジトリの外の ~/.config/linear/linear-archive.env の 1Password の参照を確かめ、
+# op run で API キーをアーカイブのスクリプトに渡す（docs/work/20261215_KAD-219_linear-archive/plan.md）。
+[tasks."linear:archive"]
+description = "Linear の閉じた Issue をまとめてアーカイブする（既定は表示だけ。--run を付けると実行する）"
+run = '/bin/bash -p "$HOME/.config/linear/linear-archive-run.sh"'
+
 # プロジェクトの設定（config）と、_.source などが読むファイル（env_files）を、パスではなく中身で信頼する。
 # 中身が変わったら、人間が中身を確かめて `mise trust <ファイル>` するまで読み込まない（docs/work/20261116_sandbox-path-gaps）。
 # plugins・provenance は入れない。npm:@salesforce/cli のインストールを止める見込みのため。

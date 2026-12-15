@@ -94,7 +94,9 @@ jobs:
 
       # curl を差し替えるので、外部とは通信しない。手元の macOS では bash 3.2 で動かす。
       - name: Tests for the Linear archive scripts
-        run: bash config/linear/test-linear-archive.sh
+        run: |
+          bash config/linear/test-linear-archive.sh
+          bash config/linear/test-linear-archive-run.sh
 
       # herdr-agent-state.sh は herdr が生成・上書きするので対象外。
       - name: shellcheck
