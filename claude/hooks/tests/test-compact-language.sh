@@ -75,11 +75,13 @@ text precompact_text precompact "$T/precompact.exp"
 text session_start_text session-start "$T/session-start.exp"
 
 # The output is plain text (not JSON, which could carry a decision) and under the 10,000-character cap.
+# hooks.md reads stdout as JSON when one JSON object has nothing around it but whitespace, and does not say
+# which characters are whitespace, so check the first character after every str.isspace() character.
 for mode in precompact session-start; do
   run "$T/empty.json" "$mode"
   size=$(wc -c <"$T/out" | tr -d ' ')
-  first=$(head -c 1 "$T/out")
-  if [ "$code" = 0 ] && [ "$size" -gt 0 ] && [ "$size" -lt 10000 ] && [ "$first" != '{' ]; then
+  plain=$(/usr/bin/python3 -I -B -c 'import sys; print(sys.stdin.buffer.read().decode("utf-8").lstrip()[:1] != "{")' <"$T/out" 2>/dev/null)
+  if [ "$code" = 0 ] && [ "$size" -gt 0 ] && [ "$size" -lt 10000 ] && [ "$plain" = True ]; then
     ok "output_shape ($mode, $size bytes)"
   else
     ng "output_shape ($mode, exit $code, $size bytes)"
@@ -152,7 +154,8 @@ fi
 if [ "$inserted" = 1 ]; then
   "$RUN_BASH" "$T/fails.sh" precompact <"$T/empty.json" >"$T/out" 2>/dev/null
   code=$?
-  "$RUN_BASH" -c "\"$RUN_BASH\" \"$T/fails.sh\" precompact || true" <"$T/empty.json" >"$T/out2" 2>/dev/null
+  # Claude Code passes a command without args to sh -c on macOS and Linux (hooks.md).
+  /bin/sh -c "\"$RUN_BASH\" \"$T/fails.sh\" precompact || true" <"$T/empty.json" >"$T/out2" 2>/dev/null
   code2=$?
   if [ "$code" != 0 ] && [ ! -s "$T/out" ] && [ "$code2" = 0 ] && [ ! -s "$T/out2" ]; then
     ok fails_empty

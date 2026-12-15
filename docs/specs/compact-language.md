@@ -34,6 +34,7 @@ Claude の返答は、長い会話の圧縮の後に、英語に切り替わる�
 | Language 節 | ユーザーレベルの CLAUDE.md の `## Language` の節。返答の言語の規則を書く。 |
 | Compaction policy | ユーザーレベルの CLAUDE.md の `## Compaction policy` の節。`- コンテキスト圧縮時は、次を要約に必ず残す: ` で始まる 1 行に、要約に残す項目を ` / ` で区切って並べる。 |
 | Compaction policy の項目 | Compaction policy の行の、`- コンテキスト圧縮時は、次を要約に必ず残す: ` の後ろの文字列から、前後の空白を除き、次に末尾の「。」を除き、` / ` で区切った各部分。各部分の前後の空白も除き、空の部分は項目にしない。空白には、全角の空白も含む。 |
+| 空白文字 | Python の `str.isspace()` が真になる文字。半角の空白・タブ・改行と、全角の空白を含む。 |
 | 登録 | ユーザー設定の `hooks` の、フックの種類ごとの配列の要素。`matcher` と `hooks` のキーを持ち、`hooks` の配列にコマンドの項目を並べる。 |
 | matcher | 登録のキーの 1 つで、Claude Code がその登録のコマンドの項目を動かす場面を選ぶ値。SessionStart では始まりの種類に、PreCompact では圧縮の始まり方に当てる。当て方は A6 のとおり。 |
 | コマンドの項目 | 登録の `hooks` の配列の要素。Claude Code が動かすコマンドを、`type`・`command`・`timeout` などのキーで書く。`timeout` の値は、Claude Code がコマンドの終わりを待つ秒数である。 |
@@ -80,24 +81,24 @@ Claude の返答は、長い会話の圧縮の後に、英語に切り替わる�
 - R8: 標準入力を読めない場合、このフックは、標準出力に何も書いてはならない。
 - R9: 標準入力を読めないことのほかの理由で、文を標準出力に書く前に、このフックの処理が失敗して途中で終わった場合、このフックは、標準出力に何も書いてはならない。
 - R10: このフックは、PATH からコマンドを探してはならない。
-- R11: このフックは、標準出力の 1 文字目を `{` にしてはならない。仮定（A4）
+- R11: このフックは、標準出力の先頭から空白文字を除いた最初の文字を `{` にしてはならない。仮定（A4）
 - R12: このフックは、標準出力に書く文を、10,000 バイト未満にしなければならない。仮定（A3）
 - R13: このフックは、macOS の `/bin/bash` 3.2 で動かなければならない。
 - R14: ユーザー設定は、このフックを呼ぶコマンドの項目を、`hooks.PreCompact` に 1 つと `hooks.SessionStart` に 1 つの、合わせて 2 つだけ持たなければならない。
-- R15: このフックがないか、構文の誤りで動かない場合でも、PreCompact の登録と SessionStart の登録のコマンドは、標準出力に何も書かずに、終了コード 0 で終わらなければならない。仮定（A1）
+- R15: このフックがないか、構文の誤りで動かない場合でも、PreCompact の登録と SessionStart の登録のコマンドは、標準出力に何も書かずに、終了コード 0 で終わらなければならない。仮定（A1・A7）
 - R16: このフックは、Compaction policy の各項目を、`- ` の後に項目をそのまま続けた 1 行として、PreCompact の文に含めなければならない。
 - R17: PreCompact の登録は、`matcher` と `hooks` の 2 つのキーだけを持ち、`matcher` の値を `""` にし、`hooks` にコマンドの項目を 1 つだけ持たなければならない。仮定（A6）
 - R18: SessionStart の登録は、`matcher` と `hooks` の 2 つのキーだけを持ち、`matcher` の値を `^compact$` にし、`hooks` にコマンドの項目を 1 つだけ持たなければならない。仮定（A5・A6）
 - R19: PreCompact の登録と SessionStart の登録のコマンドの項目は、`type`・`command`・`timeout` の 3 つのキーだけを持ち、`type` の値を文字列の `command` に、`timeout` の値を数値の 10 にしなければならない。
-- R20: PreCompact の登録のコマンドの項目は、`command` の値を `/bin/bash ~/.claude/hooks/compact-language.sh precompact || true` にしなければならない。
-- R21: SessionStart の登録のコマンドの項目は、`command` の値を `/bin/bash ~/.claude/hooks/compact-language.sh session-start || true` にしなければならない。
+- R20: PreCompact の登録のコマンドの項目は、`command` の値を `/bin/bash ~/.claude/hooks/compact-language.sh precompact || true` にしなければならない。仮定（A7）
+- R21: SessionStart の登録のコマンドの項目は、`command` の値を `/bin/bash ~/.claude/hooks/compact-language.sh session-start || true` にしなければならない。仮定（A7）
 - R22: SessionStart の登録は、matcher で、始まりの種類のうち `compact` だけを選ばなければならない。仮定（A5・A6）
 - R23: このフックは、`- ユーザーへの返答の言語（日本語。ユーザーが明示的に英語を頼んだときだけ英語）` の 1 行を、PreCompact の文に含めなければならない。
 - R24: このフックは、どちらのモードの文も、処理の最後に置いた同じ 1 つの `printf` で、標準出力に書かなければならない。未決（Q2）
 - R25: このフックは、git を動かしてはならない。未決（Q2）
 - R26: このフックは、フックの入力によって、標準出力に書く内容を変えてはならない。
 - R27: R9 に当たる場合、このフックは、0 でない終了コードで終わってもよい。
-- R28: R9 に当たる場合も、PreCompact の登録と SessionStart の登録のコマンドは、終了コード 0 で終わらなければならない。仮定（A1）
+- R28: R9 に当たる場合も、PreCompact の登録と SessionStart の登録のコマンドは、終了コード 0 で終わらなければならない。仮定（A1・A7）
 
 <a name="acceptance"></a>
 
@@ -129,8 +130,8 @@ AC1〜AC12 のテストは、`claude/hooks/tests/test-compact-language.sh` の�
 
 - 前提: 標準入力は `{}`。
 - 操作: 回帰テストが、モードを `precompact` と `session-start` にして、このフックを 1 回ずつ動かす。
-- 期待する結果: どちらも、終了コードは 0。標準出力は空でなく、10,000 バイト未満で、1 文字目は `{` でない。
-- テスト: `output_shape`
+- 期待する結果: どちらも、終了コードは 0。標準出力は空でなく、10,000 バイト未満で、先頭から空白文字を除いた最初の文字は `{` でない。
+- テスト: `output_shape`。回帰テストは、標準出力を UTF-8 として読み、Python の `str.lstrip()` で先頭の空白文字を除く。標準出力を UTF-8 として読めない場合、このケースは失敗する。
 
 <a name="ac4"></a>
 
@@ -182,7 +183,7 @@ AC1〜AC12 のテストは、`claude/hooks/tests/test-compact-language.sh` の�
 ### AC9（R9・R24・R27・R28）
 
 - 前提: 回帰テストが、このフックの写しを作り、文を標準出力に書く `printf` の行の前に、`false; exit 1` の行を入れる。このフックに、文を書く `printf` の行がなければ、回帰テストは、このケースを失敗にする。
-- 操作: 回帰テストが、写しをモード `precompact` で動かす。続けて、回帰テストが、写しをモード `precompact` で動かすコマンドに登録と同じ `|| true` を付け、`/bin/bash -c` で動かす。
+- 操作: 回帰テストが、写しをモード `precompact` で動かす。続けて、回帰テストが、写しをモード `precompact` で動かすコマンドに登録と同じ `|| true` を付け、`/bin/sh -c` で動かす。Claude Code も、コマンドの項目の `command` の値を `sh -c` に渡す（A7）。
 - 期待する結果: 1 回目は、終了コードが 0 でなく、標準出力は空。2 回目は、終了コードが 0 で、標準出力は空。
 - テスト: `fails_empty`。このケースが確かめるのは、モードが `precompact` の場合だけである。
 
@@ -200,7 +201,7 @@ AC1〜AC12 のテストは、`claude/hooks/tests/test-compact-language.sh` の�
 ### AC11（R15）
 
 - 前提: 回帰テストが、一時ディレクトリに 3 つの `HOME` を作る。回帰テストは、`.claude/hooks/compact-language.sh` のパスに、1 つ目の `HOME` ではこのフックの写しを、2 つ目の `HOME` では構文の誤りのあるファイル（中身は `if then`）を置き、3 つ目の `HOME` には何も置かない。
-- 操作: 回帰テストが、PreCompact の登録のコマンドと SessionStart の登録のコマンドを、3 つの `HOME` で `/bin/sh -c` で動かす。
+- 操作: 回帰テストが、PreCompact の登録のコマンドと SessionStart の登録のコマンドを、3 つの `HOME` で `/bin/sh -c` で動かす（A7）。
 - 期待する結果: 6 通りとも、終了コードは 0。1 つ目の `HOME` では、PreCompact の登録のコマンドの標準出力は PreCompact の文に、SessionStart の登録のコマンドの標準出力は SessionStart の文に一致する。2 つ目と 3 つ目の `HOME` では、標準出力は空。
 - テスト: `registered_commands_fail_open (<モード>, <HOME>)` の 6 つ。`<モード>` は `precompact` か `session-start`、`<HOME>` は、1 つ目から順に `good`・`broken`・`missing`。
 
@@ -229,9 +230,10 @@ AC1〜AC12 のテストは、`claude/hooks/tests/test-compact-language.sh` の�
 - A1: Claude Code は、PreCompact のフックが終了コード 0 で終わると、その標準出力を要約への指示として使う。終了コード 2 で終わると、圧縮を止める。API が文脈の上限の誤りを返した後に、Claude Code がその誤りから回復するために始める自動の圧縮では、圧縮を止めると、その誤りがそのまま表に出て、処理中の要求が失敗する。「処理中の要求」は hooks.md の原文の the current request の訳で、hooks.md はこの語を定義していない。根拠は、2026-12-04 に KAD-105 の作業で読んだ [hooks.md](https://code.claude.com/docs/en/hooks.md) の記載（[KAD-105 の試験の記録](../work/20261204_KAD-105_english-drift/test-report.md#docs-facts)）と、2026-12-15 に読んだ同じ文書の記載。bash は構文の誤りでも 2 で終わるので、登録の `|| true` が要る。ファイルがない場合、bash は 127 で終わる。hooks.md の一般の規則は、0 でも 2 でもない終了コードを、動作を止めない失敗とする。PreCompact の節には、この場合の記載はない。ファイルがない場合も登録のコマンドを終了コード 0 で終わらせる（R15）のは、KAD-105 の plan が、構文の誤りとファイルがない場合を、どちらもフックが壊れた場合として扱い、そのときも要求を失敗させないことを確かめる点に挙げたためである。A1 の「フック」は、用語集のとおり設定に登録したコマンドで、Claude Code が見る終了コードは、登録のコマンドの終了コードである。
 - A2: Claude Code は、matcher が `compact` に当たる SessionStart のフックの標準出力を、圧縮の後の文脈に足す。根拠は、A1 と同じ日に読んだ [hooks-guide.md](https://code.claude.com/docs/en/hooks-guide.md) の記載（[KAD-105 の試験の記録](../work/20261204_KAD-105_english-drift/test-report.md#docs-facts)）。2026-12-05 に、人間が `/compact` を 2 回実行し、2 回とも、会話の記録に、SessionStart の登録のコマンドが成功したことを表す `hook_success` の行（`hookName` は `SessionStart:compact`）が残った。
 - A3: Claude Code が受け取るフックの出力の上限は、10,000 文字。根拠は、[KAD-105 の plan](../work/20261204_KAD-105_english-drift/plan.md) の全体の制約に書いた hooks.md の上限。10,000 バイト未満の文は、10,000 文字未満でもある。同じフックの種類で複数のフックが動く場合も、Claude Code は、上限をフックの出力ごとに当てる。この点の根拠は、2026-12-15 に読んだ hooks.md の "Claude Code measures each string on its own, even when several hooks run for the same event." の記載。
-- A4: Claude Code は、`{` で始まるフックの標準出力を JSON として読み、判断を含みうるものとして扱う。判断は、JSON の `decision` のキーの値で、PreCompact では `"decision": "block"` が圧縮を止める。根拠は、回帰テストの `output_shape` のコメントと、KAD-105 の plan の全体の制約。`decision` のキーの根拠は、KAD-105 の試験の記録。
+- A4: Claude Code は、終了コード 0 で終わったフックの標準出力が、前後に空白（whitespace）しかない JSON のオブジェクト 1 つのときだけ、その標準出力を JSON の出力として読む。Claude Code は、`{` で始まらない標準出力を、ただの文として読む。根拠は、2026-12-15 に読んだ [hooks.md](https://code.claude.com/docs/en/hooks.md) の Exit code 0 の節の記載。この記載は、コマンドの項目の `async` のキーを真にしたフックを除く。このフックのコマンドの項目は、R19 のとおり `async` のキーを持たない。hooks.md は、`{` で始まるかを先頭の空白を除いてから見るかと、どの文字を空白とするかを書いていない。そのため、R11 は、標準出力の先頭から空白文字を除いた最初の文字について定める。JSON の出力は、判断を含みうる。判断は、JSON の `decision` のキーの値で、PreCompact では `"decision": "block"` が圧縮を止める。`decision` のキーの根拠は、KAD-105 の試験の記録。KAD-105 の plan の全体の制約は、出力の先頭を `{` にしないと決め、回帰テストの `output_shape` のコメントは、出力が JSON でないことを確かめると書く。
 - A5: SessionStart の始まりの種類は、`startup`・`resume`・`clear`・`compact`・`fork` の 5 つ。根拠は、ユーザー設定のほかの SessionStart の登録の matcher。2026-12-15 に読んだ [hooks.md](https://code.claude.com/docs/en/hooks.md) も、SessionStart の始まりの種類として、同じ 5 つを挙げる。
 - A6: Claude Code は、matcher の値が `""` の場合、すべての場面に当てる。`^compact$` のように、英字・数字・`_`・`-`・空白・`,`・`|` のほかの文字を含む値は、JavaScript の正規表現として、位置を固定せずに当てる。PreCompact で matcher を当てる値は、`manual` と `auto` である。根拠は、2026-12-15 に読んだ [hooks.md](https://code.claude.com/docs/en/hooks.md) の記載。
+- A7: Claude Code は、コマンドの項目が `args` のキーを持たない場合、`command` の値を、macOS と Linux では `sh -c` に渡して動かす。`shell` のキーの既定の値は `"bash"` で、Claude Code は、`shell` の値が `"bash"` のコマンドを、macOS と Linux では `sh` で動かす。根拠は、2026-12-15 に読んだ [hooks.md](https://code.claude.com/docs/en/hooks.md) の Command hook fields の節の `shell` の行と、Exec form and shell form の節の記載。このフックのコマンドの項目は、R19 のとおり `args` と `shell` のキーを持たない。そのため、登録のコマンドの `|| true` は、Claude Code が動かす `sh` が解釈する。hooks.md は、`sh` を絶対パスで動かすか、PATH から探すかを書いていない。回帰テストは、AC9 と AC11 で、登録と同じ形のコマンドを `/bin/sh -c` で動かす。
 - Q1: 圧縮が、前もって作った要約を使う場合に、PreCompact のフックがいつ動き、PreCompact の文が要約に効くかは、確かめていない。関係する要件は R1。Linear の KAD-125 で測る。
 - Q2: R24 の「同じ 1 つ」と「処理の最後」と、R25 を確かめる受け入れ条件は、決まっていない。AC9 は、文を書く `printf` の行があることと、その前で失敗したときに何も書かないことだけを確かめる。回帰テストには、このフックが git を動かさないことを直接確かめるケースはない。関係する要件は R24・R25。
 - Q3: このフックが文を標準出力に書く途中で失敗した場合（例: 標準出力の記述子が閉じている）に、R4 と R5 を求めるかは、決まっていない。この場合は R9 に当たらない。関係する要件は R4・R5。
@@ -250,3 +252,5 @@ AC1〜AC12 のテストは、`claude/hooks/tests/test-compact-language.sh` の�
 - 2026-12-04 に、人間は、同じ plan の承認で、登録を `/bin/bash … || true` の形にすると決めた。PreCompact のフックが終了コード 2 で終わると、圧縮が止まるため（A1）。
 - 2026-12-04 に、人間は、同じ plan の承認で、Compaction policy を変えずに、その項目を PreCompact の文に写し、`check-repo.py` の `compaction-policy` で照らすと決めた。要約を作る Claude が CLAUDE.md を読むかは、公式文書に書かれていないため。
 - 2026-12-15 に、人間は、PreCompact の文の、返答の言語の箇条を要件にすると決めた（R23）。人間は、この箇条の見張りを、回帰テストが PreCompact の文の全文を照らす AC1 だけにし、`check-repo.py` には検査を足さないとも決めた。この箇条を消すと、AC1 の回帰テストが失敗するので、同じ文を `check-repo.py` にも持たせて二重に見張る必要はないため。`compaction-policy` の検査は、Compaction policy にない行を照らさないので、この箇条は照らさない。
+- 2026-12-15 に、人間は、Linear の KAD-214 で、R11 を、標準出力の先頭から空白文字を除いた最初の文字についての要件にし、AC3 の回帰テストもその文字を照らすと決めた。hooks.md が、前後に空白しかない JSON のオブジェクトを JSON の出力として読むと書き、`{` で始まるかを先頭の空白を除いてから見るかを書いていないため（A4）。
+- 2026-12-15 に、人間は、AC9 の 2 回目で写しを動かすシェルを、`/bin/bash -c` から `/bin/sh -c` に変えると決めた。Claude Code が、コマンドの項目の `command` の値を `sh -c` に渡すため（A7）。AC11 は、前から `/bin/sh -c` で動かしていた。
