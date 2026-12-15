@@ -2,7 +2,7 @@
 
 入っているプラグイン・スキル・エージェント・hooks・MCP の一覧と、その状態・制約を書く。スキルの選び方の規則は [rules/SKILL_ROUTING.md](rules/SKILL_ROUTING.md)（毎回読み込まれる）、タスク別の早見表は [SKILL_CHEATSHEET.md](SKILL_CHEATSHEET.md) にある。重複の裁定の根拠は [作業文書](../docs/work/20261116_skill-role-division/research-routing.md) にある。
 
-- 時点: 2026-11-16。2026-11-23 に gstack 1.102.2.0 と pstack 0.15.46 への更新、個人スキル `/socratic-tutor`・`modern-web-guidance`・`chrome-extensions` の追加、gstack 1.103.0.0 への更新（`verify` を `build-check` に改名）を反映した。2026-11-24 に pstack 0.15.47 への更新（`reframe` の追加）を反映した。2026-11-25 に gstack 1.103.1.0・pstack 0.15.48・crit 1.8.18 への更新（スキルの増減なし）を反映した。2026-11-26 に個人スキル `/pm-assist` の追加と、gstack 1.103.3.0 への更新（スキルの増減なし）を反映した。2026-11-27 に workbook-intake 0.1.1（別リポジトリの local スコープ）の追加を反映した。2026-11-29 に個人スキル `/codex-handoff` の追加を反映し、local スコープだけのプラグインを表とスナップショットから外した（workbook-intake の行は版を「—」にして残す）。2026-12-01 に gstack 1.105.4.0（`cso` の廃止、`ship` を `gstack-ship` に改名）と pstack 0.15.50 への更新を反映した。同じ日に、gstack を `/review` 中心に絞った（KAD-86）。同じ日に、個人スキル `security-plan` の追加（KAD-88）を反映した（リンクとスナップショットはマージの後）。2026-12-04 に gstack 1.107.0.0（1.106.4.0 から既定のインストールが core のパックだけになり、50 件のスキルがリンクされなくなった）・pstack 0.15.51（`no-prose` の追加）への更新と、個人スキル `modern-web-guidance` の 1.0.3 の取り込みを反映した。同じ日に、個人エージェント `docs-researcher` と圧縮のフック `compact-language.sh` の追加（KAD-105）を反映した（`~/.claude/agents` のリンクはマージの後）。2026-12-07 に、egm 0.2.0（試行中。KAD-6）の追加を反映した。同じ日に、gstack 1.109.0.0（スキルの増減なし。`/review` の監査の呼び名が変わった）と claude-code-setup 1.0.1 への更新を反映し、egm を含めてスナップショットを作り直した。同じ日に、skills-check がプラグインのエージェントを Claude Code と同じ定義・名前で集め、ツールも記録するように直し、スナップショットを作り直した（KAD-135）。同じ日に、個人スキル `/epic-slicing`（明示だけ。KAD-5）の追加を反映した（リンクとスナップショットはマージの後）。同じ日に、understand-anything・crit・pstack のマーケットプレイスを、動いていたコミットの SHA に固定したことを反映した（KAD-95。版は変わらない）。2026-12-14 に、個人スキル `ja-doc-writing` と、常に読み込む規則 `JA_WRITING.md` の追加（KAD-197）を反映した（リンクとスナップショットはマージの後）。2026-12-15 に、個人エージェント `ja-doc-reader` の追加（KAD-200）を反映した。Claude Code の版は 2.1.330（2026-11-23 に確認）。各スキルの SKILL.md・設定・hooks の実物を読んで書いた。
+- 時点: 2026-11-16。2026-11-23 に gstack 1.102.2.0 と pstack 0.15.46 への更新、個人スキル `/socratic-tutor`・`modern-web-guidance`・`chrome-extensions` の追加、gstack 1.103.0.0 への更新（`verify` を `build-check` に改名）を反映した。2026-11-24 に pstack 0.15.47 への更新（`reframe` の追加）を反映した。2026-11-25 に gstack 1.103.1.0・pstack 0.15.48・crit 1.8.18 への更新（スキルの増減なし）を反映した。2026-11-26 に個人スキル `/pm-assist` の追加と、gstack 1.103.3.0 への更新（スキルの増減なし）を反映した。2026-11-27 に workbook-intake 0.1.1（別リポジトリの local スコープ）の追加を反映した。2026-11-29 に個人スキル `/codex-handoff` の追加を反映し、local スコープだけのプラグインを表とスナップショットから外した（workbook-intake の行は版を「—」にして残す）。2026-12-01 に gstack 1.105.4.0（`cso` の廃止、`ship` を `gstack-ship` に改名）と pstack 0.15.50 への更新を反映した。同じ日に、gstack を `/review` 中心に絞った（KAD-86）。同じ日に、個人スキル `security-plan` の追加（KAD-88）を反映した（リンクとスナップショットはマージの後）。2026-12-04 に gstack 1.107.0.0（1.106.4.0 から既定のインストールが core のパックだけになり、50 件のスキルがリンクされなくなった）・pstack 0.15.51（`no-prose` の追加）への更新と、個人スキル `modern-web-guidance` の 1.0.3 の取り込みを反映した。同じ日に、個人エージェント `docs-researcher` と圧縮のフック `compact-language.sh` の追加（KAD-105）を反映した（`~/.claude/agents` のリンクはマージの後）。2026-12-07 に、egm 0.2.0（試行中。KAD-6）の追加を反映した。同じ日に、gstack 1.109.0.0（スキルの増減なし。`/review` の監査の呼び名が変わった）と claude-code-setup 1.0.1 への更新を反映し、egm を含めてスナップショットを作り直した。同じ日に、skills-check がプラグインのエージェントを Claude Code と同じ定義・名前で集め、ツールも記録するように直し、スナップショットを作り直した（KAD-135）。同じ日に、個人スキル `/epic-slicing`（明示だけ。KAD-5）の追加を反映した（リンクとスナップショットはマージの後）。同じ日に、understand-anything・crit・pstack のマーケットプレイスを、動いていたコミットの SHA に固定したことを反映した（KAD-95。版は変わらない）。2026-12-14 に、個人スキル `ja-doc-writing` と、常に読み込む規則 `JA_WRITING.md` の追加（KAD-197）を反映した（リンクとスナップショットはマージの後）。2026-12-15 に、個人エージェント `ja-doc-reader` の追加（KAD-200）を反映した。同じ日に、個人スキル `close-out` の追加（KAD-211）を反映した（リンクとスナップショットはマージの後）。Claude Code の版は 2.1.330（2026-11-23 に確認）。各スキルの SKILL.md・設定・hooks の実物を読んで書いた。
 - この文書は `~/.claude` にリンクされない。Claude のコンテキストには載らない。
 - プラグインやスキルを更新したら、[更新したときの見直し](#upgrade)に従って直す。
 
@@ -36,7 +36,7 @@
 | claude-code-setup | 1.0.1 | プラグイン、user | 1 | 0 | なし | `/plugin` |
 | ruby-lsp | 1.0.0 | プラグイン、user | 0（LSP だけ） | 0 | なし | `/plugin` |
 | egm | 0.2.0 | プラグイン（egm）、user。試行中（KAD-6）。マーケットプレイスは `settings.json` でコミットの SHA に固定 | 8 | 10（1 は deny） | なし | `ref` を上げる（[提供元ごとの注意](#upgrade-source)） |
-| 個人スキル | — | dotfiles の `claude/skills/` を `~/.claude/skills/` にリンク | 11 | 0 | なし | dotfiles（`modern-web-guidance`・`chrome-extensions` は `update-skills.sh`） |
+| 個人スキル | — | dotfiles の `claude/skills/` を `~/.claude/skills/` にリンク | 13 | 0 | なし | dotfiles（`modern-web-guidance`・`chrome-extensions` は `update-skills.sh`） |
 | 個人エージェント | — | dotfiles の `claude/agents/` を `~/.claude/agents/` にリンク | 0 | 2 | なし | dotfiles |
 | dotfiles の project スキル | — | dotfiles の `.claude/skills/`。dotfiles で起動したセッションだけで使える | 1 | 0 | なし | dotfiles |
 | 組み込み・claude.ai | — | Claude Code に同梱、または claude.ai のアカウントから提供 | 下の表 | 7 | — | Claude Code の更新 |
@@ -187,7 +187,7 @@ Google の elephant-goldfish-model。2026-12-07 から試行中で、使うの�
 
 <a name="crit"></a>
 
-## crit（3）・個人スキル（12）・project スキル（1）
+## crit（3）・個人スキル（13）・project スキル（1）
 
 | スキル | 機能 | 起動 | 状態 | 依存・制約 |
 | --- | --- | --- | --- | --- |
@@ -206,6 +206,7 @@ Google の elephant-goldfish-model。2026-12-07 から試行中で、使うの�
 | `security-plan`（個人） | セキュリティの境界に触れる design・plan に「セキュリティの確かめ」の節（方式の関門、入口・信頼境界・失敗の表、前提の実測、否定テスト）を足し、落とし穴リスト（`PITFALLS.md`）を当てる。レビューで採用した指摘を、分類を付けて test-report に記録する（dotfiles の作業では落とし穴リストに戻し、ほかのリポジトリの記録は月に 1 回集める） | 自動 | 有効 | `writing-plans`・`brainstorming` に添えて使い、主担当にはしない。高リスクでは、実装の前に plan の challenge（`/codex-handoff challenge`）を提案する（Codex の 5 回に数える。Plan Mode と、外部のモデルに渡さない材料がある作業では、新しいサブエージェントで行う）。落とし穴リストは自分のレビュー指摘から作り、項目 50 個までにする。計画は [作業文書](../docs/work/20261201_KAD-88_security-plan/plan.md) |
 | `/epic-slicing`（個人） | 1 つのリポジトリで PR が 3 つ以上になる作業を、親の epic.md とスライス（1 PR）で回す。epic.md の読み書き、スライスの開始の確認、書き戻し、ずれの検査（epic モードと PR モード）の外側の手順だけを持つ | 明示 | 有効 | `disable-model-invocation: true`。規則の「起動せず提案する」の表に行があり、Claude は提案だけする。スライスの中の主担当は規則の構成のスキルのままで、superpowers の文書は変えない。`brainstorming` の節を名前で指す（[提供元ごとの注意](#upgrade-source)）。ずれの検査は、Edit・Write のないサブエージェントで行う（Bash はあるので、ファイルを変えないことは指示で頼み、親が前後の `git diff` と未追跡のファイルの中身を比べる）。計画は [作業文書](../docs/work/20261207_KAD-5_epic-slicing/plan.md)、試験の記録は [test-report.md](../docs/work/20261207_KAD-5_epic-slicing/test-report.md) |
 | `ja-doc-writing`（個人） | 日本語の文書（仕様書・設計書・plan・ADR・runbook・README・PR の本文・Issue）を書く・書き直すときの手順（書く前に決めること、文と文書の形、書き直しの手順）と自己確認を持つ。対例は `EXAMPLES.md` に、機能の仕様書のテンプレート（7 つの見出し、要件の語尾、受け入れ条件の形）は `SPEC_TEMPLATE.md` にある | 自動 | 有効 | 中核のルールは、常に読み込む `rules/JA_WRITING.md` に置き、スキルは手順だけを持つ。ファイルに書き込まない。実行を勧めるコマンドは、自己確認で文の入った括弧を探す読み取りの grep だけ。英語の文書・コードのコメント・短い返答では起動しない（説明文で限定）。試験の記録は [test-report.md](../docs/work/20261212_KAD-197_ja-writing-rules/test-report.md)。起動の試験は Phase 2（KAD-198）で行う |
+| `close-out`（個人） | 機能の PR のマージの後のクローズアウトを行う。マージの後の手順の結果を test-report に記録し、作業文書を `done` にし、クローズアウトの PR を作り、Linear にコメントする | 自動 | 有効 | dotfiles だけで使う（説明文で限定）。push と PR の作成は cc-safe-push・cc-safe-pr で行い、Crit の push のレビューの承認の後にだけ行う。Linear に書くのは、コメントと、人間が了承した後続のタスクだけで、Issue の状態は変えない（開けておく扱いでは、PR の本文の末尾に `Refs:` を書く）。main のチェックアウトでは書かずに、`claude -w <ID>-close-out` で始めるよう頼む。計画は [作業文書](../docs/work/20261215_KAD-211_close-out-skill/plan.md)、試験の記録は [test-report.md](../docs/work/20261215_KAD-211_close-out-skill/test-report.md) |
 | `/sync-skill-docs`（dotfiles の project） | スキル・プラグインの更新の後、この文書・チートシート・規則を入っている状態に合わせる | 自動 | 有効 | 照合は `mise run claude:skills-check`。スナップショットの作り直しはユーザーが通常のターミナルで行う |
 | `/claude-code-setup:claude-automation-recommender` | Claude Code の自動化（hooks・スキル・MCP など）を勧める | 自動 | 有効 | 読み取りだけ |
 
@@ -308,6 +309,7 @@ Google の elephant-goldfish-model。2026-12-07 から試行中で、使うの�
 | コードの理解 | 通常の読解・Explore | `understand-chat`（グラフがあるとき）、`/pstack:how` | `/understand-anything:understand` を自分で起動しない |
 | E2E・ブラウザ | Playwright MCP（Claude が操作して調べるとき） | `@playwright/test`（繰り返す確認。人間か CI が実行する） | `/qa`（無効）、`qa-only`・`browse`（入っていない）、`claude-in-chrome` |
 | PR・リリース | CLAUDE.md の Git 節、`/commit-staged-pr` | — | `/gstack-ship`（無効）、`document-release`（入っていない）、finishing の push |
+| クローズアウト（dotfiles） | `close-out` | — | マージの前の仕上げ（`finishing-a-development-branch`）、ステージした変更の PR（`/commit-staged-pr`） |
 | 文脈の保存 | 自動の圧縮 | `claude --resume`（別のセッションで続ける） | pstack `recall`・`ketchup`、`context-save`・`context-restore`（入っていない） |
 | Claude Code の改善 | `claude-automation-recommender`、直接の編集 | `writing-skills` | pstack `correct`・`automate-me`・`reflect`・`no-prose` |
 
