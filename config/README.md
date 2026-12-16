@@ -48,11 +48,21 @@
 
 ### 参照のファイルの作り方
 
-`~/.config/linear/linear-archive.env`（参照のファイル）には、API キーではなく、1Password の参照（`op://<Vault>/<Item>/<Field>` の形の文字列）を書く。
+`~/.config/linear/linear-archive.env`（参照のファイル）には、API キーではなく、1Password の参照（`op://<Vault>/<Item>/<Field>` の形の文字列）を書く。参照の `<Vault>`・`<Item>`・`<Field>` は、1Password の Vault・項目・欄を、名前か ID で指す。欄は、項目の中で API キーなどの値を入れる 1 つずつの場所である。
 
 1. 人間が、1Password のアプリの「秘密参照をコピー」で参照を取る。
-2. 人間が、参照のファイルに `LINEAR_API_KEY=<参照>` の 1 行だけを書き、モードを 600 にする。参照に空白や引用符を入れない。名前に空白があるときは、ID の形の参照を使う。API キーそのものは書かない。Vault 名・項目名・ID は、リポジトリに書かない。
-3. 人間が、次のコマンドで、API キーを表示せずに、値の全体が英数字と `_` だけであることを確かめる。`ok` が出なければ、参照のファイルを消してから、参照を見直す。
+2. コピーした参照が二重引用符（`"`）で囲まれていれば、人間が引用符を外す。
+3. 人間が、参照の Vault・項目・欄の部分のうち、半角の英数字と `.`・`_`・`-` のほかの文字（空白など）を含む部分を、ID に置き換える。起動用のスクリプトは、ほかの文字を含む参照を受け付けないため。ほかの文字を含まない部分は、名前のままでよい。人間は、ID を次のコマンドで調べる。どのコマンドも、API キーの値を表示しない。
+
+   ```sh
+   op vault list
+   op item list --vault '<Vault の ID>'
+   op item get '<項目の ID>' --vault '<Vault の ID>' --fields 'label=<欄の名前>' --format json | /usr/bin/jq -r '"\(.id) \(.label) \(.type)"'
+   ```
+
+   `op vault list` は Vault の ID と名前を表示し、`op item list` は Vault の中の項目の ID と名前を表示する。`op item get` のコマンドは、名前で指定した欄の ID・名前・種類だけを表示する。
+4. 人間が、参照のファイルに `LINEAR_API_KEY=<参照>` の 1 行だけを書き、モードを 600 にする。API キーそのものは書かない。Vault 名・項目名・ID は、リポジトリに書かない。
+5. 人間が、次のコマンドで、API キーを表示せずに、値の全体が英数字と `_` だけであることを確かめる。`ok` が出なければ、参照のファイルを消してから、参照を見直す。
 
 ```sh
 op run --env-file="$HOME/.config/linear/linear-archive.env" -- /bin/bash -p -c '[[ "$LINEAR_API_KEY" =~ ^[A-Za-z0-9_]+$ ]] && echo ok'
