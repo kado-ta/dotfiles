@@ -117,13 +117,13 @@ KAD-219 の「決めたこと」を、実装で一通りに決まるところま
   - API の失敗は、次のどれかの場合を指す。curl が 0 以外で終わった。応答が、JSON の値をちょうど 1 つ含むのでない。応答に `errors` のキーがあり、値が null でない。空の配列と `false` も失敗に含む。応答の `data` が JSON のオブジェクトでない。アーカイブの要求の応答の `data.issueArchive.success` が、真偽値の `true` でない。curl が 0 以外で終わったときは、応答に `success: true` があっても失敗にし、応答の本文は理由を作るためだけに読む。HTTP 429（`RATELIMITED`）と認証の失敗は、curl の終了コード 22 と、応答の `errors` に出る。
   - 一覧の検査は、ページごとと、すべてのページを集めた後に行う。次のどれかに当たれば、検査に通らない。
     - `data.issues.nodes` が配列でない。`pageInfo.hasNextPage` が真偽値でない。`hasNextPage` が true なのに、`nodes` が空であるか、`endCursor` が 1,024 文字以下の空でない文字列でないか、それまでのどれかのページの `endCursor` と同じである。
-    - Issue に、上の 8 つの値のキーのどれかがない。キーがないことと、値が null であることを区別する。`id`・`identifier`・`title`・`state.type`・`team.key` が文字列でない。`id` が、英数字と `-` の 1〜64 文字の並びでない。`identifier` が「`team.key` の値、`-`、数字の並び」の形でない。`parent` が null でも、`id` が `id` と同じ形のオブジェクトでもない。
+    - Issue に、上の 8 つの値のキーのどれかがない。キーがないことと、値が null であることを区別する。`id`・`identifier`・`title`・`state.type`・`team.key` が文字列でない。`id` が、英数字と `-` の 1〜64 文字の並びでない。`identifier` が「`team.key` の値、`-`、数字の並び」の形でない。`parent` が null でも、`id` が `id` と同じ形のオブジェクトでもない。形の検査は、文字列の全体に当てる。末尾に改行がある値も、形に合わない。
     - `completedAt`・`canceledAt` が、null でも「`YYYY-MM-DDTHH:MM:SS` に小数の秒を付けてもよく、`Z` で終わる」形の文字列でもない。jq の `fromdateiso8601` で秒にし、`todate` で戻した先頭 19 文字が、元の先頭 19 文字と違う。`2026-02-30` のような、ない日付を見つけるため（[P14](#premises)）。
     - 同じ `id` か同じ `identifier` の Issue が 2 回以上ある。一覧の中の親をたどると、Issue の数より多くたどっても終わらない（循環）。
     - `team.key` が `KAD` でない Issue がある。一覧を取った時点で KAD 以外のチームの Issue が見えたことを見つける確かめで、チームの絞り込みではない（[D8](#d8)）。API キーが KAD チームに限られていることを確かめるものでもない（[マージの後の手順](#after-merge)の 6）。
   - 一覧の全体の取得には、時間とページの数の上限を設けない。一覧は読むだけで、人間が Ctrl-C で止めても何もアーカイブされないため。
-  - API の失敗と一覧の検査では、アーカイブのスクリプトは `API エラー: <理由>` を標準エラーに出す。理由は、応答の `errors[].message` を `; ` でつないだもの、curl の終了コード、検査に通らなかった点を、この順に、あるものだけつないだものである。`errors` に文字列の `message` が 1 つもなければ、`errors があります（message なし）` と書く。応答の本文そのものは出さない。`errors[].message` は、D5 の制御文字を空白にし、1 件を 200 文字までにする。`team.key` の検査では、理由に「KAD 以外のチームの Issue が一覧にあります。API キーを KAD チームに限ってください」と書く。
-  - 理由と、D5 で表示するタイトルの中に API キーと同じ文字列があれば、アーカイブのスクリプトは、bash のパラメーター展開で `[redacted]` に置き換えてから出す。API キーを jq の引数に渡さないため、jq では置き換えない。
+  - API の失敗と一覧の検査では、アーカイブのスクリプトは `API エラー: <理由>` を標準エラーに出す。理由は、応答の `errors[].message` を `; ` でつないだもの、curl の終了コード、検査に通らなかった点を、この順に、あるものだけつないだものである。`errors` に空でない文字列の `message` が 1 つもなければ、`errors があります（message なし）` と書く。応答の本文そのものは出さない。`errors[].message` は、D5 の制御文字を空白にし、1 件を 200 文字までにする。`team.key` の検査では、理由に「KAD 以外のチームの Issue が一覧にあります。API キーを KAD チームに限ってください」と書く。
+  - アーカイブのスクリプトは、curl の応答の本文を受け取った直後に、その中の API キーと同じ文字列を `[redacted]` に置き換える。検査・理由・D5 の表示・次のページの要求には、置き換えた本文だけを使う。置き換えは jq で行い、API キーは jq の引数ではなく標準入力の 1 行目で渡す。bash のパラメーター展開は使わない。2026-12-15 に macOS の `/bin/bash` 3.2.57 で、API キーを含む 70,861 文字の文字列の置き換えが、120 秒たっても終わらなかったため。
 
 <a name="d5"></a>
 
@@ -153,9 +153,10 @@ KAD-219 の「決めたこと」を、実装で一通りに決まるところま
 
 <a name="d7"></a>
 
-- D7（Claude から実行させない・書き換えさせない）: 主な守りは、API キーを Claude の環境に置かないこと。sandbox の中の `op` は 1Password のアプリにつながらず（[P3](#premises)）、sandbox の通信先に `api.linear.app` はない（[P4](#premises)）。次の 3 つを重ねる。この plan で「見張り」は、1 つ目と 2 つ目を指す。
+- D7（Claude から実行させない・書き換えさせない）: 主な守りは、API キーを Claude の環境に置かないこと。sandbox の中の `op` は 1Password のアプリにつながらず（[P3](#premises)）、sandbox の通信先に `api.linear.app` はない（[P4](#premises)）。次の 4 つを重ねる。この plan で「見張り」は、1 つ目と 2 つ目を指す。
   - ユーザー設定の deny の規則 `Bash(mise *linear:archive*)`。アーカイブのタスクの呼び方（`mise run`・`mise r`・`mise tasks run`・`mise linear:archive`）に当たる。スクリプトのパスの一部では当てない。当てると、Claude がスクリプトを直すときの `git add` や `shellcheck` まで拒否されるため。
   - 2 つのスクリプトは、最初に環境変数 `CLAUDECODE` を確かめ、空でなければ止まる。起動用のスクリプトは `op` を呼ぶ前に止まり、アーカイブのスクリプトは API を呼ぶ前に止まる。`claude/setup.sh` と同じ確かめで、IDE の統合ターミナルでも止まる。`CLAUDECODE` は、起動したものが Claude であることの証明ではなく、誤って起動したときに止める印である。
+  - 通信先の拒否: ユーザー設定の `sandbox.network.deniedDomains` に `api.linear.app` を足す。Claude Code の文書によれば、拒否したドメインは、設定の許可と一致しても止まり、権限のモードが判断する前に接続を断る。設定の外で足される許可（auto mode のコマンドごとの許可、「今後は確認しない」で書かれる規則）でも、sandbox の中のコマンドを Linear の API に届かせないため。`/review` の指摘で足した（[test-report.md](test-report.md)）。auto mode のコマンドごとの許可より先に効くかは、文書からの推論なので、マージの後に試す（[P4](#premises)）。
   - 書き込みの禁止: ユーザー設定の `sandbox.filesystem.denyWrite` に `~/.config/linear` と `~/dotfiles/config/linear` を、`permissions.deny` に `Edit(~/.config/linear/**)` と `Edit(~/dotfiles/config/linear/**)` を足す。Claude Code をホームや dotfiles で起動したセッションから、リンクの先のスクリプトと参照のファイルを書き換えさせないため。mise の設定と同じく、Bash は denyWrite で、Edit・Write のツールは deny で止める。worktree の中の `config/linear/` は別のパスなので、開発は止まらない。main のチェックアウトで `config/linear/` を変える git の操作は、sandbox の中では途中で止まる。今の `./config` と同じで、人間が通常のターミナルで行う。
 
 <a name="d8"></a>
@@ -189,13 +190,13 @@ KAD-219 の「決めたこと」を、実装で一通りに決まるところま
 
 | ファイル | 変更 | タスク |
 | --- | --- | --- |
-| `claude/settings.json` | `permissions.deny` に 3 つ、`sandbox.filesystem.denyWrite` に 2 つ（D7） | 1 |
+| `claude/settings.json` | `permissions.deny` に 3 つ、`sandbox.filesystem.denyWrite` に 2 つ、`sandbox.network.deniedDomains` に 1 つ（D7） | 1 |
 | `.github/scripts/check-repo.py` | 検査 `linear-archive` | 1 |
-| `.github/scripts/test-check-repo.py` | `linear-archive` のテスト 11 個 | 1 |
+| `.github/scripts/test-check-repo.py` | `linear-archive` のテスト 11 個。`/review` の後に 3 個を足して 14 個にした（[test-report.md](test-report.md)） | 1 |
 | `CLAUDE.md` | 「sandbox と権限の禁止事項」に 1 項目、「規約」にテストのコマンド | 1・2・3 |
 | `.claude/rules/CLAUDE_CONFIG.md` | 節「Linear のアーカイブのスクリプト」。規則の理由を書く | 1 |
 | `config/linear/linear-archive.sh` | 新規、モード 100755。元のスクリプトに、D1〜D7 を入れる | 2 |
-| `config/linear/test-linear-archive.sh` | 新規。アーカイブのスクリプトのテスト 17 個 | 2 |
+| `config/linear/test-linear-archive.sh` | 新規。アーカイブのスクリプトのテスト 17 個。`/review` の後に 8 個を足して 25 個にした（[test-report.md](test-report.md)） | 2 |
 | `config/linear/linear-archive-run.sh` | 新規、モード 100755。起動用のスクリプト（D6） | 3 |
 | `config/linear/test-linear-archive-run.sh` | 新規。起動用のスクリプトのテスト 5 つ | 3 |
 | `.github/workflows/ci.yaml` | Linux のジョブ `Repository checks` に、テストのステップを 1 つ | 2・3 |
@@ -232,7 +233,7 @@ KAD-219 の「決めたこと」を、実装で一通りに決まるところま
 | 案 | 止める場所 | 別の書き方への強さ | 採否と理由 |
 | --- | --- | --- | --- |
 | 許可リスト・完全一致 | なし | — | 採らない。Claude に許す呼び方はない |
-| OS・基盤の境界 | API キーを Claude の環境に置かない。API キーは 1Password に置き、通常のターミナルの `op run` だけが渡す。sandbox の中の `op` は 1Password のアプリにつながらない。sandbox の通信先に `api.linear.app` がない。キーを受け取るスクリプトと参照のファイルを、sandbox の denyWrite と Edit の deny で書かせない | 呼び方の書き方に左右されない | 採る。主な守り |
+| OS・基盤の境界 | API キーを Claude の環境に置かない。API キーは 1Password に置き、通常のターミナルの `op run` だけが渡す。sandbox の中の `op` は 1Password のアプリにつながらない。sandbox の通信先に `api.linear.app` がなく、拒否するドメインにある。キーを受け取るスクリプトと参照のファイルを、sandbox の denyWrite と Edit の deny で書かせない | 呼び方の書き方に左右されない | 採る。主な守り |
 | 解析・拒否リスト | 見張り（D7） | 弱い。公式文書の permissions のページは、Bash の規則を守りの境界ではないと書いている | 採る。人間が決めた。誤って実行しないための見張りとして重ねる |
 
 撤退の条件: Claude の実際の呼び出しで、見張りに当たらずにアーカイブのタスクかスクリプトが起動された例が見つかったら、見張りを足す前に、OS・基盤の境界の側で止められないかを見直す。
@@ -259,6 +260,7 @@ KAD-219 の「決めたこと」を、実装で一通りに決まるところま
 | `op run` | 参照のファイル | 書き込みの禁止（D7）で書けない | D7。起動用のスクリプトが、1 行の参照だけであることを確かめる（D6）。残りは受け入れの候補（R1） |
 | `op run`・curl・アーカイブのスクリプト | 呼ぶ側の環境変数 | sandbox からは、通常のターミナルの環境変数を書けない | 受け入れの候補（R2） |
 | curl | curl の設定ファイル（`~/.curlrc` など） | 人間の設定が、ヘッダーを表示やファイルに出しうる | curl の最初の引数を `-q` にして読まない（D4） |
+| jq | `HOME` の `.jq`。jq がすべてのプログラムに読み込む | 人間のファイルか、ホームで起動したセッションが書いたファイルが、検査に使う組み込みの関数を書き換えうる | アーカイブのスクリプトが、`HOME` を `/var/empty` にしてから jq を呼ぶ。`/review` の指摘で足した（[test-report.md](test-report.md)） |
 | アーカイブのスクリプトが `PATH` で探すコマンド（jq・curl・`date`） | `PATH` の場所 | 設定によっては、sandbox から書ける場所が `PATH` に入る | `PATH` を `/usr/bin:/bin` に固定する（Task 2） |
 | mise・タスクのシェル・`op`。呼ぶ側の `PATH` と環境で選ばれる | `PATH` の場所と、通常のターミナルの環境変数 | 同上 | 受け入れの候補（R2）。ホームで実行する（Task 3） |
 | bash が起動時に読む環境変数（`BASH_ENV`・`SHELLOPTS`） | 環境変数 | sandbox からは、通常のターミナルの環境変数を書けない | `/bin/bash -p` で起動し、最初に `set +x` をする（D6、P5） |
@@ -295,8 +297,8 @@ KAD-219 の「決めたこと」を、実装で一通りに決まるところま
 | P1. deny の規則 `Bash(mise *linear:archive*)` は、Claude の Bash のツールの `mise run linear:archive` などの呼び方と、複合コマンドの中の同じ呼び方を拒否する | 公式文書の [permissions](https://code.claude.com/docs/en/permissions.md) のページと、マージの後の新しいセッション | 文書は 2026-12-15 に確かめた。`*` は先頭・途中・末尾に置け、deny の規則は複合コマンドの各部分に照らされる。実機は[マージの後の手順](#after-merge)の 5 |
 | P2. Monitor のツールのコマンドに、Bash の deny の規則が当たる | 公式文書には書かれていない。マージの後の新しいセッションで試す | 当たらなくても、D7 の主な守りは変わらない。参照のファイルを作る前に試すので、試せるのは拒否されるかだけである |
 | P3. sandbox の中の `op` は、1Password のアプリにつながらない | 2026-11-09 に実測した。記録は[関連](#related)の gh-token-isolation の plan にある。マージの後に測り直す | [マージの後の手順](#after-merge)の 5 |
-| P4. sandbox の通信先に `api.linear.app` がない | `claude/settings.json` の `sandbox.network.allowedDomains` を読む。Task 1 の検査が、`linear.app` と `.linear.app` で終わる値を拒む。ほかの設定のスコープを含む実際の設定は、マージの後の新しいセッションで、`api.linear.app` への接続が拒否されることで確かめる | 設定のファイルは 2026-12-15 に確かめた。実機は[マージの後の手順](#after-merge)の 5 |
-| P5. `/bin/bash -p` は、引き継いだ `BASH_ENV` を読まず、引き継いだ `SHELLOPTS=xtrace` のトレースを出さない | 2026-12-15 に、macOS 26.7.1 の `/bin/bash` 3.2.57 で、Claude Code の sandbox の中で実測した。`SHELLOPTS` のほかの値は試していない | 済。export した関数を引き継ぐかは、Claude の実測（引き継いだ）と Codex の実測（引き継がなかった）が食い違った。GNU の bash の説明書は引き継がないと書いている。設計とテストは、どちらにも頼らない（[test-report.md](test-report.md#p5-remeasure)） |
+| P4. sandbox の通信先に `api.linear.app` がなく、`sandbox.network.deniedDomains` にある。拒否したドメインは、許可の設定と auto mode のコマンドごとの許可より先に効く | `claude/settings.json` の `sandbox.network.allowedDomains`・`deniedDomains` と、`WebFetch(domain:…)` の allow の規則を読む。Task 1 の検査が、許可で Linear に当たる値と、拒否に `api.linear.app` がないことを拒む。拒否が先に効くことは、Claude Code の文書の sandbox-reference に書かれている。auto mode のコマンドごとの許可より先に効くことは、文書からの推論である。ほかの設定のスコープを含む実際の設定は、マージの後の新しいセッションで、`api.linear.app` への接続が拒否されることで確かめる。auto mode では、`allowed_domains` に `api.linear.app` を付けたコマンドでも拒否されることを確かめる | 設定のファイルは 2026-12-15 に確かめた。実機は[マージの後の手順](#after-merge)の 5 |
+| P5. `/bin/bash -p` は、引き継いだ `BASH_ENV` を読まず、引き継いだ `SHELLOPTS=xtrace` のトレースを出さない | 2026-12-15 に、macOS 26.7.1 の `/bin/bash` 3.2.57 で、Claude Code の sandbox の中で実測した。`SHELLOPTS` のほかの値は試していない | 済。`-p` では、export した関数を引き継がない。2026-12-15 に `type -t` で測り直した。最初の Claude の実測は、測り方が誤っていた（[test-report.md](test-report.md#p5-remeasure)）。テストは、関数を差し替えるために `-p` を付けずに動かす |
 | P6. mise は、タスク名の後の引数を、シェル用に引用して `run` の末尾に足す。`run` は `sh -o errexit -c` で動く。`:::` はタスクの区切りになる | mise の公式文書の running-tasks・toml-tasks と、手元の mise 2026.12.8 のヘルプを、2026-12-15 に読んだ | 文書は確かめた。実機は[マージの後の手順](#after-merge)の 6 |
 | P7. `op run` は、環境変数と `--env-file` のファイルの `op://` の参照を秘密の値に置き換えて子のプロセスに渡し、出力の中の秘密の値を隠す。隠すのは完全ではない。`--env-file` の値は、シェルの環境変数より優先される。`op run` は、子のプロセスの終了コードで終わる | 1Password CLI 2.43.0 の `op run --help` を、2026-12-15 に読んだ。終了コードは help に書かれていない | 終了コード以外は済。終了コードは[マージの後の手順](#after-merge)の 6 |
 | P8. Linear の API: `issueArchive` は Issue と子をアーカイブする。`duplicate` は状態の種類の値で、重複にした Issue には `canceledAt` が入る。`issues` はアーカイブ済みを既定で返さない。`first` の上限は 250。個人の API キーは `Authorization` にそのまま書く。日時は UTC で返る | Linear の公開スキーマと開発者文書を、2026-12-15 に読んだ | 済。孫以下まで一緒にアーカイブするか、アーカイブ済みの子を持つ親とアーカイブ済みの Issue に呼んだときの結果、見えない親の `parent` の値は、資料に書かれていない。D1・D2 で、結果をこれらに頼らない形にした。最初の実行で分かったことを test-report.md に書く |
@@ -312,7 +314,7 @@ KAD-219 の「決めたこと」を、実装で一通りに決まるところま
 
 ### 否定テストと変えるもの
 
-否定テスト（Task 1）: Task 1 の表の名前が `_fails` で終わる 8 つ。止めてはいけない入力は、`_passes` で終わる 3 つ。
+否定テスト（Task 1）: Task 1 の表の名前が `_fails` で終わる 8 つ。止めてはいけない入力は、`_passes` で終わる 3 つ。`/review` の後に、否定テストを 3 つ足した（[test-report.md](test-report.md)）。
 
 Task 2 のテストは、元のスクリプトでの結果の見込みで 2 つに分ける。実装の前に、Step 2 で元のスクリプトに対して動かし、各テストの結果と、失敗したテストの失敗の理由を test-report.md に書く。
 
@@ -432,7 +434,9 @@ git commit -m "docs(KAD-219): add the plan for the Linear archive script"
 - `LINEAR_ARCHIVE_DENY` のうち、`permissions.deny` にない規則。
 - `LINEAR_ARCHIVE_DENY_WRITE` のうち、`sandbox.filesystem.denyWrite` にない値。
 - タスクがあれば、タスクのキーが `description` と `run` だけで、`description` が文字列で、`run` が `LINEAR_ARCHIVE_TASK_RUN` と一致すること。`LINEAR_ARCHIVE_FILES` のうち、ないファイルと、実行できないファイル。
-- `sandbox.network.allowedDomains` の値のうち、小文字にして `linear.app` と同じものと、`.linear.app` で終わるもの。
+- `sandbox.network.allowedDomains` の値と、`permissions.allow` の `WebFetch(domain:…)` の `domain:` の値のうち、Linear に当たるもの。値は、小文字にし、ポートと末尾の `.` を外してから比べる。`linear.app` と同じもの、`.linear.app` で終わるもの、ワイルドカード（`*`・`?`・`[]`）をどの位置に置いても `api.linear.app` に当たるものが当たる。`WebFetch` の規則は、ツール名と `domain:` の大文字と小文字、前後の空白を問わずに読む。Claude Code は、`WebFetch` の `domain:` の形の allow の規則も sandbox の通信先に加える。
+- `sandbox.network.deniedDomains` に `api.linear.app` がないこと（D7）。
+- 上の 2 つの項目は、`/review` の指摘で足した（[test-report.md](test-report.md)）。
 
 この検査が守るのは、リポジトリの中のスクリプトかタスクがあるあいだの規則までである。ほかの Mac のリンクと設定は、各 Mac の `mise run local:check` とマージの後の手順で確かめる。`mise/mise_config.toml` のタスクのほかの部分（`[env]` など）は、R4 に含める。
 
@@ -443,11 +447,11 @@ git commit -m "docs(KAD-219): add the plan for the Linear archive script"
 
 - [ ] **Step 6: 規則を足す**
 
-`claude/settings.json` の `permissions.deny` の `"Bash(terraform destroy *)",` の次の行に、`LINEAR_ARCHIVE_DENY` の 3 つを 1 行ずつ足す。`sandbox.filesystem.denyWrite` の `"~/.npm",` の次の行に、`LINEAR_ARCHIVE_DENY_WRITE` の 2 つを 1 行ずつ足す。
+`claude/settings.json` の `permissions.deny` の `"Bash(terraform destroy *)",` の次の行に、`LINEAR_ARCHIVE_DENY` の 3 つを 1 行ずつ足す。`sandbox.filesystem.denyWrite` の `"~/.npm",` の次の行に、`LINEAR_ARCHIVE_DENY_WRITE` の 2 つを 1 行ずつ足す。`sandbox.network` に `deniedDomains` のリストを作り、`LINEAR_ARCHIVE_DENIED_DOMAINS` の 1 つを入れる。`deniedDomains` は、`/review` の指摘で足した。
 
 - [ ] **Step 7: 文書を書く**
 
-- `CLAUDE.md` の禁止事項に 1 項目: 「`config/linear/` の 2 つのスクリプトか、mise のタスク `linear:archive` があるあいだは、`permissions.deny` の `Bash(mise *linear:archive*)`・`Edit(~/.config/linear/**)`・`Edit(~/dotfiles/config/linear/**)` と、`sandbox.filesystem.denyWrite` の `~/.config/linear`・`~/dotfiles/config/linear` を外さない。タスクの `run` を変えず、`env` を足さず、`allowedDomains` に Linear を足さない（`check-repo.py` の `linear-archive` が失敗する。理由は CLAUDE_CONFIG.md の節）。」
+- `CLAUDE.md` の禁止事項に 1 項目: 「`config/linear/` の 2 つのスクリプトか、mise のタスク `linear:archive` があるあいだは、`permissions.deny` の `Bash(mise *linear:archive*)`・`Edit(~/.config/linear/**)`・`Edit(~/dotfiles/config/linear/**)` と、`sandbox.filesystem.denyWrite` の `~/.config/linear`・`~/dotfiles/config/linear` を外さない。タスクの `run` を変えず、`env` を足さず、`allowedDomains` に Linear を足さない（`check-repo.py` の `linear-archive` が失敗する。理由は CLAUDE_CONFIG.md の節）。」。`/review` の後に、`deniedDomains` の `api.linear.app` を外さないことと、`WebFetch(domain:…)` の allow に Linear を足さないことを足した。
 - `CLAUDE_CONFIG.md` に節（アンカー `linear-archive`）を書く。次の 6 つを含める。
   - deny の規則は、Claude が誤ってアーカイブのタスクを実行しないための見張りで、守りの境界ではないこと。
   - 主な守りは、API キーを Claude の環境に置かないことと、キーを受け取るスクリプトと参照のファイルを書かせないこと（D7）。
@@ -491,7 +495,7 @@ Step 2 と Step 3 は、元のスクリプトと v2 を読める、この plan �
 `test-linear-archive.sh` は、リポジトリのルートで動かし、次のように動く。
 
 - 一時ディレクトリにテストデータを作る。テストデータは、一覧の要求への応答の 2 ページ分である。
-- curl をシェル関数で差し替えて export し、`bash config/linear/linear-archive.sh` を動かす。`-p` を付けないのは、export した関数を引き継ぐかが bash の版によって違うためである（P5）。
+- curl をシェル関数で差し替えて export し、`bash config/linear/linear-archive.sh` を動かす。`-p` を付けないのは、`-p` では export した関数を引き継がず、差し替えが効かないためである（P5）。
 - 差し替えた curl は、要求の本文を `--data-binary` の値から読み、値が `@-` なら標準入力から読む。元のスクリプトは本文を標準入力で、アーカイブのスクリプトは API キーのヘッダーを標準入力で送るため。本文の `query` の操作名（D4）で応答を選ぶ。
 - 差し替えた curl は、呼ばれた順に、一覧かアーカイブかと、送った `id`・`after` を、一時ディレクトリの呼び出しの記録に 1 行ずつ書く。コマンドラインの引数・標準入力・要求の本文・`/usr/bin/env` の出力に `dummy_key_for_test` があるかも記録する。
 - 差し替えた curl は、一覧の要求を確かめる。`query` に `first: 250` がないか、`filter` か `includeArchived` があるか、`variables` のキーが `after` だけでないか、1 ページ目の `after` が null でないか、2 ページ目の `after` が 1 ページ目の `endCursor` でなければ、エラーを返す。アーカイブの要求の `variables` のキーが `id` だけでなければ、エラーを返す。
@@ -717,7 +721,7 @@ run = '/bin/bash -p "$HOME/.config/linear/linear-archive-run.sh"'
 - `config/README.md` の表に `linear/` の行を足す。節「Linear の閉じた Issue のアーカイブ」（アンカー `linear-archive`）に次を書く。
   - 使い方: ホームのディレクトリで `mise run linear:archive` を実行して表示し、確かめてから `--run` を付ける。プロジェクトの mise の設定があるディレクトリでは実行しない。
   - API キーの作り方: Linear の Settings > Account > Security & Access で作る。KAD チームに限定し、権限は Read と Create and update issues で始める。1Password には、1Password のアプリで「API 認証情報」の項目として置く。`op item create` の引数に API キーを書かない。シェルの履歴に残るため。
-  - 参照のファイルの作り方: 1Password のアプリの「秘密参照をコピー」で参照を取り、`~/.config/linear/linear-archive.env` に `LINEAR_API_KEY=<参照>` の 1 行だけを書き、モードを 600 にする。参照に空白や引用符を入れない。名前に空白があるときは、ID の形の参照を使う。API キーそのものを書かない。Vault 名・項目名・ID は、リポジトリに書かない。`op run --env-file="$HOME/.config/linear/linear-archive.env" -- /bin/bash -c '[[ "$LINEAR_API_KEY" =~ ^[A-Za-z0-9_]+$ ]] && echo ok'` で、API キーを表示せずに、値の全体が英数字と `_` だけであることを確かめる。`ok` が出なければ、参照のファイルを消してから、参照を見直す。
+  - 参照のファイルの作り方: 1Password のアプリの「秘密参照をコピー」で参照を取り、`~/.config/linear/linear-archive.env` に `LINEAR_API_KEY=<参照>` の 1 行だけを書き、モードを 600 にする。参照に空白や引用符を入れない。名前に空白があるときは、ID の形の参照を使う。API キーそのものを書かない。Vault 名・項目名・ID は、リポジトリに書かない。`op run --env-file="$HOME/.config/linear/linear-archive.env" -- /bin/bash -p -c '[[ "$LINEAR_API_KEY" =~ ^[A-Za-z0-9_]+$ ]] && echo ok'` で、API キーを表示せずに、値の全体が英数字と `_` だけであることを確かめる。`ok` が出なければ、参照のファイルを消してから、参照を見直す。
   - Claude はこのタスクを実行せず、このディレクトリと参照のファイルを書き換えない。理由は CLAUDE_CONFIG.md の節にある。
 - `mise/README.md` のタスクの表に、`mise run linear:archive` の行を、グローバルタスクとして足す。
 - `ci.yaml` の `Tests for the Linear archive scripts` のステップに、`bash config/linear/test-linear-archive-run.sh` を足す。

@@ -2,7 +2,7 @@
 # config/linear/linear-archive.sh（アーカイブのスクリプト）のテスト（KAD-219）。リポジトリのルートで実行する。
 #   /bin/bash config/linear/test-linear-archive.sh
 # curl と date をシェル関数で差し替えて export し、アーカイブのスクリプトを -p を付けずに動かす（-p を付けると、
-# export した関数を引き継ぐかが bash の版で違う）。外部とは通信しない。
+# export した関数を引き継がない。plan の P5）。外部とは通信しない。
 set -u
 
 SCRIPT=config/linear/linear-archive.sh
@@ -411,6 +411,11 @@ test_key_handling() {
       *" --max-time 60 "*) ;;
       *) problem "${f##*/} の引数に --max-time 60 がない" ;;
     esac
+    # 差し替えた curl は標準入力を必ず読むので、標準入力の中身だけでは、ヘッダーを標準入力から渡しているかが分からない。
+    case " $(tr '\n' ' ' < "$f.args")" in
+      *" -H @- "*) ;;
+      *) problem "${f##*/} の引数に -H @- がない" ;;
+    esac
     expect_eq "$(<"$f.stdin")" "Authorization: $KEY" "${f##*/} の標準入力"
     expect_eq "$(wc -l < "$f.stdin" | tr -d ' ')" 1 "${f##*/} の標準入力の行の数"
     expect_lacks "$f.env" "$KEY" "${f##*/} の環境変数"
@@ -511,10 +516,144 @@ EOF
   done
 }
 
+# 一覧の id・parent.id・識別子・日時の末尾に改行が 1 つある。jq の ^…$ は末尾の改行の前でも一致する。
+test_trailing_newline_stops() {
+  local field
+  for field in id parent identifier completedAt; do
+    new_case "trailing_newline_$field"
+    case $field in
+      id) jq -c '.data.issues.nodes |= map(if .identifier == "KAD-1" then .id += "\n" else . end)' \
+            "$WORK/page1.json" > "$FAKE_DIR/page1.json" ;;
+      parent) jq -c '.data.issues.nodes |= map(if .identifier == "KAD-6" then .parent.id += "\n" else . end)' \
+                "$WORK/page1.json" > "$FAKE_DIR/page1.json" ;;
+      identifier) jq -c '.data.issues.nodes |= map(if .identifier == "KAD-1" then .identifier += "\n" else . end)' \
+                    "$WORK/page1.json" > "$FAKE_DIR/page1.json" ;;
+      completedAt) jq -c '.data.issues.nodes |= map(if .identifier == "KAD-1" then .completedAt += "\n" else . end)' \
+                     "$WORK/page1.json" > "$FAKE_DIR/page1.json" ;;
+    esac
+    run_script '' --run
+    expect_eq "$CODE" 1 "$field の終了コード"
+    expect_eq "$(count_calls archive)" 0 "$field の ArchiveIssue の要求の数"
+    expect_eq "$(out)" "" "$field の標準出力"
+    grep -q '^API エラー:' "$FAKE_DIR/err" || problem "$field の標準エラーに API エラー の行がない"
+  done
+}
+
+# errors の message がすべて空の文字列でも、API の失敗にする。
+test_empty_error_messages_fail() {
+  new_case empty_error_messages_list
+  jq -c '. + {errors: [{message: ""}]}' "$WORK/page1.json" > "$FAKE_DIR/page1.json"
+  run_script '' --run
+  expect_eq "$CODE" 1 "一覧の終了コード"
+  expect_eq "$(count_calls archive)" 0 "一覧の ArchiveIssue の要求の数"
+  api_error_has "errors があります（message なし）"
+  new_case empty_error_messages_archive
+  printf '%s\n' '{"data":{"issueArchive":{"success":true}},"errors":[{"message":""},{"message":1}]}' \
+    > "$FAKE_DIR/response.json"
+  export FAKE_ARCHIVE1=$FAKE_DIR/response.json
+  run_script '' --run
+  expect_eq "$CODE" 1 "アーカイブの終了コード"
+  expect_eq "$(count_calls archive)" 1 "アーカイブの ArchiveIssue の要求の数"
+  expect_has "$FAKE_DIR/err" "failed:   KAD-9（残りは処理せずに止めます）" "アーカイブの標準エラー"
+  api_error_has "errors があります（message なし）"
+}
+
+# 呼ぶ側の HOME の .jq は、jq のすべてのプログラムに読み込まれ、組み込みの関数を書き換えられる。
+test_home_jq_config_ignored() {
+  new_case home_jq_config_ignored
+  mkdir -p "$FAKE_DIR/home"
+  printf '%s\n' 'def startswith($x): true;' > "$FAKE_DIR/home/.jq"
+  jq -c '.data.issues.nodes |= map(if .identifier == "KAD-8" then .identifier = "ENG-8" else . end)' \
+    "$WORK/page1.json" > "$FAKE_DIR/page1.json"
+  run_script 'export HOME="$FAKE_DIR/home"' --run
+  expect_eq "$CODE" 1 "終了コード"
+  expect_eq "$(count_calls archive)" 0 "ArchiveIssue の要求の数"
+  api_error_has "Issue の識別子の形が違います"
+}
+
+# 応答の中の API キーは、切り詰める前と、次の要求に使う前に伏せる。
+test_key_in_response_redacted_first() {
+  local before f
+  new_case key_in_error_message
+  jq -nc --arg k "$KEY" '{errors: [{message: ("x" * 193 + $k)}]}' > "$FAKE_DIR/response.json"
+  export FAKE_ARCHIVE1=$FAKE_DIR/response.json FAKE_ARCHIVE1_EXIT=22
+  run_script '' --run
+  expect_eq "$CODE" 1 "エラーの文の終了コード"
+  expect_has "$FAKE_DIR/err" "failed:   KAD-9（残りは処理せずに止めます）" "エラーの文の標準エラー"
+  expect_lacks "$FAKE_DIR/err" "${KEY:0:7}" "エラーの文の標準エラー"
+  new_case key_in_cursor
+  jq -c --arg k "$KEY" '.data.issues.pageInfo.endCursor = $k' "$WORK/page1.json" > "$FAKE_DIR/page1.json"
+  before=$problems
+  run_script '' --days 7
+  # 差し替えた curl は、前のページの endCursor（API キー）と違う after を拒否する。ここではそれを期待する。
+  problems=$before
+  expect_eq "$(sed -n 2p "$FAKE_DIR/calls.log")" 'list "[redacted]" bad=after' "2 回目の一覧の要求"
+  for f in "$FAKE_DIR"/call-*.args; do
+    expect_lacks "$f" "$KEY" "${f##*/} の引数"
+  done
+}
+
+test_date_failure_stops() {
+  local setup i=0
+  for setup in 'date() { return 1; }; export -f date' 'date() { printf "1e9\n"; }; export -f date' \
+    'date() { :; }; export -f date'; do
+    i=$((i + 1))
+    new_case "date_failure_$i"
+    run_script "$setup" --run
+    expect_eq "$CODE" 1 "[$setup] の終了コード"
+    expect_eq "$(curl_calls)" 0 "[$setup] の curl の呼び出しの数"
+    grep -q '^date ' "$FAKE_DIR/err" || problem "[$setup] の標準エラーに date の行がない"
+  done
+}
+
+# id が違い、識別子が同じ Issue が 2 つある。
+test_duplicate_identifier_stops() {
+  new_case duplicate_identifier_stops
+  jq -c '.data.issues.nodes += [.data.issues.nodes[0] + {id: "id-21"}]' "$WORK/page2.json" > "$FAKE_DIR/page2.json"
+  run_script '' --run
+  expect_eq "$CODE" 1 "終了コード"
+  expect_eq "$(count_calls list)" 2 "一覧の要求の数"
+  expect_eq "$(count_calls archive)" 0 "ArchiveIssue の要求の数"
+  api_error_has "同じ識別子の Issue が 2 回以上あります"
+}
+
+# 応答の中で、JSON のエスケープ（\u0064 など）で書いた API キーも、解読した後に伏せる。
+test_escaped_key_in_response_redacted() {
+  local before f
+  new_case escaped_key_in_error_message
+  printf '%s\n' '{"errors":[{"message":"bad \u0064'"${KEY:1}"'"}]}' > "$FAKE_DIR/response.json"
+  export FAKE_ARCHIVE1=$FAKE_DIR/response.json FAKE_ARCHIVE1_EXIT=22
+  run_script '' --run
+  expect_eq "$CODE" 1 "エラーの文の終了コード"
+  api_error_has "bad [redacted]"
+  expect_lacks "$FAKE_DIR/err" "$KEY" "エラーの文の標準エラー"
+  new_case escaped_key_in_cursor
+  sed 's/"cursor-1"/"\\u0064'"${KEY:1}"'"/' "$WORK/page1.json" > "$FAKE_DIR/page1.json"
+  before=$problems
+  run_script '' --days 7
+  # 差し替えた curl は、前のページの endCursor（API キー）と違う after を拒否する。ここではそれを期待する。
+  problems=$before
+  expect_eq "$(sed -n 2p "$FAKE_DIR/calls.log")" 'list "[redacted]" bad=after' "2 回目の一覧の要求"
+  for f in "$FAKE_DIR"/call-*.args; do
+    expect_lacks "$f" "$KEY" "${f##*/} の引数"
+  done
+}
+
+# 伏字の jq には、API キーを引数ではなく標準入力で渡す。jq を、引数を記録してから本物を呼ぶ関数に差し替える。
+test_key_not_in_jq_args() {
+  new_case key_not_in_jq_args
+  run_script 'jq() { printf "%s\n" "$@" >> "$FAKE_DIR/jq.args"; command jq "$@"; }; export -f jq' --days 7 --run
+  expect_eq "$CODE" 0 "終了コード"
+  expect_has "$FAKE_DIR/jq.args" "[redacted]" "jq の引数（伏字のプログラム）"
+  expect_lacks "$FAKE_DIR/jq.args" "$KEY" "jq の引数"
+}
+
 TESTS='test_targets_and_order test_dry_run_sends_no_archive test_run_stops_at_first_failure test_run_archives_all
 test_no_targets test_days_boundary test_list_error_stops test_api_failure_kinds test_other_team_stops
 test_closed_time_fields test_key_handling test_trace_hides_key test_api_url_is_fixed test_path_ignores_caller_jq
-test_refuses_inside_claude_code test_title_control_characters test_arguments'
+test_refuses_inside_claude_code test_title_control_characters test_arguments test_trailing_newline_stops
+test_empty_error_messages_fail test_home_jq_config_ignored test_key_in_response_redacted_first test_date_failure_stops
+test_duplicate_identifier_stops test_escaped_key_in_response_redacted test_key_not_in_jq_args'
 
 failed=0
 total=0

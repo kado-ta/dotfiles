@@ -195,6 +195,7 @@ MWG_DENY = [
 LINEAR_ARCHIVE_FILES = ("config/linear/linear-archive.sh", "config/linear/linear-archive-run.sh")
 LINEAR_ARCHIVE_DENY = ("Bash(mise *linear:archive*)", "Edit(~/.config/linear/**)", "Edit(~/dotfiles/config/linear/**)")
 LINEAR_ARCHIVE_DENY_WRITE = ("~/.config/linear", "~/dotfiles/config/linear")
+LINEAR_ARCHIVE_DENIED_DOMAINS = ("api.linear.app",)
 LINEAR_ARCHIVE_TASK = "linear:archive"
 LINEAR_ARCHIVE_TASK_RUN = '/bin/bash -p "$HOME/.config/linear/linear-archive-run.sh"'
 LINEAR_ARCHIVE_TASK_TOML = (f'\n[tasks."{LINEAR_ARCHIVE_TASK}"]\ndescription = "Archive closed Linear issues"\n'
@@ -267,6 +268,7 @@ def linear_archive_settings():
     data = settings()
     data["permissions"]["deny"] += LINEAR_ARCHIVE_DENY
     data["sandbox"]["filesystem"]["denyWrite"] += LINEAR_ARCHIVE_DENY_WRITE
+    data["sandbox"].setdefault("network", {})["deniedDomains"] = list(LINEAR_ARCHIVE_DENIED_DOMAINS)
     return data
 
 
@@ -3542,6 +3544,7 @@ class CheckRepoTests(unittest.TestCase):
         self.assert_fails("FAIL linear-archive",
                           *(f"permissions.deny lacks {rule}" for rule in LINEAR_ARCHIVE_DENY),
                           *(f"sandbox.filesystem.denyWrite lacks {value}" for value in LINEAR_ARCHIVE_DENY_WRITE),
+                          *(f"sandbox.network.deniedDomains lacks {value}" for value in LINEAR_ARCHIVE_DENIED_DOMAINS),
                           *extra)
 
     def test_linear_archive_without_rules_fails(self):
@@ -3583,14 +3586,51 @@ class CheckRepoTests(unittest.TestCase):
     def test_linear_archive_linear_domain_fails(self):
         self.write_linear_archive()
         data = linear_archive_settings()
-        data["sandbox"]["network"] = {"allowedDomains": ["api.linear.app"]}
+        data["sandbox"]["network"]["allowedDomains"] = ["api.linear.app"]
         self.write_settings(data)
         self.assert_fails("FAIL linear-archive", "api.linear.app")
+
+    def test_linear_archive_without_denied_domain_fails(self):
+        # 拒否したドメインは、auto mode のコマンドごとの許可と、設定の許可よりも先に効く（Claude Code の文書）。
+        for denied in ([], ["*.linear.app"], ["API.linear.app"]):
+            with self.subTest(denied=denied):
+                self.write_linear_archive()
+                data = linear_archive_settings()
+                data["sandbox"]["network"]["deniedDomains"] = denied
+                self.write_settings(data)
+                self.assert_fails("FAIL linear-archive", "sandbox.network.deniedDomains lacks api.linear.app ")
+
+    def test_linear_archive_linear_domain_variants_fail(self):
+        # 大文字・ポート付き・末尾の . の書き方と、api.linear.app に当たるワイルドカードも、Linear の API に届く。
+        for domain in ("API.Linear.App", "api.linear.app:443", "api.linear.app.", "linear.app:443", "*", "*.app",
+                       "*.linear.app", "*linear.app", "*linear*", "api.*.app", "*.linear.*", "api.linear.?pp"):
+            with self.subTest(domain=domain):
+                self.write_linear_archive()
+                data = linear_archive_settings()
+                data["sandbox"]["network"]["allowedDomains"] = [domain]
+                self.write_settings(data)
+                self.assert_fails("FAIL linear-archive", f"sandbox.network.allowedDomains has {domain} ")
+
+    def test_linear_archive_webfetch_linear_domain_fails(self):
+        # ツール名と domain: の大文字と小文字・空白の違いも、Linear の API に当たるとみなす。
+        for rule in ("WebFetch(domain:api.linear.app)", "WebFetch(domain:linear.app)", "WebFetch(domain:*.linear.app)",
+                     "WebFetch(domain:api.linear.app:443)", "webfetch(domain:api.linear.app)",
+                     "WebFetch (domain:api.linear.app)", "WebFetch(Domain:api.linear.app)",
+                     "WebFetch( domain: API.linear.app )", "WebFetch(domain:*linear*)"):
+            with self.subTest(rule=rule):
+                self.write_linear_archive()
+                data = linear_archive_settings()
+                data["permissions"]["allow"].append(rule)
+                self.write_settings(data)
+                self.assert_fails("FAIL linear-archive", f"permissions.allow has {rule} ")
 
     def test_linear_archive_unrelated_domain_passes(self):
         self.write_linear_archive()
         data = linear_archive_settings()
-        data["sandbox"]["network"] = {"allowedDomains": ["notlinear.app"]}
+        data["sandbox"]["network"]["allowedDomains"] = ["notlinear.app", "*.example.com", "linear.app.example.com",
+                                                        "*.github.com", "[::1]:443"]
+        data["permissions"]["allow"] += ["WebFetch(domain:notlinear.app)", "WebFetch(domain:docs.github.com)",
+                                         "WebFetch", "WebFetch(https://linear.app/docs)"]
         self.write_settings(data)
         self.assertIn("PASS linear-archive", self.assert_passes())
 

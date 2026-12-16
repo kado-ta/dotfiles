@@ -9,6 +9,7 @@ CI は push の後に動くので、公開前に防ぐには push する前に�
 """
 
 import ast
+import fnmatch
 import functools
 import getpass
 import json
@@ -479,6 +480,10 @@ LINEAR_ARCHIVE_DENY = ("Bash(mise *linear:archive*)", "Edit(~/.config/linear/**)
 LINEAR_ARCHIVE_DENY_WRITE = ("~/.config/linear", "~/dotfiles/config/linear")
 LINEAR_ARCHIVE_TASK = "linear:archive"
 LINEAR_ARCHIVE_TASK_RUN = '/bin/bash -p "$HOME/.config/linear/linear-archive-run.sh"'
+# アーカイブのスクリプトが送る先。通信の許可の値がこれに当たるかを、書き方を寄せてから比べる。
+LINEAR_API_HOST = "api.linear.app"
+# sandbox の通信先から外すドメイン。拒否は、auto mode のコマンドごとの許可と、設定の許可よりも先に効く。
+LINEAR_ARCHIVE_DENIED_DOMAINS = (LINEAR_API_HOST,)
 # security-plan の落とし穴リスト。根拠は作業ディレクトリの名前で書き、項目と根拠は読める数に抑える（SKILL.md の 6 章）。
 # 各項目の「（根拠:」より後ろだけを見る。そこにある数字で始まるコードスパンを作業ディレクトリの名前とみなし、形と、
 # docs/work の名前との一致（大小を区別する。APFS でも CI と揃える）を確かめる。集計の根拠も数に入れる。
@@ -1434,6 +1439,25 @@ def check_modern_web_guidance(root):
             for rule in MWG_DENY if rule not in deny]
 
 
+def reaches_linear(domain):
+    """通信の許可の値が Linear に当たるか。大文字と小文字・ポート・末尾の . を外し、ワイルドカード（* ? []）は
+    どの位置でも、api.linear.app に当たるかで見る。ポート付きの値も当たるとみなす。"""
+    host = re.sub(r":[0-9]*\Z", "", domain.strip().lower()).rstrip(".")
+    return (host == "linear.app" or host.endswith(".linear.app")
+            or fnmatch.fnmatchcase(LINEAR_API_HOST, host))
+
+
+def webfetch_domain(rule):
+    """WebFetch の domain: の規則なら、その値を返す。ほかの規則は None。Claude Code がツール名の大文字と小文字を
+    区別するかは確かめていないので、ツール名と domain: は大文字と小文字・前後の空白を問わずに読む。"""
+    tool, _, rest = rule.partition("(")
+    content = rest.rstrip()
+    if tool.strip().lower() != "webfetch" or not content.endswith(")"):
+        return None
+    content = content[:-1].strip()
+    return content[len("domain:"):] if content.lower().startswith("domain:") else None
+
+
 def check_linear_archive(root):
     modes = tracked_modes(root)
     config_path = root / MISE_GLOBAL_CONFIG
@@ -1468,10 +1492,20 @@ def check_linear_archive(root):
                 errors.append(f"{rel}: not tracked {required}")
             elif modes[rel] != "100755":
                 errors.append(f"{rel}: mode {modes[rel]} (needs 100755) {required}")
-    # Linear の API に sandbox の中から届かせない。キーがなくても、ほかの経路で得たキーで送れるため。
-    domains = settings.get("sandbox", {}).get("network", {}).get("allowedDomains", [])
-    errors += [f"{SETTINGS}: sandbox.network.allowedDomains has {domain} {required}" for domain in domains
-               if isinstance(domain, str) and (domain.lower() == "linear.app" or domain.lower().endswith(".linear.app"))]
+    # 設定で、Linear の API を sandbox の通信先に足さない。キーがなくても、ほかの経路で得たキーで送れるため。
+    # WebFetch の domain: の allow の規則も、sandbox の通信先に加わる（Claude Code の文書の permissions）。
+    # 拒否するドメインには、Linear の API を置く。設定の外で足される許可（auto mode のコマンドごとの許可、
+    # 「今後は確認しない」で .claude/settings.local.json に書かれる規則）よりも、拒否が先に効く（文書の sandbox-reference）。
+    network = settings.get("sandbox", {}).get("network", {})
+    denied = network.get("deniedDomains", [])
+    errors += [f"{SETTINGS}: sandbox.network.deniedDomains lacks {value} {required}"
+               for value in LINEAR_ARCHIVE_DENIED_DOMAINS if value not in denied]
+    errors += [f"{SETTINGS}: sandbox.network.allowedDomains has {domain} {required}"
+               for domain in network.get("allowedDomains", []) if isinstance(domain, str) and reaches_linear(domain)]
+    for rule in settings.get("permissions", {}).get("allow", []):
+        domain = webfetch_domain(rule) if isinstance(rule, str) else None
+        if domain is not None and reaches_linear(domain):
+            errors.append(f"{SETTINGS}: permissions.allow has {rule} {required}")
     return errors
 
 

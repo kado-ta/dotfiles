@@ -589,6 +589,9 @@
         "registry.yarnpkg.com",
         "pypi.org",
         "help.salesforce.com"
+      ],
+      "deniedDomains": [
+        "api.linear.app"
       ]
     },
     "filesystem": {

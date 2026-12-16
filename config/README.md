@@ -55,7 +55,7 @@
 3. 人間が、次のコマンドで、API キーを表示せずに、値の全体が英数字と `_` だけであることを確かめる。`ok` が出なければ、参照のファイルを消してから、参照を見直す。
 
 ```sh
-op run --env-file="$HOME/.config/linear/linear-archive.env" -- /bin/bash -c '[[ "$LINEAR_API_KEY" =~ ^[A-Za-z0-9_]+$ ]] && echo ok'
+op run --env-file="$HOME/.config/linear/linear-archive.env" -- /bin/bash -p -c '[[ "$LINEAR_API_KEY" =~ ^[A-Za-z0-9_]+$ ]] && echo ok'
 ```
 
 起動用のスクリプトは、参照のファイルが自分の持ち物の通常のファイルで、上の形の 1 行だけであることを確かめてから `op run` を呼ぶ。

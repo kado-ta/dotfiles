@@ -23,6 +23,10 @@ fi
 # 呼ぶ側の PATH のコマンドを使わない。
 PATH=/usr/bin:/bin
 export PATH
+# jq は HOME の .jq を、すべてのプログラムに読み込む。組み込みの関数を書き換えさせないよう、.jq のない場所にする。
+# ほかに HOME を使うものはない（curl は -q で設定ファイルを読まない）。
+HOME=/var/empty
+export HOME
 if ! command -v jq > /dev/null 2>&1; then
   echo "jq が /usr/bin にも /bin にもありません。" >&2
   exit 2
@@ -75,11 +79,6 @@ unset api_key
 api_key=$LINEAR_API_KEY
 unset LINEAR_API_KEY
 
-# API キーと同じ文字列を [redacted] にする。API キーは英数字と _ だけなので、パターンの特別な文字を含まない。
-redact() {
-  printf '%s' "${1//$api_key/[redacted]}"
-}
-
 jq_failed() {
   echo "jq が失敗しました。" >&2
   exit 1
@@ -111,11 +110,12 @@ CHECK='
 def get($k): if type == "object" then .[$k] else null end;
 def has_key($k): type == "object" and has($k);
 def clean: gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; " ");
-def idform: type == "string" and test("^[A-Za-z0-9-]{1,64}$");
+# \A と \z は文字列の先頭と末尾。jq の $ は、文字列の末尾のほかに最後の改行の直前にも一致し、末尾の改行を通す。
+def idform: type == "string" and test("\\A[A-Za-z0-9-]{1,64}\\z");
 def timeform:
   . == null
   or (type == "string"
-      and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$")
+      and test("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z\\z")
       and ((try (.[:19] + "Z" | fromdateiso8601 | todate | .[:19]) catch null) == .[:19]));
 def issue_problem:
   if (has_key("id") and has_key("identifier") and has_key("title") and has_key("state") and has_key("team")
@@ -126,7 +126,7 @@ def issue_problem:
   then "Issue の値が文字列ではありません"
   elif .id | idform | not
   then "Issue の id の形が違います"
-  elif .team.key as $team | .identifier | (startswith($team + "-") and (.[($team | length) + 1:] | test("^[0-9]+$"))) | not
+  elif .team.key as $team | .identifier | (startswith($team + "-") and (.[($team | length) + 1:] | test("\\A[0-9]+\\z"))) | not
   then "Issue の識別子の形が違います"
   elif .parent != null and (.parent | type != "object" or (.id | idform | not))
   then "Issue の parent の形が違います"
@@ -137,7 +137,8 @@ def issue_problem:
 | .[1:] as $values
 | (if ($values | length) == 1 then $values[0] else null end) as $r
 | [ ( if ($values | length) == 1 and ($r | has_key("errors")) and $r.errors != null then
-        [ $r.errors | if type == "array" then .[] else empty end | get("message") | strings | clean | .[:200] ] as $m
+        [ $r.errors | if type == "array" then .[] else empty end | get("message") | strings | select(length > 0)
+          | clean | .[:200] ] as $m
         | if ($m | length) > 0 then $m | join("; ") else "errors があります（message なし）" end
       else empty end ),
     ( if $rc != 0 then "curl の終了コード \($rc)" else empty end ),
@@ -191,11 +192,19 @@ def clean: gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; " ");
 | sort_by([-.depth, .order])'
 
 # $1: 要求の本文。API キーはプロセスの引数に出さないよう、ヘッダーを標準入力から渡す。
+# 応答の本文の中の API キーと同じ文字列は、検査・表示・次の要求に使う前に [redacted] にする。生の文字列で置き換え、
+# JSON の値 1 つとして読めれば、文字列の値を解読した後にも置き換える（d などのエスケープで書いたキーも伏せる）。
+# jq には API キーを引数ではなく標準入力の 1 行目で渡す。bash の ${var//…} は、キーを含む長い文字列で時間が
+# かかるので使わない。置き換えの jq が失敗したら 1 を返す。
 call_api() {
   curl_rc=0
   response=$(printf 'Authorization: %s\n' "$api_key" |
     curl -q -sS --fail-with-body --max-time 60 -H 'Content-Type: application/json' -H @- \
       --data-binary "$1" "$API") || curl_rc=$?
+  response=$(printf '%s\n%s' "$api_key" "$response" |
+    jq -Rnj 'input as $key | [inputs] | join("\n") | split($key) | join("[redacted]") | . as $raw
+      | try (fromjson | walk(if type == "string" then split($key) | join("[redacted]") else . end) | tojson)
+        catch $raw')
 }
 
 # $1: list か archive。response と curl_rc を検査し、失敗の理由を failure に入れる（通れば空）。
@@ -214,10 +223,10 @@ cursors='[]'
 after=null
 while :; do
   body=$(jq -nc --arg q "$LIST" --argjson after "$after" '{query: $q, variables: {after: $after}}') || jq_failed
-  call_api "$body"
+  call_api "$body" || jq_failed
   check_response list
   if [ -n "$failure" ]; then
-    printf 'API エラー: %s\n' "$(redact "$failure")" >&2
+    printf 'API エラー: %s\n' "$failure" >&2
     exit 1
   fi
   # 集めた一覧は、コマンドラインの引数ではなく、標準入力で jq に渡す。
@@ -242,7 +251,7 @@ jobs=$(printf '%s\n' "$targets" | jq -r '.[] | "\(.id)\t\(.identifier)"') || jq_
 
 # 表示に失敗したら、アーカイブの要求を送らずに終わる。
 if [ -n "$lines" ]; then
-  printf '%s\n' "$(redact "$lines")" || exit 1
+  printf '%s\n' "$lines" || exit 1
 fi
 printf '未アーカイブ: %s 件 / 対象: %s 件 / 実行後の見込み: %s 件\n' "$total" "$count" "$((total - count))" || exit 1
 
@@ -255,15 +264,14 @@ fi
 archived=0
 while IFS=$'\t' read -r id identifier; do
   [ -n "$id" ] || continue
-  if body=$(jq -nc --arg q "$ARCHIVE" --arg id "$id" '{query: $q, variables: {id: $id}}'); then
-    call_api "$body"
+  if body=$(jq -nc --arg q "$ARCHIVE" --arg id "$id" '{query: $q, variables: {id: $id}}') && call_api "$body"; then
     check_response archive
   else
     failure="jq が失敗しました"
   fi
   if [ -n "$failure" ]; then
     printf 'failed:   %s（残りは処理せずに止めます）\n' "$identifier" >&2
-    printf 'API エラー: %s\n' "$(redact "$failure")" >&2
+    printf 'API エラー: %s\n' "$failure" >&2
     break
   fi
   printf 'archived: %s\n' "$identifier" || exit 1
