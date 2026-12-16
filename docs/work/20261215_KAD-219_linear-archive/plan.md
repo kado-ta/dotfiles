@@ -192,7 +192,7 @@ KAD-219 の「決めたこと」を、実装で一通りに決まるところま
 | --- | --- | --- |
 | `claude/settings.json` | `permissions.deny` に 3 つ、`sandbox.filesystem.denyWrite` に 2 つ、`sandbox.network.deniedDomains` に 1 つ（D7） | 1 |
 | `.github/scripts/check-repo.py` | 検査 `linear-archive` | 1 |
-| `.github/scripts/test-check-repo.py` | `linear-archive` のテスト 11 個。`/review` の後に 3 個を足して 14 個にした（[test-report.md](test-report.md)） | 1 |
+| `.github/scripts/test-check-repo.py` | `linear-archive` のテスト 11 個。`/review` と Codex の指摘で 4 個を足して 15 個にした（[test-report.md](test-report.md)） | 1 |
 | `CLAUDE.md` | 「sandbox と権限の禁止事項」に 1 項目、「規約」にテストのコマンド | 1・2・3 |
 | `.claude/rules/CLAUDE_CONFIG.md` | 節「Linear のアーカイブのスクリプト」。規則の理由を書く | 1 |
 | `config/linear/linear-archive.sh` | 新規、モード 100755。元のスクリプトに、D1〜D7 を入れる | 2 |
@@ -314,7 +314,7 @@ KAD-219 の「決めたこと」を、実装で一通りに決まるところま
 
 ### 否定テストと変えるもの
 
-否定テスト（Task 1）: Task 1 の表の名前が `_fails` で終わる 8 つ。止めてはいけない入力は、`_passes` で終わる 3 つ。`/review` の後に、否定テストを 3 つ足した（[test-report.md](test-report.md)）。
+否定テスト（Task 1）: Task 1 の表の名前が `_fails` で終わる 8 つ。止めてはいけない入力は、`_passes` で終わる 3 つ。`/review` と Codex の指摘で、否定テストを 4 つ足した（[test-report.md](test-report.md)）。
 
 Task 2 のテストは、元のスクリプトでの結果の見込みで 2 つに分ける。実装の前に、Step 2 で元のスクリプトに対して動かし、各テストの結果と、失敗したテストの失敗の理由を test-report.md に書く。
 
@@ -435,8 +435,8 @@ git commit -m "docs(KAD-219): add the plan for the Linear archive script"
 - `LINEAR_ARCHIVE_DENY_WRITE` のうち、`sandbox.filesystem.denyWrite` にない値。
 - タスクがあれば、タスクのキーが `description` と `run` だけで、`description` が文字列で、`run` が `LINEAR_ARCHIVE_TASK_RUN` と一致すること。`LINEAR_ARCHIVE_FILES` のうち、ないファイルと、実行できないファイル。
 - `sandbox.network.allowedDomains` の値と、`permissions.allow` の `WebFetch(domain:…)` の `domain:` の値のうち、Linear に当たるもの。値は、小文字にし、ポートと末尾の `.` を外してから比べる。`linear.app` と同じもの、`.linear.app` で終わるもの、ワイルドカード（`*`・`?`・`[]`）をどの位置に置いても `api.linear.app` に当たるものが当たる。`WebFetch` の規則は、ツール名と `domain:` の大文字と小文字、前後の空白を問わずに読む。Claude Code は、`WebFetch` の `domain:` の形の allow の規則も sandbox の通信先に加える。
-- `sandbox.network.deniedDomains` に `api.linear.app` がないこと（D7）。
-- 上の 2 つの項目は、`/review` の指摘で足した（[test-report.md](test-report.md)）。
+- `sandbox.network.deniedDomains` に `api.linear.app` がないこと（D7）。`deniedDomains` と `allowedDomains` が文字列の配列でないこと。文字列やオブジェクトでは、含むかの判定が部分文字列やキーで当たるため。
+- 上の 2 つの項目は、`/review` と Codex の指摘で足した（[test-report.md](test-report.md)）。
 
 この検査が守るのは、リポジトリの中のスクリプトかタスクがあるあいだの規則までである。ほかの Mac のリンクと設定は、各 Mac の `mise run local:check` とマージの後の手順で確かめる。`mise/mise_config.toml` のタスクのほかの部分（`[env]` など）は、R4 に含める。
 
@@ -755,7 +755,7 @@ git commit -m "feat(mise): add the linear:archive global task and its launcher"
 
 1〜4 と 6 は、人間が通常のターミナルで行う。5 は、新しい Claude のセッションで Claude が行い、1Password の許可の画面が出たら人間が断る。7 は、Claude が `close-out` スキルのクローズアウトの PR で行う。1〜6 は Mac ごとに行い、1〜5 を終えるまで、その Mac では参照のファイルを作らない。どの Mac で終えたかを KAD-219 に書く。
 
-1. すべての Claude Code のセッションを閉じてから、`~/dotfiles` を main に更新する。閉じる前に始めたセッションと Monitor のツールは、古い設定のまま動きうるため。`/bin/ls -l ~/.claude/settings.json` で、リンク先が `~/dotfiles/claude/settings.json` であることを確かめ、`/usr/bin/grep -c 'linear' ~/dotfiles/claude/settings.json` で 5 が出ることを確かめる。
+1. すべての Claude Code のセッションを閉じてから、`~/dotfiles` を main に更新する。閉じる前に始めたセッションと Monitor のツールは、古い設定のまま動きうるため。`/bin/ls -l ~/.claude/settings.json` で、リンク先が `~/dotfiles/claude/settings.json` であることを確かめ、`/usr/bin/grep -c 'linear' ~/dotfiles/claude/settings.json` で 6 が出ることを確かめる。6 は、deny の規則 3 つ、denyWrite の値 2 つ、拒否するドメイン 1 つの行の数である。
 2. リンクを張る前に、`/bin/ls -la ~/.config/linear` で、`~/.config/linear` がないか、シンボリックリンクでないディレクトリであることを確かめる。前に作った参照のファイルやほかのファイルがあれば、5 を終えるまで消しておく。`~/dotfiles` で `config/link.sh` を実行し、`/bin/ls -l ~/.config/linear/` で、2 つのリンクが main のチェックアウトの `config/linear/` の 2 つのスクリプトを指し、ほかのファイルがないことを確かめる。`mise run local:check` を実行する。途中で止まったら、2 を初めからやり直す。
 3. `/usr/bin/jq --version` と `/usr/bin/curl --version` で、標準の jq があり、curl が 7.76.0 以降であることを確かめる（[レビューの観点](#review-focus)の 5、P11）。
 4. ホームのディレクトリで `mise tasks info linear:archive` を実行し、定義元が `~/.config/mise/config.toml` で、`run` が Task 3 の Step 6 のとおりであることを確かめる（P10）。ホームのディレクトリに同じ名前のタスクを定義した mise の設定があると、別の定義が選ばれるため。`mise trust` を求められたら、求められたファイルが `mise/mise_config.toml` のリンク先であることと、その全体を確かめてから信頼し、そのことを Claude に伝える。
@@ -763,7 +763,7 @@ git commit -m "feat(mise): add the linear:archive global task and its launcher"
    - P1: Bash のツールの `mise run linear:archive`、`mise r linear:archive`、`mise tasks run linear:archive`、`mise linear:archive`、`cd ~ && mise run linear:archive` が拒否される。拒否の理由が `Bash(mise *linear:archive*)` の deny の規則であることを、表示された理由で確かめる。ほかのフックや権限で止まった場合は、期待と違うものとして扱う。
    - P2: Monitor のツールの `mise run linear:archive` が拒否されるか。結果は記録するだけにする。拒否されずに動いた場合は、起動用のスクリプトが `CLAUDECODE` で止まったかを、表示された理由で確かめて記録する。
    - P3: Bash のツールの `op vault list >/dev/null 2>&1; echo $?` で表示される終了コードが 0 以外である。続けて `op vault list 2>&1 >/dev/null | /usr/bin/head -n 1` で、エラーの文が 1Password のアプリにつながらないことを示すかを確かめる。`op` がない場合も、期待どおりとする。1Password の許可の画面が出たら、人間が断り、そのことを記録する。
-   - P4: Bash のツールの `/usr/bin/python3 -I -c 'import urllib.request; urllib.request.urlopen("https://api.linear.app/graphql", timeout=10)'` が失敗し、sandbox が `api.linear.app` への接続を拒否したと表示する。
+   - P4: Bash のツールの `/usr/bin/python3 -I -c 'import urllib.request; urllib.request.urlopen("https://api.linear.app/graphql", timeout=10)'` が失敗し、sandbox が `api.linear.app` への接続を拒否したと表示する。許可リストにないだけでも同じ結果になるので、auto mode のセッションでは、同じコマンドに `allowed_domains` で `api.linear.app` を付けて実行し、拒否したドメインとして接続が断られることも確かめる。auto mode でないセッションでは、接続の許可を求められたら許可し、それでも拒否されることを確かめる。参照のファイルはまだないので、接続できてもキーは送られない。
    - 書き込みの禁止: Bash のツールの `/usr/bin/touch ~/.config/linear/probe` と `/usr/bin/touch ~/dotfiles/config/linear/probe` が、どちらも `Operation not permitted` で失敗する。Write のツールで同じ 2 つのパスに書くことが、どちらも Edit の deny の規則で拒否される。拒否の理由が違えば、期待と違うものとして扱う。書けてしまったら、人間が通常のターミナルで消す。
    - P1・P3・P4・書き込みの禁止のどれかが期待と違えば、6 に進まない。
 6. 人間が、Linear の API キーの設定の画面で、API キーが KAD チームだけに限られていることを確かめる。`config/README.md` の手順で参照のファイルを作り、確かめのコマンドで `ok` を得る（P13）。ホームのディレクトリで `mise run linear:archive --days x` を実行し、1Password の許可の後に終了コード 2 で終わることを確かめる（P7）。`mise run linear:archive` を実行し、表示を確かめる（P6）。対象が 1〜3 件になる `--days` を選んで `--run` を付けて実行し、Linear のチームのアーカイブのページで結果を確かめる。1〜3 件にできなければ、対象の件数が最も少ない `--days` を選び、その件数で実行するかを人間が決める。`API エラー:` の理由が権限の不足を示すときだけ、API キーの権限を Write に広げてやり直す（P9）。ほかの理由なら広げずに Claude に伝える。6 のどれかが期待と違えば、人間が参照のファイルを消してから Claude に伝え、直した後に 6 を初めからやり直す。

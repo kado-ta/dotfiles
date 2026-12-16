@@ -22,17 +22,18 @@ REAL_DATE=$(command -v date) || { echo "date がありません" >&2; exit 2; }
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/test-linear-archive.XXXXXX") || exit 2
 trap '/bin/rm -rf -- "$WORK"' EXIT
 
-# 差し替えた curl。呼び出しごとに、引数・標準入力・要求の本文・/usr/bin/env の出力を $FAKE_DIR/call-<番号>.* に書き、
-# 呼び出しの記録（calls.log）に 1 行を足す。応答は、要求の本文の query の操作名で選ぶ。要求の形が違えば、
+# 差し替えた curl。呼び出しごとに、引数・標準入力・要求の本文と、/usr/bin/env の出力のうち API キーを含む行の数を
+# $FAKE_DIR/call-<番号>.* に書き、呼び出しの記録（calls.log）に 1 行を足す。環境変数そのものはファイルに書かない。
+# テストを動かす人の環境のトークンを残さないため。応答は、要求の本文の query の操作名で選ぶ。要求の形が違えば、
 # 記録に bad= を付けてエラーを返す。アーカイブのスクリプトは PATH を /usr/bin:/bin に固定するので、ここで使う
-# コマンドもそこにあるものだけにする。この関数は環境変数に入るので、API キーの値を書かない。
+# コマンドもそこにあるものだけにする。この関数は環境変数に入るので、API キーの値を書かず、$FAKE_DIR/key から読む。
 curl() {
   local fc_dir=$FAKE_DIR fc_n fc_stdin='' fc_body='' fc_prev='' fc_arg fc_query fc_bad='' fc_resp fc_exit=0 fc_page fc_id fc_count
   fc_n=$(( $(wc -l < "$fc_dir/calls.log") + 1 ))
   printf '%s\n' "$@" > "$fc_dir/call-$fc_n.args"
   IFS= read -r -d '' fc_stdin || true
   printf '%s' "$fc_stdin" > "$fc_dir/call-$fc_n.stdin"
-  /usr/bin/env > "$fc_dir/call-$fc_n.env"
+  /usr/bin/env | /usr/bin/grep -cF -f "$fc_dir/key" > "$fc_dir/call-$fc_n.env"
   for fc_arg in "$@"; do
     if [ "$fc_prev" = --data-binary ]; then
       if [ "$fc_arg" = @- ]; then fc_body=$fc_stdin; else fc_body=$fc_arg; fi
@@ -163,6 +164,7 @@ new_case() {
   unset FAKE_LIST1 FAKE_LIST1_EXIT FAKE_LIST2 FAKE_LIST2_EXIT FAKE_ARCHIVE1 FAKE_ARCHIVE1_EXIT FAKE_FAIL_ID
   mkdir -p "$FAKE_DIR"
   : > "$FAKE_DIR/calls.log"
+  printf '%s\n' "$KEY" > "$FAKE_DIR/key"
   printf 'null\n' > "$FAKE_DIR/cursor"
   cp "$WORK/page1.json" "$WORK/page2.json" "$FAKE_DIR/"
   printf '%s\n' '{"errors":[{"message":"boom"}]}' > "$FAKE_DIR/boom.json"
@@ -418,7 +420,7 @@ test_key_handling() {
     esac
     expect_eq "$(<"$f.stdin")" "Authorization: $KEY" "${f##*/} の標準入力"
     expect_eq "$(wc -l < "$f.stdin" | tr -d ' ')" 1 "${f##*/} の標準入力の行の数"
-    expect_lacks "$f.env" "$KEY" "${f##*/} の環境変数"
+    expect_eq "$(<"$f.env")" 0 "${f##*/} の環境変数のうち API キーを含む行の数"
   done
   expect_lacks "$FAKE_DIR/out" "$KEY" "標準出力"
   expect_lacks "$FAKE_DIR/err" "$KEY" "標準エラー"

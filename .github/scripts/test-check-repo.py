@@ -3600,6 +3600,18 @@ class CheckRepoTests(unittest.TestCase):
                 self.write_settings(data)
                 self.assert_fails("FAIL linear-archive", "sandbox.network.deniedDomains lacks api.linear.app ")
 
+    def test_linear_archive_domain_lists_not_string_lists_fail(self):
+        # 文字列やオブジェクトでは、Python の in が部分文字列やキーで当ててしまう。
+        for key, value in (("deniedDomains", "api.linear.app"), ("deniedDomains", {"api.linear.app": True}),
+                           ("deniedDomains", ["api.linear.app", 1]), ("allowedDomains", "api.linear.app"),
+                           ("allowedDomains", {"api.linear.app": True})):
+            with self.subTest(key=key, value=value):
+                self.write_linear_archive()
+                data = linear_archive_settings()
+                data["sandbox"]["network"][key] = value
+                self.write_settings(data)
+                self.assert_fails("FAIL linear-archive", f"sandbox.network.{key} must be a list of strings ")
+
     def test_linear_archive_linear_domain_variants_fail(self):
         # 大文字・ポート付き・末尾の . の書き方と、api.linear.app に当たるワイルドカードも、Linear の API に届く。
         for domain in ("API.Linear.App", "api.linear.app:443", "api.linear.app.", "linear.app:443", "*", "*.app",

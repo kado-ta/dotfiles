@@ -1497,11 +1497,19 @@ def check_linear_archive(root):
     # 拒否するドメインには、Linear の API を置く。設定の外で足される許可（auto mode のコマンドごとの許可、
     # 「今後は確認しない」で .claude/settings.local.json に書かれる規則）よりも、拒否が先に効く（文書の sandbox-reference）。
     network = settings.get("sandbox", {}).get("network", {})
-    denied = network.get("deniedDomains", [])
+    # 文字列やオブジェクトでは、in が部分文字列やキーで当たるので、先に文字列の配列であることを確かめる。
+    lists = {}
+    for key in ("deniedDomains", "allowedDomains"):
+        value = network.get(key, [])
+        if isinstance(value, list) and all(isinstance(item, str) for item in value):
+            lists[key] = value
+        else:
+            errors.append(f"{SETTINGS}: sandbox.network.{key} must be a list of strings {required}")
+            lists[key] = []
     errors += [f"{SETTINGS}: sandbox.network.deniedDomains lacks {value} {required}"
-               for value in LINEAR_ARCHIVE_DENIED_DOMAINS if value not in denied]
+               for value in LINEAR_ARCHIVE_DENIED_DOMAINS if value not in lists["deniedDomains"]]
     errors += [f"{SETTINGS}: sandbox.network.allowedDomains has {domain} {required}"
-               for domain in network.get("allowedDomains", []) if isinstance(domain, str) and reaches_linear(domain)]
+               for domain in lists["allowedDomains"] if reaches_linear(domain)]
     for rule in settings.get("permissions", {}).get("allow", []):
         domain = webfetch_domain(rule) if isinstance(rule, str) else None
         if domain is not None and reaches_linear(domain):
