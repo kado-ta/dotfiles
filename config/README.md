@@ -8,6 +8,7 @@
 | `sheldon/` | Sheldon の設定（Zsh プラグインの定義） | `~/.config/sheldon/plugins.toml` |
 | `uv/` | uv の設定 | `~/.config/uv/uv.toml` |
 | `sf/` | Salesforce CLI のプラグインの一覧と同期スクリプト | `~/.config/sf/` |
+| `linear/` | Linear の閉じた Issue をまとめてアーカイブするスクリプトと、その起動用のスクリプト（[使い方](#linear-archive)） | `~/.config/linear/` |
 | `herdr/` | herdr の設定 | `~/.config/herdr/config.toml` |
 | `atuin/` | atuin の設定。atuin は `~/.config/atuin/` より `~/.atuin/` の設定を先に読むので、`~/.atuin/` にリンクする（履歴の DB も `~/.atuin` に置かれる） | `~/.atuin/config.toml` |
 | `git/` | Git のグローバルの ignore（どのリポジトリでも無視するファイル）。Claude Code は足りないパターンを追記するので、追記はこのファイルの差分になる。`~/dotfiles` をこのファイルがないブランチに切り替えるとリンクが切れ、Git は警告を出さずに、どのリポジトリでもこれらのファイルを無視しなくなる | `~/.config/git/ignore` |
@@ -20,3 +21,47 @@
 `mise run sf:plugins` で `sf/plugins.txt` のプラグインをインストールする。
 
 プラグインを変更するときは、`sf/plugins.txt` を編集して `mise run sf:plugins` を実行する。一覧から消してもアンインストールはしないので、`sf plugins uninstall` で手動で削除する。署名のないプラグインを入れるときは `sf/unsignedPluginAllowList.json` にも追加する。
+
+<a name="linear-archive"></a>
+
+## Linear の閉じた Issue のアーカイブ
+
+`linear/linear-archive.sh`（アーカイブのスクリプト）は、Linear の KAD チームの閉じた Issue のうち、閉じてから指定した日数以上たったものを、API でまとめてアーカイブする。`linear/linear-archive-run.sh`（起動用のスクリプト）は、1Password の CLI の `op run` で、Linear の API キーをアーカイブのスクリプトに渡す。mise のグローバルタスク `linear:archive`（アーカイブのタスク）が、起動用のスクリプトを動かす。`link.sh` が 2 つのスクリプトを `~/.config/linear/` にリンクする。
+
+<a name="linear-archive-usage"></a>
+
+### 使い方
+
+人間が、通常のターミナルで、ホームのディレクトリから実行する。同じ名前のタスクを定義したプロジェクトの mise の設定があるディレクトリでは、別の定義が選ばれうるので実行しない。
+
+1. `mise run linear:archive` を実行する。アーカイブのスクリプトは、閉じてから 7 日以上たった対象を表示するだけで、何も変えない。日数は `--days N` で変える。
+2. 表示した対象を確かめてから、`mise run linear:archive --days N --run` を実行する。アーカイブのスクリプトは、表示した対象をアーカイブし、最初の失敗で止まる。
+
+<a name="linear-archive-api-key"></a>
+
+### API キーの作り方
+
+1. 人間が、Linear の Settings > Account > Security & Access で API キーを作る。API キーは KAD チームに限り、権限は Read と Create and update issues で始める。
+2. 人間が、1Password のアプリで、API キーを「API 認証情報」の項目として置く。`op item create` の引数に API キーを書かない。シェルの履歴に残るため。
+
+<a name="linear-archive-env-file"></a>
+
+### 参照のファイルの作り方
+
+`~/.config/linear/linear-archive.env`（参照のファイル）には、API キーではなく、1Password の参照（`op://<Vault>/<Item>/<Field>` の形の文字列）を書く。
+
+1. 人間が、1Password のアプリの「秘密参照をコピー」で参照を取る。
+2. 人間が、参照のファイルに `LINEAR_API_KEY=<参照>` の 1 行だけを書き、モードを 600 にする。参照に空白や引用符を入れない。名前に空白があるときは、ID の形の参照を使う。API キーそのものは書かない。Vault 名・項目名・ID は、リポジトリに書かない。
+3. 人間が、次のコマンドで、API キーを表示せずに、値の全体が英数字と `_` だけであることを確かめる。`ok` が出なければ、参照のファイルを消してから、参照を見直す。
+
+```sh
+op run --env-file="$HOME/.config/linear/linear-archive.env" -- /bin/bash -p -c '[[ "$LINEAR_API_KEY" =~ ^[A-Za-z0-9_]+$ ]] && echo ok'
+```
+
+起動用のスクリプトは、参照のファイルが自分の持ち物の通常のファイルで、上の形の 1 行だけであることを確かめてから `op run` を呼ぶ。
+
+<a name="linear-archive-claude"></a>
+
+### Claude との関係
+
+Claude はアーカイブのタスクを実行せず、`~/.config/linear/` と `~/dotfiles/config/linear/` を書き換えない。理由は [.claude/rules/CLAUDE_CONFIG.md](../.claude/rules/CLAUDE_CONFIG.md#linear-archive) にある。

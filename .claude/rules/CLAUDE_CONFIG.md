@@ -82,6 +82,22 @@ Linear と Notion は claude.ai のコネクタ（Claude Code ではツール名
 
 この守りの外に残る経路（登録の経路に関するもの）は、Linear の KAD-25（Linear）と KAD-20（Notion）に記録している。allow で確認なしになった読み取りについて受け入れたリスクは、Linear の KAD-188 に記録している。経緯は [docs/work/20261202_KAD-25_linear-mcp-guard/plan.md](../../docs/work/20261202_KAD-25_linear-mcp-guard/plan.md) と [docs/work/20261208_KAD-20_notion-mcp/design.md](../../docs/work/20261208_KAD-20_notion-mcp/design.md) を参照する。
 
+<a name="linear-archive"></a>
+
+## Linear のアーカイブのスクリプト
+
+`config/linear/linear-archive.sh`（アーカイブのスクリプト）は、Linear の閉じた Issue をまとめてアーカイブする。人間が通常のターミナルで mise のタスク `linear:archive` を実行すると、タスクは `config/linear/linear-archive-run.sh`（起動用のスクリプト）を動かし、起動用のスクリプトは `op run` で Linear の API キーを渡してアーカイブのスクリプトを動かす。`config/link.sh` が 2 つのスクリプトを `~/.config/linear/` にリンクする。スクリプトかタスクがあるあいだ、`check-repo.py` の `linear-archive` が次の規則を確かめる。
+
+- 主な守りは、API キーを Claude の環境に置かないことと、キーを受け取る 2 つのスクリプトと 1Password の参照のファイルを Claude に書き換えさせないこと。sandbox の中の `op` は 1Password のアプリにつながらない。設定で許した sandbox の通信先（`sandbox.network.allowedDomains` と、`WebFetch(domain:…)` の allow の規則）にも、Linear の API はない。Claude Code は、`WebFetch` の `domain:` の形の allow の規則も sandbox の通信先に加える（公式文書の permissions）。`check-repo.py` は、どちらにも `linear.app` とその下のドメインに当たる値がないことを確かめる。大文字と小文字・ポート・末尾の `.` を外して比べ、ワイルドカード（`*`・`?`・`[]`）はどの位置でも `api.linear.app` に当たるかで見る。`WebFetch` の規則は、ツール名と `domain:` の大文字と小文字を問わずに読む。
+- `sandbox.network.deniedDomains` の `api.linear.app` は、設定の外で足される許可（auto mode のコマンドごとの許可、許可の確認で「今後は確認しない」を選んで `.claude/settings.local.json` に書かれる規則）にも先に効く。公式文書の sandbox-reference は、拒否したドメインは許可の項目と一致しても止まり、権限のモードが判断する前に接続を断ると書いている。auto mode のコマンドごとの許可より先に効くことは、この文からの推論で、マージの後に試す。`check-repo.py` は、`deniedDomains` に `api.linear.app` があることを確かめる。
+- 書き込みの禁止: `sandbox.filesystem.denyWrite` の `~/.config/linear`・`~/dotfiles/config/linear` で Bash を、`permissions.deny` の `Edit(~/.config/linear/**)`・`Edit(~/dotfiles/config/linear/**)` で Edit・Write のツールを止める（mise の設定と同じ組み合わせ）。リンクの先のスクリプトと参照のファイルは、人間がターミナルで動かすときに sandbox の外で読まれるので、ホームや dotfiles で起動したセッションからも書かせない。worktree の中の `config/linear/` は別のパスなので、開発は止まらない。
+- `permissions.deny` の `Bash(mise *linear:archive*)` は、Claude が誤ってアーカイブのタスクを実行しないための見張りで、守りの境界ではない（公式文書も、Bash の規則を境界とはしていない）。2 つのスクリプトも、環境変数 `CLAUDECODE` が空でなければ止まる。どちらも、誤って起動したときに止める印である。
+- スクリプトのパスの一部（`*linear-archive*` など）では deny を当てない。当てると、Claude がスクリプトを直すときの `git add` や `shellcheck` まで拒否されるため。
+- タスクには `description` と `run` だけを置き、`run` は `/bin/bash -p "$HOME/.config/linear/linear-archive-run.sh"` と完全一致にする。`env` などを足すと、起動用のスクリプトに渡る環境が変わる。タスクがあれば、`check-repo.py` は、2 つのスクリプトが index に 100755 で入っていることも確かめる。
+- main のチェックアウト（`~/dotfiles`）で `config/linear/` を作る・変える・消す git の操作（pull・ブランチの切り替え・マージ）は、sandbox の中では途中で止まる。今の `./config` と同じく、人間が通常のターミナルで行う。
+
+この守りの外に残る経路は、Linear の KAD-219 に記録している。経緯は [docs/work/20261215_KAD-219_linear-archive/plan.md](../../docs/work/20261215_KAD-219_linear-archive/plan.md#d7) を参照する。
+
 <a name="edit-write-rules"></a>
 
 ## Edit・Write ツールの書き込み

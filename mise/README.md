@@ -20,6 +20,7 @@
 | `mise run brew:dump`       | インストール済みのパッケージをリポジトリルートの `Brewfile` に書き出す |
 | `mise run vscode:ext:list` | インストール済みの VSCode 拡張を `vscode/extensions` に書き出す        |
 | `mise run sf:plugins`      | sf のプラグインを `plugins.txt` に同期する（グローバルタスク）         |
+| `mise run linear:archive`  | Linear の閉じた Issue をまとめてアーカイブする（グローバルタスク。使い方は [config/README.md](../config/README.md#linear-archive)） |
 
 <a name="java"></a>
 

@@ -92,6 +92,12 @@ jobs:
       - name: Tests for the local check
         run: /usr/bin/python3 -I -B bin/test-check-local.py
 
+      # curl を差し替えるので、外部とは通信しない。手元の macOS では bash 3.2 で動かす。
+      - name: Tests for the Linear archive scripts
+        run: |
+          bash config/linear/test-linear-archive.sh
+          bash config/linear/test-linear-archive-run.sh
+
       # herdr-agent-state.sh は herdr が生成・上書きするので対象外。
       - name: shellcheck
         run: git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' | xargs -0 shellcheck -S warning
