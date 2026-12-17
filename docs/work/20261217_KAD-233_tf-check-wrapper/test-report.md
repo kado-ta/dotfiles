@@ -114,6 +114,28 @@ Claude が、`claude/hooks/tests/test-cc-tf-check.py` の 67 件のテストを�
 
 直した後に、Claude が 67 件を同じ方法で 3 回続けて動かし、3 回とも 67 件すべてが通った（2026-12-18）。同じ日に、ランナーのテストの 50 件も通った。
 
+<a name="negative-first-settings"></a>
+
+### Task 4: 設定・フック・リポジトリの検査（2026-12-18）
+
+Claude が、テストだけを変えた状態で、今のフックと今の `check-repo.py` に対して 2 つのテストを動かした。
+
+- `test-validate-command.sh`: 36 件のうち 5 件が失敗した。失敗したのは、期待する終了コードが 2 の 5 つ（後ろに連結、前に `cd`、コマンドライン引数、前に `timeout`、インストール先のほかのファイル）で、どれも今のフックが 0 で通した。
+- `test-check-repo.py -k push_permissions`: 5 件のうち、追加した 4 件が失敗した。部分テストを含めて 6 か所で、どれも、新しい検査が出すメッセージが出力にないことによる `AssertionError` だった。
+
+plan の Task 4 の表は、追加する 4 件の期待する結果を `FAIL push-permissions` としていた。テストのフィクスチャの `WRAPPER_COMMANDS` に cc-tf-check を追加すると、今の `check-repo.py` でも、ほかの理由（ラッパーの規則の数の違い）で `FAIL push-permissions` が出る。そのため、4 件のテストは、`FAIL push-permissions` に加えて、それぞれの検査が出すメッセージ（`sandbox.excludedCommands is`、`permissions.allow has wrapper rules`、`permissions.deny lacks Bash(sudo *)`、`permissions.allow has <規則>, which`）も照合するようにした。
+
+実装の後に、Claude が次を実行した（2026-12-18）。
+
+- 実装の最初の版で、`check-repo.py` が `TypeError` で失敗した。タプルにリストを連結していたので、タプルを連結するように直した。
+- `python3 -B .github/scripts/check-repo.py`: PASS が 34 件で、PASS 以外の行はなかった。`push-permissions` も PASS だった。
+- `python3 -B .github/scripts/test-check-repo.py`: 374 件すべてが通った。
+- フックのテスト一式（ルートの `CLAUDE.md` の規約にある 10 個のシェルスクリプトと `test-judge-gh-api.py`）と、ラッパーのテスト（`test-cc-safe-push.py`・`test-cc-safe-pr.py`・`test-cc-tf-runner.py`・`test-cc-tf-check.py`・`test-cc-tf-profile.py`）: すべて通った。`test-cc-tf-profile.py` は、sandbox の中なのでスキップされた。`test-check-vault-note.sh` も、Seatbelt の部分の 1 件がスキップされた。
+- `test-cc-crit.py`: 240 件のうち、`test_sigterm_stops_crit_and_does_not_open_the_browser` の 1 件が失敗した。このテストは、インストールした cc-crit の設定ファイル（`/usr/local/etc/claude-crit/deny-read-dirs`）を差し替えずに読み、この Mac の設定ファイルの項目で中止した。この PR は cc-crit とそのテストを変えていない。
+- `/usr/bin/python3 -I -B bin/test-check-local.py`: 51 件すべてが通った。
+- shellcheck・`actionlint`・`zizmor --offline .`: 指摘はなかった。
+- `python3 -B .github/scripts/test-detect-hook-test-changes.py`: 13 件すべてが通った。
+
 <a name="reviews"></a>
 
 ## レビューの記録
