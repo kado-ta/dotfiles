@@ -74,3 +74,52 @@ Codex は、macOS の `jq-1.7.1-apple` と bash 3.2 で、2 つの新しいテ�
 ## plan の承認
 
 2026-12-17 に、人間が Crit で plan.md とこの記録を承認した。コメントはなかった。受け入れるリスクの候補（R1・R2）と Q1 への答えはコメントになかったので、Claude は、Task 2 の前に人間に聞く。
+
+<a name="task-1-results"></a>
+
+## Task 1 の確かめ
+
+2026-12-17 に、Claude が Claude Code の sandbox の中で実行した。環境は macOS 26.7.1、`/bin/bash` 3.2.57、macOS の jq（`jq-1.7.1-apple`）である。
+
+<a name="before-fix"></a>
+
+### 修正の前の版でのテスト（Step 2）
+
+2 つのテストを足し、アーカイブのスクリプトを変える前に、`/bin/bash config/linear/test-linear-archive.sh` を実行した。結果は `27 tests, 2 failed` で、plan の期待どおりだった。既存の 25 のテストは通った。
+
+| テスト | 失敗の表示 |
+| --- | --- |
+| `test_multibyte_title_across_chunks` | タイトルの欄が MB_TEXT と一致しない / 標準出力に U+FFFD がある |
+| `test_raw_response_redacted_intact` | 伏字の処理の出力が期待する出力と一致しない / 伏字の処理の出力に U+FFFD がある |
+
+`redacted.out` がないことの文と、API キーがあることの文は出なかった。
+
+<a name="after-fix"></a>
+
+### 修正の後の版でのテスト（Step 4）
+
+- `/bin/bash config/linear/test-linear-archive.sh`: `27 tests, 0 failed`。
+- `/bin/bash config/linear/test-linear-archive-run.sh`: `5 tests, 0 failed`。
+
+<a name="redaction-removed"></a>
+
+### 伏字を外した写し（Step 5）
+
+scratchpad に 2 つの写しを作り、それぞれをカレントにして `config/linear/test-linear-archive.sh` を実行した。2 つとも、plan の表の文が出た。
+
+| 写し | 変えたこと | 結果 |
+| --- | --- | --- |
+| A | `split($key)` を 2 か所とも `split("x-not-the-key")` にした | `27 tests, 4 failed`。`test_raw_response_redacted_intact` が「伏字の処理の出力に API キーがある」で失敗した。既存の `test_api_failure_kinds`・`test_key_in_response_redacted_first`・`test_escaped_key_in_response_redacted` も失敗した |
+| B | `walk` の行の `split($key)` だけを `split("x-not-the-key")` にした | `27 tests, 1 failed`。既存の `test_escaped_key_in_response_redacted` だけが失敗した |
+
+<a name="repo-checks"></a>
+
+### リポジトリの検査（Step 6）
+
+| コマンド | 結果 |
+| --- | --- |
+| `python3 -B .github/scripts/check-repo.py` | すべて PASS |
+| `python3 -B .github/scripts/test-check-repo.py` | 370 tests、OK |
+| `git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' \| xargs -0 shellcheck -S warning` | 出力なし、成功 |
+| `actionlint` | 出力なし、成功 |
+| `zizmor --offline .` | No findings |

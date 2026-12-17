@@ -193,16 +193,19 @@ def clean: gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; " ");
 
 # $1: 要求の本文。API キーはプロセスの引数に出さないよう、ヘッダーを標準入力から渡す。
 # 応答の本文の中の API キーと同じ文字列は、検査・表示・次の要求に使う前に [redacted] にする。生の文字列で置き換え、
-# JSON の値 1 つとして読めれば、文字列の値を解読した後にも置き換える（d などのエスケープで書いたキーも伏せる）。
-# jq には API キーを引数ではなく標準入力の 1 行目で渡す。bash の ${var//…} は、キーを含む長い文字列で時間が
-# かかるので使わない。置き換えの jq が失敗したら 1 を返す。
+# JSON の値 1 つとして読めれば、文字列の値を解読した後にも置き換える（\u のエスケープで書いたキーも伏せる）。
+# jq には API キーを引数ではなく標準入力の 1 行目で渡し、--rawfile で標準入力の全体を 1 つの文字列として読む。
+# -R は使わない。macOS の jq の -R は、各行の 4,095 バイトごとに入力を区切り、区切りに当たる UTF-8 の文字を
+# U+FFFD にするため（KAD-224）。bash の ${var//…} は、キーを含む長い文字列で時間がかかるので使わない。
+# 置き換えの jq が失敗したら 0 以外を返す。
 call_api() {
   curl_rc=0
   response=$(printf 'Authorization: %s\n' "$api_key" |
     curl -q -sS --fail-with-body --max-time 60 -H 'Content-Type: application/json' -H @- \
       --data-binary "$1" "$API") || curl_rc=$?
   response=$(printf '%s\n%s' "$api_key" "$response" |
-    jq -Rnj 'input as $key | [inputs] | join("\n") | split($key) | join("[redacted]") | . as $raw
+    jq -nj --rawfile in /dev/stdin '$in | split("\n") | .[0] as $key | .[1:] | join("\n") | split($key)
+      | join("[redacted]") | . as $raw
       | try (fromjson | walk(if type == "string" then split($key) | join("[redacted]") else . end) | tojson)
         catch $raw')
 }
