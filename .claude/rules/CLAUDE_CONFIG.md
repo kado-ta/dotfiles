@@ -37,6 +37,19 @@ push のレビュー（依頼 `{"push": …}`）では、cc-crit が承認の記
 
 `sandbox.network` の `allowUnixSockets`・`allowAllUnixSockets`・`allowLocalBinding` は設定しない（`check-repo.py` の `push-permissions` が失敗する）。Colima は既定で `$HOME` を書き込み可能でマウントするので、Docker のソケットや VM の SSH に届くと、`$HOME` のどこにでも書けて sandbox から脱出できる。同じ理由で、Colima（Lima）の VM に入る鍵（`~/.colima/_lima/_config`）を `denyRead` で読ませない。経緯は [docs/work/20261113_sandbox-escape-hardening/research-sandbox-escape.md](../../docs/work/20261113_sandbox-escape-hardening/research-sandbox-escape.md#risk-colima) を参照する。
 
+<a name="cc-tf-check"></a>
+
+## Terraform の検査（cc-tf-check）
+
+エージェントは、Terraform の検査（`terraform version`・`init`・`validate`・`test` の 4 つの段）を、Claude Code の sandbox の中では実行しない。terraform は provider と Unix ソケットで通信するので、sandbox の中で実行するには `allowUnixSockets` が要るが、その設定は認めない（理由は [Crit のレビュー](#cc-crit)の節）。sandbox の外で人間の uid のまま実行すると、エージェントが書きうる構成・テスト・provider のコードが、人間の資格情報・シェルの設定・ほかのリポジトリにアクセスできる。そのため、検査は、専用の macOS のアカウント `_tfcheck`（検査用アカウント）で、Seatbelt の profile の中で実行する。
+
+- 分担: エージェントは、root が所有するラッパー（`claude/bin/cc-tf-check` を `/usr/local/libexec/claude-tf/` にインストールしたもの）を、コマンドライン引数なしで単独で呼ぶ。ラッパーは、人間の uid で sandbox の外で動く。ラッパーは、作業リポジトリを許可の設定ファイルと照合し、HEAD のコミットの構成のディレクトリを、ハッシュを確認した取り出し用のリポジトリから読み、provider を作業ツリーの provider の置き場所から symlink をたどらずに読んで、1 つの tar にまとめる。ラッパーは `sudo` で、検査用アカウントとしてランナー（`cc-tf-runner`）を起動する。ランナーは、自分の実行ディレクトリに tar を展開し、検査の profile（`cc-tf-check.sb`）の中で 4 つの段を実行する。ラッパーとランナーはファイルの場所を共有せず、データを標準入力・標準出力・標準エラー・終了コードだけで渡す。人間の uid と検査用アカウントの両方が書ける場所を作らないためである。
+- 設定の検査: `settings.json` は、ラッパーの完全一致だけを `permissions.allow` と `sandbox.excludedCommands` に置く。`check-repo.py` の `push-permissions` は、この 2 行を `WRAPPER_COMMANDS` で照合する。加えて、`permissions.deny` に `Bash(sudo *)` があることと、検査用アカウントでランナーを起動する `sudo` のコマンドにマッチする allow の規則がないことを確認する（[plan の D17](../../docs/work/20261217_KAD-233_tf-check-wrapper/plan.md#d17)）。sudoers の 1 行は、人間の uid に、パスワードなしでランナーを起動することを許すので、その経路をラッパーだけに保つためである。
+- `validate-command.sh` は、ラッパーをほかのコマンドと連結した形と、コマンドライン引数を付けた形と、インストール先のほかのファイルの実行をブロックする。これは誤用を減らすためのもので、境界ではない。境界は、ラッパー自身の確認（コマンドライン引数がないこと、sandbox の外で動いていること、作業リポジトリの照合）と、検査用アカウントと、検査の profile である。
+- 許可の設定ファイル（`/usr/local/etc/claude-tf/config`）と sudoers の 1 行（`/etc/sudoers.d/claude-tf`）は、リポジトリの外に置き、root が所有する。対象のリポジトリの名前とローカルのパスを公開のリポジトリに載せないためと、エージェントに書き換えさせないためである。
+
+手順は [claude/README.md](../../claude/README.md#cc-tf-check) にある。設計は [design](../../docs/work/20261217_KAD-233_tf-check-wrapper/design.md) と [plan](../../docs/work/20261217_KAD-233_tf-check-wrapper/plan.md) を参照する。この守りの外に残る経路と、受容したリスクは、Linear の KAD-233 に記録している。
+
 <a name="playwright-mcp"></a>
 
 ## Playwright MCP

@@ -20,6 +20,12 @@ run = "code --list-extensions > vscode/extensions"
 description = "cc-crit の profile のテストを実行する（sandbox の外で。crit・git・macOS を更新したら実行する）"
 run = "/usr/bin/python3 -B claude/hooks/tests/test-cc-crit-profile.py"
 
+# インストールした Terraform の検査の profile と terraform を試す。人間のシェルに残った同じ名前の環境変数は上書きする。
+# Claude Code の sandbox の中では sandbox-exec を入れ子にできないが、CC_TF_PROFILE_REQUIRED=1 なのでスキップせずに失敗する。
+[tasks."tf:profile-test"]
+description = "Terraform の検査の profile のテストを実行する。sandbox の外で、3 つのファイル・terraform・macOS を更新した後に実行する"
+run = "/usr/bin/env CC_TF_PROFILE_REQUIRED=1 CC_TF_PROFILE=/usr/local/libexec/claude-tf/cc-tf-check.sb CC_TF_TERRAFORM=/usr/local/libexec/claude-tf/terraform /usr/bin/python3 -I -B claude/hooks/tests/test-cc-tf-profile.py"
+
 # スキル・プラグインを足した・外した・更新したら check を実行し、違いがあれば /sync-skill-docs で文書を直す。
 # 手順は claude/SKILL_INVENTORY.md の「更新したときの見直し」にある。
 [tasks."claude:skills-check"]
