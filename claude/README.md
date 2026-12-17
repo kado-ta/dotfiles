@@ -212,7 +212,7 @@ gstack の新しい版があるかを確認するだけなら、zsh の `gstack-
    1. `claude --version` が 2.1.341 以上であることを確認する（[前提: Claude Code の版](#setup-version)）。2.1.341 より古い場合は、先に Claude Code を更新する。
    2. Claude Code のセッションと IDE を、すべて閉じる。
    3. `ref` を変えた後なら、通常のターミナルで `git -C ~/dotfiles pull` を実行し、`~/dotfiles` で `mise run local:check`（[ルートの CLAUDE.md](../CLAUDE.md#mise-tasks)）を実行する。
-   4. 各マーケットプレイスの登録を、次のコマンドで見る。手順 4 のコマンドの 1 行目と同じである。
+   4. 各マーケットプレイスの登録を、次のコマンドで見る。手順 4 の確認 1 のコマンドと同じである。
 
       ```sh
       jq '.["<名前>"].source' ~/.claude/plugins/known_marketplaces.json
@@ -228,27 +228,56 @@ gstack の新しい版があるかを確認するだけなら、zsh の `gstack-
 
    - 全部出たら、もう 1 分待ってから、手順 2 のセッションを閉じる。一覧への登録とプラグインの取得は別の段階なので、一覧に出た後も取得が続く見込みである。
    - 5 分待っても出ないものがある場合は、セッションを閉じてから、[うまくいかないとき](#marketplace-pins-verify-trouble) の「手順 3 で 5 分待っても一覧に出ない」に進む。
-4. 登録・clone・キャッシュの記録・キャッシュの中身が、どれも `ref` と同じであることを確認する。マーケットプレイスごとに、次のコマンドを同じシェルで上から実行する。
+4. 登録・clone・キャッシュの記録・キャッシュの中身が、どれも `ref` と同じであることを確認する。マーケットプレイスごとに、次の確認 1〜4 を、同じシェルで順に行う。確認 2 でシェル変数 `loc` に代入した値を、確認 4 でも使うためである。合わないものがある場合は、[うまくいかないとき](#marketplace-pins-verify-trouble) に進む。
 
-   ```sh
-   jq '.["<名前>"].source' ~/.claude/plugins/known_marketplaces.json
-   loc=$(jq -r '.["<名前>"].installLocation' ~/.claude/plugins/known_marketplaces.json)
-   git -C "$loc" rev-parse HEAD
-   jq '[.plugins["<ID>"][]? | select(.scope == "user") | {version, gitCommitSha, installPath}]' ~/.claude/plugins/installed_plugins.json
-   src=$(jq -r '.plugins[] | select(.name == "<プラグイン名>") | .source' "$loc/.claude-plugin/marketplace.json")
-   diff -rq -x .git -x .in_use -x .orphaned_at -x node_modules -x dist "$loc/${src#./}" '<installPath>'
-   ```
+   - **確認 1: 登録**
 
-   | 行 | 確認するもの | 期待する結果 |
-   | --- | --- | --- |
-   | 1 | 登録 | 出力の `ref` が、`settings.json` の `ref` と同じ |
-   | 2〜3 | clone の HEAD | 3 行目の出力が、`ref` と同じ |
-   | 4 | キャッシュの記録（`installed_plugins.json`） | user スコープの行がちょうど 1 つ出る。その行の `gitCommitSha` が `ref` と同じで、`installPath` のディレクトリがある |
-   | 5〜6 | キャッシュの中身 | 6 行目の `<installPath>` に、4 行目で出た `installPath` の値を入れて実行する。何も出ずに、終了コード 0 で終わる |
+     次のコマンドは、Claude Code が `~/.claude/plugins/known_marketplaces.json` に記録した、マーケットプレイスの取得元を出力する。
 
-   - キャッシュの中身まで比べるのは、版が同じなら、キャッシュの記録が `ref` と同じでも、キャッシュに前のコミットの中身が残りうるためである。
-   - 6 行目で `node_modules` と `dist` を除くのは、understand-anything の `/understand` が、キャッシュの中で依存をインストールしてビルドするためである。4 つのプラグインは、どれもこの 2 つを git で追跡していない。
-   - 2026-12-07 に、この Mac の 4 つで、固定の SHA のプラグインのディレクトリとキャッシュの中身が同じであることを確認した。このコマンドを動かしたのは、crit・pstack・egm である。
+     ```sh
+     jq '.["<名前>"].source' ~/.claude/plugins/known_marketplaces.json
+     ```
+
+     期待する結果: 出力は、`source`・`repo`・`ref` のキーを持つ JSON である。その `ref` が、`settings.json` の `ref` と同じ。
+
+   - **確認 2: clone の HEAD**
+
+     次のコマンドは、Claude Code がマーケットプレイスを clone したディレクトリで、チェックアウトしているコミットを出力する。1 行目は、登録の `installLocation`（clone のディレクトリのパス）を、シェル変数 `loc` に代入する。2 行目は、そのディレクトリの HEAD のコミットの SHA を出力する。
+
+     ```sh
+     loc=$(jq -r '.["<名前>"].installLocation' ~/.claude/plugins/known_marketplaces.json)
+     git -C "$loc" rev-parse HEAD
+     ```
+
+     期待する結果: 2 行目の出力が、`ref` と同じ。
+
+   - **確認 3: キャッシュの記録**
+
+     次のコマンドは、Claude Code が `~/.claude/plugins/installed_plugins.json` に記録したプラグインのインストールから、`<ID>` の user スコープの記録だけを選ぶ。選んだ記録ごとに、版（`version`）・インストールしたコミット（`gitCommitSha`）・キャッシュのディレクトリ（`installPath`）を、JSON の配列で出力する。user スコープの記録がなければ、`[]` を出力する。
+
+     ```sh
+     jq '[.plugins["<ID>"][]? | select(.scope == "user") | {version, gitCommitSha, installPath}]' ~/.claude/plugins/installed_plugins.json
+     ```
+
+     期待する結果: 配列の要素がちょうど 1 つある。その要素の `gitCommitSha` が `ref` と同じで、`installPath` のディレクトリがある。
+
+   - **確認 4: キャッシュの中身**
+
+     次のコマンドは、clone の中のプラグインのディレクトリと、キャッシュのディレクトリを比べる。1 行目は、カタログ（clone の中の `.claude-plugin/marketplace.json`）から `<プラグイン名>` の `source` を取り出し、シェル変数 `src` に代入する。`source` は、clone の中のプラグインのディレクトリを、`./` で始まるパスで表す。2 行目の `${src#./}` は、`src` の先頭の `./` を除いた値になる。`diff -rq` は、2 つのディレクトリを下の階層まで比べ、中身が違うファイルと、片方にしかないファイルの名前だけを出力する。`-x` の後に書いた名前のファイルとディレクトリは、比べない。
+
+     ```sh
+     src=$(jq -r '.plugins[] | select(.name == "<プラグイン名>") | .source' "$loc/.claude-plugin/marketplace.json")
+     diff -rq -x .git -x .in_use -x .orphaned_at -x node_modules -x dist "$loc/${src#./}" '<installPath>'
+     ```
+
+     2 行目の `<installPath>` は、確認 3 で出力された `installPath` の値に置き換えて実行する。
+
+     期待する結果: 2 行目が何も出力せずに、終了コード 0 で終わる。終了コードは、直後に `echo $?` を実行すると見られる。
+
+     - キャッシュの中身まで比べるのは、版が同じなら、キャッシュの記録が `ref` と同じでも、キャッシュに前のコミットの中身が残りうるためである。
+     - `node_modules` と `dist` を除くのは、understand-anything の `/understand` が、キャッシュの中で依存をインストールしてビルドするためである。4 つのプラグインは、どれもこの 2 つを git で追跡していない。
+
+   2026-12-07 に、この Mac の 4 つで、固定の SHA のプラグインのディレクトリとキャッシュの中身が同じであることを確認した。確認 1〜4 のコマンドを動かしたのは、crit・pstack・egm である。
 5. 新しく起動したセッションで `claude plugin list` を実行し、次の 2 つを確認する。
    - エラー（`added but ignored` など）が出ない。
    - 手順 4 の各 ID が、`Scope: user`・`Status: ✔ enabled` で出る。
@@ -270,7 +299,7 @@ gstack の新しい版があるかを確認するだけなら、zsh の `gstack-
   claude plugin install <ID> --scope user
   ```
 
-- **手順 4 の 4 行目で user スコープの行が出ないか、`installPath` のディレクトリがない**: 取得の途中でセッションを閉じた場合や、再インストールの途中で中断した場合などに起きる。`claude plugin install <ID> --scope user` を実行し、手順 4 をやり直す。
+- **手順 4 の確認 3 で `[]` が出力されるか、`installPath` のディレクトリがない**: 取得の途中でセッションを閉じた場合や、再インストールの途中で中断した場合などに起きる。`claude plugin install <ID> --scope user` を実行し、手順 4 をやり直す。
 - **手順 4 で `gitCommitSha` か中身が `ref` と違う**: 同じ版の別のコミットが入っている場合などに起きる。Claude Code のセッションをすべて閉じ、そのプラグインの `installPath` のディレクトリだけを `rm -r '<installPath>'` で消す。その後、`claude plugin install <ID> --scope user` を実行し、手順 4 をやり直す。
   - uninstall を使わずに消すのは、次の理由による。uninstall は前の版のディレクトリに印を付けるだけで、消すのは 14 日後である。そのため、uninstall の後の install では、同じ版の中身が入れ替わらない見込みである。
   - install は、キャッシュの記録があっても、キャッシュのディレクトリがなければ取り直す。公式ドキュメントによる。試していない。
