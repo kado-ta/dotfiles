@@ -344,11 +344,11 @@ design への追加である。
 2. ラッパーは、作業リポジトリで、`rev-parse --verify HEAD^{commit}` で対象のコミット ID を、`rev-parse --verify <コミット ID>^{tree}` でツリー ID を得る。
 3. ラッパーは、作業リポジトリで `rev-list --objects --no-object-names <ツリー ID>` を実行し、ツリーからたどれるオブジェクトの ID の一覧を得る。
 4. ラッパーは、対象のコミット ID と 3 の一覧を、標準入力で `pack-objects --stdout --quiet` に渡して pack を作り、`MAX_PACK` まで読む。cc-safe-push の `copy_verified` と違い、`--revs` を使わず、親のコミットを含めない。
-5. ラッパーは、取り出し用のリポジトリを `init --quiet --bare --template= .` で作り、pack を `index-pack --strict --stdin` で取り込む。`--strict` で、ツリーの重複名などの壊れたオブジェクトも中止する。
-6. ラッパーは、取り出し用のリポジトリで、`cat-file commit <コミット ID>` の `tree` の行からツリー ID を得る。2 で得た ID と一致しなければ、ラッパーは中止する。
+5. ラッパーは、取り出し用のリポジトリを `init --quiet --bare --template= .` で作り、pack を `index-pack --fsck-objects --stdin` で取り込む。`--fsck-objects` で、ツリーの重複名などの壊れたオブジェクトも中止する。最初の plan は `--strict` だったが、`--strict` はコミットが指す親のコミットも求めるので、親を含めない pack では必ず失敗する。2026-12-18 に、Command Line Tools の git 2.54.0 で、`--strict` が親のない旨のエラーで失敗し、`--fsck-objects` が通り、どちらも重複名のツリーで失敗することを計測した【実測】。
+6. ラッパーは、取り出し用のリポジトリで、`rev-list --objects --quiet <ツリー ID>` が成功することを確認する。`--fsck-objects` は、指す先のオブジェクトがあることを確認しないためである。ラッパーは、`cat-file commit <コミット ID>` の `tree` の行からツリー ID を得る。2 で得た ID と一致しなければ、ラッパーは中止する。
 7. 以後、ラッパーは、ツリーを `ls-tree -z <ツリー ID>` で読む。各レコードは、最初のタブでメタデータとパスに分ける。同じツリーに同じ名前が 2 つあれば、ラッパーは中止する。ラッパーは、blob を読む前に `cat-file --batch-check` で大きさを確認し、上限を超えれば読まずに中止する。パスで指定する読み方（pathspec と `<コミット>:<パス>`）はしない。
 
-作業リポジトリが偽のオブジェクトを返しても、取り出し用のリポジトリは、ハッシュを確認したオブジェクトだけを持つ。足りないオブジェクトがあれば、4 か 5 の git が失敗し、ラッパーは中止する。置換参照（`refs/replace`）は、`GIT_NO_REPLACE_OBJECTS=1` で、作業リポジトリでも取り出し用のリポジトリでも使わない。
+作業リポジトリが偽のオブジェクトを返しても、取り出し用のリポジトリは、ハッシュを確認したオブジェクトだけを持つ。足りないオブジェクトがあれば、4 の git か 6 の確認が失敗し、ラッパーは中止する。置換参照（`refs/replace`）は、`GIT_NO_REPLACE_OBJECTS=1` で、作業リポジトリでも取り出し用のリポジトリでも使わない。
 
 <a name="d15"></a>
 
@@ -835,7 +835,7 @@ git commit -m "docs(KAD-233): record how the profile rules map to the design"
   - 定数: `BASE`、`INSTALLED = {"cc-tf-check": BASE / "cc-tf-check", "cc-tf-runner": BASE / "cc-tf-runner", "cc-tf-check.sb": BASE / "cc-tf-check.sb"}`、`RUNNER = BASE / "cc-tf-runner"`、`CONFIG = Path("/usr/local/etc/claude-tf/config")`、`OWNER = 0`、`TOP = Path("/")`、`SUDO = "/usr/bin/sudo"`、`ACCOUNT = "_tfcheck"`、`GIT`、`TIME_LIMIT = 580`、[D5](#d5) のラッパーの上限（`MAX_ENTRIES`・`MAX_TOTAL`・`MAX_PART`・`MAX_NAME`・`MAX_PROVIDER_FILES`・`MAX_PACK`・`MAX_CONFIG`・`MAX_MISE`・`MAX_LOCK`・`MAX_STDOUT`・`MAX_RELAY`・`MAX_RELAY_LINE`）、`NAME_PART`・`VERSION`・`OS_CPU`（ランナーと同じ）、`SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*\Z")`（cc-safe-push と同じ）、`PREFIX = "| "`、`EXIT_*`。
   - `class Denied(Exception)`: ランナーと同じく、`code` と `message` を持つ。
   - `class Config(NamedTuple)`: `git_common_dir: str`、`github: str`、`config_dir: str`、`terraform_version: str`
-  - `class TreeEntry(NamedTuple)`: `name: str`（tar の名前）、`kind: str`（`"dir"` か `"file"`）、`blob: str | None`（ファイルの blob の ID）
+  - `class TreeEntry(NamedTuple)`: `name: str`（tar の名前）、`kind: str`（`"dir"` か `"file"`）、`blob: str | None`（ファイルの blob の ID）、`size: int = 0`（ファイルの大きさ）。ディレクトリの `size` は 0 にする
   - `class TreeFiles(NamedTuple)`: `entries: list[TreeEntry]`（`work` の下の項目の、[D4](#d4) の順の一覧）、`mise: bytes`、`lock: bytes | None`。ロックファイルがなければ `lock` は `None` にする。
   - `class ProviderFile(NamedTuple)`: `name: str`（tar の名前）、`fd: int`、`size: int`
   - `class Providers(NamedTuple)`: `dirs: list[str]`（`mirror` の下のディレクトリの、行きがけ順の tar の名前）、`files: list[ProviderFile]`

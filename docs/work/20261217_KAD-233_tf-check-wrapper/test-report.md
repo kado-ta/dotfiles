@@ -98,6 +98,22 @@ Claude が、`claude/hooks/tests/test-cc-tf-profile.py` を、Claude Code の sa
 - Unix ソケットの 2 件と、`/private/tmp` に書く対照は、Claude Code の sandbox にブロックされたので、この試しでは確認できていない。
 - テストが作った実行ディレクトリは、`setUpClass` が途中で失敗したときも含めて、残らなかった。
 
+<a name="negative-first-wrapper"></a>
+
+### Task 3: ラッパー（2026-12-18）
+
+Claude が、`claude/hooks/tests/test-cc-tf-check.py` の 67 件のテストを、スタブのラッパーに対して `/usr/bin/python3 -B`（3.9.6）で動かした。Claude Code の sandbox の中で動かした。
+
+- 失敗したのは 49 件である。部分テストを含めて、`AssertionError` の失敗が 159 か所、ほかの例外のエラーが 9 か所だった。
+  - `AssertionError` の理由は、`Denied` が起きない（116 か所）、終了コードか標準出力の行が違う、段の値が違う、偽の sudo の記録か一時のディレクトリの記録が違う、のどれかだった。
+  - エラーの 9 か所は、スタブが、確認をしないまま `Denied` の代わりにほかの例外を起こしたものである。設定ファイルがない・ディレクトリ・UTF-8 でない・空白だけの行、`.git` が `gitdir:` の行のないファイル、`mise.toml` がない、構成のディレクトリがないかファイル、provider のディレクトリがない、の 9 つで、例外は `FileNotFoundError`・`IsADirectoryError`・`UnicodeDecodeError`・`ValueError`・`subprocess.CalledProcessError` だった。
+- 通ったのは 18 件である。名前が `_pass` で終わる 10 件と、`test_limits_match_runner`・`test_manifest_content`・`test_all_pass` と、スタブがもともと同じ振る舞いをする観測のテストの 5 件（`test_no_index_read`・`test_uses_commit_not_worktree`・`test_stderr_fragments`・`test_final_line_hashes`・`test_runner_denied_forwarded`）である。
+- 時間の上限とシグナルのテスト（`test_timeout_sends_sigterm`・`test_writer_not_joined`）は、スタブが上限を持たないので、偽の sudo が眠る 30 秒を待ってから失敗した。
+
+実装の後の 1 回目では、65 件が通り、2 件（`test_lock_no_providers_pass` の部分テスト `empty lock` と `test_name_not_ustar_denied`）が失敗した。2 件とも、テストが `infra` のディレクトリごとコミットし、作業ツリーの `infra/.terraform` もコミットに入れていたので、ラッパーが `terraform-dir` で中止していた。ラッパーの中止は正しいので、テストが変えたファイルだけをコミットするように、テストを直した。直した 2 件をスタブに対して動かし直してはいない。スタブは `.terraform` を確認しないので、結果は変わらないと推測する。
+
+直した後に、Claude が 67 件を同じ方法で 3 回続けて動かし、3 回とも 67 件すべてが通った（2026-12-18）。同じ日に、ランナーのテストの 50 件も通った。
+
 <a name="reviews"></a>
 
 ## レビューの記録
