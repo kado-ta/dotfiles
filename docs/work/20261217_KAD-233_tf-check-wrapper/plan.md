@@ -372,7 +372,7 @@ design への追加である。
 profile のテスト:
 
 - テストは、環境変数 `CC_TF_PROFILE` があればその値のパスの profile を、なければリポジトリの `claude/bin/cc-tf-check.sb`（テストのファイルからの相対パス）を使う。テストは、探査のための規則を profile に追加しない。ランナーは `CC_TF_PROFILE` を読まない。
-- テストは、小さな C の探査のプログラムを、準備で `/usr/bin/cc` でコンパイルして `<RUN>/mirror/bin/probe` に置き、検査の profile の中で動かす。探査のプログラムの操作は、`read`（ファイルを読む）・`list`（ディレクトリを一覧にする）・`write`（ファイルを作る）・`tcp`（IPv4 の TCP で接続する）・`unix-listen`（Unix ソケットで 1 回受ける）・`unix-send`（Unix ソケットで送る）・`exec`（実行する）の 7 つで、失敗は `perror` で標準エラーに出す。`tcp` は、接続が 2 秒で終わらなければ時間切れにする。テストは、探査のプログラムが profile の外で動くことを、先に確認する。最初の plan は Apple のコマンドをコピーして使う方法だったが、P8 が成り立たなかったので変えた（test-report の P8）。
+- テストは、小さな C の探査のプログラムを、準備で `/usr/bin/cc` でコンパイルして `<RUN>/mirror/bin/probe` に置き、検査の profile の中で動かす。探査のプログラムの操作は、`read`（ファイルを読む）・`list`（ディレクトリを一覧にする）・`write`（ファイルを作る）・`tcp`（IPv4 の TCP で接続する）・`unix-listen`（Unix ソケットで 1 回受ける）・`unix-send`（Unix ソケットで送る）・`exec`（実行する）の 7 つで、失敗は `perror` で標準エラーに出す。`read` は、読んだ中身を標準出力に出さない。実行ファイルを読んだときに、テストが標準出力を文字列にできずに失敗するためである。この点は、2026-12-18 の Codex の review 3 回目の F2 で直し、profile の外で探査のプログラムだけを試すテスト（`ProbeTests`）を追加した。`tcp` は、接続が 2 秒で終わらなければ時間切れにする。テストは、探査のプログラムが profile の外で動くことを、先に確認する。最初の plan は Apple のコマンドをコピーして使う方法だったが、P8 が成り立たなかったので変えた（test-report の P8）。
 - テストは、ブロックを、終了コードが 0 でないことと、標準エラーに `Operation not permitted` があることで判定する。テストは、対照が成功することも確認する。対照を作れない操作は、理由をテストのコメントに書く。
 - 段のテストは、`CC_TF_PROFILE_REQUIRED` が `probes` でなく、terraform のファイルがあるときにだけ動く。場所は、環境変数 `CC_TF_TERRAFORM` があればその値、なければランナーの `TF` である。段のテストは、ランナーの `write_cli_config`・`stage_env`・`STAGES` を使い、provider を使わない構成で、4 つの段が合格することを確認する。構成は `terraform_data` と `.tftest.hcl` で作る。
 - 環境変数 `CC_TF_PROFILE_REQUIRED` の値と、テストの振る舞い:
@@ -381,7 +381,7 @@ profile のテスト:
 | --- | --- | --- |
 | `1` | どのスキップも失敗にする。sandbox-exec を使えない、探査のプログラムをコンパイルできないか動かない、terraform がない、`/usr/local` の下にファイルがない、のどれでも失敗する | 人間がインストールの後に `mise run tf:profile-test` で実行する |
 | `probes` | 段のテストを、terraform があってもスキップする。`/usr/local` の下に通常のファイルがなければ、`test_usr_local_denied` は一覧の確認だけを行う。ほかのスキップは失敗にする | CI の macOS のジョブと、マージの後の手順の 3 の 2 回目の実行 |
-| ほかの値か、ないとき | どれもスキップしてよい | Claude Code の sandbox の中。sandbox-exec を入れ子にできないので、すべてスキップする |
+| ほかの値か、ないとき | どれもスキップしてよい | Claude Code の sandbox の中。sandbox-exec を入れ子にできないので、`ProbeTests` のほかは、すべてスキップする |
 
 <a name="d16"></a>
 
