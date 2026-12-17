@@ -13,7 +13,7 @@ Plan Mode の plan のレビューは、Crit プラグインの hook が ExitPla
 
 ## 1. 依頼ファイルを書く
 
-このセッションで Claude が書いたか変えた日本語の設計書・plan・仕様書をファイルのレビューで開くときは、依頼ファイルを書く前に、`~/.claude/rules/SKILL_ROUTING.md` の初見読みのレビューの項目のとおり、その文書をレビューに通したかを確かめる。通していなければ通し、採る指摘で文書を直し、採らなかった指摘を理由と一緒にチャットで伝えてから、依頼ファイルを書く。Claude が一部だけを変えた文書では、変えた箇所の指摘だけを採否の対象にする。一度通した文書は、直した後も、次のラウンドで開き直すときも、もう一度通さない。ブランチの差分のレビュー、push のレビュー、人間が書き Claude が変えずに開くだけの文書には当てはめない。
+このセッションで Claude が書いたか変えた日本語の設計書・plan・仕様書をファイルのレビューで開くときは、依頼ファイルを書く前に、`~/.claude/rules/SKILL_ROUTING.md` の初見読みのレビューの項目のとおり、その文書をレビューに読ませたかを確認する。読ませていなければ読ませ、採る指摘で文書を直し、採らなかった指摘を理由と一緒にチャットで伝えてから、依頼ファイルを書く。Claude が一部だけを変えた文書では、変えた箇所の指摘だけを採否の対象にする。一度読ませた文書は、直した後も、次のラウンドで開き直すときも、もう一度読ませない。ブランチの差分のレビュー、push のレビュー、人間が書き Claude が変えずに開くだけの文書には適用しない。
 
 作業ディレクトリ（git リポジトリの中）に、Write ツールで `.cc-crit-request.json` を書く。依頼ファイルは実行のたびに消えるので、毎回書く。
 
@@ -67,7 +67,7 @@ Plan Mode の plan のレビューは、Crit プラグインの hook が ExitPla
 
 ## 6. push のレビュー
 
-`cc-safe-push` と `cc-safe-pr create`・`edit` は、push のレビューで承認された HEAD・ブランチ・PR の文面だけを通す。push のたびに開く（PR を作った後の追加の push も）。
+`cc-safe-push` と `cc-safe-pr create`・`edit` は、push のレビューで承認された HEAD・ブランチ・PR の文面だけを許可する。push のたびに開く（PR を作った後の追加の push も）。
 
 ```json
 {"push": {"since": "<前に push したコミットの SHA>", "pr": {"title": "fix: …", "body": "…", "base": "main", "draft": false}}}
@@ -77,10 +77,10 @@ Plan Mode の plan のレビューは、Crit プラグインの hook が ExitPla
 - `pr`: PR を作るか編集する push で書く。値は、後で書く `.cc-pr-request.json` と同じにする（1 文字でも違えば `cc-safe-pr` が拒否する）。`edit` だけに使うときも `title` と `body` を両方書く。PR を作らない push では省く。
 - `files` と一緒には書けない。
 
-実行は 2 と同じ。crit は、コミットの範囲の差分と、公開されるもの一覧（`.cc-crit-push/PUSH.md`。外から入る値はコードスパンか囲みの中にある。変わるファイルのすべてと画面に出る件数、範囲のコミットの生のテキスト、途中のコミットにだけある変更と削除、mode の変化と symlink の先、見えない文字の場所、PR の文面）を見せる。一覧は表示のためだけのもので、push されない。ユーザーには、「Commits でコミットを絞り込まず、空白を無視する表示をオフにして、画面のファイルの数が一覧の見出しの「画面に出る」件数と合うことと、すべてのファイルと一覧を確かめてから Finish Review を押してください」と伝える（cc-crit は、画面で何を表示したかを確かめられない）。
+実行は 2 と同じ。crit は、コミットの範囲の差分と、公開されるもの一覧（`.cc-crit-push/PUSH.md`。外から入る値はコードスパンかフェンスのコードブロックの中にある。変わるファイルのすべてと画面に出る件数、範囲のコミットの生のテキスト、途中のコミットにだけある変更と削除、mode の変化と symlink の先、見えない文字の場所、PR の文面）を見せる。一覧は表示のためだけのもので、push されない。ユーザーには、「Commits でコミットを絞り込まず、空白を無視する表示をオフにして、画面のファイルの数が一覧の見出しの「画面に出る」件数と合うことと、すべてのファイルと一覧を確認してから Finish Review を押してください」と伝える（cc-crit は、画面で何を表示したかを確認できない）。
 
 - 出力の最後に `APPROVED FOR PUSH: <OWNER/REPO> <branch> <SHA の 12 桁>` が出たら、承認された。HEAD を変えずに、`cc-safe-push`、`cc-safe-pr create`（または `edit`）の順に、確認を求めずに実行する。
-- `approved: false` でコメントが返ったら、4 の返信は使わない。直して下の進め方でコミットに入れ、依頼を書き直して開き直す。毎回新しいレビューになり、前の回のコメントは出ないので、直したことはチャットで短く伝える。
+- `approved: false` でコメントが返ったら、4 の返信は使わない。直して下の進め方でコミットに含め、依頼を書き直して開き直す。毎回新しいレビューになり、前の回のコメントは出ないので、直したことはチャットで短く伝える。
 - 承認の後に HEAD が変わったら（ユーザーの amend を含む）、開き直す。
 
 <a name="no-extra-commits"></a>
@@ -88,27 +88,27 @@ Plan Mode の plan のレビューは、Crit プラグインの hook が ExitPla
 ### コミットを増やさない進め方
 
 - 中身のやり取りは、1〜5 のブランチの差分のレビュー（`{}`）で行う。往復の修正はコミットせず、作業ツリーに置いたまま次のラウンドを開く。
-- 最初の push の前: push のレビューの前に、修正を既存の論理的なコミットに入れる。コミットが 1 つなら、ステージして `git commit --amend` する。複数なら、作業ツリーのファイルを書き戻さない方法でまとめる（`git reset --soft <base>` の後に、まとまりごとにパスを指定してコミットし直す）。dotfiles では rebase を使わない（sandbox が書き込みを止めるファイルで途中で止まる）。1 つのファイルの変更を複数のコミットに分けられないときは、1 つにまとめる。
-- 最初の push の後: `cc-safe-push` は force push しないので、push 済みのコミットはまとめ直さない。修正ごとに新しいコミットを 1 つ（論理的に分かれるならそれぞれ 1 つ）足す。
+- 最初の push の前: push のレビューの前に、修正を既存の論理的なコミットに含める。コミットが 1 つなら、ステージして `git commit --amend` する。複数なら、作業ツリーのファイルを書き戻さない方法でまとめる（`git reset --soft <base>` の後に、まとまりごとにパスを指定してコミットし直す）。dotfiles では rebase を使わない（sandbox が書き込みをブロックするファイルで途中で失敗する）。1 つのファイルの変更を複数のコミットに分けられないときは、1 つにまとめる。
+- 最初の push の後: `cc-safe-push` は force push しないので、push 済みのコミットはまとめ直さない。修正ごとに新しいコミットを 1 つ（論理的に分かれるならそれぞれ 1 つ）追加する。
 - 小さな変更では、ブランチの差分のレビューを省いて、push のレビューだけにしてよい。
 
 <a name="failures"></a>
 
 ## 失敗したとき
 
-- 終了コード 2（`DENIED`）: 理由を読んで伝える。依頼ファイルの形式、リポジトリの外のファイル、範囲内のポートを crit 以外が使っている、`denyRead` を `cc-crit.sb` が覆っていない、`cc-crit` がインストールされていない、などがある。再実行するときは依頼ファイルを書き直す。
+- 終了コード 2（`DENIED`）: 理由を読んで伝える。依頼ファイルの形式、リポジトリの外のファイル、範囲内のポートを crit 以外が使っている、`denyRead` を `cc-crit.sb` がカバーしていない、`cc-crit` がインストールされていない、などがある。再実行するときは依頼ファイルを書き直す。
 - 終了コード 1（`FAILED`）で `run cc-crit alone` と出た: 連結や前置きがあって sandbox の中で動いた。単独で実行し直す。
 - `cc-crit` がない: インストールは dotfiles の `claude/README.md` の cc-crit の節にあり、人間が `sudo` で行う。
-- 1 ラウンド目の待機を途中で止めた（バックグラウンドのタスクの停止など）: crit が daemon も止める。付いたコメントはレビューのファイルに残るので、1 から実行し直せば開き直せる。2 ラウンド目以降に止めたときは、daemon は残る。push のレビューは毎回新しい写しで開くので、止めたレビューのコメントは引き継がれない。
+- 1 ラウンド目の待機を途中で中断した（バックグラウンドのタスクの停止など）: crit が daemon も停止する。付いたコメントはレビューのファイルに残るので、1 から実行し直せば開き直せる。2 ラウンド目以降に中断したときは、daemon は残る。push のレビューは毎回新しいコピーで開くので、中断したレビューのコメントは引き継がれない。
 - push のレビューで、`APPROVED FOR PUSH:` が出ずに `this was a push review. Do not reply` が出た（終了コードは 0 のことが多い）: コメントが残ったか、承認と判定できなかった。4 の返信は使わず、直して新しい push のレビューを開く。
 - push のレビューの拒否（2）:
   - `since must be an ancestor of HEAD`: `since` が HEAD の祖先でない。
   - `cannot find the base branch in origin`: origin の既定のブランチ（または `pr.base`）の remote-tracking ref がない。`git fetch` するか、`since` を書く。
-  - `submodule changes cannot be pushed from Claude`・`binary files cannot be pushed from Claude`: サブモジュールの参照の追加・変更と、GitHub に新しく出る NUL を含むファイル（途中のコミットにだけあるもの、symlink も。base がすでに持つものは除く）は、画面で中身を確かめられないので、人間がターミナルで push する。
+  - `submodule changes cannot be pushed from Claude`・`binary files cannot be pushed from Claude`: サブモジュールの参照の追加・変更と、GitHub に新しく出る NUL を含むファイル（途中のコミットにだけあるもの、symlink も。base がすでに持つものは除く）は、画面で中身を確認できないので、人間がターミナルで push する。
   - `file names crit cannot show`: UTF-8 でない名前、NFC でない名前、制御文字を含む名前、「:」で始まる名前は、crit の画面で中身を取り損ねるので、人間がターミナルで push する。
-  - `files crit does not show`: crit は拡張子（`.svg`・`.png`・`.pdf`・`.bin`・`.zip` など）だけで画面からファイルを外すので、その拡張子のファイルを足すか変える push は、人間がターミナルで push する。
-  - `empty directories (empty trees) cannot be pushed from Claude`: 空のディレクトリ（空の木）は名前だけが公開され、画面にも一覧にも出ないので、人間がターミナルで push する。通常の `git add` では作られない。
-  - `the previous Crit approval could not be removed`: 前の承認の記録を消せなかった。`~/.cc-crit/approvals` の状態を人間に確かめてもらう。
+  - `files crit does not show`: crit は拡張子（`.svg`・`.png`・`.pdf`・`.bin`・`.zip` など）だけで画面からファイルを除外するので、その拡張子のファイルを追加するか変える push は、人間がターミナルで push する。
+  - `empty directories (empty trees) cannot be pushed from Claude`: 空のディレクトリ（空のツリー）は名前だけが公開され、画面にも一覧にも出ないので、人間がターミナルで push する。通常の `git add` では作られない。
+  - `the previous Crit approval could not be removed`: 前の承認の記録を消せなかった。`~/.cc-crit/approvals` の状態を人間に確認してもらう。
   - `.cc-crit-push is reserved`: その名前のディレクトリ（大文字・小文字、全角、記号や空白だけが違う名前も。base から残っているものも）は、push のレビューの一覧のために空けておく。
   - `adding the listing changes how crit pairs renames`: 一覧のファイルが、範囲で消したファイルの名前の変更の相手に組まれるなどして、画面のファイルが一覧と合わなくなる。人間がターミナルで push する。
   - `cc-safe-push and cc-safe-pr must be installed`: 2 つのラッパーが `/usr/local/libexec/claude-push/` に入っていない。
