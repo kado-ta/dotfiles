@@ -61,7 +61,7 @@ Salesforce Extensions for VS Code（Apex Language Server）を動かすための
 | Eclipse Temurin            | 採用   | Salesforce のドキュメントで入手先として Adoptium が案内されている。提供元が特定企業に依存しない |
 | Amazon Corretto            | 代替可 | 機能的な差はほぼない。AWS 上の本番で Java を動かす場合は、そちらに揃える選択肢もある            |
 | Oracle JDK 21              | 不採用 | 2026 年 10 月以降の更新は Java SE OTN ライセンスでの提供になった                                |
-| mise の省略形（`java@21`） | 不採用 | ベンダーが OpenJDK（jdk.java.net のビルド）になり、次のリリースが出ると更新が止まる             |
+| mise の省略形（`java@21`） | 不採用 | ベンダーが OpenJDK（jdk.java.net のビルド）になり、次のリリースが出ると更新が停止する           |
 
 <a name="review-triggers"></a>
 
@@ -222,7 +222,7 @@ mise uninstall java@<mise ls で表示されたバージョン>
 
 | 症状                                                     | 確認・対処                                                                                                                     |
 | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| 「unsupported Java version」と表示される                 | `salesforcedx-vscode-apex.java.home` が 21 を指しているか確認する。そのパスにある `bin/java -version` を実行して確かめる       |
+| 「unsupported Java version」と表示される                 | `salesforcedx-vscode-apex.java.home` が 21 を指しているか確認する。そのパスにある `bin/java -version` を実行して確認する       |
 | 出力のドロップダウンに Apex Language Server が出てこない | `sfdx-project.json` があるディレクトリを、ルートフォルダとして開いているか確認する                                             |
 | `/usr/libexec/java_home -V` に temurin-21 が出てこない   | `ls -la /Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/` で、リンク先が存在するか確認する                           |
 | mise のインストール先に `Contents/Contents` ができている | `-n` を付けずに `ln -s` を再実行したことが原因。`rm ~/.local/share/mise/installs/java/temurin-21/Contents/Contents` で削除する |

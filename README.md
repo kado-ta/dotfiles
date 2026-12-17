@@ -58,7 +58,7 @@ Finder で `init.command` をダブルクリックする（ターミナルから
 | 12  | `obsidian/setup.sh`    | Obsidian の設定を Vault（`~/Obsidian/main/.obsidian/`）にリンクする。Vault を作成し、Obsidian を閉じてから実行する              |
 
 > [!NOTE]
-> `bin/setup_brew.sh`・`zsh/setup_plugins.sh` 以外は、git worktree の中から実行すると、何もせずにエラーで終了する。リンクが worktree を指し、worktree を消すと警告なしに切れるため。誤操作を防ぐためのもので、この判定を含まない古いブランチの worktree では止まらない。worktree のスクリプトは実行せず、`~/dotfiles` のものを実行する（`setup.command` は常に `~/dotfiles` のものを実行する）。
+> `bin/setup_brew.sh`・`zsh/setup_plugins.sh` 以外は、git worktree の中から実行すると、何もせずにエラーで終了する。リンクが worktree を指し、worktree を消すと警告なしに切れるため。誤操作を防ぐためのもので、この判定を含まない古いブランチの worktree では停止しない。worktree のスクリプトは実行せず、`~/dotfiles` のものを実行する（`setup.command` は常に `~/dotfiles` のものを実行する）。
 
 <a name="setup-manual"></a>
 
@@ -68,19 +68,19 @@ Finder で `init.command` をダブルクリックする（ターミナルから
 
 1. **AWS CLI の設定**: `aws/link.sh` が作成した `aws/config` と `aws/credentials` を編集する（[aws/README.md](aws/README.md#setup)）。
 2. **AWS Session Manager プラグイン**: Staging / Production 環境への SSH 接続に使う（[aws/README.md](aws/README.md#session-manager)）。
-3. **dotfiles の mise の設定の信頼**: グローバルの設定の paranoid により、`~/dotfiles/mise.toml` は信頼するまで読み込まれず、`mise run` のタスクが動かない。ファイルの全体を確かめてから `mise trust ~/dotfiles/mise.toml` を実行する。中身が変わると信頼が外れるので、pull で変わったらやり直す（[zsh/README.md](zsh/README.md#project-env-trust)）。
+3. **dotfiles の mise の設定の信頼**: グローバルの設定の paranoid により、`~/dotfiles/mise.toml` は信頼するまで読み込まれず、`mise run` のタスクが動かない。ファイルの全体を確認してから `mise trust ~/dotfiles/mise.toml` を実行する。中身が変わると信頼が無効になるので、pull で変わったらやり直す（[zsh/README.md](zsh/README.md#project-env-trust)）。
 4. **cc-safe-push**: Claude Code からの push に必要。`sudo` でインストールする。1Password の SSH Agent と、`~/.ssh/known_hosts` の github.com などの前提もリンク先にある（[claude/README.md](claude/README.md#cc-safe-push-install)）。
 5. **cc-safe-pr**: Claude Code からの PR の作成・編集に必要。4 の後に `sudo` でインストールする。`gh auth login` の認証を使う（[claude/README.md](claude/README.md#cc-safe-pr-install)）。
 6. **cc-crit**: Claude Code から Crit のレビュー（push の承認も）を開くのに必要。4・5 の後に、profile を先にして `sudo` でインストールし、`cmp` と `mise run crit:profile-test` まで行う（[claude/README.md](claude/README.md#cc-crit-install)）。
 7. **sandbox の中の gh の読み取りトークン**: owner ごとの読み取り専用トークンを `~/.config/cc-gh-read/` に置く。置かないと、sandbox の中の `gh` と git は private リポジトリを読めない（[claude/README.md](claude/README.md#gh-read-token-setup)）。
-8. **固定したプラグインの確かめ**: `claude/setup.sh` はサードパーティのマーケットプレイスのプラグイン（crit など）を入れず、セッションの開始の後に Claude Code が入れる見込み。`claude --version` が 2.1.341 以上であることと、`settings.json` で固定したコミットで入ったことを確かめる。確かめ終わるまで、普段の作業に使わない（[claude/README.md](claude/README.md#marketplace-pins-verify)）。
-9. **workbook-intake の受取用フォルダ**: `~/Dev/workbook_intake` をほかの用途に使っていないことを確かめる。使っていると、その中を Claude から読み書きできなくなる。プラグインを使う Mac では、続けて使うプロジェクトで入れる（[claude/README.md](claude/README.md#workbook-intake-all-macs)）。
-10. **gcloud のログイン**: `setup.command` が `gcloud-cli` を入れるが、ログイン（`gcloud auth login`）は 6 の後に行う。Claude と cc-crit の crit から読ませないのは既定の設定の場所 `~/.config/gcloud` だけなので、ログインの前に、`CLOUDSDK_CONFIG` が設定されていないことと、`~/.config` と `~/.config/gcloud` が symlink でない実ディレクトリであることを確かめる。
+8. **固定したプラグインの確認**: `claude/setup.sh` はサードパーティのマーケットプレイスのプラグイン（crit など）をインストールせず、セッションの開始の後に Claude Code がインストールする見込み。`claude --version` が 2.1.341 以上であることと、`settings.json` で固定したコミットで入ったことを確認する。確認が終わるまで、普段の作業に使わない（[claude/README.md](claude/README.md#marketplace-pins-verify)）。
+9. **workbook-intake の受取用フォルダ**: `~/Dev/workbook_intake` をほかの用途に使っていないことを確認する。使っていると、その中を Claude から読み書きできなくなる。プラグインを使う Mac では、続けて使うプロジェクトでインストールする（[claude/README.md](claude/README.md#workbook-intake-all-macs)）。
+10. **gcloud のログイン**: `setup.command` が `gcloud-cli` をインストールするが、ログイン（`gcloud auth login`）は 6 の後に行う。Claude と cc-crit の crit から読ませないのは既定の設定の場所 `~/.config/gcloud` だけなので、ログインの前に、`CLOUDSDK_CONFIG` が設定されていないことと、`~/.config` と `~/.config/gcloud` が symlink でない実ディレクトリであることを確認する。
 11. **Codex の設定の反映**: `codex-config-sync` で `~/.codex/config.toml` に反映する（[codex/README.md](codex/README.md#setup)）。
 12. **Obsidian のプラグイン**: コミュニティプラグインをインストールし、同期・バックアップを設定する（[obsidian/README.md](obsidian/README.md#setup)）。
 13. **Salesforce 拡張用の JDK**: mise でインストールした JDK をリンクし、VSCode を設定する（[mise/JAVA.md](mise/JAVA.md#jvm-symlink)）。
 14. **Salesforce CLI のプラグイン**: `mise run sf:plugins` でインストールする（[config/README.md](config/README.md#sf-plugins)）。
-15. **手元の状態の確かめ**: 最後に、`~/dotfiles` を main ブランチにしたまま `mise run local:check` を実行し、リンクとコピーが main と一致することと、Ghostty と herdr の設定が通ることを確かめる。
+15. **ローカルの状態の確認**: 最後に、`~/dotfiles` を main ブランチにしたまま `mise run local:check` を実行し、リンクとコピーが main と一致することと、Ghostty と herdr の設定が通ることを確認する。
 
 <a name="directory-structure"></a>
 

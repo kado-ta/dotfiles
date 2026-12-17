@@ -344,6 +344,7 @@
     ]
   },
   "model": "opus[1m]",
+  "tui": "fullscreen",
   "disabledMcpjsonServers": [
     "playwright"
   ],
