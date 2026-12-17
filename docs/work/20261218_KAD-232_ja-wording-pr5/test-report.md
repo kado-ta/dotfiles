@@ -13,7 +13,7 @@ KAD-232 の PR 5 の、[plan](plan.md) の Task の結果を記録する。語�
 
 2026-12-18 に、a2822e8（Task 1 のコミット）の作業ツリーで数えた。a2822e8 は、1e0af4c から PR 4 の作業文書だけを変えたので、範囲の文書は 1e0af4c と同じである。
 
-`python3 -I -B <scratchpad>/kad232_check5.py .` の結果は `total=379` だった。語ごとの件数は次のとおりで、plan の[範囲](plan.md#scope)の節と同じだった。ファイルごとの件数も、範囲の節の表と同じだった。
+`python3 -I -B <scratchpad>/kad232_check5.py .` の結果は `total=379` だった。語ごとの件数は次のとおりで、plan の[範囲](plan.md#scope)の節と同じだった。ファイルごとの件数も、範囲の節の表と同じだった。この件数は、Task 4 で「つなぐ」の正規表現を広げる前のもので、広げた正規表現では 10 か所多い（[Task 4](#per-task-4) の節）。
 
 | 語 | 件数 |
 | --- | --- |
@@ -236,6 +236,7 @@ plan の Task 2 の Step 3 と Step 4 の数は、次のとおりだった。
 | ルートの `CLAUDE.md` | 109 | 正規版 | K11 |
 | `obsidian/snippets/README.md` | 54 | デスクトップ版 | K11 |
 | `zsh/README.md` | 177 | Homebrew 版 | K11 |
+| `claude/skills/ja-doc-writing/EXAMPLES.md` | 70 | 30 日後に消す | K7。直す前の悪い例文。Task 6 で「削除する」にしたが、人間が 2026-12-18 に元に戻すと決めた（[Task の後](#after-tasks)） |
 
 <a name="rebuilt"></a>
 
@@ -279,8 +280,47 @@ F 表と G 表の使い分けのどれにも該当しない表記と、選んだ
 
 | ファイル | 行 | 今の表記 | 選んだ表記 | 理由 |
 | --- | --- | --- | --- | --- |
-| `claude/README.md` | 110 | 中身を消さないよう | 中身を失わないよう | F3 の「削除する」では、すぐ後の「削除せずに」と同じ語が続く。`setup.sh` がファイルを削除しないことで、人間が中身を失わないという意味は変わらない |
+| `claude/README.md` | 110 | 中身を消さないよう | 中身が失われないよう | F3 の「削除する」では、すぐ後の「削除せずに」と同じ語が続く。Task 3 では「中身を失わないよう」にしたが、最終レビューが、この列の主語の `setup.sh` が中身を失うとも読めると指摘したので、受け身にした。`setup.sh` がファイルを削除しないことで中身が残るという意味は変わらない |
 | `claude/skills/security-plan/PITFALLS.md` | 59 | 環境を消して動かし | 環境を空にして動かし | 消す対象は、テストを動かすプロセスの環境変数である。F3 の「削除する」で「環境を削除して」と書くと、実行の環境（マシンやデプロイ先）をなくす意味にも読める。「空にする」は、環境変数を 1 つも引き継がずに動かす意味を変えない |
+
+人間は 2026-12-18 に、2 件とも、この表の「選んだ表記」にすると決めた。
+
+<a name="after-tasks"></a>
+
+## Task の後の確認と直し
+
+2026-12-18 に、Claude が、plan の [Task の後](plan.md#after-tasks)の手順 1・2 を行った。
+
+最終レビューとして、Claude は、Opus のモデルのレビュワーに、1e0af4c..53ebf14 の差分と plan・test-report・台帳を読ませた。レビュワーの判定は「Ready to merge: Yes」で、Critical と Important の指摘はなく、Minor の指摘が 6 件あった。Claude は、gstack の `/review` も実行した。`/review` の結果は、INFORMATIONAL が 2 件（`claude/skills/security-plan/PITFALLS.md` の 50 行目と、`claude/skills/ja-doc-writing/EXAMPLES.md` の 70 行目）で、CRITICAL はなかった。Codex は無効（`CODEX_MODE: disabled`）だった。
+
+Claude は、表記の選択にあたる指摘を 4 つの質問にまとめ、人間に聞いた。人間は 2026-12-18 に、4 つとも推奨の案を選んだ。Claude は、次の表のとおり直した。行番号は 1e0af4c のもので、53ebf14 でも同じである。
+
+| 質問 | ファイル | 行 | 53ebf14 の表記 | 直した表記 |
+| --- | --- | --- | --- | --- |
+| 表にない使い分け | `claude/README.md` | 110 | 中身を失わないよう | 中身が失われないよう |
+| 自動詞・辞書形 | `claude/README.md` | 149 | `update-skills.sh` で上がるので | `update-skills.sh` で更新されるので |
+| 自動詞・辞書形 | `.claude/rules/CLAUDE_CONFIG.md` | 238 | 上がらず、crit は CLI だけが上がる | 更新されず、crit は CLI だけが更新される |
+| 自動詞・辞書形 | `claude/SKILL_INVENTORY.md` | 78 | `on` のまま入るので | `on` のままインストールされるので |
+| 自動詞・辞書形 | `claude/SKILL_INVENTORY.md` | 114 | `on` で入る | `on` でインストールされる |
+| 自動詞・辞書形 | `claude/SKILL_INVENTORY.md` | 339 | この文書に載っているか | この文書に記載されているか |
+| 自動詞・辞書形 | `claude/SKILL_INVENTORY.md` | 351 | `on` のまま入るので | `on` のままインストールされるので |
+| 自動詞・辞書形 | `claude/SKILL_INVENTORY.md` | 351 | 新しい名前が `on` で入るので | 新しい名前のスキルが `on` でインストールされるので |
+| 自動詞・辞書形 | `.claude/skills/sync-skill-docs/SKILL.md` | 31 | `on` のまま入る | `on` のままインストールされる |
+| 悪い例文 | `claude/skills/ja-doc-writing/EXAMPLES.md` | 70 | 30 日後に削除する | 30 日後に消す |
+| 読みやすさ | `claude/skills/security-plan/PITFALLS.md` | 50 | 防御を削除する前に削除する順番にする | 防御を削除する前に、許可を削除する順番にする |
+| 読みやすさ | `claude/skills/crit-review/SKILL.md` | 64 | 同じ daemon に接続され、 | 同じ daemon に接続し、 |
+| 読みやすさ | `.claude/rules/CLAUDE_CONFIG.md` | 91 | 1Password のアプリに接続されない | 1Password のアプリに接続できない |
+
+- `claude/SKILL_INVENTORY.md` の 351 行目の 2 つ目は、名前がインストールされると読めないように、「新しい名前のスキルが」とした。
+- `claude/skills/security-plan/PITFALLS.md` の 50 行目は、削除する対象が括弧の外の「戻した後に残る許可」なので、同じ文の語から「許可を」を補った。
+- `.claude/rules/CLAUDE_CONFIG.md` の 91 行目は、sandbox が `op` の通信を拒否する事実に合わせ、「接続できない」とした。
+- `claude/skills/ja-doc-writing/EXAMPLES.md` の 70 行目は、直す前の悪い例文で、「退会」の別名に「削除」が混ざることを示すためのものである。「削除」が 2 つの意味にならないよう、元の「消す」に戻し、点検スクリプトの出力しない文字列に追加した。
+- 同じ自動詞でも、別の意味の箇所は変えていない。`claude/SKILL_INVENTORY.md` の 6 行目の「コンテキストには載らない」は読み込まれない意味、`obsidian/SYNC_BACKUP.md` の 116 行目の「上がっていない」はアップロードの意味である。
+
+最終レビューの Minor のうち、質問にしなかった 2 件は、次のとおり扱った。
+
+- Task 1 は、PR 4 の作業文書の `status` の 2 行を、Edit ツールではなく `sed` で変えた。全体の制約の「Edit ツールで変える」から外れるが、変えたのは 2 行だけで、`git diff --stat` で差分を確認した。台帳にも記録している。
+- 「変える前」の節の `total=379` が、広げる前の正規表現の件数であることを、その節に追記した。
 
 <a name="checks"></a>
 
@@ -312,3 +352,9 @@ Step 3 の 7 つの検査とテストは、1 つずつ実行し、すべて期�
 | `git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' \| xargs -0 shellcheck -S warning` | 終了コード 0 |
 | `actionlint` | 終了コード 0 |
 | `zizmor --offline .` | 終了コード 0、`No findings to report.` |
+
+[Task の後の確認と直し](#after-tasks)の直しの後、2026-12-18 に、Claude が、53ebf14 に直しを加えた作業ツリーで、Task 10 の Step 1〜3 をもう一度実行した。結果は 1 回目と同じだった。
+
+- Step 1: `total=0`。
+- Step 2: 別の語の行は合計 41 行、「停止」は 15 行に 22 か所、「終了する」などは 29 行に 34 か所で、ファイルごとの数も 1 回目と同じ。アンカーの行の差分と、変える前の 8 つの見出しの文字列は、どちらも出力がなかった。直した 9 か所の自動詞・辞書形（「上がる」「`on` のまま入る」「`on` で入る」「載っている」）は、4 本のファイルに残っていない。
+- Step 3: 7 つとも期待どおり。`test-skills-check.py` は 28 件が `OK`、`skills-check.py check` は `RESULT: no differences`、`test-check-repo.py` は 370 件が `OK`、ほかの 4 つは終了コード 0。
