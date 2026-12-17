@@ -23,14 +23,42 @@ created: 2026-12-17
 | D4 の前提。Python 3.9.6 の `tarfile` は、各部分が 100 バイト以下で全体が 255 バイトの名前でも、USTAR の欄に分けられなければ `ValueError` を起こす | 2026-12-18 | 成り立った。`work/` と、100・100・48 バイトの部分を並べた 255 バイトの名前で、`TarInfo.tobuf` が `name is too long` の `ValueError` を起こした。ディレクトリの名前には、`tarfile` が末尾に `/` を付けることも確認した |
 | P4. エージェントが sandbox の中で行う `terraform init` は、provider を起動しない | 2026-12-18 | 成り立った。Claude Code の sandbox の中で、`hashicorp/null` 3.2.4 だけを使う構成に、terraform 1.17.3 の `init -backend=false -input=false` を `TF_LOG=trace` で実行した。CLI 設定は `/dev/null`、plugin cache は空にした。init は終了コード 0 で終わり、provider を `.terraform/providers` にインストールし、ロックファイルを書いた。trace のログ（86 行）に、plugin を起動した行（`starting plugin`）はなかった。比べるために実行した `validate` は、plugin を起動しようとし、Unix ソケットの bind が `operation not permitted` で失敗して、終了コード 1 で終わった |
 | P5. 検査用アカウントが入っているグループのうち、専用の主グループのほかのグループには、どれも人間のアカウントがメンバーとして入っている | 2026-12-18 | 成り立った。専用の主グループのほかに 6 つのグループがあり、6 つとも人間のアカウントのグループの一覧にあった。plan の Step 3 の `dseditgroup -o checkmember` は、sandbox の中では `getNodeRef failed to obtain a node reference` で失敗したので、代わりに `id -G` で 2 つのアカウントのグループの一覧を得て、グループごとに照合した。グループの名前は KAD-233 にある |
-| P11. 段 2 の `terraform init` は、filesystem mirror の展開した形の provider も、ロックファイルのハッシュと照合する | 2026-12-18 | 成り立った。ただし、ロックファイルの書き方による例外が 1 つある。例外の条件と対応の案は KAD-233 にある。Claude が `docs-researcher` で、HashiCorp の公式文書と terraform 1.17.3 のソースを読んだ。実機では計測していないので、マージの後の手順の 7 で計測する。dependency-lock の文書は、init がインストールするパッケージを、ロックファイルのハッシュの少なくとも 1 つと照合し、どれとも一致しなければエラーにすると書いている。init の文書は、`-lockfile=readonly` でもハッシュを照合すると書いている。CLI 設定の文書は、展開した形の provider を、mirror のディレクトリへの symlink でインストールすると書いている。この symlink の先は、検査の profile が実行を許可する `RUN/mirror` の下にある |
+| P11. 段 2 の `terraform init` は、filesystem mirror の展開した形の provider も、ロックファイルのハッシュと照合する | 2026-12-18 | 成り立った。ただし、ロックファイルの書き方による例外が 1 つある。例外の条件は KAD-233 にある。人間が 2026-12-18 に、例外の対応として、plan の D8 のロックファイルの条件 7 を追加すると決めた。Claude が `docs-researcher` で、HashiCorp の公式文書と terraform 1.17.3 のソースを読んだ。実機では計測していないので、マージの後の手順の 7 で計測する。dependency-lock の文書は、init がインストールするパッケージを、ロックファイルのハッシュの少なくとも 1 つと照合し、どれとも一致しなければエラーにすると書いている。init の文書は、`-lockfile=readonly` でもハッシュを照合すると書いている。CLI 設定の文書は、展開した形の provider を、mirror のディレクトリへの symlink でインストールすると書いている。この symlink の先は、検査の profile が実行を許可する `RUN/mirror` の下にある |
 | P6. Python 3.9 の `os.scandir` に記述子を渡せ、`os.open`・`os.stat` の `dir_fd` と、`os.chflags`・`os.chmod` の `follow_symlinks=False` が macOS で使える | 2026-12-18 | 成り立った。Command Line Tools の Python 3.9.6 で、`$TMPDIR` の下のディレクトリに対して確認した。`os.open` と `os.stat` は `dir_fd` でファイルを開けた。`os.scandir` は記述子を受け取った。symlink に `follow_symlinks=False` で `os.chflags` と `os.chmod` を実行しても、symlink の先のファイルのフラグと権限は変わらなかった。この Python には `os.waitid` がない。`os.WNOWAIT` と `signal.pthread_sigmask` はある。そのため、ランナーは、段の直接の子の終了を `Popen.poll()` で知り、その後にプロセスのグループに `SIGKILL` を送る |
+| P8. コピーした Apple のコマンドが、実行ディレクトリの下で動く | 2026-12-18 | 成り立たなかった。Claude Code の sandbox の中で、`/bin/cat`・`/bin/ls`・`/usr/bin/touch`・`/usr/bin/nc`・`/usr/bin/env` を `shutil.copyfile` で `$TMPDIR` の下にコピーして起動すると、5 つとも SIGKILL（終了コード -9）で終了した。`/usr/bin/true` だけは動いた。コピーしたファイルの `codesign -v` は 5 つとも通った。sandbox の拒否なら `Operation not permitted` になるので、macOS が、システムのボリュームの外から起動された Apple のバイナリを強制終了したと推測する。原因は確認していない。`/usr/bin/cc` でコンパイルしたプログラム（ad-hoc の署名）は、同じ場所で動いた。plan の P8 の「覆ったとき」のとおり、profile のテストの探査を、コンパイルした探査のプログラムに変えた（plan の D15） |
 
 P11 の出典（2026-12-18 に確認した）:
 
 - https://developer.hashicorp.com/terraform/language/files/dependency-lock
 - https://developer.hashicorp.com/terraform/cli/commands/init
 - https://developer.hashicorp.com/terraform/cli/config/config-file
+
+<a name="profile-mapping"></a>
+
+## 検査の profile の規則と design の対応
+
+plan の Task 2 の Step 1 で、Claude が 2026-12-18 に、`claude/bin/cc-tf-check.sb` の規則を 1 つずつ、design の 6 章の表の行と照合した。profile は、P2 の計測で 4 つの段が合格した下書きの profile の規則に、plan の Step 1 の 6 行を追加したものである。2 つの profile の規則の行を比べ、違いがこの 6 行だけであることを確認した。
+
+| profile の規則 | design の 6 章の表の行 |
+| --- | --- |
+| `(debug deny)` と `(deny default)` | 表の前の文と、表の後の 1 つ目の項目 |
+| `process-exec`（`TF`・`RUN/mirror`・`RUN/work/.terraform/providers`） | 実行 |
+| `process-fork`、`process-info*` と `signal`（`same-sandbox`） | プロセス |
+| `file-read*` の `/` | 起動 |
+| `file-map-executable` の 9 つの場所 | 起動 |
+| `file-read-data` と `file-write-data` の `/dev/fd` の下 | 読み取り |
+| `ipc-posix-shm-read*` の `apple.shm.notification_center` | Mach |
+| `mach-lookup` の 6 つの名前 | Mach |
+| `sysctl-read` の 41 の名前と接頭辞 | sysctl。cc-crit.sb の一覧と同じであることを、名前の集合の比較で確認した |
+| `file-read*` の `/System`・`/usr`・`/private/etc`・`/private/var/db/timezone`・`/dev` の 6 つ・`RUN` | 読み取り |
+| `deny file-read*` の `/usr/local` と、`file-read*` の `TF` | 読み取りの「`/usr/local` の下は、`TF` のほかは許可しない」 |
+| `file-read-metadata` の `/usr/local`・`/usr/local/libexec`・`/usr/local/libexec/claude-tf` | 読み取り。`TF` までのパスの途中のディレクトリである。plan の Step 1 が決めた規則で、design の表の途中のディレクトリの一覧にはない |
+| `file-read-metadata` の 7 つの途中のディレクトリ | 読み取り |
+| `file-write*` の `RUN`・`/dev/null`・`/dev/dtracehelper` | 書き込み |
+| `file-ioctl` の `/dev/null`・`/dev/dtracehelper` | 書き込み。下書きの profile にあり、design の表になかった。人間が 2026-12-18 に、design の表に追加すると決めた。cc-crit.sb にも同じ規則があり、Apple の `/System/Library/Sandbox/Profiles/system.sb` も `/dev/dtracehelper` への ioctl を許可している |
+| `network-bind` と `network-outbound` の Unix ソケット（`RUN` の下） | 通信 |
+
+Claude Code の sandbox の中で、`sandbox-exec -f` にこの profile を渡すと、適用の段階（`sandbox_apply: Operation not permitted`、終了コード 71）まで進んだ。括弧の閉じていない profile では、構文の誤り（終了コード 65）で終わった。profile の構文は正しいが、規則の効き方は確認していない。
 
 <a name="negative-first"></a>
 
@@ -51,6 +79,24 @@ Claude が、`claude/hooks/tests/test-cc-tf-runner.py` の 50 件のテストを
   - 展開したはずのファイル、CLI 設定のファイル、偽の terraform の記録がない
   - 削除されるはずの実行ディレクトリが残る、モードが違う
 - 例外で失敗したものが 1 か所あった。大きさの欄が base-256 のヘッダーで、スタブが 8 進として読めずに `ValueError` を起こした。スタブがヘッダーを確認しないことによる失敗である。
+
+実装の後に、Claude が同じ 50 件を同じ方法で 3 回続けて動かし、3 回とも 50 件すべてが通った（2026-12-18）。
+
+<a name="negative-first-profile"></a>
+
+### Task 2: 検査の profile（2026-12-18）
+
+Claude が、`claude/hooks/tests/test-cc-tf-profile.py` を、Claude Code の sandbox の中で `/usr/bin/python3 -B` で動かした。sandbox-exec を入れ子にできないので、否定テストの失敗は確認していない。plan のとおり、マージの後の手順の 3 で、人間がすべてを許可する profile を渡して確認する。
+
+- `CC_TF_PROFILE_REQUIRED` がないとき: テストのクラス全体がスキップされ、終了コードは 0 だった。
+- `CC_TF_PROFILE_REQUIRED=1` と `CC_TF_PROFILE_REQUIRED=probes`: どちらも `setUpClass` の失敗で、終了コードは 0 でなかった。
+
+テストのコードの誤りを探すために、Claude が、profile を適用しない偽の sandbox-exec に差し替え、実行ディレクトリを `$TMPDIR` の下にして、18 件を試しに動かした。profile がないので、ブロックを期待するテストは失敗するのが正しい。
+
+- 許可を期待する 5 件（`test_exec_under_providers_allowed`・`test_system_read_allowed`・`test_write_inside_run_allowed`・`test_stages_pass`・`test_registry_module_fails_init`）は通った。段のテストは、mise がインストールした terraform 1.17.3 で動かした。
+- ブロックを期待するテストは、`AssertionError` で失敗した。`AssertionError` 以外の例外は、`test_tcp_localhost_denied` の `PermissionError` の 1 件だけで、Claude Code の sandbox が localhost の待ち受けを禁じていることによる。
+- Unix ソケットの 2 件と、`/private/tmp` に書く対照は、Claude Code の sandbox にブロックされたので、この試しでは確認できていない。
+- テストが作った実行ディレクトリは、`setUpClass` が途中で失敗したときも含めて、残らなかった。
 
 <a name="reviews"></a>
 
