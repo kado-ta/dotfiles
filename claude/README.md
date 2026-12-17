@@ -746,13 +746,30 @@ Notion のツールの一覧が変わったとき（Claude Code のツールの�
    cd <インストールしたプロジェクト> && claude plugin update workbook-intake@workbook-intake --scope local
    ```
 
-5. インストールしたプロジェクト（`projectPath`）ごとの記録で、`gitCommitSha` が新しい SHA で、`version` が新しい版であることを確認する（`marketplace list` の SHA は、フックが動くキャッシュのものではない）。失敗した場所があれば、その場所で手順 4 をやり直す。
+5. インストールしたプロジェクト（`projectPath`）ごとの記録で、`gitCommitSha` が新しい SHA で、`version` が新しい版であることを確認する（`marketplace list` の SHA は、フックが動くキャッシュのものではない）。この確認を満たさない記録があれば、人間は、その記録の `projectPath` のプロジェクトで手順 4 をやり直す。ただし、`projectPath` がインストールしたプロジェクトの worktree を指す記録は、手順 4 をやり直しても変わらないことがあるので、人間は、下の「worktree を指す記録の扱い」に従う。
 
    ```sh
    jq '.plugins["workbook-intake@workbook-intake"]' ~/.claude/plugins/installed_plugins.json
    ```
 
-この手順は、2026-11-28 に Claude Code 2.1.332 で、local スコープでインストールした 1 つのプロジェクトを v0.1.0 から v0.1.1 に更新して確認した。取り直した後の `plugin update --scope local` で、そのプロジェクトの記録の `version`・`gitCommitSha`・`installPath` が新しい版になった。次は確認していない: user スコープ、同じ版を複数のプロジェクトにインストールした場合、裏の取り直しが起動から何秒で動くか、食い違いのあいだにほかのプロジェクトでプラグインが読み込まれないか。
+   `projectPath` が worktree を指す local スコープの記録は、手順 4 で更新されないことがある。この節では、ここから後、`git worktree list` の 1 行目に出る作業ツリーを、本体の作業ツリーと書く。次の「観察したこと」の箇条は、2026-12-18 に、作者の Mac の Claude Code 2.1.351 で観察したことである。出典は [workbook-intake の PR #13](https://github.com/kado-ta/workbook-intake/pull/13) にある。
+
+   観察したこと:
+
+   - 固定を 0.1.2 に動かした後も、ある worktree を指す記録は 0.1.1 のまま残っていた。本体の作業ツリーを指す記録は 0.1.2 だった。
+   - その worktree で手順 4 のコマンドを実行すると、Claude Code は「✔ workbook-intake is already at the latest version (0.1.2).」と表示し、その worktree を指す記録を変えなかった。
+   - その worktree で新しいセッションを起動すると、0.1.2 のキャッシュの `.in_use` フォルダに印が 1 つ増え、0.1.1 のキャッシュの `.in_use` フォルダは空のままだった。印を付けたプロセスがそのセッションだという点は、起動の時刻からの推測である。sandbox の中のコマンドからは、そのプロセスのカレントディレクトリを見られなかった。
+
+   次の「worktree を指す記録の扱い」の箇条と同じ扱いは、workbook-intake の [README.ja.md](https://github.com/kado-ta/workbook-intake/blob/6eaa7a74f20a48c6c99b0d096b4f02c1c72d14c8/README.ja.md#pin-update) の手順 5 にも書かれている。
+
+   worktree を指す記録の扱い:
+
+   - 本体の作業ツリーを指す記録がこの手順 5 の確認を満たしていれば、人間は、worktree を指す記録を確認から外してよい。
+   - 本体の作業ツリーを指す記録がないときの動きは、確認していない。
+   - 人間は、`installed_plugins.json` を手で編集しない。
+   - 人間は、worktree で `claude plugin uninstall` を実行しない。そこで実行した `claude plugin uninstall` が、本体の作業ツリーを指す記録を対象にするおそれがある。この点は確認していない。
+
+この手順は、2026-11-28 に Claude Code 2.1.332 で、local スコープでインストールした 1 つのプロジェクトを v0.1.0 から v0.1.1 に更新して確認した。取り直した後の `plugin update --scope local` で、そのプロジェクトの記録の `version`・`gitCommitSha`・`installPath` が新しい版になった。2026-12-18 には Claude Code 2.1.351 で、固定を 0.1.2 に動かした後に、worktree を指す記録が手順 4 で更新されなかったことを観察した（手順 5 の「観察したこと」）。次は確認していない: user スコープ、同じ版を複数のプロジェクトにインストールした場合、裏の取り直しが起動から何秒で動くか、食い違いのあいだにほかのプロジェクトでプラグインが読み込まれないか、本体の作業ツリーを指す記録がないときの worktree の動き、worktree で実行した `claude plugin uninstall` がどの記録を対象にするか。
 
 <a name="workbook-intake-folder"></a>
 
