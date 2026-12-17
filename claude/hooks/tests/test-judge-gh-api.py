@@ -87,9 +87,10 @@ class RestJudgeTest(unittest.TestCase):
                 self.assertEqual(judge(cmd)[0], "ask")
 
     def test_main_exit_codes(self):
-        # フックとの受け渡し: 0 は自動（出力なし）、3 は承認（説明を 1 行）、2 は読めない入力。
+        # フックとの受け渡し: 0 は自動（自動の印を 1 行）、3 は承認（説明を 1 行）、2 は読めない入力。
+        self.assertEqual(judge_gh_api.AUTO_MARK, "judge-gh-api: auto")
         code, out = run_main(json.dumps({"tool_input": {"command": "gh api user"}}))
-        self.assertEqual((code, out), (0, ""))
+        self.assertEqual((code, out), (0, "judge-gh-api: auto\n"))
         code, out = run_main(json.dumps({"tool_input": {"command": "gh api -X DELETE x"}}))
         self.assertEqual(code, 3)
         self.assertEqual(out.count("\n"), 1)
