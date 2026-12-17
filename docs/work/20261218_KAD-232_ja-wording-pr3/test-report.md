@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-18
 ---
 
@@ -230,3 +230,17 @@ Claude は、2026-12-18 に、gstack（Claude Code のスキルの集まり）�
 - Claude は、作業ツリーの外のコピーで、フックの内側の段（`--run`）を、例外（`ValueError("boom")`）を出す点検スクリプトで直接呼び、出力を比べた。fd0758f は `点検スクリプトが例外で止まった: ValueError: boom`、f580ddb は `点検スクリプトが例外で停止した:ValueError: boom`、ec7bf0b は `点検スクリプトが例外で停止した: ValueError: boom` を出した。
 - 回帰テストは追加しなかった。既存のテストは、点検スクリプトを Seatbelt の中でしか動かさず、例外の経路を確認するケースもない。1 文字の表示の修正のために、内側の段を直接呼ぶ新しい形のテストを追加するのは、変更の大きさに見合わないと判断した。
 - ec7bf0b の後に、フックの回帰テスト（[Task 3](#per-task-3) と同じ 11 個）は終了コード 0 で終わり、`test-check-vault-note.sh` は `pass=27 fail=0 skip=1` だった。[Task 6](plan.md#task-6) の Step 1〜3 も実行し直し、結果は[検査](#checks)の節と同じだった（`test-check-repo.py` は `Ran 370 tests`、`OK`）。
+
+<a name="ci"></a>
+
+## CI
+
+PR 313 は、2026-12-18 にマージされた。マージのコミットは `47a302c` である。PR 313 の CI の 3 つのジョブの結果は、`gh pr checks 313` で、次のとおりだった。
+
+| ジョブ | 結果 | 所要時間 |
+| --- | --- | --- |
+| Repository checks | 成功 | 4 分 0 秒 |
+| Detect hook test changes | 成功 | 18 秒 |
+| Hook regression tests | 成功 | 4 分 1 秒 |
+
+`Detect hook test changes` は、CI の workflow（`.github/workflows/ci.yaml`）の `changes` ジョブである。`changes` ジョブは、変わったファイルから、macOS のジョブ（`hook-tests`。画面の名前は `Hook regression tests`）を動かすかを判定する。PR 313 は、`changes` ジョブの挙げるパスの `claude/hooks` の下の、Vault のノートの点検フックの 3 つのファイル（`check-vault-note.py`・`check-vault-note.sb`・`check-vault-note.sh`）を変えたので、`Hook regression tests` が動いた。
