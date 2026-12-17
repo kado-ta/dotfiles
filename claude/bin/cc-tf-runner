@@ -317,11 +317,15 @@ class Reader:
 
 
 def make_run() -> Path:
+    # 作った実行ディレクトリを STATE.run に記録するまでは、シグナルを待たせる。中断しても後片付けで削除するため。
+    old = signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
     try:
         run = Path(os.path.realpath(tempfile.mkdtemp(prefix=RUN_PREFIX, dir=RUN_PARENT)))
+        STATE.run = run
     except OSError:
         raise Denied("run-dir", "cannot create the run directory")
-    STATE.run = run
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, old)
     try:
         for name in ("home", "tmp"):
             os.mkdir(run / name, 0o700)
@@ -654,9 +658,10 @@ def main() -> int:
     err = os.fdopen(2, "wb", buffering=0, closefd=False)
     try:
         code = work(out, err)
+        # work が戻った直後のシグナルも、この try で受ける。後片付けを飛ばさないため。
+        STATE.phase = "cleanup"
     except Interrupted:
         code = interrupted(out)
-    STATE.phase = "cleanup"
     if STATE.run is not None:
         remove_run(STATE.run)
     signal.alarm(0)

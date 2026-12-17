@@ -560,6 +560,24 @@ class ExtractTests(Base):
                 self.assertEqual(stat.S_IMODE(st.st_mode), 0o700)
         self.assertEqual(stat.S_IMODE(os.lstat(run).st_mode), 0o700)
 
+    def test_make_run_records_before_signal(self):
+        # mkdtemp の直後に届いたシグナルでも、作った実行ディレクトリが STATE.run に残る（後片付けで削除できる）。
+        real = tempfile.mkdtemp
+
+        def mkdtemp(*args, **kwargs):
+            path = real(*args, **kwargs)
+            os.kill(os.getpid(), signal.SIGTERM)
+            return path
+
+        old = signal.signal(signal.SIGTERM, runner.on_signal)
+        self.addCleanup(signal.signal, signal.SIGTERM, old)
+        state = runner.State()
+        with mock.patch.object(runner, "STATE", state), mock.patch.object(runner.tempfile, "mkdtemp", mkdtemp):
+            with self.assertRaises(runner.Interrupted):
+                runner.make_run()
+        self.assertIsNotNone(state.run)
+        self.assertEqual(self.runs(), [state.run.name])
+
 
 class StageBase(Base):
     def setUp(self):
@@ -816,16 +834,18 @@ class MainTests(StageBase):
                 if f and not f.closed:
                     f.close()
 
-    def start(self, **extra) -> Running:
-        cfg = {
+    def config(self, **extra) -> dict:
+        return {
             "source": str(SOURCE),
             "paths": {"SELF": str(self.self_file), "PROFILE": str(self.profile), "TF": str(self.tf),
-                      "TOP": str(self.tmp)},
+                      "TOP": str(self.tmp), **extra.pop("paths", {})},
             "values": {"ACCOUNT": USER, "OWNER": os.getuid(), "RUN_PARENT": str(self.run_parent),
                        "SANDBOX_EXEC": str(self.sandbox), **extra.pop("values", {})},
             **extra,
         }
-        p = subprocess.Popen([sys.executable, "-I", str(self.helper), json.dumps(cfg)],
+
+    def start(self, **extra) -> Running:
+        p = subprocess.Popen([sys.executable, "-I", str(self.helper), json.dumps(self.config(**extra))],
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.children.append(p)
         return Running(p)
@@ -837,6 +857,44 @@ class MainTests(StageBase):
         records = self.records()
         self.assertTrue(records, "the fake terraform recorded nothing")
         return Path(records[0]["cwd"]).parent
+
+    def wait_run_created(self, timeout: float = 10) -> None:
+        # 実行ディレクトリができてからシグナルを送る。できる前に送ると、後片付けの確認にならないため。
+        deadline = time.monotonic() + timeout
+        while not self.runs():
+            if time.monotonic() > deadline:
+                self.fail("the run directory was not created")
+            time.sleep(0.05)
+
+    def test_main_gates_denied(self):
+        unsafe = self.tmp / "unsafe"
+        unsafe.write_bytes(b"x")
+        os.chmod(unsafe, 0o664)
+        cases = {
+            "wrong-account": {"values": {"ACCOUNT": "nobody"}},
+            "unsafe-file SELF": {"paths": {"SELF": str(unsafe)}},
+            "unsafe-file PROFILE": {"paths": {"PROFILE": str(unsafe)}},
+            "unsafe-file TF": {"paths": {"TF": str(unsafe)}},
+        }
+        for name, extra in cases.items():
+            with self.subTest(name):
+                r = self.start(**extra)
+                r.send(self.good_tar())
+                self.assertEqual(r.finish(), 2)
+                self.assertEqual(bytes(r.out), b"")
+                self.assertIn(f"DENIED: {name.split()[0]}: ".encode(), bytes(r.err))
+                self.assertEqual(self.records("sandbox-exec.jsonl"), [])
+                self.assertEqual(self.runs(), [])
+        with self.subTest("bad-stdio"), open(self.tmp / "out.txt", "wb") as f:
+            p = subprocess.Popen([sys.executable, "-I", str(self.helper), json.dumps(self.config())],
+                                 stdin=subprocess.PIPE, stdout=f, stderr=subprocess.PIPE)
+            self.children.append(p)
+            _, err = p.communicate(self.good_tar(), timeout=30)
+            self.assertEqual(p.returncode, 2)
+            self.assertIn(b"DENIED: bad-stdio: ", err)
+            self.assertEqual((self.tmp / "out.txt").read_bytes(), b"")
+            self.assertEqual(self.records("sandbox-exec.jsonl"), [])
+            self.assertEqual(self.runs(), [])
 
     def test_main_denied_runs_no_stage(self):
         r = self.start()
@@ -896,7 +954,7 @@ class MainTests(StageBase):
         data = self.good_tar()
         r = self.start()
         r.send(data[:len(data) // 2], close=False)
-        time.sleep(0.5)
+        self.wait_run_created()
         r.p.send_signal(signal.SIGTERM)
         self.assertEqual(r.finish(), 2)
         self.assertEqual(bytes(r.out), b"")
@@ -914,6 +972,7 @@ class MainTests(StageBase):
         r = self.start(values={"RUNNER_TIME_LIMIT": 2})
         r.send(self.good_tar()[:512], close=False)
         started = time.monotonic()
+        self.wait_run_created()
         code = r.finish(timeout=10)
         self.assertLess(time.monotonic() - started, 4)
         self.assertEqual(code, 2)

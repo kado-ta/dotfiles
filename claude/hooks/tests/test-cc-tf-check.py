@@ -170,6 +170,25 @@ if cfg.get("shrink"):
         os.truncate(cfg["shrink"], 1)
         return result
     m.open_providers = open_providers
+if cfg.get("io_error"):
+    def dump_blobs(*args, **kwargs):
+        raise OSError(28, "No space left on device")
+    m.dump_blobs = dump_blobs
+if cfg.get("relay_error"):
+    def feed(self, data):
+        raise RuntimeError("relay")
+    m.Relay.feed = feed
+if cfg.get("signal_after_sudo"):
+    # sudo を起動した直後、proc に代入する前に、ラッパー自身に SIGTERM を送る。
+    import signal, subprocess
+    real_popen = subprocess.Popen
+
+    class Popen(real_popen):
+        def __init__(self, args, *rest, **kwargs):
+            super().__init__(args, *rest, **kwargs)
+            if args and args[0] == m.SUDO:
+                os.kill(os.getpid(), signal.SIGTERM)
+    subprocess.Popen = Popen
 sys.argv = [cfg["source"], *cfg.get("argv", [])]
 sys.exit(m.main())
 '''
@@ -604,7 +623,9 @@ class RepositoryTest(Base):
         os.chmod(path, 0o644)
         path.write_bytes(zlib.compress(b"blob 10\x00# changed\n"))
         result = fx.run()
-        self.assertDeniedRun(result, {"git-failed", "bad-objects", "missing-objects"})
+        # 取り込んだ後の rev-list の確認（plan の D14）で中止する。ツリーの読み取りまで進まない。
+        self.assertDeniedRun(result, "missing-objects")
+        self.assertIn(b"do not match their hashes", result.err)
         self.assertFalse(fx.sudo_ran())
 
     def test_duplicate_tree_entry_denied(self):
@@ -795,6 +816,18 @@ class TreeTest(Base):
             write(fx.repo / "mise.toml", '[tools]\nterraform = "1.17.2"\n')
             fx.commit("mise.toml")
             self.assertDeniedRun(fx.run(), "mise-version")
+
+    def test_read_tree_size_limits(self):
+        # ツリーを読むときに、blob を読み出す前に大きさで中止する（大きな blob をメモリに読まない）。
+        mise_size, lock_size = len(MISE.encode()), len(LOCK.encode())
+        with self.subTest("mise exact"), mock.patch.object(wrapper, "MAX_MISE", mise_size):
+            self.assertEqual(self.prepare().mise, MISE.encode())
+        with self.subTest("mise over"), mock.patch.object(wrapper, "MAX_MISE", mise_size - 1):
+            self.assertDenied("bad-mise", self.prepare)
+        with self.subTest("lock exact"), mock.patch.object(wrapper, "MAX_LOCK", lock_size):
+            self.assertEqual(self.prepare().lock, LOCK.encode())
+        with self.subTest("lock over"), mock.patch.object(wrapper, "MAX_LOCK", lock_size - 1):
+            self.assertDenied("bad-lock", self.prepare)
 
     def test_lock_two_providers_pass(self):
         self.assertEqual(wrapper.lock_providers(LOCK.encode()), PROVIDERS)
@@ -1043,32 +1076,54 @@ class RunTest(Base):
         p2 = ("STAGE 2 START", "STAGE 2 PASS")
         p3 = ("STAGE 3 START", "STAGE 3 PASS")
         p4 = ("STAGE 4 START", "STAGE 4 PASS")
-        fail = ["fail"] * 4
+        all_pass = lines(*p1, *p2, *p3, *p4)
+        ends_fail = lines(*p1, "STAGE 2 START", "STAGE 2 FAIL")
+        fail = (["fail"] * 4, "")
+        not_run = (["not-run"] * 4, "")
+        # 名前: (標準出力, 終了コード, tar を書くスレッドの失敗, (段の値, 版))
         cases = {
-            "a": (lines(*p1, *p2, "STAGE 3 START", "STAGE 3 FAIL"), 1, ["pass", "pass", "fail", "not-run"]),
-            "b": (lines(*p1, *p2, *p3, "STAGE 4 START"), 0, fail),
-            "c": (lines("STAGE 5 START"), 1, fail),
-            "d": (lines("STAGE 1 START", "STAGE 2 START"), 1, fail),
-            "e": (b"", 2, ["not-run"] * 4),
-            "f": (b"", 1, ["not-run"] * 4),
-            "g": (lines("STAGE 1 START"), 2, fail),
-            "h": (lines(*p1, *p2, "STAGE 3 START"), 1, fail),
+            "a": (lines(*p1, *p2, "STAGE 3 START", "STAGE 3 FAIL"), 1, False,
+                  (["pass", "pass", "fail", "not-run"], "1.17.3")),
+            "b": (lines(*p1, *p2, *p3, "STAGE 4 START"), 0, False, fail),
+            "c": (lines("STAGE 5 START"), 1, False, fail),
+            "d": (lines("STAGE 1 START", "STAGE 2 START"), 1, False, fail),
+            "e": (b"", 2, False, not_run),
+            "f": (b"", 1, False, not_run),
+            "g": (lines("STAGE 1 START"), 2, False, fail),
+            "h": (lines(*p1, *p2, "STAGE 3 START"), 1, False, fail),
             "i": (lines("STAGE 1 START", "STAGE 1 VERSION 1.17.3", "STAGE 1 VERSION 1.17.3", "STAGE 1 PASS"), 1,
-                  fail),
-            "j": (lines(*p1, "STAGE 2 START"), -15, ["pass", "fail", "not-run", "not-run"]),
-            "k": (b"x" * 4097, 1, fail),
-            "l": (lines("STAGE 1 START") + ("x" + chr(0xE9) + "\n").encode(), 1, fail),
-            "m": (lines(*p1, *p2, *p3, *p4), 3, fail),
-            "n": (lines(*p1, *p2, *p3, *p4), None, fail),
-            "o": (lines("STAGE 1 START", "STAGE 1 PASS", *p2, *p3, *p4), 0, fail),
-            "p": (lines(*p1, *p2, *p3, *p4).replace(b"\n", b"\r\n"), 0, fail),
-            "q": (lines(*p1, *p2, *p3, *p4)[:-1], 0, fail),
+                  False, fail),
+            "j": (lines(*p1, "STAGE 2 START"), -15, False, (["pass", "fail", "not-run", "not-run"], "1.17.3")),
+            "k": (b"x" * 4097, 1, False, fail),
+            "l": (lines("STAGE 1 START") + ("x" + chr(0xE9) + "\n").encode(), 1, False, fail),
+            "m": (all_pass, 3, False, fail),
+            "n": (all_pass, None, False, fail),
+            "o": (lines("STAGE 1 START", "STAGE 1 PASS", *p2, *p3, *p4), 0, False, fail),
+            "p": (all_pass.replace(b"\n", b"\r\n"), 0, False, fail),
+            "q": (all_pass[:-1], 0, False, fail),
+            "all pass, exit 1": (all_pass, 1, False, fail),
+            "all pass, exit 2": (all_pass, 2, False, fail),
+            "all pass, writer failed": (all_pass, 0, True, (["fail"] * 4, "1.17.3")),
+            "ends with FAIL, exit 0": (ends_fail, 0, False, fail),
+            "ends with FAIL, exit 2": (ends_fail, 2, False, fail),
+            "ends with FAIL, no exit": (ends_fail, None, False, (["pass", "fail", "not-run", "not-run"], "1.17.3")),
+            "ends with FAIL, writer failed": (ends_fail, 1, True, (["fail", "fail", "not-run", "not-run"], "1.17.3")),
+            "unsettled, writer failed": (lines(*p1, "STAGE 2 START"), None, True,
+                                         (["fail", "fail", "not-run", "not-run"], "1.17.3")),
+            "empty, exit 0": (b"", 0, False, fail),
+            "empty, no exit": (b"", None, False, not_run),
+            "malformed, exit 2": (lines("x"), 2, False, fail),
+            "malformed, no exit": (lines("x"), None, False, fail),
+            "malformed, writer failed": (lines("x"), 0, True, fail),
+            "PASS after FAIL": (lines(*p1, "STAGE 2 START", "STAGE 2 FAIL", "STAGE 2 PASS", *p3, *p4), 0, False,
+                                fail),
+            "FAIL twice": (ends_fail + lines("STAGE 2 FAIL"), 1, False, fail),
         }
-        for name, (stdout, code, expected) in cases.items():
+        for name, (stdout, code, writer_failed, expected) in cases.items():
             with self.subTest(name):
-                stages, _ = wrapper.stage_values(stdout, code, False)
-                self.assertEqual(stages, expected)
-                self.assertNotEqual(stages, ["pass"] * 4)
+                values = wrapper.stage_values(stdout, code, writer_failed)
+                self.assertEqual(values, expected)
+                self.assertNotEqual(values[0], ["pass"] * 4)
 
     def test_stdout_limit(self):
         with mock.patch.object(wrapper, "MAX_STDOUT", len(NINE)):
@@ -1100,6 +1155,32 @@ class RunTest(Base):
         result = fx.run({"TIME_LIMIT": 2})
         self.assertLess(result.seconds, 4, result.err)
         self.assertEqual(result.code, 1)
+        self.assertIn(" stages=not-run,not-run,not-run,not-run ", result.final)
+
+    def test_io_error_before_sudo(self):
+        fx = self.fx
+        result = fx.run(io_error=True)
+        self.assertDeniedRun(result, "io-error")
+        self.assertNotIn(b"Traceback", result.err)
+        self.assertFalse(fx.sudo_ran())
+
+    def test_internal_error_after_sudo(self):
+        fx = self.fx
+        fx.write_sudo(stderr=[(b"line\n", 0)])
+        result = fx.run(relay_error=True)
+        self.assertEqual(result.code, 1, result.err)
+        self.assertNotIn(b"Traceback", result.err)
+        self.assertIn(b"cc-tf-check: an internal error stopped the check\n", result.err)
+        self.assertEqual(result.final, fx.expected_final(fx.head(), "not-run,not-run,not-run,not-run", ""))
+
+    def test_signal_while_starting_sudo(self):
+        # sudo を起動した後なので、中止（2）ではなく、最後の行を出して 1 で終わる。
+        fx = self.fx
+        fx.write_sudo(sleep=30)
+        result = fx.run(signal_after_sudo=True)
+        self.assertEqual(result.code, 1, result.err)
+        self.assertEqual(result.denied(), "")
+        self.assertEqual(result.final, fx.expected_final(fx.head(), "not-run,not-run,not-run,not-run", ""))
 
     def test_wrapper_sigterm_forwards(self):
         fx = self.fx
@@ -1122,11 +1203,19 @@ class RunTest(Base):
         self.assertFalse([t for t in temps if os.path.lexists(t)])
 
     def test_provider_shrinks_after_fstat(self):
-        fx = self.fx
-        result = fx.run(shrink=str(fx.platform(NULL) / NULL_FILE))
-        self.assertEqual(result.code, 1, result.err)
-        self.assertEqual(result.denied(), "provider-changed")
-        self.assertIn(" stages=fail,fail,fail,fail ", result.final)
+        with self.subTest("runner reports all pass"):
+            fx = self.fixture()
+            result = fx.run(shrink=str(fx.platform(NULL) / NULL_FILE))
+            self.assertEqual(result.code, 1, result.err)
+            self.assertEqual(result.denied(), "provider-changed")
+            self.assertIn(" stages=fail,fail,fail,fail ", result.final)
+        with self.subTest("runner denied the tar"):
+            fx = self.fixture()
+            fx.write_sudo(b"", exit=2)
+            result = fx.run(shrink=str(fx.platform(NULL) / NULL_FILE))
+            self.assertEqual(result.code, 1, result.err)
+            self.assertEqual(result.denied(), "provider-changed")
+            self.assertIn(" stages=not-run,not-run,not-run,not-run ", result.final)
 
     def test_terraform_output_escaped(self):
         fx = self.fx

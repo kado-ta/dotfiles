@@ -158,6 +158,8 @@ class State:
         self.tmp: Path | None = None
         self.fds: list = []
         self.writer: threading.Thread | None = None
+        self.starting = False
+        self.pending = False
 
 
 STATE = State()
@@ -165,9 +167,14 @@ STATE = State()
 
 def on_signal(signum, frame) -> None:
     # 2 つ目のシグナルが、後片付けの途中で例外を起こさないようにする。
-    if not STATE.finishing:
-        STATE.finishing = True
-        raise Interrupted()
+    if STATE.finishing:
+        return
+    if STATE.starting:
+        # sudo を起動してから proc に代入するまでは、例外を起こさずに記録する。起動した sudo を終わらせるため。
+        STATE.pending = True
+        return
+    STATE.finishing = True
+    raise Interrupted()
 
 
 def remaining() -> float:
@@ -1100,6 +1107,10 @@ def main() -> int:
             sha, hashes, members = prepare()
         except Interrupted:
             raise Denied("interrupted", "cc-tf-check was interrupted before the check started")
+        except OSError:
+            raise Denied("io-error", "a file operation failed before the check started (for example, the disk"
+                                     " is full)")
+        STATE.starting = True
         try:
             # 制御端末のない新しいセッションで起動する。sudo が疑似端末を挟まずに、3 つのパイプを渡すため。
             proc = subprocess.Popen([SUDO, "-n", "-u", ACCOUNT, str(RUNNER)], stdin=subprocess.PIPE,
@@ -1107,18 +1118,29 @@ def main() -> int:
                                     env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}, start_new_session=True)
         except (OSError, subprocess.SubprocessError):
             raise Denied("no-sudo", f"could not start {SUDO}")
+        finally:
+            STATE.starting = False
+        if STATE.pending:
+            STATE.finishing = True
+            raise Interrupted()
         code = supervise(proc, sha, hashes, members)
     except Denied as e:
         STATE.finishing = True
         say(f"DENIED: {e.code}: {e.message}\n")
         code = EXIT_DENIED
-    except Interrupted:
-        # sudo を起動した直後で、supervise が受ける前にシグナルが来た。
+    except Exception as e:
+        # シグナルか、想定外の失敗。sudo を起動する前なら 2 で、起動した後なら最後の行を出して 1 で終わる。
+        STATE.finishing = True
         if proc is None:
-            say("DENIED: interrupted: cc-tf-check was interrupted before the check started\n")
+            if isinstance(e, Interrupted):
+                say("DENIED: interrupted: cc-tf-check was interrupted before the check started\n")
+            else:
+                say("DENIED: internal-error: cc-tf-check failed before the check started\n")
             code = EXIT_DENIED
         else:
             terminate(proc)
+            if not isinstance(e, Interrupted):
+                say("cc-tf-check: an internal error stopped the check\n")
             stages, version = stage_values(b"", None, False)
             Relay(sys.stdout.buffer).write(final_line(sha, stages, version, hashes))
             code = EXIT_FAILED
