@@ -30,7 +30,7 @@ description: Use after adding, removing or updating a Claude Code plugin or skil
 8. `claude/settings.json` は直さない。次のような変更は提案だけにする。
    - 新しい gstack のスキルの `skillOverrides`（増えたスキルは `on` のまま入る）。gstack は `/review` 中心に絞っているので、既定では `off` を提案する（KAD-86）
    - `permissions.deny` の追加
-   - `extraKnownMarketplaces` に、40 文字の SHA の `ref` と `autoUpdate: false` のない宣言が増えていたら（`/plugin` で追加したものなど）、固定せずに動いていると伝え、README の「マーケットプレイスを足す」で固定するか、使わないなら宣言と `enabledPlugins` の行を消すかを提案する（無効にするだけでは宣言が残り、`marketplace-pins` が失敗する）。`check-repo.py` の `marketplace-pins` が失敗するあいだは、12 に進まない。
+   - `extraKnownMarketplaces` に、40 文字の SHA の `ref` と `autoUpdate: false` のない宣言が増えていたら（`/plugin` で追加したものなど）、固定せずに動いていると伝え、README の「マーケットプレイスを追加する」で固定するか、使わないなら宣言と `enabledPlugins` の行を消すかを提案する（無効にするだけでは宣言が残り、`marketplace-pins` が失敗する）。`check-repo.py` の `marketplace-pins` が失敗するあいだは、12 に進まない。
 9. 棚卸しの「提供元ごとの注意」に沿って、ユーザーに頼むことを伝える。
    - crit: sandbox の外で `mise run crit:profile-test` を実行してもらう。
    - understand-anything: hooks が変わったら、続けて使うか判断してもらう。
