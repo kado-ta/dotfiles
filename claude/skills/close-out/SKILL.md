@@ -53,7 +53,7 @@ description: Use when the user asks, in the dotfiles repository, for the close-o
 6. 作業文書を直す。
    - plan がクローズアウトの PR に割り当てた変更を行う。`docs/work/` の外に及ぶなら、行う前に伝えて了承を待つ。plan が、人間が通常のターミナルで実行するスクリプトで行うと書いていれば、この作業ツリーの絶対パスを入れたコマンドを渡し、結果を待つ。
    - 3 で 6 に回した確かめを行う。失敗したか、結果を判定できなければ、手順と出力を示し、次のどれにするかを聞いて待つ。人間が直すのを待って確かめをやり直すか、3 の「2」か、3 の「3」である。ブランチを作った後なので、3 の「1」（終える）は使わない。
-   - マージの後の手順があれば、test-report に新しい節を足す。test-report がなければ作る。節には、日付、`claude --version` の結果、人間が pull した後の `~/dotfiles` の HEAD（`git -C ~/dotfiles rev-parse --short HEAD`）、手順ごとの結果を書く。6 に回した確かめの結果と、人間が選んだものも書く。`git -C ~/dotfiles branch --show-current` が `main` でないか、その HEAD が機能の PR のマージを含まなければ（`git -C ~/dotfiles merge-base --is-ancestor <マージのコミット> HEAD`）、書かずに伝えて待つ。人間の答えは、そのまま書く。ただし、ホームの絶対パスは `~/` に、Linear の URL は ID に置き換え、秘密の値は書かない。確かめが失敗した手順の出力に、守りを迂回する手順や再現の手順が入るときは、要点だけを書き、出力は手順 10 の Linear のコメントに書く。
+   - マージの後の手順があれば、test-report に新しい節を足す。test-report がなければ作る。節には、日付、`claude --version` の結果、人間が pull した後の `~/dotfiles` の HEAD（`git rev-parse --short <HEAD の SHA>`）、手順ごとの結果を書く。6 に回した確かめの結果と、人間が選んだものも書く。`~/dotfiles` のブランチと HEAD の SHA は、この作業ツリーで `git worktree list --porcelain` を実行し、最初の項目（main のチェックアウト）の `branch` と `HEAD` の行から読む。`git -C ~/dotfiles` は、worktree のガード（`claude -w` で始めたセッションで、worktree の外を対象にする git のコマンドを Claude Code が拒否する仕組み）に止められるので使わない。最初の項目の `worktree` の行が `~/dotfiles` の絶対パスでないか、`branch` の行が `refs/heads/main` でないか、HEAD の SHA が機能の PR のマージを含まなければ（`git merge-base --is-ancestor <マージのコミット> <HEAD の SHA>` が 0 でない）、書かずに伝えて待つ。人間の答えは、そのまま書く。ただし、ホームの絶対パスは `~/` に、Linear の URL は ID に置き換え、秘密の値は書かない。確かめが失敗した手順の出力に、守りを迂回する手順や再現の手順が入るときは、要点だけを書き、出力は手順 10 の Linear のコメントに書く。
    - 作業文書のディレクトリのすべての作業文書の `status` を `done` にする。開けておく扱いでも `done` にする。`done` にしないのは、3 か 6 で「3」が選ばれたときだけである。
    - 最後に、すべての作業文書の `status` を読み直す。違っていれば直して、もう一度読む。
 7. 検査とコミットをする。
@@ -93,7 +93,7 @@ description: Use when the user asks, in the dotfiles repository, for the close-o
 | ほかの Mac の手順の扱いを表で決められない | 根拠の箇所を示して聞いて待つ |
 | 後続のタスクの案があるか、同じ内容の Issue がある | 示して了承を待つ |
 | 割り当てた変更が `docs/work/` の外に及ぶ | 伝えて了承を待つ |
-| `~/dotfiles` が main でないか、機能の PR のマージを含まない | 書かずに伝えて待つ |
+| `git worktree list --porcelain` の最初の項目が `~/dotfiles` でないか、`~/dotfiles` が main でないか、機能の PR のマージを含まない | 書かずに伝えて待つ |
 | 検査が失敗した | 原因を報告して待ち、直して検査をやり直す |
 | 資料どうしが食い違い、Issue の扱いを決められない | 聞いて待つ |
 | push のレビューにコメントが付いた | 直して開き直す |
