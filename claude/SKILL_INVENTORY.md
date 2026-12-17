@@ -26,7 +26,7 @@
 
 ## 提供元
 
-| 提供元 | 版 | インストール方法・スコープ | スキル | エージェント | hooks | 更新 |
+| 提供元 | バージョン | インストール方法・スコープ | スキル | エージェント | hooks | 更新 |
 | --- | --- | --- | --- | --- | --- | --- |
 | superpowers | 7.0.2 | プラグイン（claude-plugins-official）、user | 15 | 0 | SessionStart | `/plugin` |
 | gstack | 1.111.7.0 | `git clone` で `~/.claude/skills/gstack`。プラグインではないので、名前に接頭辞が付かない。`~/.claude/skills` にリンクされるのは、既定のパック（core）のスキルと `gstack-upgrade` など（1.106.4.0 から） | 13（有効 2、明示 4、無効 7） | 0 | スキルの frontmatter だけ | `update-skills.sh` か zsh の `gstack-upgrade`（sandbox の外） |
