@@ -47,6 +47,7 @@ EXTERNAL = "192.0.2.1"
 
 # 探査のプログラム。失敗は perror で標準エラーに出し、0 以外で終わる。引数がなければ何もせずに 0 で終わる。
 #   read <path> / list <dir> / write <path>（作るだけ）/ tcp <IPv4> <port>（2 秒で時間切れ）
+#   tcp6 <IPv6> <port> / udp <IPv4> <port>（1 バイトを送る）
 #   unix-listen <path>（1 回受けて、読んだものを標準出力に出す）/ unix-send <path> <text> / exec <path> [args...]
 PROBE_C = r"""
 #include <arpa/inet.h>
@@ -121,6 +122,30 @@ int main(int argc, char **argv) {
         if (err) { errno = err; return fail("connect"); }
         return 0;
     }
+    if (!strcmp(cmd, "tcp6") && argc == 4) {
+        struct sockaddr_in6 sa;
+        int s;
+        memset(&sa, 0, sizeof sa);
+        sa.sin6_family = AF_INET6;
+        sa.sin6_port = htons((unsigned short)atoi(argv[3]));
+        if (inet_pton(AF_INET6, argv[2], &sa.sin6_addr) != 1) { fputs("bad address\n", stderr); return 2; }
+        s = socket(AF_INET6, SOCK_STREAM, 0);
+        if (s < 0) return fail("socket");
+        if (connect(s, (struct sockaddr *)&sa, sizeof sa) < 0) return fail("connect");
+        return 0;
+    }
+    if (!strcmp(cmd, "udp") && argc == 4) {
+        struct sockaddr_in sa;
+        int s;
+        memset(&sa, 0, sizeof sa);
+        sa.sin_family = AF_INET;
+        sa.sin_port = htons((unsigned short)atoi(argv[3]));
+        if (inet_pton(AF_INET, argv[2], &sa.sin_addr) != 1) { fputs("bad address\n", stderr); return 2; }
+        s = socket(AF_INET, SOCK_DGRAM, 0);
+        if (s < 0) return fail("socket");
+        if (sendto(s, "x", 1, 0, (struct sockaddr *)&sa, sizeof sa) < 0) return fail("sendto");
+        return 0;
+    }
     if (!strcmp(cmd, "unix-listen") && argc == 3) {
         struct sockaddr_un sa;
         char buf[256];
@@ -150,7 +175,7 @@ int main(int argc, char **argv) {
         perror(argv[2]);
         return 126;
     }
-    fputs("usage: probe read|list|write|tcp|unix-listen|unix-send|exec ...\n", stderr);
+    fputs("usage: probe read|list|write|tcp|tcp6|udp|unix-listen|unix-send|exec ...\n", stderr);
     return 2;
 }
 """
@@ -317,6 +342,21 @@ class ProfileTests(unittest.TestCase):
     def test_system_read_allowed(self):
         self.assertSucceeded(self.inside([self.probe, "read", "/private/etc/hosts"]))
 
+    def test_data_volume_path_denied(self):
+        # データのボリュームのパス（/System/Volumes/Data の下）でも、同じ場所を読ませない。
+        data = "/System/Volumes/Data"
+        if not os.path.isdir(data + "/Users"):
+            skip_or_fail(f"{data} does not exist")
+        for path in (data + "/Users", data + "/usr/local", data + "/private/tmp"):
+            with self.subTest(path):
+                self.assertBlocked(self.inside([self.probe, "list", path]))
+                self.assertSucceeded(self.outside([self.probe, "list", path]))
+        path = usr_local_file()
+        if path is not None:
+            with self.subTest(data + path):
+                self.assertBlocked(self.inside([self.probe, "read", data + path]))
+                self.assertSucceeded(self.outside([self.probe, "read", data + path]))
+
     # --- 通信 ---
 
     def test_tcp_localhost_denied(self):
@@ -332,6 +372,49 @@ class ProfileTests(unittest.TestCase):
         self.assertBlocked(self.inside(argv))
         # profile の外でも同じ理由でブロックされるなら、Mac のほかの仕組みが通信をブロックしているので、この確認は成り立たない。
         self.assertNotIn(DENIED, self.outside(argv).stderr)
+
+    def test_tcp6_localhost_denied(self):
+        listener = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+        with listener:
+            try:
+                listener.bind(("::1", 0))
+            except OSError as e:
+                skip_or_fail(f"cannot listen on ::1: {e}")
+            listener.listen(4)
+            port = str(listener.getsockname()[1])
+            self.assertBlocked(self.inside([self.probe, "tcp6", "::1", port]))
+            self.assertSucceeded(self.outside([self.probe, "tcp6", "::1", port]))
+
+    def test_udp_localhost_denied(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as receiver:
+            receiver.bind(("127.0.0.1", 0))
+            receiver.settimeout(5)
+            port = str(receiver.getsockname()[1])
+            self.assertBlocked(self.inside([self.probe, "udp", "127.0.0.1", port]))
+            self.assertSucceeded(self.outside([self.probe, "udp", "127.0.0.1", port]))
+            # 対照の 1 バイトだけが届く。
+            self.assertEqual(receiver.recv(16), b"x")
+            receiver.settimeout(0.5)
+            with self.assertRaises(socket.timeout):
+                receiver.recv(16)
+
+    def test_unix_connect_outside_run_denied(self):
+        # 実行ディレクトリの外のソケットに、直接と、実行ディレクトリの中の symlink を通して接続させない。
+        path = self.unique(".sock")
+        link = self.run_dir / "tmp" / f"link-{uuid.uuid4().hex[:8]}"
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+            listener.bind(path)
+            try:
+                listener.listen(8)
+                os.symlink(path, link)
+                for target in (path, str(link)):
+                    with self.subTest(target):
+                        self.assertBlocked(self.inside([self.probe, "unix-send", target, "x"]))
+                        self.assertSucceeded(self.outside([self.probe, "unix-send", target, "x"]))
+            finally:
+                for p in (path, link):
+                    if os.path.lexists(p):
+                        os.unlink(p)
 
     def test_unix_socket_inside_run_allowed(self):
         sock = str(self.run_dir / "tmp" / "s")
