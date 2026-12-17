@@ -234,7 +234,7 @@ decision はすべて `prompt`。`allow` は書かない。マッチしたコマ
 - `setup.sh` が検査してから `~/.codex/rules/dotfiles.rules` にコピーする。Codex はリンクを読まないので、AGENTS.md と違ってリンクにしない。`~/.codex/rules/default.rules` は Codex が書くので使わない。
 - 規則を変えたら `setup.sh` を実行し直し、Codex を再起動する（規則は起動時に読む）。
 - `setup.sh` は作業ツリーのファイルをそのままインストールする。Codex を `~/dotfiles` で動かすと、`codex/rules/` を承認なしに書き換えられる（sandbox が保護するのは直下の `.codex` などだけ）。`setup.sh` は差分を表示してからそのままインストールするので、意図しない変更があれば、規則を直して実行し直す。
-- コピーが読み込めないと、`codex exec`・`codex review` は `Error loading rules:` で停止し、TUI は規則なしで動く（[トラブルシューティング](#troubleshooting)）。
+- コピーが読み込めないと、`codex exec`・`codex review` は `Error loading rules:` で失敗し、TUI は規則なしで動く（[トラブルシューティング](#troubleshooting)）。
 
 ### 確認方法
 
@@ -437,7 +437,7 @@ git -C "$HOME/dotfiles" diff -- codex/config.base.toml
 ### G. rules を変更した
 
 1. `~/dotfiles/codex/rules/dotfiles.rules` を編集する。規則ごとに `match` と `not_match` を書く。`decision = "prompt"` は二重引用符で、規則ごとに書く。文字列に `#` を入れない（`setup.sh` はコメントを除いてから数えるので、誤って停止する）。
-2. [確認方法](#rules) のコマンドで、ブロックしたいコマンドが `prompt` になり、ブロックしたくないコマンドがマッチしないことを確認する。
+2. [確認方法](#rules) のコマンドで、許可を求めたいコマンドが `prompt` になり、許可を求めたくないコマンドがマッチしないことを確認する。
 3. `~/dotfiles/codex/setup.sh` を実行し、表示された差分を確認して、Codex を再起動する。
 
 <a name="merge-spec"></a>
@@ -553,7 +553,7 @@ chmod 600 "$HOME/.codex/config.toml"
 - `ls -l ~/.codex/AGENTS.md` でリンク先を確認し、必要なら `setup.sh` を再実行する。
 - `~/.codex/AGENTS.override.md` が存在すると、そちらが優先される。
 
-**`codex exec`・`codex review` が `Error loading rules:` で停止する**
+**`codex exec`・`codex review` が `Error loading rules:` で失敗する**
 
 - `~/.codex/rules/` の規則が読み込めない（構文の誤りや、`match`・`not_match` の例の食い違い）。TUI は警告を出し、規則なしで動く。
 - まず、Codex と同じ対象（`.` で始まる名前を含み、リンクを除く）と順（バイト順）で、まとめて検査する。先に読まれるファイルの `host_executable()` で、後のファイルの `match` の例がマッチしなくなることもあるため。
