@@ -940,7 +940,7 @@ Claude Code から Terraform の検査を実行するためのラッパー。Ter
 
 Claude は、次の順で Terraform の検査を実行する。
 
-1. Claude は、作業ツリーの構成のディレクトリで `terraform init` を済ませる。CLI 設定と環境変数で、plugin cache（`plugin_cache_dir`・`TF_PLUGIN_CACHE_DIR`）と filesystem mirror（`provider_installation` の `filesystem_mirror`）を使わない。init が provider の置き場所（`.terraform/providers` の下）を symlink で作ると、ラッパーが中止するためである。
+1. Claude は、作業ツリーの構成のディレクトリで `terraform init -backend=false -input=false` を済ませる。backend を初期化しないのは、検査に state が要らず、backend の資格情報を使わないためである。CLI 設定と環境変数で、plugin cache（`plugin_cache_dir`・`TF_PLUGIN_CACHE_DIR`）と filesystem mirror（`provider_installation` の `filesystem_mirror`）を使わない。init が provider の置き場所（`.terraform/providers` の下）を symlink で作ると、ラッパーが中止するためである。
 2. Claude は、検査する変更をコミットする。ラッパーが検査するのは HEAD のコミットの構成のディレクトリで、作業ツリーの未コミットの変更は検査しない。provider だけは、作業ツリーの provider の置き場所から読む。構成のディレクトリの `.terraform.lock.hcl` もコミットする。ロックファイルの各 provider の節には、`h1:` で始まるハッシュが 1 つ以上要る。
 3. Claude は、作業ツリーの最上位をカレントディレクトリにして、Bash ツールで次のコマンドを実行する。ほかのコマンドと連結せず、コマンドライン引数を付けず、`run_in_background: true` を付ける。ラッパーの時間の上限は 580 秒で、Bash ツールの既定の時間の上限（120 秒）を超えうるためである。
 
@@ -970,11 +970,19 @@ Claude は、次の順で Terraform の検査を実行する。
 | `not-top-level` | 作業ツリーの最上位から実行し直す |
 | `inside-sandbox` | ラッパーが sandbox の中で動いた。連結や前置きのない単独の形で実行し直す |
 | `no-config` | この Mac に許可の設定ファイルがない。Terraform の検査を使わない Mac である |
+| `io-error` | ラッパーが、検査を始める前に、一時のファイルの読み書きに失敗した。Claude は、ディスクの空きを確認するよう人間に伝える |
 
 制約:
 
 - 構成は、registry のモジュールと、構成のディレクトリの外のローカルのモジュール（`../modules/x` など）を使えない。ランナーは通信を許可せず、ラッパーは構成のディレクトリだけを渡すので、段 2 が不合格になる。
 - 構成のディレクトリにテストのファイル（`.tftest.hcl`）が 1 つもなくても、段 4 は合格する。
+- 構成のディレクトリの中のファイルとディレクトリの名前は、`/` で区切った各部分を、英数字と `._+-` だけでできた 100 文字以下の名前にする。`work/` を前に付けた全体は 255 文字以下にする。大文字と小文字だけが違う名前を置かない。ほかの名前があれば、ラッパーは中止する。
+- 対象のリポジトリの最上位の `mise.toml` は、次の形で書く。ラッパーは、TOML を読むライブラリを使わず、決まった形の行だけから terraform の版を読むので、ほかの書き方では中止する（理由のコード `bad-mise`）。
+  - UTF-8 で 64 KiB 以下にし、NUL・CR・複数行の文字列（`"""`・`'''`）を使わない。
+  - 表の見出しは、`[名前]` か `[[名前]]` の形の行にする。名前には英数字と `_.-` だけを使い、引用符・空白・行末のコメントを付けない。
+  - `[tools]` の見出しをちょうど 1 つ置き、`[tools.<名前>]`・`[[tools]]` を使わない。最初の見出しより前に `tools` を書かない。
+  - `[tools]` の中の行は、空の行か、コメントの行か、行の先頭から書いた `キー = 値` の 1 行にする。キーには引用符を付けず、英数字と `_-` だけを使う。
+  - terraform の行は、`[tools]` の中にちょうど 1 つ、`terraform = "X.Y.Z"` の形で書く。`=` の前後の空白は 1 つにし、行末にコメントを付けない。
 
 <a name="cc-tf-check-account"></a>
 
@@ -1040,11 +1048,11 @@ Claude は、次の順で Terraform の検査を実行する。
    sudo install -o root -g wheel -m 0755 claude/bin/cc-tf-check /usr/local/libexec/claude-tf/cc-tf-check
    ```
 
-3. 人間は、terraform 本体を releases.hashicorp.com から取得し、HashiCorp の公式の手順で確認してから、インストールする。HashiCorp は zip に署名せず、zip の SHA-256 を書いた `SHA256SUMS` に PGP の鍵で署名している。macOS の実行ファイルには、Apple の Developer ID で code sign している。`v=` には、許可の設定ファイルの `terraform_version` に書く版を書く。鍵は、ふだんの鍵の束を変えないように、一時のディレクトリの `GNUPGHOME` に取り込む。gpg は `bin/.Brewfile` の `gnupg` のものを使う。
+3. 人間は、terraform 本体を releases.hashicorp.com から取得し、HashiCorp の公式の手順で確認してから、インストールする。HashiCorp は zip に署名せず、zip の SHA-256 を書いた `SHA256SUMS` に PGP の鍵で署名している。macOS の実行ファイルには、Apple の Developer ID で code sign している。`v=` には、許可の設定ファイルの `terraform_version` に書く版を書く。`arch` は、ラッパーと同じく `sysctl` の `hw.optional.arm64` で決める。Rosetta の下で動くシェルでは、Apple Silicon の Mac でも `uname -m` が `x86_64` を返すためである。鍵は、ふだんの鍵の束を変えないように、一時のディレクトリの `GNUPGHOME` に取り込む。gpg は `bin/.Brewfile` の `gnupg` のものを使う。
 
    ```sh
    v=<版>
-   arch=$(uname -m | sed 's/x86_64/amd64/')
+   if [ "$(/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then arch=arm64; else arch=amd64; fi
    d=$(mktemp -d "$(getconf DARWIN_USER_TEMP_DIR)claude-tf-terraform.XXXXXX")
    cd "$d"
    export GNUPGHOME="$d/gnupg"
@@ -1058,7 +1066,8 @@ Claude は、次の順で Terraform の検査を実行する。
    gpg --verify "terraform_${v}_SHA256SUMS.sig" "terraform_${v}_SHA256SUMS"
    shasum -a 256 -c "terraform_${v}_SHA256SUMS" --ignore-missing
    unzip "terraform_${v}_darwin_${arch}.zip" terraform
-   codesign --verify -d --verbose=2 terraform
+   codesign --verify --strict --verbose=2 terraform
+   codesign -d --verbose=2 terraform
    ```
 
    人間は、上の出力で次の 4 つをすべて確認してから、下のインストールに進む。どれかが違えば、インストールせずに中断する。鍵の ID・fingerprint・Team ID は、HashiCorp の [Security のページ](https://www.hashicorp.com/en/trust/security)の値で、2026-12-18 に確認した。
@@ -1066,7 +1075,7 @@ Claude は、次の順で Terraform の検査を実行する。
    - `gpg --fingerprint 72D7468F` が、`HashiCorp Security` の鍵の fingerprint として `C874 011F 0AB4 0511 0D02 1055 3436 5D94 72D7 468F` を出す。
    - `gpg --verify` が `Good signature from "HashiCorp Security (hashicorp.com/security) <security@hashicorp.com>"` を出し、`Primary key fingerprint:` が上と同じである。鍵を信頼の印で署名していないので、`This key is not certified with a trusted signature!` の警告は出る。fingerprint を直接照合したので、この警告は無視してよい。
    - `shasum` が `terraform_<版>_darwin_<arm64 か amd64>.zip: OK` を出す。
-   - `codesign` が終了コード 0 で終わり、`Authority=Developer ID Application: Hashicorp, Inc. (D38WU7D763)` と `TeamIdentifier=D38WU7D763` を出す。
+   - `codesign --verify` が `terraform: valid on disk` と `terraform: satisfies its Designated Requirement` を出す。`codesign -d` が `Authority=Developer ID Application: Hashicorp, Inc. (D38WU7D763)` と `TeamIdentifier=D38WU7D763` を出す。`--verify` と `-d` を 1 つのコマンドにまとめない。まとめると、`codesign` は署名を検証せず、署名の情報を表示するだけで終了コード 0 を返す。
 
    人間は、同じシェルでインストールし、一時のディレクトリを削除する。`terraform version` が `Terraform v<版>` と `on darwin_<arm64 か amd64>` を出すことを確認する。
 
@@ -1117,7 +1126,7 @@ Terraform の検査を使わない Mac では、人間は 2 の 3 つのファ�
 | --- | --- |
 | `git_common_dir` | 対象のリポジトリの共通の `.git` のディレクトリの実パス。`/` で始まり、symlink を解決したもの。`/bin/realpath "$(git -C <対象のリポジトリ> rev-parse --path-format=absolute --git-common-dir)"` が出すパス |
 | `github` | origin の `<OWNER>/<REPO>`。ラッパーは、origin の URL が 1 つだけで、`git@github.com:<OWNER>/<REPO>.git` と完全一致することを確認する |
-| `config_dir` | 構成のディレクトリ。リポジトリの最上位からの相対パスで、`/` で区切った部分に、空・`.`・`..` がない |
+| `config_dir` | 構成のディレクトリ。リポジトリの最上位からの相対パスで、`/` で区切った各部分は、英数字と `._+-` だけでできた 100 文字以下の名前で、`.`・`..` でない |
 | `terraform_version` | `<数>.<数>.<数>` の形の版。インストールした terraform の版と同じにする。ラッパーは、対象のリポジトリの最上位の `mise.toml` の `[tools]` の `terraform = "<版>"` が、この版と一致することを確認する |
 
 次のどれかがあれば、ラッパーは中止する。
@@ -1158,6 +1167,16 @@ sudo -u _tfcheck /bin/chmod -R u+rwx <ディレクトリ>
 sudo -u _tfcheck /bin/rm -rf <ディレクトリ>
 ```
 
+入れ子のディレクトリのフラグと権限は、1 回では戻しきれないことがある。`chflags` は、権限で読めないディレクトリの中に入れず、`chmod` は、変更できないフラグのあるディレクトリの権限を変えられないためである。人間は、3 つのコマンドのどれかがエラーを出したら、エラーが出なくなるまで、3 つを同じ順に繰り返す。最後に、`find` が何も出さないことを確認する。
+
+ラッパーも、SIGKILL で終了したときは、人間のアカウントの一時のディレクトリ（`getconf DARWIN_USER_TEMP_DIR` が出す場所）に、`cc-tf-check.` で始まるディレクトリを残す。中には、対象のコミットのオブジェクトと構成のファイルがある。人間は、`pgrep -f cc-tf-check` が何も出さないことを確認してから、通常のターミナルで、`find` が出したディレクトリを削除する。
+
+```sh
+pgrep -f cc-tf-check
+/usr/bin/find "$(getconf DARWIN_USER_TEMP_DIR)" -maxdepth 1 -type d -name 'cc-tf-check.*'
+/bin/rm -rf <ディレクトリ>
+```
+
 段が、検査の profile がブロックした操作で失敗したときは、検査の profile がブロックした操作がシステムのログに残る。人間は、通常のターミナルで次のコマンドを実行して、ブロックされた操作を調べる。
 
 ```sh
@@ -1168,9 +1187,9 @@ sudo -u _tfcheck /bin/rm -rf <ディレクトリ>
 
 ### アンインストール
 
-人間が、通常のターミナルで、次の順に行う。
+次の順に行う。順序は、design の[導入の順序とロールバックの順序](../docs/work/20261217_KAD-233_tf-check-wrapper/design.md#order)のとおりである。
 
-1. 人間は、sudoers の 1 行を最初に削除し、sudoers の全体を確認する。以後、ランナーを `sudo` で起動できない。
+1. 人間は、通常のターミナルで、sudoers の 1 行を最初に削除し、sudoers の全体を確認する。以後、ランナーを `sudo` で起動できない。
 
    ```sh
    sudo /bin/rm /etc/sudoers.d/claude-tf
@@ -1178,8 +1197,8 @@ sudo -u _tfcheck /bin/rm -rf <ディレクトリ>
    ```
 
 2. 人間は、`pgrep -u _tfcheck` で、動いているランナーがあるかを確認する。あれば、終わるのを待つか、`sudo pkill -u _tfcheck` で終わらせる。待つ時間は最大 600 秒である。
-3. 人間は、`sudo /bin/rm -r /usr/local/libexec/claude-tf /usr/local/etc/claude-tf` を実行する。残った実行ディレクトリがあれば、[更新するとき](#cc-tf-check-update)の手順で削除する。
-4. Claude は、`claude/settings.json` の `permissions.allow` と `sandbox.excludedCommands` から cc-tf-check の 2 行を削除し、`check-repo.py` の `WRAPPER_COMMANDS` からも削除する PR を作る。`WRAPPER_COMMANDS` に残すと、`push-permissions` が失敗する。
+3. Claude は、`claude/settings.json` の `permissions.allow` と `sandbox.excludedCommands` から cc-tf-check の 2 行を削除し、`check-repo.py` の `WRAPPER_COMMANDS` と、`bin/check-local.py` の `COPIES` の cc-tf-check の 3 項目も削除する PR を作る。`WRAPPER_COMMANDS` に残すと `push-permissions` が失敗し、`COPIES` に残すと `mise run local:check` が違いを出す。人間は、PR をマージし、main のチェックアウトを更新する。
+4. 人間は、通常のターミナルで、`sudo /bin/rm -r /usr/local/libexec/claude-tf /usr/local/etc/claude-tf` を実行する。残った実行ディレクトリと、ラッパーの一時のディレクトリがあれば、[更新するとき](#cc-tf-check-update)の手順で削除する。
 
 検査用アカウントは、資格情報もログインもないので、残してよい。
 
