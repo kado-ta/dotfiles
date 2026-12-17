@@ -829,6 +829,56 @@ class TreeTest(Base):
         with self.subTest("lock over"), mock.patch.object(wrapper, "MAX_LOCK", lock_size - 1):
             self.assertDenied("bad-lock", self.prepare)
 
+    def replace_infra(self, fx: Fixture, extra: str) -> int:
+        """構成のディレクトリのツリーに extra の行（mktree の形）を追加してコミットし、一覧の件数を返す。"""
+        infra = run_git(fx.repo, "ls-tree", "HEAD:infra") + extra
+        tree = run_git(fx.repo, "mktree", input=infra.encode()).strip()
+        mise = run_git(fx.repo, "rev-parse", "HEAD:mise.toml").strip()
+        root = run_git(fx.repo, "mktree", input=f"100644 blob {mise}\tmise.toml\n040000 tree {tree}\tinfra\n"
+                       .encode()).strip()
+        run_git(fx.repo, "update-ref", "HEAD", run_git(fx.repo, "commit-tree", root, "-p", "HEAD", "-m", "c").strip())
+        return len(run_git(fx.repo, "ls-tree", "-r", "-t", "-z", "HEAD:infra").split("\0")) - 1
+
+    def test_read_tree_listing_limits(self):
+        # 構成のディレクトリの一覧は、全体をメモリに読む前に、件数とバイト数の上限で中止する（KAD-233 の E2）。
+        with self.subTest("entries exact and over"):
+            fx = self.fixture()
+            blob = run_git(fx.repo, "rev-parse", "HEAD:infra/main.tf").strip()
+            count = self.replace_infra(fx, f"100644 blob {blob}\textra.tf\n")
+            with mock.patch.object(wrapper, "MAX_ENTRIES", count):
+                self.assertIn("work/extra.tf", [e.name for e in self.prepare(fx).entries])
+            with mock.patch.object(wrapper, "MAX_ENTRIES", count - 1):
+                self.assertDenied("too-many-entries", self.prepare, fx)
+        with self.subTest("bytes over with few entries"):
+            # 名前の長い項目は、件数の上限の内側でも、バイト数の上限で中止する（名前の規則より先に効く）。
+            fx = self.fixture()
+            blob = run_git(fx.repo, "rev-parse", "HEAD:infra/main.tf").strip()
+            count = self.replace_infra(fx, "".join(f"100644 blob {blob}\t{c * 2000}\n" for c in "xyz"))
+            with mock.patch.object(wrapper, "MAX_ENTRIES", count):
+                self.assertDenied("too-many-entries", self.prepare, fx)
+        with self.subTest("longest name"):
+            # 名前の規則に合う最長の名前の 1 件が、1 件の最大の長さと同じ。正しい一覧は上限を超えない。
+            fx = self.fixture()
+            name = "/".join(("p" * 100, "q" * 100, "r" * 48))
+            write(fx.repo / "infra" / name, "x\n")
+            fx.commit("infra/" + name.split("/")[0])
+            listing = run_git(fx.repo, "ls-tree", "-r", "-t", "-z", "HEAD:infra").encode()
+            self.assertEqual(max(len(r) + 1 for r in listing.split(b"\0")[:-1]), wrapper.TREE_RECORD)
+            count = listing.count(b"\0")
+            with mock.patch.object(wrapper, "MAX_ENTRIES", count):
+                self.assertIn("work/" + name, [e.name for e in self.prepare(fx).entries])
+        with self.subTest("shared subtrees"):
+            # 同じサブツリーを 100 回ずつ参照する 3 段のツリー。オブジェクトは数個だが、一覧は約 100 万件になる。
+            fx = self.fixture()
+            blob = run_git(fx.repo, "rev-parse", "HEAD:infra/main.tf").strip()
+            node = run_git(fx.repo, "mktree", input="".join(
+                f"100644 blob {blob}\tf{i:02d}\n" for i in range(100)).encode()).strip()
+            for _ in range(2):
+                node = run_git(fx.repo, "mktree", input="".join(
+                    f"040000 tree {node}\td{i:02d}\n" for i in range(100)).encode()).strip()
+            self.replace_infra(fx, f"040000 tree {node}\tfan\n")
+            self.assertDenied("too-many-entries", self.prepare, fx)
+
     def test_lock_two_providers_pass(self):
         self.assertEqual(wrapper.lock_providers(LOCK.encode()), PROVIDERS)
 

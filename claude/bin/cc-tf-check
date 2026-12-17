@@ -12,6 +12,7 @@ sandbox.excludedCommands の完全一致で、これを sandbox の外で動か�
 from __future__ import annotations
 
 import hashlib
+import io
 import os
 import re
 import selectors
@@ -70,6 +71,9 @@ CONFIG_KEYS = ("git_common_dir", "github", "config_dir", "terraform_version")
 HIDDEN = ("Cc", "Cf", "Cs", "Zl", "Zp")
 READ_CHUNK = 64 * 1024
 BLOB_MODES = (b"100644", b"100755")
+# git ls-tree -r -t -z の 1 件の最大の長さ。モードと種類と ID（"100644 blob <40 桁>\t"）、名前の規則に合う最長の
+# 名前、NUL の合計。
+TREE_RECORD = len("100644 blob \t") + 40 + MAX_NAME - len("work/") + 1
 GITDIR_LINE = re.compile(rb"gitdir: [^\0\n]+\n?")
 MISE_HEADER = re.compile(r"\[[A-Za-z0-9_.-]+\]|\[\[[A-Za-z0-9_.-]+\]\]")
 MISE_TOOLS_BEFORE = re.compile(r"[ \t]*[\"']?tools[\"']?[ \t]*[=.]")
@@ -527,9 +531,19 @@ def read_tree(repo: Path, sha: str, config: Config) -> TreeFiles:
             raise Denied("no-config-dir", f"{config.config_dir} is not a directory in the commit")
         node = item[2]
         current = tree_items(repo, node)
+    # 一覧は、同じサブツリーを何度も参照するツリーで、オブジェクトの大きさより桁違いに長くなりうる。
+    # 全体を読む前に、バイト数の上限で中止する。件数は、読んだ後に照合する。
+    listing = io.BytesIO()
+    stream_git(repo, ("ls-tree", "-r", "-t", "-z", node), subprocess.DEVNULL, listing, MAX_ENTRIES * TREE_RECORD,
+               "too-many-entries", f"the file list of the configuration directory is larger than"
+               f" {MAX_ENTRIES * TREE_RECORD} bytes")
+    records = parse_tree(listing.getvalue())
+    if len(records) > MAX_ENTRIES:
+        raise Denied("too-many-entries", f"the configuration directory has more than {MAX_ENTRIES} files and"
+                                         f" directories")
     entries = []
     seen = set()
-    for mode, kind, oid, path in parse_tree(git(repo, "ls-tree", "-r", "-t", "-z", node)):
+    for mode, kind, oid, path in records:
         try:
             name = path.decode("ascii")
         except UnicodeDecodeError:
