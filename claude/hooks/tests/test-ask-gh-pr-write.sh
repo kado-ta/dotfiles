@@ -134,7 +134,7 @@ check ask 'gh pr mer\ge 1' 'backslash inside a pull request verb'
 
 # When judge-gh-api.py fails, is missing or misbehaves, the call is asked, never let through.
 # Only exit 0 with exactly the auto mark lets a call through: an empty or cut-short helper also exits 0 silently.
-helper_cases='exit1 missing noisy empty silent truncated mark-extra mark-exit1'
+helper_cases='exit1 missing noisy empty silent truncated mark-extra mark-after mark-exit1'
 for case in $helper_cases; do
   mkdir -p "$T/helper-$case"
   cp "$HOOK" "$T/helper-$case/ask-gh-pr-write.sh"
@@ -145,6 +145,7 @@ printf 'print("x")\n' >"$T/helper-noisy/judge-gh-api.py"
 printf 'import sys\n' >"$T/helper-silent/judge-gh-api.py"
 sed '/^if __name__ == "__main__":/,$d' "$(dirname "$HOOK")/judge-gh-api.py" >"$T/helper-truncated/judge-gh-api.py"
 printf 'print("judge-gh-api: auto")\nprint("x")\n' >"$T/helper-mark-extra/judge-gh-api.py"
+printf 'print("x")\nprint("judge-gh-api: auto")\n' >"$T/helper-mark-after/judge-gh-api.py"
 printf 'import sys\nprint("judge-gh-api: auto")\nsys.exit(1)\n' >"$T/helper-mark-exit1/judge-gh-api.py"
 for case in $helper_cases; do
   HOOK_FILE="$T/helper-$case/ask-gh-pr-write.sh" check_reason '判定できなかった' 'gh api user' "judge-gh-api.py $case"
