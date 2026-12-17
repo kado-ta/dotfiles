@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-18
 ---
 
@@ -140,6 +140,23 @@ C3 の採否のために、2026-12-18 に次の 2 つを確認した。
 - 自動の印の前後に別の出力があること。完全一致の比較なので、許可を求める。
 - 判定の処理が、印を出す前後にシグナルやパイプの切断で終わること。終了コードが 0 でないか、印が届かないので、許可を求める。
 - 2 つのファイルで自動の印の値が食い違うこと。許可を求める側に倒れる。
+
+<a name="post-merge"></a>
+
+## マージの後
+
+PR #316 の CI では、最後の head（`569faa3`）で 3 つのチェック（`Detect hook test changes`・`Hook regression tests`・`Repository checks`）がすべて成功した。PR #316 は 2026-12-18 にマージされた。マージのコミットは `da793cf` である。
+
+2026-12-18 に、最初の Mac で、plan の[導入する順序と戻す順序](plan.md#security-rollout)の「入ったバージョンの確認」を行った。Claude Code のバージョンは 2.1.351 だった。
+
+| 手順 | 主体 | 結果 |
+| --- | --- | --- |
+| 1. `~/dotfiles` を pull する | 人間（通常のターミナル） | 済んだ。人間の答えは「pull 済み」だった。`git worktree list --porcelain` の最初の項目は、`~/dotfiles`・`refs/heads/main`・HEAD `da793cf` だった |
+| 2. `~/.claude/hooks` の 2 つのファイルに、自動の印があることを確認する | Claude | `readlink ~/.claude/hooks` は `~/dotfiles/claude/hooks` を指した。`judge-gh-api.py` の 15 行目と、`ask-gh-pr-write.sh` の 39 行目に、`judge-gh-api: auto` があった。2 つのファイルは、`cmp` で比べると `da793cf` のファイルと同じだった |
+| 3. `gh api user` で許可を求めないことを確認する | Claude | `$TMPDIR` で、`gh api user` のフックの入力を `~/.claude/hooks/ask-gh-pr-write.sh` に渡すと、フックは何も出さずに終了コード 0 で終わった。対照として、`gh api -X POST repos/kado-ta/dotfiles/issues -f title=x` の入力を渡すと、`permissionDecision` は `ask` だった |
+| 4. `gh api user` を動かす | Claude | Bash ツールで `gh api user -q .login` を実行すると、ログイン名が出た |
+
+ほかの Mac での同じ確認は、Linear の KAD-249 で行う。
 
 <a name="pitfall-candidates"></a>
 
