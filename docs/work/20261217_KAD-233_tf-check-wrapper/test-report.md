@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-17
 ---
 
@@ -252,6 +252,38 @@ plan の Task 4 の変更を一時のディレクトリのコピーに適用し�
 | F2 | profile のテストの探査のプログラムは、読んだファイルの中身を標準出力に書く。テストは標準出力を UTF-8 の文字列にするので、実行ファイルを読むとテストが `UnicodeDecodeError` で失敗する | 採る。Claude が 2026-12-18 に sandbox の中で、直す前の探査のプログラムに `/bin/ls` を読ませて再現した。探査のプログラムは、中身を書かずに、読み取りの成否だけを返すようにした。テストは `ProbeTests.test_read_writes_nothing` で、sandbox の中でも動く |
 | F3 | ランナーが段の結果の行を書いてから状態を変えるまでの間にシグナルが届くと、ランナーの出力の形が崩れ、ラッパーが 4 つの段をすべて `fail` と表示する | 見送る。中断したときの表示の細かさだけの違いで、崩れても合格にはならない |
 
+<a name="after-merge"></a>
+
+## マージの後の手順（2026-12-18）
+
+plan の[マージの後の手順](plan.md#after-merge)を、1 台目の Mac で行った。環境は Claude Code 2.1.351 と macOS 26.7.1 である。人間が pull した後の `~/dotfiles` は main ブランチで、HEAD は `f4efcf5` だった。このコミットは、PR 318 のマージのコミット `5dd29ec` を含む。
+
+どの手順の結果も期待どおりで、中断の条件には当たらなかった。次のものは、KAD-233 にだけ書いた。
+
+- 対象のリポジトリの名前とパス
+- P5 のグループの名前
+- 手順 4 の `!` と手順 6 の、入口ごとの結果
+- 手順 7 のロックファイルの確認の内容
+
+| 手順 | 主体 | 結果 |
+| --- | --- | --- |
+| 1. main のチェックアウトの更新 | 人間 | main のチェックアウトは更新済みで、PR 318 を含んでいた。人間は `mise.toml` を確認して `mise trust` を実行し、開いていたセッションを閉じて開き直した |
+| 2. README の cc-tf-check-install の 1〜5 | 人間 | main のチェックアウトに未コミットの変更はなく、HEAD は GitHub の main と同じ `f4efcf5` だった。terraform 本体は 1.17.3（darwin_arm64）である。鍵の fingerprint は README の値と一致し、`SHA256SUMS` の署名は正しく、`shasum` は OK だった。`codesign --verify` は通り、署名者の Team ID は README の値だった。3 つの `cmp` は何も出さなかった。`/bin/ls -lde` が出した所有者と権限は README のとおりで、ACL はなかった。macOS は新しいファイルに拡張属性 `com.apple.provenance` を付けたが、これは ACL ではない。`mise run local:check` はすべて OK だった。gpg の出力の文言は、日本語のロケールでは README と違った（KAD-251） |
+| 3. profile の試験 | 人間 | `mise run tf:profile-test` は、23 件がすべて ok で、スキップは 0 件だった。`(version 1)(allow default)` の profile と `CC_TF_PROFILE_REQUIRED=probes` で実行すると、名前が `_denied` で終わる 15 件がすべて失敗した。`failures=19` は subTest を含めた数である。名前が `_allowed` で終わる 4 件と `test_read_writes_nothing` は ok で、段のテストの 3 件はスキップされた。否定テストは、検査の profile なしでは通らない |
+| 4. sudoers の 1 行と、ラッパーの最初の実行 | 人間 | `visudo -c` は、どのファイルも `parsed OK` を出した。sudoers の 1 行のファイルは root:wheel・0440 である。P5 は、検査用アカウントの実効のグループでも成り立った。対象のリポジトリの worktree で init した後、provider の置き場所に symlink はなかった。通常のターミナルでは、最後の行が `stages=pass,pass,pass,pass` で、終了コードは 0 だった。tftest は 32 件が合格した（P1・P2）。`!` の結果は plan の想定のとおりだった |
+| 5. 新しいセッションでの実行 | Claude | 人間が、対象のリポジトリに使い捨ての worktree を作り、新しいセッションを始めた。そのセッションの Claude が Bash ツールからラッパーを単独で実行し、最後の行は `stages=pass,pass,pass,pass` だった |
+| 6. Monitor とサブエージェントからの実行 | Claude | plan の想定のとおりで、中断の条件に当たらなかった（P3） |
+| 7. 使い捨てのブランチでの 3 つの確認 | Claude | 1 つ目は通信の確認である。外のホストの IP アドレスに TCP で接続するテストを追加したコミットで、最後の行は `stages=pass,pass,pass,fail` だった。段 4 の失敗の理由は接続のブロック（`operation not permitted`）で、認証や設定のエラーではなかった。2 つ目は provider の 1 バイトの確認である。provider の実行ファイルの 1 バイトを、大きさを変えずに書き換えると、最後の行は `stages=pass,fail,not-run,not-run` だった。段 2 の init は、ロックファイルのハッシュとの不一致を報告した（P11）。3 つ目のロックファイルの確認でも、最後の行は `stages=pass,fail,not-run,not-run` だった。使い捨てのブランチは push していない。人間が、worktree とブランチを削除した |
+| 8. 記録 | Claude | KAD-233 のコメントと、この節に書いた |
+
+どの実行でも、最後の行の 3 つの SHA-256 は、main の 3 つのファイルの値と同じだった。
+
+手順 4 の前に、Claude は、対象のリポジトリの最上位の `mise.toml` が plan の D8 の形に合わないことを見つけた。タスクの `description` に複数行の文字列（`"""`）があり、ラッパーは理由のコード `bad-mise` で中止する。人間は 2026-12-18 に、ラッパーを変えないと決めた。対象のリポジトリでは、`description` を 1 行の要約にし、詳しい説明をコメントの行に移した。手順 4〜7 は、この変更を含む対象のリポジトリのコミットで行った。design と plan は、対象の今の `mise.toml` が D8 の形に合うかを確認していなかった（[落とし穴の候補](#pitfall-candidates)）。
+
+手順 4 の init には、README にない `-lockfile=readonly` を付けた。対象のリポジトリのタスクと同じ書き方にするためである。README に付けるかは、KAD-251 で決める。
+
+KAD-233 の完了の条件の `check-repo.py`（`push-permissions` を含む）は、main への push の CI で確認した。`f4efcf5` の run の Repository checks のジョブは `check-repo.py` を実行し、ログに `PASS push-permissions` が出て、ジョブは成功した。
+
 <a name="pitfall-candidates"></a>
 
 ## 落とし穴の候補
@@ -281,3 +313,4 @@ plan の Task 4 の変更を一時のディレクトリのコピーに適用し�
 | 2026-12-18 | H | 一部 | 前提の実測で使った許可（通信先など）は、利用者の手順の文書にも、許可を求める範囲と一緒に書く | 同 E3 | PITFALLS.md |
 | 2026-12-18 | H | 一部 | アンインストールの手順で消す検査の定数は、テストのフィクスチャのコピーと、その定数の否定テストも挙げる | 同 E4 | PITFALLS.md |
 | 2026-12-18 | G | 一部 | 否定テストの対照（守りの外での同じ操作）は、ホストから選ぶ入力の種類（実行ファイルなど）によらず成功するようにする。探査のプログラムは、読んだ中身を出さずに成否だけを返す | [Codex の review 3 回目](#review-codex-branch-3) の F2 | PITFALLS.md |
+| 2026-12-18 | F | 一部 | 決まった形だけを受け付ける検査を作るときは、対象の今の実際のファイルがその形に合うかを、plan の前提の実測で確認する | [マージの後の手順](#after-merge) | KAD-251 |
