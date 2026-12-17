@@ -92,7 +92,8 @@ jobs:
       - name: Tests for the local check
         run: /usr/bin/python3 -I -B bin/test-check-local.py
 
-      # curl を差し替えるので、外部とは通信しない。手元の macOS では bash 3.2 で動かす。
+      # curl を差し替えるので、外部とは通信しない。このステップは、PR と main への push の run で、bash 5 と Ubuntu の jq で動く。
+      # 本番と同じ /bin/bash 3.2 と macOS の jq では、config/linear/ を変える PR の run で、macOS のジョブ（hook-tests）が動かす（KAD-231）。
       - name: Tests for the Linear archive scripts
         run: |
           bash config/linear/test-linear-archive.sh
@@ -173,9 +174,9 @@ jobs:
           rc=0
           # macOS のランナーは大文字・小文字を区別しないので、claude/Hooks/tests/test-x.sh などもテストの glob に入る。
           git --icase-pathspecs diff --quiet "$base" HEAD -- \
-            claude/hooks claude/bin claude/scripts claude/mcp claude/settings.json .claude/settings.json claude/skills/codex-handoff \
+            claude/hooks claude/bin claude/scripts claude/mcp claude/settings.json .claude/settings.json claude/skills/codex-handoff config/linear \
             .github/workflows/ci.yaml .github/scripts/run-tests.sh .github/scripts/test-run-tests.py \
-            .gitattributes claude/.gitattributes .claude/.gitattributes .github/.gitattributes .github/scripts/.gitattributes || rc=$?
+            .gitattributes claude/.gitattributes .claude/.gitattributes .github/.gitattributes .github/scripts/.gitattributes config/.gitattributes || rc=$?
           case "$rc" in
             0) echo "hook_tests=false" >> "$GITHUB_OUTPUT" ;;
             1) echo "hook_tests=true" >> "$GITHUB_OUTPUT" ;;
@@ -199,11 +200,13 @@ jobs:
         with:
           persist-credentials: false
 
-      # 本番と同じインタプリタで動いたことをログに残す。
+      # 本番と同じインタプリタで動いたことをログに残す。Linear のアーカイブのスクリプトが使う macOS の jq（/usr/bin/jq）の
+      # 版も残し、本番の Mac と同じ版で試したかを確かめられるようにする（KAD-231）。
       - name: Show interpreters
         run: |
           /bin/bash --version | head -n 1
           /usr/bin/python3 --version
+          /usr/bin/jq --version
           # 1 行にまとめると、どれかがなくても成功する。
           command -v jq
           command -v git
@@ -218,6 +221,9 @@ jobs:
       # フックのテスト（.sh）、ラッパーのテストと、更新タスクのテスト（.py）を、ファイルごとに並行に動かす。
       # テストは "$BASH" でフックを起動するので、本番と同じ /bin/bash で実行する。run-tests.sh は、.sh を /bin/bash、
       # .py を /usr/bin/python3 -B で動かす（更新タスクも本番の /bin/bash 3.2 と /usr/bin/python3 で動く）。
+      # Linear のアーカイブのスクリプトのテスト（config/linear/test-*.sh）も、本番と同じ /bin/bash 3.2 で動かす。アーカイブの
+      # スクリプトは PATH を /usr/bin:/bin にするので macOS の jq を使い、伏字の処理を jq -R に戻す後退を検出する（KAD-224、
+      # KAD-231）。Linux のジョブの Ubuntu の jq は、版とパッチによっては後退を検出できない。
       # 同時に動かすのは、macos-latest の CPU の数（3）まで。時間の上限を持つテストが CPU の取り合いで落ちないよう、
       # 増やさない。
       # run を取り消すと、Actions はステップの入口のプロセス（この bash）に SIGINT を送る。exec で run-tests.sh を入口に
@@ -235,4 +241,5 @@ jobs:
             claude/scripts/test-settings-home-paths.py \
             claude/scripts/test-update-skills.py \
             claude/scripts/test-update-modern-web-guidance.py \
-            claude/scripts/test-register-mcp.py
+            claude/scripts/test-register-mcp.py \
+            config/linear/test-*.sh

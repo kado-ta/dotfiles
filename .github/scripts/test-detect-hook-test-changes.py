@@ -30,6 +30,7 @@ HOOK_TEST_INPUTS = (
     "claude/settings.json",
     ".claude/settings.json",
     "claude/skills/codex-handoff/scripts/codex-handoff",
+    "config/linear/linear-archive.sh",
     ".github/workflows/ci.yaml",
     ".github/scripts/run-tests.sh",
     ".github/scripts/test-run-tests.py",
@@ -38,6 +39,7 @@ HOOK_TEST_INPUTS = (
     ".claude/.gitattributes",
     ".github/.gitattributes",
     ".github/scripts/.gitattributes",
+    "config/.gitattributes",
 )
 HOOK_CHANGE = {"claude/hooks/guard.sh": "#!/bin/bash\necho changed\n"}
 DOCS_CHANGE = {"docs/notes.md": "# Notes\n\nchanged\n"}
