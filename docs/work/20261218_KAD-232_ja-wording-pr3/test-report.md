@@ -189,6 +189,8 @@ README の次の 5 つの見出しを変えた。アンカー ID は変えてい
 
 用語集の行の「使わない表記」の列には、「版」を書かず、備考の列に書いた。出版物の版では「版」が正しく、「使わない表記」の列には、どの意味でも誤りになる表記だけを書くため（用語集の[使い方](../../specs/glossary.md#usage)）。
 
+人間は、同じ日の `/review` の後に、インストールの意味の「入っている」「入っていない」も、PR 4 で、すべての文書を一度に書き換えると決めた。この語は、点検スクリプトの正規表現の対象外で、plan の置き換えの表にもない。PR 3 では、`claude/README.md` の 326 行目と 1029 行目だけを「インストールされている」にした。`claude/SKILL_INVENTORY.md` と `claude/SKILL_CHEATSHEET.md` には、`claude/SKILL_INVENTORY.md` の 112 行目の見出し「入っていない」を含めて、約 12 か所が残る。
+
 <a name="checks"></a>
 
 ## 検査
@@ -211,3 +213,20 @@ Claude は、2026-12-18 に、コミット a193f1d の後の作業ツリーで�
 `check-repo.py` は、1 回目の実行で `markdown-links` が失敗した。Claude が test-report の[組み立て直した文](#rebuilt)の表に書いたリンク（`README.md#marketplace-pins-verify`）が、test-report の場所から見て存在しないファイルを指していたため。Claude は、リンクをやめて、パスをコードスパンで書き、2 回目の実行で終了コード 0 になった。
 
 `test-check-vault-note.sh` の Seatbelt の部分は、Claude Code の sandbox の中ではスキップされる。人間が、通常のターミナルで `CHECK_VAULT_NOTE_SEATBELT_REQUIRED=1` を付けて実行する（plan の [Task の後](plan.md#after-tasks)の手順 3）。この節には、まだ結果がない。
+
+<a name="review"></a>
+
+## レビュー
+
+Claude は、2026-12-18 に、gstack（Claude Code のスキルの集まり）の `/review` で、fd0758f から f580ddb までの差分をレビューした。`/review` は、サブエージェントを使わない既定の方法（1 回の読み通し）で動いた。外部のモデルによる確認は、設定で無効（`CODEX_MODE: disabled`）だった。
+
+指摘は 1 件で、Claude は採用して直した。
+
+| 重大度 | 場所 | 内容 | 対応 |
+| --- | --- | --- | --- |
+| INFORMATIONAL（確信度 9/10） | `claude/hooks/check-vault-note.py` の 158 行目 | f4a5aa5 で、点検スクリプトの例外を知らせる行の「止まった: 」を「停止した:」に変えたときに、コロンの後の空白が抜けた。plan の Task 3 の表は、空白を残す変更だった | ec7bf0b で空白を戻した |
+
+- 指摘を見つけた後、Claude は、変えた行の組ごとに、日本語以外の文字（ASCII の記号・空白・コード）の並びを、変える前と比べた。表の行は、セルの前後の空白の違いを除いて比べた。違いがあったのは、158 行目と、意図して追加した `claude/SKILL_INVENTORY.md` の 66 行目の `` `general-purpose` `` だけだった。ec7bf0b の後は、66 行目だけになった。
+- Claude は、作業ツリーの外のコピーで、フックの内側の段（`--run`）を、例外（`ValueError("boom")`）を出す点検スクリプトで直接呼び、出力を比べた。fd0758f は `点検スクリプトが例外で止まった: ValueError: boom`、f580ddb は `点検スクリプトが例外で停止した:ValueError: boom`、ec7bf0b は `点検スクリプトが例外で停止した: ValueError: boom` を出した。
+- 回帰テストは追加しなかった。既存のテストは、点検スクリプトを Seatbelt の中でしか動かさず、例外の経路を確認するケースもない。1 文字の表示の修正のために、内側の段を直接呼ぶ新しい形のテストを追加するのは、変更の大きさに見合わないと判断した。
+- ec7bf0b の後に、フックの回帰テスト（[Task 3](#per-task-3) と同じ 11 個）は終了コード 0 で終わり、`test-check-vault-note.sh` は `pass=27 fail=0 skip=1` だった。[Task 6](plan.md#task-6) の Step 1〜3 も実行し直し、結果は[検査](#checks)の節と同じだった（`test-check-repo.py` は `Ran 370 tests`、`OK`）。
