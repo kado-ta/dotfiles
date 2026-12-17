@@ -107,7 +107,7 @@ Claude Code の設定を管理するディレクトリ。`setup.sh` で `~/.clau
 
 | 状況 | `setup.sh` の動作 | 人間が行うこと |
 | --- | --- | --- |
-| `~/.claude/` の下の次のどれかが、リンクでないファイルかディレクトリ: `settings.json`・`CLAUDE.md`・`rules/`・`themes/`・`scripts/statusline.sh`・`skills/<個人スキルの名前>/`。`~/.claude/hooks` がファイルの場合も、この行に該当する | 中身を失わないよう、削除せずに `Not a symlink: <パス>. Move or remove it, then rerun.` を出し、そこで終了する。`setup.command` から実行した場合は、`setup.command` も終了し、後の `codex/setup.sh`・`vscode/setup.sh` を実行しない | メッセージの `<パス>` の中身をほかの場所へ移し、`<パス>` を削除してから、最初に実行したスクリプト（`setup.sh` か `setup.command`）をもう一度実行する。`~/.claude/themes/` の中の、`/theme` で作ったテーマは、`claude/themes/` に移す |
+| `~/.claude/` の下の次のどれかが、リンクでないファイルかディレクトリ: `settings.json`・`CLAUDE.md`・`rules/`・`themes/`・`scripts/statusline.sh`・`skills/<個人スキルの名前>/`。`~/.claude/hooks` がファイルの場合も、この行に該当する | 中身が失われないよう、削除せずに `Not a symlink: <パス>. Move or remove it, then rerun.` を出し、そこで終了する。`setup.command` から実行した場合は、`setup.command` も終了し、後の `codex/setup.sh`・`vscode/setup.sh` を実行しない | メッセージの `<パス>` の中身をほかの場所へ移し、`<パス>` を削除してから、最初に実行したスクリプト（`setup.sh` か `setup.command`）をもう一度実行する。`~/.claude/themes/` の中の、`/theme` で作ったテーマは、`claude/themes/` に移す |
 | `~/.claude/agents` が実ディレクトリ | 警告を出し、`~/.claude/agents` をそのまま残す | 中のファイルをほかの場所へ移し、`~/.claude/agents/` を削除してから、もう一度実行する。このリポジトリは公開しているので、`claude/agents/` へ移すのは、公開してよく、`check-repo.py` の `agent-definitions` を通る定義だけにする |
 | `~/.claude/agents` がほかの場所へのリンク | 警告を出し、`~/.claude/agents` をそのまま残す | リンクを削除してから、もう一度実行する。リンクを削除しても、リンク先は残る |
 
@@ -146,7 +146,7 @@ gstack の新しいバージョンがあるかを確認するだけなら、zsh 
 
 #### `update-skills.sh` で更新されないもの
 
-- サードパーティのマーケットプレイスのプラグイン（crit・understand-anything・pstack・egm）: コミットに固定しているので、`update-skills.sh` が実行する `claude plugin marketplace update`・`claude plugin update` では入れ替わらない（[固定と検査](#marketplace-pins-check)）。この 2 つのコマンドは 1 つずつ実行して確認したが、`update-skills.sh` そのものではテストしていない。更新するときは、[固定先のコミットを更新する](#marketplace-pins-bump)。crit の CLI は `update-skills.sh` で上がるので、CLI とプラグインの組み合わせが崩れた場合は、crit の `ref` を更新する。
+- サードパーティのマーケットプレイスのプラグイン（crit・understand-anything・pstack・egm）: コミットに固定しているので、`update-skills.sh` が実行する `claude plugin marketplace update`・`claude plugin update` では入れ替わらない（[固定と検査](#marketplace-pins-check)）。この 2 つのコマンドは 1 つずつ実行して確認したが、`update-skills.sh` そのものではテストしていない。更新するときは、[固定先のコミットを更新する](#marketplace-pins-bump)。crit の CLI は `update-skills.sh` で更新されるので、CLI とプラグインの組み合わせが崩れた場合は、crit の `ref` を更新する。
 - 個人スキル `modern-web-guidance`・`chrome-extensions`: バージョンを固定している。npm に新しいバージョンがある場合、`update-skills.sh` は、最後に「取り込みを待つ更新」と表示し、何も書かない。取り込みは、作業ブランチで `claude/scripts/update-modern-web-guidance.py --apply` を明示して行う。続きは、[SKILL_INVENTORY.md の提供元ごとの注意](SKILL_INVENTORY.md#upgrade-source) にある。
 
 <a name="setup-update-after"></a>

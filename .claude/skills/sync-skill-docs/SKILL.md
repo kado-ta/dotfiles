@@ -28,7 +28,7 @@ description: Use after adding, removing or updating a Claude Code plugin or skil
 6. チートシートと規則は、スキルの役割や名前が変わったとき（主担当が消えた、重複が増えた、など）だけ直す。規則は全プロジェクトで毎回読み込まれるので、変える行を最小にし、報告で目立たせる。
 7. 提供元を追加した・削除したときは、`claude/README.md` のプラグインの一覧も合わせる。公式のマーケットプレイスのプラグインなら、`claude/setup.sh` のインストールの処理も合わせる。`extraKnownMarketplaces` で固定したマーケットプレイスのプラグインは、`setup.sh` ではインストールしない（Claude Code が裏でインストールする。README の「サードパーティのマーケットプレイスの固定」）。
 8. `claude/settings.json` は直さない。次のような変更は提案だけにする。
-   - 新しい gstack のスキルの `skillOverrides`（増えたスキルは `on` のまま入る）。gstack は `/review` 中心に絞っているので、既定では `off` を提案する（KAD-86）
+   - 新しい gstack のスキルの `skillOverrides`（増えたスキルは `on` のままインストールされる）。gstack は `/review` 中心に絞っているので、既定では `off` を提案する（KAD-86）
    - `permissions.deny` の追加
    - `extraKnownMarketplaces` に、40 文字の SHA の `ref` と `autoUpdate: false` のない宣言が増えていたら（`/plugin` で追加したものなど）、固定せずに動いていると伝え、README の「マーケットプレイスを追加する」で固定するか、使わないなら宣言と `enabledPlugins` の行を削除するかを提案する（無効にするだけでは宣言が残り、`marketplace-pins` が失敗する）。`check-repo.py` の `marketplace-pins` が失敗するあいだは、12 に進まない。
 9. 棚卸しの「提供元ごとの注意」に沿って、ユーザーに頼むことを伝える。

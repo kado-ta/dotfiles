@@ -61,7 +61,7 @@ Plan Mode の plan のレビューは、Crit プラグインの hook が ExitPla
 
 ## 5. 次のラウンド
 
-1 の依頼ファイルを同じ内容で書き直し、2 をもう一度実行する。同じ daemon に接続され、次の Finish Review まで待つ。コメントなしで Finish されたら終わり。
+1 の依頼ファイルを同じ内容で書き直し、2 をもう一度実行する。同じ daemon に接続し、次の Finish Review まで待つ。コメントなしで Finish されたら終わり。
 
 <a name="push-review"></a>
 
