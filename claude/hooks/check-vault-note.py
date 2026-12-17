@@ -155,7 +155,7 @@ def run(project, note):
         lines.append(escape(f"点検スクリプトが読めないファイルがあるため点検できない（Vault の外か .md 以外）: {e.filename}"))
         code = 2
     except Exception as e:
-        lines.append(escape(f"点検スクリプトが例外で停止した:{type(e).__name__}: {e}"))
+        lines.append(escape(f"点検スクリプトが例外で停止した: {type(e).__name__}: {e}"))
         code = 2
     if lines:
         # 各行は決まった印で始め、引用した「# ...」などが見出しや別の構造に見えないようにする。
