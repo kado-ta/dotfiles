@@ -187,7 +187,7 @@ cc-tf-check.sb=<SHA-256>
 
 | 上限 | 定数 | 値 | 超えたとき |
 | --- | --- | --- | --- |
-| tar の項目の数。ディレクトリの項目と `manifest` を含む | `MAX_ENTRIES` | 10,000 | ラッパーが sudo を起動する前に中止する。ランナーも中止する |
+| tar の項目の数。ディレクトリの項目と `manifest` を含む | `MAX_ENTRIES` | 10,000 | ラッパーが sudo を起動する前に中止する。ランナーも中止する。ラッパーは、構成のディレクトリの一覧（`git ls-tree -r -t -z` の出力）を読むときにも、件数がこの値を超えたときと、出力がこの値 × 1 件の最大の長さ（`TREE_RECORD`、304 バイト）を超えたときに中止する。2 つ目は一覧を読みながら照合する。2026-12-18 の Codex の review 2 回目の E2 で追加した |
 | tar のファイルの大きさの合計。`manifest` を含む | `MAX_TOTAL` | 4 GiB（4,294,967,296 バイト） | 同上 |
 | 名前の部分と、名前の全体 | `MAX_PART`・`MAX_NAME` | 100 バイト・255 バイト | 同上 |
 | provider の置き場所の中のファイルの数の合計 | `MAX_PROVIDER_FILES` | 256 | ラッパーが中止する |
@@ -904,6 +904,7 @@ git commit -m "docs(KAD-233): record how the profile rules map to the design"
 | `test_case_collision_in_tree_denied` | `git mktree` で、構成のディレクトリに `A.tf` と `a.tf` を持つツリーを作る | `Denied` |
 | `test_tree_order_mixed` | 構成のディレクトリに `a/x.tf`・`a.tf`・`b/x.tf`・`c.tf` | tar の `work` の項目の順は `work`・`work/a`・`work/a/x.tf`・`work/a.tf`・`work/b`・`work/b/x.tf`・`work/c.tf` |
 | `test_name_not_ustar_denied` | 構成のディレクトリの下に、100・100・48 バイトの部分を並べた名前のファイル | `Denied`。sudo を起動しない |
+| `test_read_tree_listing_limits` | 部分テストで、`MAX_ENTRIES` を一覧の件数と同じにしたものと 1 つ少なくしたもの、`MAX_ENTRIES` を一覧の件数と同じにして 2,000 バイトの名前を 3 つ持つもの、名前の規則に合う最長の名前を持つもの、同じサブツリーを 100 回ずつ参照する 3 段のツリー。2026-12-18 の Codex の review 2 回目の E2 で追加した | 件数と同じものと最長の名前は通り、最長の名前の 1 件は `TREE_RECORD` と同じ長さ。ほかは `too-many-entries` で `Denied` |
 | `test_mise_pass` | コメントと、`[env]`・`[tasks.x]` の節と、`[tools]` の中に `tflint = "0.50.0"` を含む `mise.toml` | `1.17.3` を返す |
 | `test_mise_size_limit_pass` | ちょうど 65,536 バイトの正しい `mise.toml` | 通る |
 | `test_mise_denied` | 部分テストで、`mise.toml` がない、symlink、`[tools]` が 2 つ、`[tools]` がない、`terraform` の行が 2 つ、`terraform = '1.17.3'`、`terraform  = "1.17.3"`、`terraform = "1.17.3" # x`、`terraform = "latest"`、`"terraform" = "1.17.3"`、`"terr\u0061form" = "1.17.3"`（TOML のエスケープを ASCII で書く）、`"tflint" = "0.50.0"`、`[tools]` の中の複数行の配列、版の不一致、最初の見出しより前の `tools.terraform = "1.17.3"`、`[ tools ]`、`["tools"]`、`[tools] # x`、`[tools.terraform]`、`[[tools]]`、`[[tools.terraform]]`、`"""` を含む、`'''` を含む、CR を含む、65,537 バイト | どれも `Denied` |
