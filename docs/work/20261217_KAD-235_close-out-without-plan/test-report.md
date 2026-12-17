@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-17
 ---
 
@@ -267,3 +267,17 @@ S6 の試し手は、S3 の GREEN と同じく、自分の材料のディレク�
 | `zizmor --offline .` | 終了コード 0。`No findings to report.` |
 
 `git diff --name-only origin/main...HEAD` の出力は、`claude/skills/close-out/SKILL.md` と、この作業文書のディレクトリの `design.md`・`plan.md`・`test-report.md` だけだった。未コミットの変更も、SKILL.md と test-report.md だけだった。比べた `origin/main` は `126f0a2` で、この作業ツリーにマージした `40bce9f` より後のコミットは KAD-230 のものだけであり、close-out のファイルを変えていない。
+
+<a name="after-merge-results"></a>
+
+## マージの後の手順の結果
+
+2026-12-18 に、Claude は、close-out スキルで KAD-235 のクローズアウトを行い、plan の[マージの後の手順](plan.md#after-merge)の結果を記録した。Claude Code の版は 2.1.351 である。人間が pull した後の `~/dotfiles` は main ブランチで、HEAD は `ef9a2b4`（PR 306 のマージのコミット）である。Claude は、この 2 つを、クローズアウトの worktree で実行した `git worktree list --porcelain` の最初の項目から読んだ。
+
+| 手順 | 結果 |
+| --- | --- |
+| 1. 人間は、通常のターミナルで、`~/dotfiles` の main を pull する | 済んだ。人間は、済んだと答えた。`~/dotfiles` の HEAD は、PR 306 のマージのコミットだった |
+| 2. 人間は、`claude -w KAD-235-close-out` で新しいセッションを始め、「KAD-235 のクローズアウトをして」と頼む | 済んだ。人間は、済んだと答えた。そのセッションが読み込んだ close-out スキルには、PR 306 で追加した plan のないディレクトリの箇条があった |
+| 3. 人間は、ほかの Mac でも pull する | この節には記録しない。ほかの Mac は pull だけで効くので、Claude は後続のタスクを作らず、Linear の KAD-235 のコメントに書く |
+
+手順 2 のセッションで、close-out スキルは、plan のあるディレクトリの流れで進んだ。Claude は、候補の一覧を示さず、マージの後の手順を plan だけから集めた。これは、変えた後の close-out スキルの、plan のあるディレクトリの流れの最初の実使用である（plan の P4）。
