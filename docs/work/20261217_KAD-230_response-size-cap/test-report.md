@@ -134,3 +134,54 @@ Codex は、macOS の `/usr/bin/curl` が 8.7.1、`/usr/bin/jq` が `jq-1.7.1-ap
 | 上限の値（plan の D2） | 4 MiB（4,194,304 バイト）。16 MiB にはしない |
 | Q1（curl の版の下限 8.5.0 を確かめる場所） | A。`config/README.md` に下限を書き、マージの後に KAD-227 の本文の 3 番の下限を書き換える |
 | R1（curl の版が 8.5.0 より古い Mac に残る経路） | 受け入れる。詳細は KAD-230 のコメントにある |
+
+<a name="task-1"></a>
+
+## Task 1 の試験
+
+2026-12-17 に、Claude が Bash のツールで、macOS 26.7.1 の `/bin/bash` 3.2 と macOS の jq（`jq-1.7.1-apple`）を使って実行した。
+
+<a name="task-1-time"></a>
+
+### 実行時間（Step 1・Step 4）
+
+| 時点 | コマンド | 結果 | 実行時間 |
+| --- | --- | --- | --- |
+| 修正の前（Step 1） | `time /bin/bash config/linear/test-linear-archive.sh` | `27 tests, 0 failed` | 15.881 秒 |
+| 修正の後（Step 4） | 同じ | `29 tests, 0 failed` | 20.470 秒 |
+
+実行時間は、zsh の `time` が出す total の値である。差は 4.589 秒で、plan の中断の基準の 60 秒より小さい。起動用のスクリプトのテスト（`/bin/bash config/linear/test-linear-archive-run.sh`）は、修正の後に `5 tests, 0 failed` だった。
+
+<a name="task-1-red"></a>
+
+### 修正の前の版での失敗（Step 2）
+
+テストを書いた後、修正の前の版のアーカイブのスクリプトに対して、`/bin/bash config/linear/test-linear-archive.sh` は `29 tests, 2 failed` だった。
+
+- `test_key_handling`: 失敗の表示は、11 の呼び出しのそれぞれの `call-<番号> の引数に --max-filesize 4194304 がない` だけだった。
+- `test_response_over_limit_stops`: 失敗の表示に、`API エラー の行に [curl の終了コード 63] がない` が 2 回あった。一覧の要求の場合とアーカイブの要求の場合の 1 回ずつである。ほかに、終了コード・要求の数・標準出力・伏字の処理の入力のバイト数・`failed:` の行・最後の行の違いがあった。伏字の処理の入力のバイト数は、期待が 4,194,323 で、実際が 61 だった。テストの jq は呼び出しのたびに `redact.in` を書き直すので、61 は、修正の前の版が最後に送ったアーカイブの要求で伏字の処理に渡った入力のバイト数である。
+- `test_response_at_limit_passes`: 通った。
+
+<a name="task-1-mutants"></a>
+
+### 上限を外した写し（Step 5）
+
+| 写し | 写しのアーカイブのスクリプトで変えたこと | 結果 | 判定に使う文 |
+| --- | --- | --- | --- |
+| A | `--max-filesize 4194304` を消した | `29 tests, 2 failed`。失敗したのは `test_key_handling` と `test_response_over_limit_stops` | `test_response_over_limit_stops` に `API エラー の行に [curl の終了コード 63] がない` があった |
+| B | 値を `4194303` にした | `29 tests, 3 failed`。失敗したのは `test_key_handling`・`test_response_over_limit_stops`・`test_response_at_limit_passes` | `test_response_at_limit_passes` に `終了コード: [0] を期待したが [1]` があった |
+| C | 値を `4194305` にした | `29 tests, 2 failed`。失敗したのは `test_key_handling` と `test_response_over_limit_stops` | `test_response_over_limit_stops` に `API エラー の行に [curl の終了コード 63] がない` があった |
+
+B の `test_response_over_limit_stops` の失敗の表示は、伏字の処理の入力のバイト数の違いだけだった。期待が 4,194,323 で、実際が 4,194,322 だった。
+
+<a name="task-1-repo-checks"></a>
+
+### リポジトリの検査（Step 6）
+
+| コマンド | 結果 |
+| --- | --- |
+| `python3 -B .github/scripts/check-repo.py` | 終了コード 0。すべての検査が PASS |
+| `python3 -B .github/scripts/test-check-repo.py` | `Ran 370 tests`、`OK` |
+| `git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' \| xargs -0 shellcheck -S warning` | 終了コード 0。出力なし |
+| `actionlint` | 終了コード 0。出力なし |
+| `zizmor --offline .` | `No findings to report.` |
