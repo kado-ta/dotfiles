@@ -740,6 +740,18 @@ test_response_over_limit_stops() {
     problem "伏字の処理の入力（redact.in）がない"
   fi
 
+  # 一覧の要求の応答が上限を超え、上限のところで JSON の文字列の途中で切れる。Content-Length のない応答で、実際に
+  # 上限を超えたときの形。応答の検査は JSON として読めずに失敗し、curl の終了コードを理由の前に付ける。
+  new_case response_over_limit_mid_json
+  { printf '{"data":{"issues":{"nodes":[{"title":"'; head -c "$MAX_BODY" /dev/zero | tr '\0' a; printf '"}]}}}'; } \
+    > "$FAKE_DIR/page1.json"
+  run_script '' --run
+  expect_eq "$CODE" 1 "JSON の途中で切れる場合の終了コード"
+  expect_eq "$(count_calls list)" 1 "JSON の途中で切れる場合の一覧の要求の数"
+  expect_eq "$(count_calls archive)" 0 "JSON の途中で切れる場合の ArchiveIssue の要求の数"
+  [ ! -s "$FAKE_DIR/out" ] || problem "JSON の途中で切れる場合の標準出力が空でない"
+  api_error_has "curl の終了コード 63; 応答が JSON ではありません"
+
   # アーカイブの要求の応答が上限を超える。一覧の要求の応答は、new_case が用意する 2 つのページのまま。
   new_case response_over_limit_archive
   pad_to "$FAKE_DIR/success.json" "$FAKE_DIR/archive-over.json" $((MAX_BODY + 1)) ||
