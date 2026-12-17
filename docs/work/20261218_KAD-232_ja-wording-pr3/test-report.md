@@ -212,7 +212,7 @@ Claude は、2026-12-18 に、コミット a193f1d の後の作業ツリーで�
 
 `check-repo.py` は、1 回目の実行で `markdown-links` が失敗した。Claude が test-report の[組み立て直した文](#rebuilt)の表に書いたリンク（`README.md#marketplace-pins-verify`）が、test-report の場所から見て存在しないファイルを指していたため。Claude は、リンクをやめて、パスをコードスパンで書き、2 回目の実行で終了コード 0 になった。
 
-`test-check-vault-note.sh` の Seatbelt の部分は、Claude Code の sandbox の中ではスキップされる。人間が、通常のターミナルで `CHECK_VAULT_NOTE_SEATBELT_REQUIRED=1` を付けて実行する（plan の [Task の後](plan.md#after-tasks)の手順 3）。この節には、まだ結果がない。
+`test-check-vault-note.sh` の Seatbelt の部分は、Claude Code の sandbox の中ではスキップされる。人間が、通常のターミナルで `CHECK_VAULT_NOTE_SEATBELT_REQUIRED=1` を付けて実行する（plan の [Task の後](plan.md#after-tasks)の手順 3）。人間は、2026-12-18 に、95bb192 の作業ツリー（コミットしていない変更がなく、`claude/hooks/tests/` が fd0758f と同じこと）で実行した。結果は `pass=45 fail=0 skip=0` で、終了コードは 0 だった。Seatbelt のケース（書き込み・通信・ほかのプログラムの起動の拒否、Vault の外と `.md` 以外のファイルを読ませないことなど）も、すべて `PASS` だった。
 
 <a name="review"></a>
 
