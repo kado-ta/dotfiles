@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-17
 ---
 
@@ -116,3 +116,17 @@ plan の置き換えの表と追加の候補の表にない和語の言い換え
 | シェルスクリプト | `git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' \| xargs -0 shellcheck -S warning` | 終了コード 0。出力なし |
 | ワークフロー | `actionlint` | 終了コード 0。出力なし |
 | ワークフロー | `zizmor --offline .` | 終了コード 0。`No findings to report.`。変える前の記録と同じ |
+
+<a name="ci"></a>
+
+## CI
+
+PR 300 は、2026-12-17 にマージされた。マージのコミットは `2324d5b` である。PR 300 の CI の 3 つのジョブの結果は、`gh pr checks 300` で、次のとおりだった。
+
+| ジョブ | 結果 | 所要時間 |
+| --- | --- | --- |
+| Repository checks | 成功 | 4 分 1 秒 |
+| Detect hook test changes | 成功 | 10 秒 |
+| Hook regression tests | スキップ | — |
+
+`Detect hook test changes` は、CI の workflow（`.github/workflows/ci.yaml`）の `changes` ジョブである。`changes` ジョブは、変わったファイルから、macOS のジョブ（`Hook regression tests`）を動かすかを判定する。PR 300 は `changes` ジョブの挙げるパスのファイルを変えていないので、`Hook regression tests` は動かなかった。
