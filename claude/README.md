@@ -940,7 +940,7 @@ Claude Code から Terraform の検査を実行するためのラッパー。Ter
 
 Claude は、次の順で Terraform の検査を実行する。
 
-1. Claude は、作業ツリーの構成のディレクトリで `terraform init -backend=false -input=false` を済ませる。backend を初期化しないのは、検査に state が要らず、backend の資格情報を使わないためである。CLI 設定と環境変数で、plugin cache（`plugin_cache_dir`・`TF_PLUGIN_CACHE_DIR`）と filesystem mirror（`provider_installation` の `filesystem_mirror`）を使わない。init が provider の置き場所（`.terraform/providers` の下）を symlink で作ると、ラッパーが中止するためである。
+1. Claude は、作業ツリーの構成のディレクトリで `terraform init -backend=false -input=false` を済ませる。backend を初期化しないのは、検査に state が要らず、backend の資格情報を使わないためである。CLI 設定と環境変数で、plugin cache（`plugin_cache_dir`・`TF_PLUGIN_CACHE_DIR`）と filesystem mirror（`provider_installation` の `filesystem_mirror`）を使わない。init が provider の置き場所（`.terraform/providers` の下）を symlink で作ると、ラッパーが中止するためである。init は、provider を Terraform の registry（`registry.terraform.io`）と、provider ごとの取得先から取得する。HashiCorp の provider の取得先は `releases.hashicorp.com` である。そのため、Claude は、sandbox の中のこの init の呼び出しにだけ、その通信先への通信の許可を求める。auto mode では、Claude は、Bash ツールの `allowed_domains` に通信先を書く。Claude は、`sandbox.network.allowedDomains` に通信先を追加しない。追加すると、ほかの Bash の呼び出しも、その通信先に通信できるためである。
 2. Claude は、検査する変更をコミットする。ラッパーが検査するのは HEAD のコミットの構成のディレクトリで、作業ツリーの未コミットの変更は検査しない。provider だけは、作業ツリーの provider の置き場所から読む。構成のディレクトリの `.terraform.lock.hcl` もコミットする。ロックファイルの各 provider の節には、`h1:` で始まるハッシュが 1 つ以上要る。
 3. Claude は、作業ツリーの最上位をカレントディレクトリにして、Bash ツールで次のコマンドを実行する。ほかのコマンドと連結せず、コマンドライン引数を付けず、`run_in_background: true` を付ける。ラッパーの時間の上限は 580 秒で、Bash ツールの既定の時間の上限（120 秒）を超えうるためである。
 
@@ -1197,7 +1197,7 @@ pgrep -f cc-tf-check
    ```
 
 2. 人間は、`pgrep -u _tfcheck` で、動いているランナーがあるかを確認する。あれば、終わるのを待つか、`sudo pkill -u _tfcheck` で終わらせる。待つ時間は最大 600 秒である。
-3. Claude は、`claude/settings.json` の `permissions.allow` と `sandbox.excludedCommands` から cc-tf-check の 2 行を削除し、`check-repo.py` の `WRAPPER_COMMANDS` と、`bin/check-local.py` の `COPIES` の cc-tf-check の 3 項目も削除する PR を作る。`WRAPPER_COMMANDS` に残すと `push-permissions` が失敗し、`COPIES` に残すと `mise run local:check` が違いを出す。人間は、PR をマージし、main のチェックアウトを更新する。
+3. Claude は、`claude/settings.json` の `permissions.allow` と `sandbox.excludedCommands` から cc-tf-check の 2 行を削除し、`check-repo.py` の `WRAPPER_COMMANDS` と、`bin/check-local.py` の `COPIES` の cc-tf-check の 3 項目も削除する PR を作る。`WRAPPER_COMMANDS` に残すと `push-permissions` が失敗し、`COPIES` に残すと `mise run local:check` が違いを出す。同じ PR で、Claude は、`test-check-repo.py` の `WRAPPER_COMMANDS` の cc-tf-check の項目と、cc-tf-check の 2 つの否定テスト（`test_push_permissions_without_tf_check_exclusion_fails`・`test_push_permissions_without_tf_check_allow_fails`）も削除する。テストのフィクスチャは `WRAPPER_COMMANDS` のコピーから設定を作るので、残すと `test-check-repo.py` が失敗する。人間は、PR をマージし、main のチェックアウトを更新する。
 4. 人間は、通常のターミナルで、`sudo /bin/rm -r /usr/local/libexec/claude-tf /usr/local/etc/claude-tf` を実行する。残った実行ディレクトリと、ラッパーの一時のディレクトリがあれば、[更新するとき](#cc-tf-check-update)の手順で削除する。
 
 検査用アカウントは、資格情報もログインもないので、残してよい。
