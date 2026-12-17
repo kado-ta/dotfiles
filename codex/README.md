@@ -114,13 +114,13 @@ Codex のユーザー設定 `~/.codex/config.toml` は、モデルや MCP の設
 1. macOS であることを確認する。
 2. `~/.codex/` がなければ作成する。
 3. `~/dotfiles/codex/AGENTS.md` を `~/.codex/AGENTS.md` へシンボリックリンクする（`ln -snfv`）。
-4. `~/dotfiles/codex/rules/dotfiles.rules` を一時ディレクトリにコピーして検査し、そのコピーを `~/.codex/rules/dotfiles.rules` へコピーする（`install -m 0644`）。次のときは、コピーせずに停止する（[rules](#rules)）。
+4. `~/dotfiles/codex/rules/dotfiles.rules` を一時ディレクトリにコピーして検査し、そのコピーを `~/.codex/rules/dotfiles.rules` へコピーする（`install -m 0644`）。次のときは、コピーせずに終了する（[rules](#rules)）。
    - `allow` を含む。または、`prefix_rule(` の数と `decision = "prompt"` / `"forbidden"` の数が合わない（`decision` を省くと allow になる）。文字列の数で確認するので、書き忘れなどの事故は防げるが、意図して崩した書き方（文字列の中の偽の `decision` など）は防げない。
    - `codex execpolicy check` に失敗する。
    - `git status`・`git diff`・`git log`・`git show` にマッチする規則がある（`codex exec`・`codex review` で拒否されるため）。`git`・`/usr/bin/git`・`/opt/homebrew/bin/git` のそれぞれで照合する。引数のない形だけを見る。
    - `~/.codex/rules` の既存のファイルと一緒に読み込めない。
 
-   先頭が絶対パスの `allow` が既存のファイルにあれば警告する（TUI が書く 1 行の形だけを見る）。コピーの前に、今入っているものとの差分を表示する。
+   先頭が絶対パスの `allow` が既存のファイルにあれば警告する（TUI が書く 1 行の形だけを見る）。コピーの前に、今インストールされているものとの差分を表示する。
 5. superpowers プラグインが未インストールなら追加する（`codex plugin add superpowers@openai-curated`）。`~/.codex/plugins/cache/openai-curated/superpowers` があればインストール済みとみなす。
 6. Understand Anything スキルが未インストールなら、Codex 向けにインストールする（GitHub の `install.sh` を `curl | bash` で実行）。Codex 用のスキルのリンク `~/.agents/skills/understand` と `~/.understand-anything-plugin` の両方があれば、インストール済みとみなす。
 7. Claude Code 用にインストールした gstack を、Codex でも使えるようにセットアップする（`~/.claude/skills/gstack/setup --host codex`）。
@@ -211,7 +211,7 @@ Codex の動作をカスタマイズする2種類の指示。主な違いは**�
 
 | コマンド | 確認にする理由 |
 | --- | --- |
-| `git clean` | 未追跡のファイルを消す。sandbox の中でもブロックされない |
+| `git clean` | 未追跡のファイルを削除する。sandbox の中でもブロックされない |
 | `rm -r`・`-R`・`--recursive`・`-rv`・`-Rv`・`-vr`・`-vR`（最初の引数） | 再帰の削除。sandbox の中でもブロックされない。`-rf` など `f` を含む形は、Codex の組み込みの判定が確認にする |
 | `git push` | 明示の依頼のときだけ。force push と main への push を防ぐ |
 | `git reset --hard`・`git checkout`（全体）・`git restore` | 未コミットの変更を破棄する。`git checkout <path>` はブランチ名と区別できないので、checkout 全体を確認にする（TUI の workspace-write では、どの checkout ももともと昇格の確認が出る。`codex exec` では、sandbox の設定に関係なく拒否される） |
@@ -436,7 +436,7 @@ git -C "$HOME/dotfiles" diff -- codex/config.base.toml
 
 ### G. rules を変更した
 
-1. `~/dotfiles/codex/rules/dotfiles.rules` を編集する。規則ごとに `match` と `not_match` を書く。`decision = "prompt"` は二重引用符で、規則ごとに書く。文字列に `#` を入れない（`setup.sh` はコメントを除いてから数えるので、誤って停止する）。
+1. `~/dotfiles/codex/rules/dotfiles.rules` を編集する。規則ごとに `match` と `not_match` を書く。`decision = "prompt"` は二重引用符で、規則ごとに書く。文字列に `#` を入れない（`setup.sh` はコメントを除いてから数えるので、誤って終了する）。
 2. [確認方法](#rules) のコマンドで、許可を求めたいコマンドが `prompt` になり、許可を求めたくないコマンドがマッチしないことを確認する。
 3. `~/dotfiles/codex/setup.sh` を実行し、表示された差分を確認して、Codex を再起動する。
 
