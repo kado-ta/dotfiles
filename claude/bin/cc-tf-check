@@ -1,0 +1,1135 @@
+#!/usr/bin/env -i /Library/Developer/CommandLineTools/usr/bin/python3 -I
+# 呼び出し元の環境変数を引き継がず、xcrun の shim（/usr/bin/python3）を通さずに起動する。
+"""Terraform の検査のラッパー。HEAD のコミットの構成と provider を、検査用アカウントのランナーに渡す。
+
+/usr/local/libexec/claude-tf/cc-tf-check に root 所有でインストールする。エージェントは、対象のリポジトリの
+作業ツリーの最上位で、Bash ツールからコマンドライン引数なしで単独で実行する。Claude Code は、
+sandbox.excludedCommands の完全一致で、これを sandbox の外で動かす。
+ラッパーは、tar を `sudo -n -u _tfcheck` で起動したランナーの標準入力に渡し、terraform の出力を
+`| ` を付けて標準出力に出し、最後の行に結果を出す。
+設計は docs/work/20261217_KAD-233_tf-check-wrapper/ の design.md と plan.md にある。
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import selectors
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+import time
+import unicodedata
+from pathlib import Path
+from typing import BinaryIO, NamedTuple
+
+BASE = Path("/usr/local/libexec/claude-tf")
+INSTALLED = {"cc-tf-check": BASE / "cc-tf-check", "cc-tf-runner": BASE / "cc-tf-runner",
+             "cc-tf-check.sb": BASE / "cc-tf-check.sb"}
+RUNNER = BASE / "cc-tf-runner"
+CONFIG = Path("/usr/local/etc/claude-tf/config")
+OWNER = 0
+TOP = Path("/")
+SUDO = "/usr/bin/sudo"
+ACCOUNT = "_tfcheck"
+# /usr/bin/git は xcrun の shim で、キャッシュや DEVELOPER_DIR で起動するプログラムが変わる。
+GIT = "/Library/Developer/CommandLineTools/usr/bin/git"
+GETCONF = "/usr/bin/getconf"
+SYSCTL = "/usr/sbin/sysctl"
+# Bash ツールの時間の上限（600 秒）より短くする。
+TIME_LIMIT = 580
+# 上限の値の一部は、ランナーと同じにする（テストが照合する）。
+MAX_ENTRIES = 10_000
+MAX_TOTAL = 4 * 1024 ** 3
+MAX_PART = 100
+MAX_NAME = 255
+MAX_PROVIDER_FILES = 256
+MAX_PACK = 4 * 1024 ** 3
+MAX_CONFIG = 4096
+MAX_MISE = 64 * 1024
+MAX_LOCK = 1024 ** 2
+MAX_STDOUT = 4096
+MAX_RELAY = 5 * 1024 ** 2
+MAX_RELAY_LINE = 64 * 1024
+NAME_PART = re.compile(r"[A-Za-z0-9._+-]+")
+VERSION = re.compile(r"(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})")
+OS_CPU = ("darwin_arm64", "darwin_amd64")
+SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*\Z")
+SHA = re.compile(r"[0-9a-f]{40}\Z")
+PREFIX = "| "
+EXIT_PASSED = 0
+EXIT_FAILED = 1
+EXIT_DENIED = 2
+
+CONFIG_KEYS = ("git_common_dir", "github", "config_dir", "terraform_version")
+HIDDEN = ("Cc", "Cf", "Cs", "Zl", "Zp")
+READ_CHUNK = 64 * 1024
+BLOB_MODES = (b"100644", b"100755")
+GITDIR_LINE = re.compile(rb"gitdir: [^\0\n]+\n?")
+MISE_HEADER = re.compile(r"\[[A-Za-z0-9_.-]+\]|\[\[[A-Za-z0-9_.-]+\]\]")
+MISE_TOOLS_BEFORE = re.compile(r"[ \t]*[\"']?tools[\"']?[ \t]*[=.]")
+MISE_KEY = re.compile(r"([A-Za-z0-9_-]+)[ \t]*=")
+MISE_COMMENT = re.compile(r"[ \t]*#")
+MISE_TERRAFORM = re.compile(r'terraform = "(?P<version>' + VERSION.pattern + r')"')
+LOCK_PROVIDER = re.compile(r'provider "([a-z0-9.-]+/[a-z0-9_-]+/[a-z0-9_-]+)" \{')
+LOCK_VERSION = re.compile(r'[ \t]+version[ \t]*= "(?P<version>' + VERSION.pattern + r')"')
+LOCK_HASH = re.compile(r'[ \t]+"(h1|zh):[A-Za-z0-9+/=]+",?')
+LOCK_OTHER = (re.compile(r'[ \t]+constraints[ \t]*= "[^"\\]*"'), re.compile(r"[ \t]+hashes[ \t]*= \["),
+              re.compile(r"[ \t]+\]"))
+STAGE_LINE = re.compile(r"STAGE (?P<n>[1-4]) (?P<event>START|PASS|FAIL)|STAGE 1 VERSION (?P<version>"
+                        + VERSION.pattern + r")")
+DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+
+TOP_LEVEL = "run cc-tf-check from the top directory of the work tree, not from a subdirectory"
+LINK_HINT = ("the provider directories must be plain directories and files; do not use a plugin cache or a"
+             " filesystem mirror in the CLI configuration, delete .terraform/providers and run terraform init"
+             " again")
+RELAY_STOPPED = "cc-tf-check: the terraform output is longer than the limit; the rest is not shown"
+
+
+class Denied(Exception):
+    """中止の理由。code は理由のコード（英小文字・数字・ハイフン）、message は固定の英語の文。"""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(f"{code}: {message}")
+        self.code = code
+        self.message = message
+
+
+class Interrupted(Exception):
+    """SIGTERM・SIGINT・SIGHUP を受けた。"""
+
+
+class Shrunk(Exception):
+    """provider のファイルが、fstat の大きさを読み終える前に終わった。"""
+
+
+class Config(NamedTuple):
+    git_common_dir: str
+    github: str
+    config_dir: str
+    terraform_version: str
+
+
+class TreeEntry(NamedTuple):
+    name: str
+    kind: str
+    blob: str | None
+    size: int = 0
+
+
+class TreeFiles(NamedTuple):
+    entries: list
+    mise: bytes
+    lock: bytes | None
+
+
+class ProviderFile(NamedTuple):
+    name: str
+    fd: int
+    size: int
+
+
+class Providers(NamedTuple):
+    dirs: list
+    files: list
+
+
+class Member(NamedTuple):
+    name: str
+    header: bytes
+    size: int
+    source: object
+
+
+class State:
+    """シグナルの処理と後片付けが見る、実行中の状態。"""
+
+    def __init__(self) -> None:
+        self.home: Path | None = None
+        self.deadline = 0.0
+        self.finishing = False
+        self.tmp: Path | None = None
+        self.fds: list = []
+        self.writer: threading.Thread | None = None
+
+
+STATE = State()
+
+
+def on_signal(signum, frame) -> None:
+    # 2 つ目のシグナルが、後片付けの途中で例外を起こさないようにする。
+    if not STATE.finishing:
+        STATE.finishing = True
+        raise Interrupted()
+
+
+def remaining() -> float:
+    left = STATE.deadline - time.monotonic()
+    if left <= 0:
+        raise Denied("time-limit", "the check took longer than its time limit")
+    return left
+
+
+def say(text: str) -> None:
+    try:
+        os.write(2, text.encode("utf-8"))
+    except OSError:
+        pass
+
+
+def escape(data: bytes) -> str:
+    """terraform の出力などを、制御文字・書式文字・行の区切りを見える形にした 1 行にする（plan の D7）。"""
+    out = []
+    for ch in data.decode("utf-8", "surrogateescape"):
+        code = ord(ch)
+        if 0xDC80 <= code <= 0xDCFF:
+            out.append(f"\\x{code - 0xDC00:02x}")
+        elif ch == "\\":
+            out.append("\\\\")
+        elif ch == "\t":
+            out.append("\\t")
+        elif ch == "\r":
+            out.append("\\r")
+        elif unicodedata.category(ch) in HIDDEN:
+            out.append(f"\\u{code:04x}" if code <= 0xFFFF else f"\\U{code:08x}")
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def git_env() -> dict[str, str]:
+    # GIT_*、DYLD_*、PATH などを引き継がない。GIT_NO_LAZY_FETCH は、オブジェクトが欠けているときに
+    # リポジトリの設定に従って fetch が動かないようにする。置換参照は使わない。
+    return {"HOME": str(STATE.home or "/var/empty"), "PATH": "/usr/bin:/bin", "LC_ALL": "C",
+            "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null",
+            "GIT_TERMINAL_PROMPT": "0", "GIT_NO_LAZY_FETCH": "1", "GIT_NO_REPLACE_OBJECTS": "1"}
+
+
+def git_command(cwd: Path, *args: str) -> list[str]:
+    # index を読む操作はしないが、念のため fsmonitor も無効にする。
+    return [GIT, "-C", str(cwd), "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", *args]
+
+
+def run_git(cwd: Path, *args: str, input: bytes | None = None, stdin: BinaryIO | None = None
+            ) -> subprocess.CompletedProcess:
+    # text=True にしない。CR を LF に変換するので、CR を含むパスを別のパスと誤認する。
+    feed = {"input": input} if input is not None else {"stdin": stdin if stdin is not None else subprocess.DEVNULL}
+    try:
+        return subprocess.run(git_command(cwd, *args), env=git_env(), capture_output=True, check=False,
+                              timeout=remaining(), **feed)
+    except subprocess.TimeoutExpired:
+        raise Denied("time-limit", "git took longer than the time limit of the check")
+    except OSError:
+        raise Denied("git-failed", "could not run git")
+
+
+def git(cwd: Path, *args: str, input: bytes | None = None) -> bytes:
+    cp = run_git(cwd, *args, input=input)
+    # git の標準エラーは出さない。リポジトリの中のファイルの中身が出ることがある。
+    if cp.returncode:
+        raise Denied("git-failed", f"git {args[0]} failed")
+    return cp.stdout
+
+
+def one_line(data: bytes) -> str:
+    # .strip() は使わない。末尾の空白だけが違う別のパスを、同じものと誤認する。
+    return os.fsdecode(data[:-1] if data.endswith(b"\n") else data)
+
+
+def stream_git(cwd: Path, args: tuple, src: BinaryIO, out: BinaryIO, limit: int, code: str, message: str) -> None:
+    """git の標準出力を、limit バイトまで out に書く。超えたら git を終了させて中止する。"""
+    timeout = remaining()
+    try:
+        proc = subprocess.Popen(git_command(cwd, *args), env=git_env(), stdin=src, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL)
+    except OSError:
+        raise Denied("git-failed", "could not run git")
+    timer = threading.Timer(timeout, proc.kill)
+    timer.daemon = True
+    timer.start()
+    total = 0
+    over = False
+    ended = False
+    try:
+        while True:
+            chunk = os.read(proc.stdout.fileno(), READ_CHUNK)
+            if not chunk:
+                ended = True
+                break
+            total += len(chunk)
+            if total > limit:
+                over = True
+                break
+            out.write(chunk)
+    finally:
+        timer.cancel()
+        if not ended and proc.poll() is None:
+            proc.kill()
+        proc.stdout.close()
+        proc.wait()
+    if over:
+        raise Denied(code, message)
+    remaining()
+    if proc.returncode:
+        raise Denied("git-failed", f"git {args[0]} failed")
+
+
+def open_owned(path: Path, code: str, missing: str | None = None) -> int:
+    """ファイルを開き、ファイルと TOP までの親のディレクトリを OWNER だけが書けることを確認する（cc-crit と同じ方法）。"""
+    try:
+        fd = os.open(path, FILE_FLAGS)
+    except FileNotFoundError:
+        raise Denied(missing or code, f"{path} does not exist")
+    except OSError:
+        raise Denied(code, f"{path} must be a regular file, not a link")
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != OWNER or st.st_mode & 0o022:
+            raise Denied(code, f"{path} must be a root-owned regular file that only root can write")
+        for ancestor in path.parents:
+            try:
+                st = os.lstat(ancestor)
+            except OSError:
+                raise Denied(code, f"cannot check the directories of {path}")
+            if not stat.S_ISDIR(st.st_mode) or st.st_uid != OWNER or st.st_mode & 0o022:
+                raise Denied(code, f"the directories of {path} must be root-owned and writable only by root")
+            if ancestor == TOP:
+                break
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def read_fd(fd: int, limit: int) -> bytes:
+    """limit を 1 バイト超えるまで読む。呼び出し側が、超えたかを長さで判定する。"""
+    chunks = []
+    total = 0
+    while total <= limit:
+        chunk = os.read(fd, min(READ_CHUNK, limit + 1 - total))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        total += len(chunk)
+    return b"".join(chunks)
+
+
+def valid_relative(path: str) -> bool:
+    parts = path.split("/")
+    return all(NAME_PART.fullmatch(p) and p not in (".", "..") and len(p) <= MAX_PART for p in parts)
+
+
+def read_config() -> Config:
+    fd = open_owned(CONFIG, "unsafe-config", missing="no-config")
+    try:
+        raw = read_fd(fd, MAX_CONFIG)
+    finally:
+        os.close(fd)
+    if len(raw) > MAX_CONFIG:
+        raise Denied("bad-config", f"{CONFIG} is larger than {MAX_CONFIG} bytes")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise Denied("bad-config", f"{CONFIG} is not UTF-8")
+    if any(ch != "\n" and unicodedata.category(ch) in HIDDEN for ch in text):
+        raise Denied("bad-config", f"{CONFIG} has control or format characters")
+    values: dict[str, str] = {}
+    for line in text.split("\n"):
+        if not line or line.startswith("#"):
+            continue
+        key, sep, value = line.partition("=")
+        if line != line.strip() or not sep or key not in CONFIG_KEYS or key in values or value != value.strip():
+            raise Denied("bad-config", f"each line of {CONFIG} must be one of the four keys, once, as key=value")
+        values[key] = value
+    if len(values) != len(CONFIG_KEYS):
+        raise Denied("bad-config", f"{CONFIG} must set each of the four keys")
+    common = values["git_common_dir"]
+    if not common.startswith("/") or any(part in ("", ".", "..") for part in common[1:].split("/")):
+        raise Denied("bad-config", "git_common_dir must be an absolute real path")
+    if not SLUG.fullmatch(values["github"]):
+        raise Denied("bad-config", "github must be OWNER/REPO")
+    if not valid_relative(values["config_dir"]):
+        raise Denied("bad-config", "config_dir must be a relative path that follows the name rule")
+    if not VERSION.fullmatch(values["terraform_version"]):
+        raise Denied("bad-config", "terraform_version must be X.Y.Z")
+    return Config(**values)
+
+
+def private_root() -> Path:
+    # $TMPDIR や作業ディレクトリと違い、Claude Code の sandbox から書けない。
+    return Path(subprocess.check_output([GETCONF, "DARWIN_USER_TEMP_DIR"], env={}, text=True).strip())
+
+
+def check_installed() -> dict[str, str]:
+    """インストールした 3 つのファイルを確認し、中身の SHA-256 を返す。"""
+    hashes = {}
+    for key, path in INSTALLED.items():
+        fd = open_owned(path, "unsafe-file")
+        try:
+            digest = hashlib.sha256()
+            for chunk in iter(lambda: os.read(fd, READ_CHUNK), b""):
+                digest.update(chunk)
+        finally:
+            os.close(fd)
+        hashes[key] = digest.hexdigest()
+    # 最後の行のハッシュが、動いたコードを指すようにする。
+    if os.path.realpath(__file__) != str(INSTALLED["cc-tf-check"]):
+        raise Denied("not-installed", "run the installed cc-tf-check, not a copy")
+    return hashes
+
+
+def inspect(cwd: Path, config: Config) -> str:
+    """作業リポジトリを許可の設定ファイルと照合し、HEAD のコミット ID を返す。index は読まない。"""
+    dot_git = cwd / ".git"
+    try:
+        st = os.lstat(dot_git)
+    except FileNotFoundError:
+        raise Denied("not-top-level", TOP_LEVEL)
+    except OSError:
+        raise Denied("bad-git-dir", "cannot check .git")
+    if stat.S_ISREG(st.st_mode):
+        try:
+            fd = os.open(dot_git, FILE_FLAGS)
+            try:
+                data = os.read(fd, MAX_CONFIG)
+            finally:
+                os.close(fd)
+        except OSError:
+            raise Denied("bad-git-dir", "cannot read .git")
+        if not GITDIR_LINE.fullmatch(data):
+            raise Denied("bad-git-dir", ".git must be a directory, or a worktree file with one gitdir: line")
+    elif not stat.S_ISDIR(st.st_mode):
+        raise Denied("bad-git-dir", ".git must be a directory or a worktree file, not a link")
+    top = one_line(git(cwd, "rev-parse", "--path-format=absolute", "--show-toplevel"))
+    if os.path.realpath(top) != os.path.realpath(cwd):
+        raise Denied("not-top-level", TOP_LEVEL)
+    common = one_line(git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    if os.path.realpath(common) != config.git_common_dir:
+        raise Denied("wrong-repository", "this repository is not the one in the configuration file")
+    if git(cwd, "rev-parse", "--show-object-format") != b"sha1\n":
+        raise Denied("object-format", "only SHA-1 repositories are supported")
+    cp = run_git(cwd, "config", "--null", "--get-all", "remote.origin.url")
+    if cp.returncode not in (0, 1):
+        raise Denied("git-failed", "git config failed")
+    if cp.stdout.split(b"\0")[:-1] != [f"git@github.com:{config.github}.git".encode()]:
+        raise Denied("wrong-origin", "origin must have exactly one URL, git@github.com:OWNER/REPO.git of the"
+                                     " configured repository")
+    if os.path.lexists(os.path.join(common, "objects", "info", "alternates")):
+        raise Denied("alternates", "objects/info/alternates is not supported")
+    sha = one_line(git(cwd, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"))
+    if not SHA.fullmatch(sha):
+        raise Denied("git-failed", "HEAD is not a commit")
+    return sha
+
+
+def commit_tree(repo: Path, sha: str) -> str:
+    first = git(repo, "cat-file", "commit", sha).split(b"\n", 1)[0]
+    tree = first[5:].decode("ascii", "replace")
+    if not first.startswith(b"tree ") or not SHA.fullmatch(tree):
+        raise Denied("missing-objects", "the commit object is malformed")
+    return tree
+
+
+def copy_objects(cwd: Path, sha: str, work: Path) -> Path:
+    """対象のコミットとツリーのオブジェクトを、ハッシュを確認して取り出し用のリポジトリに取り込む（plan の D14）。"""
+    tree = one_line(git(cwd, "rev-parse", "--verify", "--quiet", sha + "^{tree}"))
+    if not SHA.fullmatch(tree):
+        raise Denied("git-failed", "the commit has no tree")
+    listing = git(cwd, "rev-list", "--objects", "--no-object-names", tree)
+    names = work / "objects.list"
+    pack = work / "objects.pack"
+    names.write_bytes(sha.encode("ascii") + b"\n" + listing)
+    with open(names, "rb") as src, open(pack, "wb") as out:
+        stream_git(cwd, ("pack-objects", "--stdout", "--quiet"), src, out, MAX_PACK, "pack-too-large",
+                   "the objects of the commit are larger than the limit")
+    repo = work / "repo"
+    repo.mkdir()
+    git(repo, "init", "--quiet", "--bare", "--template=", ".")
+    with open(pack, "rb") as src:
+        cp = run_git(repo, "index-pack", "--fsck-objects", "--stdin", stdin=src)
+    if cp.returncode:
+        raise Denied("bad-objects", "the objects of the commit are broken; run git fsck in the repository")
+    os.unlink(pack)
+    os.unlink(names)
+    # --fsck-objects は、指す先のオブジェクトがあることを確認しない。
+    if run_git(repo, "rev-list", "--objects", "--quiet", tree).returncode:
+        raise Denied("missing-objects", "objects of the commit are missing or do not match their hashes")
+    if commit_tree(repo, sha) != tree:
+        raise Denied("missing-objects", "the commit object does not match the commit in the repository")
+    return repo
+
+
+def parse_tree(data: bytes) -> list[tuple[bytes, bytes, str, bytes]]:
+    records = data.split(b"\0")
+    if records[-1]:
+        raise Denied("git-failed", "unexpected output from git ls-tree")
+    result = []
+    for record in records[:-1]:
+        meta, sep, path = record.partition(b"\t")
+        parts = meta.split(b" ")
+        if not sep or len(parts) != 3 or not SHA.fullmatch(parts[2].decode("ascii", "replace")):
+            raise Denied("git-failed", "unexpected output from git ls-tree")
+        result.append((parts[0], parts[1], parts[2].decode("ascii"), path))
+    return result
+
+
+def tree_items(repo: Path, tree: str) -> dict[bytes, tuple[bytes, bytes, str]]:
+    items: dict[bytes, tuple[bytes, bytes, str]] = {}
+    for mode, kind, oid, path in parse_tree(git(repo, "ls-tree", "-z", tree)):
+        if path in items:
+            raise Denied("duplicate-name", f"a tree of the commit has the name twice: {escape(path)}")
+        items[path] = (mode, kind, oid)
+    return items
+
+
+def blob_sizes(repo: Path, oids: list[str]) -> dict[str, int]:
+    unique = sorted(set(oids))
+    if not unique:
+        return {}
+    out = git(repo, "cat-file", "--batch-check", input="".join(oid + "\n" for oid in unique).encode("ascii"))
+    sizes = {}
+    for line in out.split(b"\n")[:-1]:
+        parts = line.split(b" ")
+        if len(parts) != 3 or parts[1] != b"blob" or not parts[2].isdigit():
+            raise Denied("missing-objects", "a file of the commit is missing")
+        sizes[parts[0].decode("ascii", "replace")] = int(parts[2])
+    if sorted(sizes) != unique:
+        raise Denied("missing-objects", "a file of the commit is missing")
+    return sizes
+
+
+def read_tree(repo: Path, sha: str, config: Config) -> TreeFiles:
+    """構成のディレクトリのツリーと、mise.toml とロックファイルの中身を読む。パスで指定する読み方はしない。"""
+    root = tree_items(repo, commit_tree(repo, sha))
+    mise = root.get(b"mise.toml")
+    if mise is None:
+        raise Denied("no-mise", "mise.toml is missing at the top of the commit")
+    if mise[0] not in BLOB_MODES or mise[1] != b"blob":
+        raise Denied("bad-mise", "mise.toml must be a regular file")
+    current, node = root, ""
+    for part in config.config_dir.split("/"):
+        item = current.get(part.encode("ascii"))
+        if item is None or item[:2] != (b"040000", b"tree"):
+            raise Denied("no-config-dir", f"{config.config_dir} is not a directory in the commit")
+        node = item[2]
+        current = tree_items(repo, node)
+    entries = []
+    seen = set()
+    for mode, kind, oid, path in parse_tree(git(repo, "ls-tree", "-r", "-t", "-z", node)):
+        try:
+            name = path.decode("ascii")
+        except UnicodeDecodeError:
+            name = ""
+        if not name or not valid_relative(name) or len("work/" + name) > MAX_NAME:
+            raise Denied("bad-name", f"a name in the configuration directory breaks the name rule: {escape(path)}")
+        if name.split("/")[0].lower() == ".terraform":
+            raise Denied("terraform-dir", ".terraform must not be committed in the configuration directory")
+        if (mode, kind) == (b"040000", b"tree"):
+            entry = TreeEntry("work/" + name, "dir", None)
+        elif mode in BLOB_MODES and kind == b"blob":
+            entry = TreeEntry("work/" + name, "file", oid)
+        else:
+            raise Denied("bad-tree", f"the configuration directory may hold only regular files and directories:"
+                                     f" {name}")
+        if name.lower() in seen:
+            raise Denied("case-collision", f"two names in the configuration directory differ only in case: {name}")
+        seen.add(name.lower())
+        entries.append(entry)
+    lock = next((e for e in entries if e.name == "work/.terraform.lock.hcl" and e.kind == "file"), None)
+    sizes = blob_sizes(repo, [mise[2]] + [e.blob for e in entries if e.kind == "file"])
+    if sizes[mise[2]] > MAX_MISE:
+        raise Denied("bad-mise", f"mise.toml is larger than {MAX_MISE} bytes")
+    if lock is not None and sizes[lock.blob] > MAX_LOCK:
+        raise Denied("bad-lock", f".terraform.lock.hcl is larger than {MAX_LOCK} bytes")
+    entries = sorted((e._replace(size=sizes[e.blob]) if e.kind == "file" else e for e in entries),
+                     key=lambda e: e.name.split("/"))
+    return TreeFiles(entries, git(repo, "cat-file", "blob", mise[2]),
+                     git(repo, "cat-file", "blob", lock.blob) if lock is not None else None)
+
+
+def file_text(data: bytes, limit: int, code: str, label: str) -> str:
+    if len(data) > limit:
+        raise Denied(code, f"{label} is larger than {limit} bytes")
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise Denied(code, f"{label} is not UTF-8")
+    if "\0" in text or "\r" in text:
+        raise Denied(code, f"{label} must not contain NUL or CR")
+    return text
+
+
+def mise_version(data: bytes) -> str:
+    """mise.toml の [tools] の terraform の版を、決まった行の形だけから読む（plan の D8）。"""
+    text = file_text(data, MAX_MISE, "bad-mise", "mise.toml")
+    if '"""' in text or "'''" in text:
+        raise Denied("bad-mise", "mise.toml must not use multi-line strings")
+    section = None
+    tools = 0
+    terraform = []
+    for line in text.split("\n"):
+        stripped = line.lstrip(" \t")
+        if stripped.startswith("["):
+            if not MISE_HEADER.fullmatch(stripped):
+                raise Denied("bad-mise", "each table header of mise.toml must be a plain [name] line")
+            name = stripped.strip("[]")
+            if name == "tools" and not stripped.startswith("[["):
+                tools += 1
+                section = "tools"
+            elif name == "tools" or name.startswith("tools."):
+                raise Denied("bad-mise", "mise.toml must have tools only as one plain [tools] table")
+            else:
+                section = "other"
+        elif section is None:
+            if MISE_TOOLS_BEFORE.match(line):
+                raise Denied("bad-mise", "mise.toml must not set tools before the first table header")
+        elif section == "tools" and line and not MISE_COMMENT.match(line):
+            match = MISE_KEY.match(line)
+            if not match:
+                raise Denied("bad-mise", "the [tools] table of mise.toml must have only bare keys with one-line"
+                                         " values")
+            if match.group(1) == "terraform":
+                terraform.append(line)
+    if tools != 1:
+        raise Denied("bad-mise", "mise.toml must have exactly one [tools] table")
+    if len(terraform) != 1:
+        raise Denied("bad-mise", "the [tools] table of mise.toml must have exactly one terraform line")
+    match = MISE_TERRAFORM.fullmatch(terraform[0])
+    if not match:
+        raise Denied("bad-mise", 'write the version as terraform = "X.Y.Z" in mise.toml')
+    return match.group("version")
+
+
+def lock_providers(data: bytes | None) -> list[tuple[str, str]]:
+    """ロックファイルの provider のアドレスと版を、決まった行の形だけから読む（plan の D8）。"""
+    if data is None:
+        return []
+    text = file_text(data, MAX_LOCK, "bad-lock", ".terraform.lock.hcl")
+    if "/*" in text or "*/" in text:
+        raise Denied("bad-lock", ".terraform.lock.hcl must not have block comments")
+    providers = []
+    seen = set()
+    address = None
+    versions: list[str] = []
+    h1 = 0
+    for line in text.split("\n"):
+        if address is None:
+            if line.lstrip(" \t").startswith("provider"):
+                match = LOCK_PROVIDER.fullmatch(line)
+                if not match:
+                    raise Denied("bad-lock", 'each provider line must be provider "HOST/NAMESPACE/TYPE" {')
+                address = match.group(1)
+                if address in seen:
+                    raise Denied("bad-lock", "a provider appears twice in .terraform.lock.hcl")
+                seen.add(address)
+                versions, h1 = [], 0
+            elif line and not line.startswith("#"):
+                raise Denied("bad-lock", ".terraform.lock.hcl has a line outside the provider blocks")
+            continue
+        if line == "}":
+            if len(versions) != 1 or not h1:
+                raise Denied("bad-lock", "each provider block needs exactly one version line and an h1: hash")
+            providers.append((address, versions[0]))
+            address = None
+        elif not line:
+            continue
+        elif LOCK_VERSION.fullmatch(line):
+            versions.append(LOCK_VERSION.fullmatch(line).group("version"))
+        elif LOCK_HASH.fullmatch(line):
+            h1 += LOCK_HASH.fullmatch(line).group(1) == "h1"
+        elif not any(pattern.fullmatch(line) for pattern in LOCK_OTHER):
+            raise Denied("bad-lock", "a provider block has a line other than version, constraints and hashes")
+    if address is not None:
+        raise Denied("bad-lock", "the last provider block of .terraform.lock.hcl is not closed")
+    return providers
+
+
+def os_cpu() -> str:
+    try:
+        cp = subprocess.run([SYSCTL, "-n", "hw.optional.arm64"], env={"PATH": "/usr/bin:/bin"},
+                            stdin=subprocess.DEVNULL, capture_output=True, timeout=10, check=False)
+        # Rosetta の下で動く Python でも、Apple Silicon の Mac では 1 を返す。
+        if cp.returncode == 0 and cp.stdout.strip() == b"1":
+            return "darwin_arm64"
+    except (OSError, subprocess.SubprocessError):
+        pass
+    if os.uname().machine == "x86_64":
+        return "darwin_amd64"
+    raise Denied("unknown-platform", "this Mac is neither Apple silicon nor Intel")
+
+
+def entry_kind(name: str, parent: int) -> str | None:
+    try:
+        st = os.stat(name, dir_fd=parent, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return "other"
+    if stat.S_ISLNK(st.st_mode):
+        return "link"
+    return "other"
+
+
+def open_dir(name: str, parent: int) -> int:
+    try:
+        return os.open(name, DIR_FLAGS, dir_fd=parent)
+    except OSError:
+        kind = entry_kind(name, parent)
+    if kind == "link":
+        raise Denied("provider-link", LINK_HINT)
+    if kind is None:
+        raise Denied("no-provider", f"{name} is missing in the provider directories; run terraform init in the"
+                                    " configuration directory")
+    raise Denied("provider-special", f"the provider directories may hold only directories and files: {name}")
+
+
+def list_dir(fd: int) -> list[str]:
+    with os.scandir(fd) as it:
+        return sorted(entry.name for entry in it)
+
+
+def walk_providers(fd: int, expected: dict | None, path: list, dirs: list, files: list) -> None:
+    names = list_dir(fd)
+    for name in names:
+        if not NAME_PART.fullmatch(name) or len(name) > MAX_PART or len("/".join(path + [name])) > MAX_NAME:
+            raise Denied("bad-name", f"a name in the provider directories breaks the name rule:"
+                                     f" {escape(os.fsencode(name))}")
+    if expected is None:
+        for name in names:
+            try:
+                file_fd = os.open(name, FILE_FLAGS, dir_fd=fd)
+            except OSError:
+                if entry_kind(name, fd) == "link":
+                    raise Denied("provider-link", LINK_HINT)
+                raise Denied("provider-special", f"cannot open the provider file {name}")
+            files.append(ProviderFile("/".join(path + [name]), file_fd, 0))
+            st = os.fstat(file_fd)
+            if not stat.S_ISREG(st.st_mode):
+                raise Denied("provider-special", f"the provider directories may hold only regular files: {name}")
+            if st.st_nlink != 1:
+                raise Denied("provider-hardlink", f"the provider file {name} has more than one hard link")
+            files[-1] = files[-1]._replace(size=st.st_size)
+            if len(files) > MAX_PROVIDER_FILES:
+                raise Denied("too-many-providers", f"the providers have more than {MAX_PROVIDER_FILES} files")
+        return
+    extra = sorted(set(names) - set(expected))
+    if extra:
+        raise Denied("extra-provider", f"the provider directories hold {extra[0]}, which the lock file does not"
+                                       " list; delete .terraform/providers and run terraform init again")
+    for name in sorted(expected):
+        if name not in names:
+            raise Denied("no-provider", f"{name} is missing in the provider directories; run terraform init in"
+                                        " the configuration directory")
+        child = open_dir(name, fd)
+        try:
+            dirs.append("/".join(path + [name]))
+            walk_providers(child, expected[name], path + [name], dirs, files)
+        finally:
+            os.close(child)
+
+
+def open_providers(cwd: Path, config_dir: str, providers: list, platform: str) -> Providers:
+    """作業ツリーの provider の置き場所を、symlink をたどらずに 1 階層ずつ開く（plan の D11）。"""
+    if not providers:
+        return Providers([], [])
+    expected: dict = {}
+    for address, version in providers:
+        host, namespace, kind = address.split("/")
+        expected.setdefault(host, {}).setdefault(namespace, {}).setdefault(kind, {})[version] = {platform: None}
+    dirs: list = []
+    files: list = []
+    chain = []
+    try:
+        chain.append(os.open(cwd, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC))
+        for part in config_dir.split("/") + [".terraform", "providers"]:
+            chain.append(open_dir(part, chain[-1]))
+        walk_providers(chain[-1], expected, ["mirror"], dirs, files)
+    except BaseException:
+        for item in files:
+            os.close(item.fd)
+        raise
+    finally:
+        for fd in chain:
+            os.close(fd)
+    return Providers(dirs, files)
+
+
+def tar_header(name: str, kind: str, size: int) -> bytes:
+    info = tarfile.TarInfo(name)
+    info.type = tarfile.DIRTYPE if kind == "dir" else tarfile.REGTYPE
+    info.mode = 0o755 if kind == "dir" else 0o644
+    info.size = size
+    try:
+        return info.tobuf(tarfile.USTAR_FORMAT, "ascii", "strict")
+    except ValueError:
+        raise Denied("name-not-ustar", f"a name does not fit in a USTAR header: {name}")
+
+
+def build_members(files: TreeFiles, providers: Providers, manifest: bytes, blobs: Path) -> list[Member]:
+    """tar の項目を、plan の D4 の順に並べ、項目の数と大きさの上限と、USTAR に書けるかを確認する。"""
+    items = [("manifest", "file", len(manifest), manifest), ("work", "dir", 0, None)]
+    items += [(e.name, e.kind, e.size, blobs / e.blob if e.kind == "file" else None) for e in files.entries]
+    mirror = [(name, "dir", 0, None) for name in providers.dirs]
+    mirror += [(item.name, "file", item.size, item.fd) for item in providers.files]
+    items += [("mirror", "dir", 0, None)] + sorted(mirror, key=lambda item: item[0].split("/"))
+    if len(items) > MAX_ENTRIES:
+        raise Denied("too-many-entries", f"the check would send more than {MAX_ENTRIES} files and directories")
+    if sum(item[2] for item in items) > MAX_TOTAL:
+        raise Denied("too-large", f"the check would send more than {MAX_TOTAL} bytes")
+    return [Member(name, tar_header(name, kind, size), size, source) for name, kind, size, source in items]
+
+
+def dump_blobs(repo: Path, entries: list, dest: Path) -> None:
+    """構成のファイルの blob を、ID の名前のファイルに書き出す。tar を書くスレッドが読む。"""
+    wanted = {e.blob: e.size for e in entries if e.kind == "file"}
+    dest.mkdir()
+    if not wanted:
+        return
+    listing = dest.parent / "blobs.list"
+    listing.write_bytes("".join(oid + "\n" for oid in sorted(wanted)).encode("ascii"))
+    timeout = remaining()
+    with open(listing, "rb") as src:
+        try:
+            proc = subprocess.Popen(git_command(repo, "cat-file", "--batch"), env=git_env(), stdin=src,
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except OSError:
+            raise Denied("git-failed", "could not run git")
+    timer = threading.Timer(timeout, proc.kill)
+    timer.daemon = True
+    timer.start()
+    try:
+        for oid in sorted(wanted):
+            head = proc.stdout.readline(200)
+            if head != f"{oid} blob {wanted[oid]}\n".encode("ascii"):
+                raise Denied("missing-objects", "a file of the commit could not be read")
+            left = wanted[oid]
+            with open(dest / oid, "wb") as out:
+                while left:
+                    chunk = proc.stdout.read(min(READ_CHUNK, left))
+                    if not chunk:
+                        raise Denied("missing-objects", "a file of the commit could not be read")
+                    out.write(chunk)
+                    left -= len(chunk)
+            if proc.stdout.read(1) != b"\n":
+                raise Denied("missing-objects", "a file of the commit could not be read")
+    finally:
+        timer.cancel()
+        if proc.poll() is None:
+            proc.kill()
+        proc.stdout.close()
+        proc.wait()
+    remaining()
+
+
+def write_all(fd: int, data: bytes) -> None:
+    view = memoryview(data)
+    while view:
+        view = view[os.write(fd, view):]
+
+
+def copy_exact(src: int, dst: int, size: int) -> None:
+    left = size
+    while left:
+        chunk = os.read(src, min(READ_CHUNK, left))
+        if not chunk:
+            raise Shrunk()
+        write_all(dst, chunk)
+        left -= len(chunk)
+
+
+class Writer(threading.Thread):
+    """tar をランナーの標準入力に書く。ラッパーは、上限を超えた後は、このスレッドの終了を待たない。"""
+
+    def __init__(self, pipe, members: list[Member]) -> None:
+        super().__init__(daemon=True)
+        self.pipe = pipe
+        self.members = members
+        self.failed = False
+
+    def run(self) -> None:
+        fd = self.pipe.fileno()
+        try:
+            for member in self.members:
+                write_all(fd, member.header)
+                if member.source is None:
+                    continue
+                if isinstance(member.source, bytes):
+                    write_all(fd, member.source)
+                elif isinstance(member.source, int):
+                    copy_exact(member.source, fd, member.size)
+                else:
+                    with open(member.source, "rb") as src:
+                        copy_exact(src.fileno(), fd, member.size)
+                write_all(fd, bytes(-member.size % 512))
+            write_all(fd, bytes(1024))
+        except BrokenPipeError:
+            # ランナーが先に終わった。段の結果の行で判定する。
+            pass
+        except Shrunk:
+            self.failed = True
+            say("DENIED: provider-changed: a provider file became shorter while it was read; run cc-tf-check"
+                " again\n")
+        except Exception:
+            self.failed = True
+        finally:
+            try:
+                self.pipe.close()
+            except OSError:
+                pass
+
+
+class Relay:
+    """ランナーの標準エラーを、行ごとに接頭辞を付け、エスケープして標準出力に出す（plan の D7）。"""
+
+    def __init__(self, out: BinaryIO) -> None:
+        self.out = out
+        self.pending = b""
+        self.total = 0
+        self.stopped = False
+
+    def write(self, text: str) -> None:
+        try:
+            self.out.write((text + "\n").encode("utf-8"))
+            self.out.flush()
+        except OSError:
+            pass
+
+    def emit(self, line: bytes, consumed: int) -> None:
+        if self.total + consumed > MAX_RELAY:
+            self.stopped = True
+            self.pending = b""
+            self.write(RELAY_STOPPED)
+            return
+        self.total += consumed
+        self.write(PREFIX + escape(line))
+
+    def feed(self, data: bytes) -> None:
+        if self.stopped:
+            return
+        self.pending += data
+        while not self.stopped:
+            index = self.pending.find(b"\n", 0, MAX_RELAY_LINE + 1)
+            if index != -1:
+                line, self.pending = self.pending[:index], self.pending[index + 1:]
+                self.emit(line, index + 1)
+            elif len(self.pending) > MAX_RELAY_LINE:
+                line, self.pending = self.pending[:MAX_RELAY_LINE], self.pending[MAX_RELAY_LINE:]
+                self.emit(line, MAX_RELAY_LINE)
+            else:
+                break
+
+    def finish(self) -> None:
+        if self.pending and not self.stopped:
+            line, self.pending = self.pending, b""
+            self.emit(line, len(line))
+
+
+def stage_values(stdout: bytes, returncode: int | None, writer_failed: bool) -> tuple[list[str], str]:
+    """ランナーの標準出力と終了コードから、各段の値と版を決める（plan の D1）。"""
+    broken = (["fail"] * 4, "")
+    if len(stdout) > MAX_STDOUT or (stdout and not stdout.endswith(b"\n")):
+        return broken
+    try:
+        lines = stdout.decode("ascii").split("\n")[:-1]
+    except UnicodeDecodeError:
+        return broken
+    started, passed = set(), set()
+    version = ""
+    stage = 1
+    state = "start"
+    for line in lines:
+        match = STAGE_LINE.fullmatch(line)
+        if not match or state == "done":
+            return broken
+        if state == "start":
+            if line != f"STAGE {stage} START":
+                return broken
+            started.add(stage)
+            state = "version" if stage == 1 else "result"
+        elif match.group("version") is not None:
+            if state != "version":
+                return broken
+            version = match.group("version")
+            state = "result"
+        elif line == f"STAGE {stage} PASS":
+            if stage == 1 and not version:
+                return broken
+            passed.add(stage)
+            stage += 1
+            state = "done" if stage == 5 else "start"
+        elif line == f"STAGE {stage} FAIL":
+            state = "done"
+        else:
+            return broken
+    all_passed = 4 in passed
+    ended_with_fail = bool(lines) and lines[-1].endswith(" FAIL")
+    if all_passed and returncode != 0:
+        return broken
+    if returncode is not None and ((returncode == 0 and not all_passed)
+                                   or (returncode == 1 and lines and not ended_with_fail)
+                                   or (returncode == 2 and lines)):
+        return broken
+    values = ["pass" if n in passed else "fail" if n in started else "not-run" for n in range(1, 5)]
+    if writer_failed:
+        values = ["fail" if value == "pass" else value for value in values]
+    return values, version
+
+
+def final_line(sha: str, stages: list[str], version: str, hashes: dict[str, str]) -> str:
+    return (f"cc-tf-check: commit={sha} stages={','.join(stages)} terraform={version}"
+            f" cc-tf-check={hashes['cc-tf-check']} cc-tf-runner={hashes['cc-tf-runner']}"
+            f" cc-tf-check.sb={hashes['cc-tf-check.sb']}")
+
+
+def prepare() -> tuple[str, dict[str, str], list[Member]]:
+    """sudo を起動する前の確認と準備。どこで中止しても、sudo は起動しない。"""
+    if len(sys.argv) > 1:
+        raise Denied("arguments", "cc-tf-check takes no arguments; run it alone from the top directory of the"
+                                  " work tree")
+    try:
+        STATE.tmp = Path(tempfile.mkdtemp(prefix="cc-tf-check.", dir=private_root()))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        raise Denied("inside-sandbox", "could not create a private directory; run cc-tf-check alone, without"
+                                       " other commands, so that it runs outside the sandbox")
+    STATE.home = STATE.tmp
+    config = read_config()
+    hashes = check_installed()
+    try:
+        cwd = Path(os.getcwd())
+    except OSError:
+        raise Denied("not-top-level", TOP_LEVEL)
+    sha = inspect(cwd, config)
+    repo = copy_objects(cwd, sha, STATE.tmp)
+    remaining()
+    files = read_tree(repo, sha, config)
+    version = mise_version(files.mise)
+    if version != config.terraform_version:
+        raise Denied("mise-version", f"mise.toml pins terraform {version}, but this Mac checks with"
+                                     f" {config.terraform_version}")
+    providers = lock_providers(files.lock)
+    platform = os_cpu()
+    remaining()
+    found = open_providers(cwd, config.config_dir, providers, platform)
+    STATE.fds = [item.fd for item in found.files]
+    manifest = (f"terraform={config.terraform_version}\ncc-tf-runner={hashes['cc-tf-runner']}\n"
+                f"cc-tf-check.sb={hashes['cc-tf-check.sb']}\n").encode("ascii")
+    members = build_members(files, found, manifest, STATE.tmp / "blobs")
+    dump_blobs(repo, files.entries, STATE.tmp / "blobs")
+    return sha, hashes, members
+
+
+def supervise(proc: subprocess.Popen, sha: str, hashes: dict[str, str], members: list[Member]) -> int:
+    """tar を渡し、ランナーの出力を読み、最後の行を出す。sudo を起動した後は、必ず最後の行を出す。"""
+    writer = Writer(proc.stdin, members)
+    out = sys.stdout.buffer
+    relay = Relay(out)
+    stdout = bytearray()
+    returncode = None
+    try:
+        STATE.writer = writer
+        writer.start()
+        selector = selectors.DefaultSelector()
+        selector.register(proc.stdout.fileno(), selectors.EVENT_READ, "out")
+        selector.register(proc.stderr.fileno(), selectors.EVENT_READ, "err")
+        while selector.get_map():
+            left = STATE.deadline - time.monotonic()
+            if left <= 0:
+                raise subprocess.TimeoutExpired(SUDO, TIME_LIMIT)
+            for key, _ in selector.select(timeout=min(left, 1.0)):
+                data = os.read(key.fd, READ_CHUNK)
+                if not data:
+                    selector.unregister(key.fd)
+                elif key.data == "out":
+                    stdout += data[:max(0, MAX_STDOUT + 1 - len(stdout))]
+                else:
+                    relay.feed(data)
+        left = STATE.deadline - time.monotonic()
+        if left <= 0:
+            raise subprocess.TimeoutExpired(SUDO, TIME_LIMIT)
+        returncode = proc.wait(timeout=left)
+        writer.join(timeout=max(0.0, STATE.deadline - time.monotonic()))
+    except (subprocess.TimeoutExpired, Interrupted):
+        STATE.finishing = True
+        terminate(proc)
+        returncode = None
+    STATE.finishing = True
+    relay.finish()
+    stages, version = stage_values(bytes(stdout), returncode, writer.failed)
+    relay.write(final_line(sha, stages, version, hashes))
+    return EXIT_PASSED if stages == ["pass"] * 4 else EXIT_FAILED
+
+
+def terminate(proc: subprocess.Popen) -> None:
+    # sudo は新しいセッションで動くので、Bash ツールがラッパーに送るシグナルは届かない。ラッパーが送る。
+    # sudo の終了は待たない。
+    try:
+        os.kill(proc.pid, signal.SIGTERM)
+    except OSError:
+        pass
+
+
+def cleanup() -> None:
+    # tar を書くスレッドが動いているあいだは、記述子を閉じない。同じ番号が再利用されると、
+    # スレッドが別のファイルを読む。記述子はプロセスの終了で閉じる。
+    if STATE.writer is None or not STATE.writer.is_alive():
+        for fd in STATE.fds:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+    if STATE.tmp is not None:
+        shutil.rmtree(STATE.tmp, ignore_errors=True)
+
+
+def main() -> int:
+    for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(signum, on_signal)
+    STATE.deadline = time.monotonic() + TIME_LIMIT
+    proc = None
+    sha = ""
+    hashes: dict[str, str] = {}
+    try:
+        try:
+            sha, hashes, members = prepare()
+        except Interrupted:
+            raise Denied("interrupted", "cc-tf-check was interrupted before the check started")
+        try:
+            # 制御端末のない新しいセッションで起動する。sudo が疑似端末を挟まずに、3 つのパイプを渡すため。
+            proc = subprocess.Popen([SUDO, "-n", "-u", ACCOUNT, str(RUNNER)], stdin=subprocess.PIPE,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0, cwd="/",
+                                    env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}, start_new_session=True)
+        except (OSError, subprocess.SubprocessError):
+            raise Denied("no-sudo", f"could not start {SUDO}")
+        code = supervise(proc, sha, hashes, members)
+    except Denied as e:
+        STATE.finishing = True
+        say(f"DENIED: {e.code}: {e.message}\n")
+        code = EXIT_DENIED
+    except Interrupted:
+        # sudo を起動した直後で、supervise が受ける前にシグナルが来た。
+        if proc is None:
+            say("DENIED: interrupted: cc-tf-check was interrupted before the check started\n")
+            code = EXIT_DENIED
+        else:
+            terminate(proc)
+            stages, version = stage_values(b"", None, False)
+            Relay(sys.stdout.buffer).write(final_line(sha, stages, version, hashes))
+            code = EXIT_FAILED
+    finally:
+        STATE.finishing = True
+        cleanup()
+    if STATE.writer is not None and STATE.writer.is_alive():
+        # tar を書くスレッドが、読まれないパイプへの書き込みで待っている。終了の処理で待たないように、すぐに終わる。
+        os._exit(code)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
