@@ -2,7 +2,7 @@
 
 [SKILL.md](SKILL.md) の書き方を、直す前と直した後で並べた例。dotfiles の `.claude/rules/CLAUDE_CONFIG.md` の文と、会員制の Web サービスの架空の仕様書の文から作った。架空の例の事実は、例のために置いたもので、どのシステムの仕様でもない。
 
-4〜7 番の直した後には、直す前の文にない事実（数え始め・定義・主体・単位など）がある。これは、事実を知っている書き手が、自分の文書を直す例である。ほかの人の文書や、事実を確かめられない文書を書き直すときは、[SKILL.md の 4 節](SKILL.md#rewrite)のとおり、元の文書にない事実は足さず、報告に挙げる。
+4〜7 番の直した後には、直す前の文にない事実（数え始め・定義・主体・単位など）がある。これは、事実を知っている書き手が、自分の文書を直す例である。ほかの人の文書や、事実を確認できない文書を書き直すときは、[SKILL.md の 4 節](SKILL.md#rewrite)のとおり、元の文書にない事実は追加せず、報告に挙げる。
 
 <a name="paren-sentence"></a>
 
@@ -10,13 +10,13 @@
 
 直す前:
 
-> `url` が `file:` で始まる呼び出しも止める。Playwright MCP の `file:` の拒否は、Node の `URL.canParse` が真の URL にしか効かず、`file://localhost:/…` などは素通りするため（`/security-review` で分かった。Chrome が拒否する見込みだが、試していない）。
+> `url` が `file:` で始まる呼び出しもブロックする。Playwright MCP の `file:` の拒否は、Node の `URL.canParse` が真の URL にしか効かず、`file://localhost:/…` などは素通りするため（`/security-review` で分かった。Chrome が拒否する見込みだが、テストしていない）。
 
 直した後:
 
-> フックは、`url` が `file:` で始まる呼び出しも止める。Playwright MCP の `file:` の拒否は、Node の `URL.canParse` が真の URL にしか効かず、`file://localhost:/…` などは素通りするため。この穴は `/security-review` で分かった。Chrome が拒否する見込みだが、試していない。
+> フックは、`url` が `file:` で始まる呼び出しもブロックする。Playwright MCP の `file:` の拒否は、Node の `URL.canParse` が真の URL にしか効かず、`file://localhost:/…` などは素通りするため。この穴は `/security-review` で分かった。Chrome が拒否する見込みだが、テストしていない。
 
-括弧の中にあった 2 つの文を、外の文にした。止める主体（フック）も書いた。
+括弧の中にあった 2 つの文を、外の文にした。ブロックする主体（フック）も書いた。
 
 <a name="paren-date"></a>
 
@@ -28,17 +28,17 @@
 
 直した後:
 
-> 2026-12-02 に Claude Code 2.1.333 で試すと、`onFailure: block` はタイムアウトにも効いた。そのため、フックの中に制限時間は設けない。
+> 2026-12-02 に Claude Code 2.1.333 でテストすると、`onFailure: block` はタイムアウトにも効いた。そのため、フックの中に制限時間は設けない。
 
 実測の日付と版を、何の版かが分かる文にした。
 
 <a name="list-scope"></a>
 
-## 3. 「次を確かめる」の箇条に、ほかの種類の項目を混ぜない
+## 3. 「次を確認する」の箇条に、ほかの種類の項目を混ぜない
 
 直す前:
 
-> 定義があるあいだ、`check-repo.py` の `playwright-mcp` が次を確かめる。
+> 定義があるあいだ、`check-repo.py` の `playwright-mcp` が次を確認する。
 >
 > - `permissions.deny` の `mcp__playwright__browser_run_code_unsafe`: …
 > - `check-repo.py` は、`claude/mcp/playwright.json` 以外の定義に `playwright` が含まれていれば失敗する。…
@@ -46,7 +46,7 @@
 
 直した後:
 
-> 定義があるあいだ、`check-repo.py` の `playwright-mcp` は、次の設定があることを確かめる。
+> 定義があるあいだ、`check-repo.py` の `playwright-mcp` は、次の設定があることを確認する。
 >
 > - `permissions.deny` の `mcp__playwright__browser_run_code_unsafe`: …
 > - `claude/mcp/playwright.json` のほかに、`playwright` を含む MCP の定義がないこと。…
