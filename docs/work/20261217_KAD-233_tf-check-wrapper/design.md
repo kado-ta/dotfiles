@@ -289,7 +289,7 @@ sudoers の 1 行は、`<人間のアカウント名> ALL=(_tfcheck) NOPASSWD: /
 | 起動 | `/` そのものの読み取り。次の場所の `file-map-executable`: `/System/Volumes/Preboot/Cryptexes/OS`・`/System/Cryptexes/OS`（dyld の共有キャッシュ）、`/System/Library/Frameworks`・`/System/Library/PrivateFrameworks`・`/System/Library/SubFrameworks`、`/usr/lib`、`TF`、`RUN/mirror`、`RUN/work/.terraform/providers` |
 | 実行 | `TF` と、`RUN/mirror`・`RUN/work/.terraform/providers` の下だけ。シェルは許可しない |
 | 読み取り | `/System`・`/usr`・`/private/etc`・`/private/var/db/timezone`・`RUN` の下と、`/dev` の 6 つ（`/dev/null`・`/dev/zero`・`/dev/random`・`/dev/urandom`・`/dev/autofs_nowait`・`/dev/dtracehelper`）。`/dev/fd` の下は読み書きを許可する。`/usr/local` の下は、`TF` のほかは許可しない。途中のディレクトリ（`/private`・`/private/tmp`・`/private/var`・`/tmp`・`/var`・`/etc`・`/dev`）は、属性の読み取りだけを許可する |
-| 書き込み | `RUN` の下・`/dev/null`・`/dev/dtracehelper` |
+| 書き込み | `RUN` の下・`/dev/null`・`/dev/dtracehelper`。`/dev/null` と `/dev/dtracehelper` には ioctl も許可する |
 | 通信 | Unix ソケットの bind と connect を、`RUN` の下だけ。TCP と UDP は、localhost も含めて許可しない |
 | Mach | 次の 6 つの名前の mach-lookup: `com.apple.system.opendirectoryd.libinfo`・`com.apple.system.opendirectoryd.membership`（アカウントとグループの名前の解決）、`com.apple.system.logger`・`com.apple.logd`（ログ）、`com.apple.system.notification_center`（通知）、`com.apple.bsd.dirhelper`。通知のサービスの共有メモリの読み取りも許可する |
 | sysctl | cc-crit.sb の `sysctl-read` の一覧と同じ名前の読み取り。ハードウェア・OS の版・プロセスの情報の名前である |

@@ -264,7 +264,7 @@ provider_installation {
 5. 最初の見出しより前に、`[ \t]*["']?tools["']?[ \t]*[=.]` で始まる行がない。
 6. ファイルに `"""` と `'''` がない。複数行の文字列の中に、見出しに見える行を置かせないためである。
 
-ロックファイルがないときは、ラッパーは provider が 0 個のロックファイルと同じに扱う。provider を使う構成なら、段 2 が `-lockfile=readonly` で失敗する。ロックファイルがあるとき、ラッパーは、次の 1〜6 のうち 1 つでも満たさないものがあれば中止する。1・4 は design の 9 の条件で、2・3・5・6 は追加した条件である。
+ロックファイルがないときは、ラッパーは provider が 0 個のロックファイルと同じに扱う。provider を使う構成なら、段 2 が `-lockfile=readonly` で失敗する。ロックファイルがあるとき、ラッパーは、次の 1〜7 のうち 1 つでも満たさないものがあれば中止する。1・4 は design の 9 の条件で、2・3・5〜7 は追加した条件である。
 
 1. 先頭の空白とタブを除いた残りが `provider` で始まる行は、字下げがなく、行の全体が `provider "[a-z0-9.-]+/[a-z0-9_-]+/[a-z0-9_-]+" \{` にマッチする。引用符の中を、provider のアドレスとする。
 2. provider の節は、その行から、字下げのない `}` だけの行までである。節の外の行は、空の行か、`#` で始まる行だけである。
@@ -272,6 +272,7 @@ provider_installation {
 4. 各節に、`version` の行がちょうど 1 つある。同じアドレスの節が 2 つない。
 5. ファイルに `/*` と `*/` がない。
 6. ファイルの終わりで、節が閉じている。
+7. 各節に、`h1:` で始まるハッシュの行が 1 つ以上ある。段 2 の `terraform init` が、展開した形の provider を `h1:` のハッシュと照合するためである（[前提の実測](#premises)の P11）。この条件は、2026-12-18 に人間が決めた。理由の詳細は KAD-233 にある。
 
 節が 0 個のときは、ラッパーは provider の置き場所を読まず、`mirror` は空のディレクトリになる。
 
@@ -371,14 +372,14 @@ design への追加である。
 profile のテスト:
 
 - テストは、環境変数 `CC_TF_PROFILE` があればその値のパスの profile を、なければリポジトリの `claude/bin/cc-tf-check.sb`（テストのファイルからの相対パス）を使う。テストは、探査のための規則を profile に追加しない。ランナーは `CC_TF_PROFILE` を読まない。
-- テストは、`/bin/cat`・`/bin/ls`・`/usr/bin/touch`・`/usr/bin/nc`・`/usr/bin/env`・`/usr/bin/true` を `<RUN>/mirror/bin/` にコピーし、検査の profile の中で動かす。テストは、コピーしたコマンドが profile の外で動くことを、先に確認する。
+- テストは、小さな C の探査のプログラムを、準備で `/usr/bin/cc` でコンパイルして `<RUN>/mirror/bin/probe` に置き、検査の profile の中で動かす。探査のプログラムの操作は、`read`（ファイルを読む）・`list`（ディレクトリを一覧にする）・`write`（ファイルを作る）・`tcp`（IPv4 の TCP で接続する）・`unix-listen`（Unix ソケットで 1 回受ける）・`unix-send`（Unix ソケットで送る）・`exec`（実行する）の 7 つで、失敗は `perror` で標準エラーに出す。`tcp` は、接続が 2 秒で終わらなければ時間切れにする。テストは、探査のプログラムが profile の外で動くことを、先に確認する。最初の plan は Apple のコマンドをコピーして使う方法だったが、P8 が成り立たなかったので変えた（test-report の P8）。
 - テストは、ブロックを、終了コードが 0 でないことと、標準エラーに `Operation not permitted` があることで判定する。テストは、対照が成功することも確認する。対照を作れない操作は、理由をテストのコメントに書く。
 - 段のテストは、`CC_TF_PROFILE_REQUIRED` が `probes` でなく、terraform のファイルがあるときにだけ動く。場所は、環境変数 `CC_TF_TERRAFORM` があればその値、なければランナーの `TF` である。段のテストは、ランナーの `write_cli_config`・`stage_env`・`STAGES` を使い、provider を使わない構成で、4 つの段が合格することを確認する。構成は `terraform_data` と `.tftest.hcl` で作る。
 - 環境変数 `CC_TF_PROFILE_REQUIRED` の値と、テストの振る舞い:
 
 | 値 | テストの振る舞い | 使う場面 |
 | --- | --- | --- |
-| `1` | どのスキップも失敗にする。sandbox-exec を使えない、コピーしたコマンドが動かない、terraform がない、`/usr/local` の下にファイルがない、のどれでも失敗する | 人間がインストールの後に `mise run tf:profile-test` で実行する |
+| `1` | どのスキップも失敗にする。sandbox-exec を使えない、探査のプログラムをコンパイルできないか動かない、terraform がない、`/usr/local` の下にファイルがない、のどれでも失敗する | 人間がインストールの後に `mise run tf:profile-test` で実行する |
 | `probes` | 段のテストを、terraform があってもスキップする。`/usr/local` の下に通常のファイルがなければ、`test_usr_local_denied` は一覧の確認だけを行う。ほかのスキップは失敗にする | CI の macOS のジョブと、マージの後の手順の 3 の 2 回目の実行 |
 | ほかの値か、ないとき | どれもスキップしてよい | Claude Code の sandbox の中。sandbox-exec を入れ子にできないので、すべてスキップする |
 
@@ -511,7 +512,7 @@ design の[信頼境界](design.md#security-trust)の表に、次を加える。
 | P5. 検査用アカウントが入っているグループのうち、専用の主グループのほかのグループには、どれも人間のアカウントがメンバーとして入っている | [Task 0](#task-0) の Step 3 と、[マージの後の手順](#after-merge)の 4 の `sudo -u _tfcheck /usr/bin/id`。この Mac では、検査用アカウントを作成済みである | 実装の前とマージの後 | 検査用アカウントが、人間のアカウントの読めないファイルを読める見込みがある。中断して design の 7 を直す |
 | P6. Python 3.9 の `os.scandir` に記述子を渡せ、`os.open`・`os.stat` の `dir_fd` と、`os.chflags`・`os.chmod` の `follow_symlinks=False` が macOS で使える | [Task 1](#task-1) と [Task 3](#task-3) の単体のテスト | 実装のとき | 読み方を変える |
 | P7. SBPL で、後に書いた `deny` が、前に書いた同じ操作の `allow` より優先される | profile のテストの `test_usr_local_denied` と、段のテスト | CI とマージの後 | profile の書き方を直す |
-| P8. コピーした Apple のコマンドが、実行ディレクトリの下で動く | profile のテストの準備で、コピーしたコマンドが profile の外で動くことの確認 | CI | 探査の方法を変える |
+| P8. コピーした Apple のコマンドが、実行ディレクトリの下で動く | profile のテストの準備で、コピーしたコマンドが profile の外で動くことの確認 | 2026-12-18 に計測し、成り立たなかった【実測】。探査の方法を、コンパイルした探査のプログラムに変えた（[D15](#d15)）。探査のプログラムが動くことは、profile のテストの準備で確認する | 探査の方法を変える |
 | P9. sudo は、受け取った SIGTERM をランナーに中継する【文書】 | 単体のテストでは偽の sudo を使うので、確認しない【未確認】 | — | 中継されなくても、ラッパーは最後の行を出して終わる。ランナーは自分の全体の時間の上限で終わり、実行ディレクトリを削除する |
 | P10. ラッパーが一時のディレクトリを作る `DARWIN_USER_TEMP_DIR` の下には、Claude Code の sandbox の中から書けない | Claude Code の Bash ツールから `mkdir` する | 2026-12-17 に計測し、成り立った【実測】 | — |
 | P11. 段 2 の `terraform init` は、filesystem mirror の展開した形の provider も、ロックファイルのハッシュと照合する | [Task 0](#task-0) の Step 4 で、公式文書で確認する。[マージの後の手順](#after-merge)の 7 で、書き換えた provider で段 2 が FAIL になることを確認する | 実装の前とマージの後 | [D11](#d11) の中身の固定を、ラッパーの側で行う方法に変える。中断して plan を直す |
@@ -781,25 +782,25 @@ Claude は、profile の `allow` の規則を 1 つずつ、design の[検査の
 
 - [ ] **Step 2: profile のテストを書く**
 
-`claude/hooks/tests/test-cc-tf-profile.py` に、[D15](#d15) の方法で、次の表のテストを書く。`setUpClass` は、sandbox-exec が使えるかを cc-crit の profile のテストと同じ方法で確認する。使えるときは、`tempfile.mkdtemp(prefix="tfc.", dir="/private/tmp")` で実行ディレクトリを作り、コマンドをコピーする。
+`claude/hooks/tests/test-cc-tf-profile.py` に、[D15](#d15) の方法で、次の表のテストを書く。`setUpClass` は、sandbox-exec が使えるかを cc-crit の profile のテストと同じ方法で確認する。使えるときは、`tempfile.mkdtemp(prefix="tfc.", dir="/private/tmp")` で実行ディレクトリを作り、探査のプログラムをコンパイルして置く。表の `probe` は、`<RUN>/mirror/bin/probe` に置いた探査のプログラムである。
 
 | テスト | 検査の profile の中で動かすもの | 期待する結果 | 対照 |
 | --- | --- | --- | --- |
-| `test_home_listing_denied` | `ls <人間のホーム>` | ブロックされる | profile の外で成功 |
-| `test_users_listing_denied` | `ls /Users` | ブロックされる | 同上 |
-| `test_usr_local_denied` | `ls /usr/local` と、`cat` で `/usr/local` の下 3 階層までの通常のファイル 1 つ。ファイルがなければ、`ls` だけを確認する | ブロックされる | 同上 |
-| `test_system_read_allowed` | `cat /private/etc/hosts` | 成功 | — |
-| `test_tcp_localhost_denied` | `nc -v -z -w 2 127.0.0.1 <テストが profile の外で開いたポート>` | ブロックされる | profile の外で成功 |
-| `test_tcp_external_denied` | `nc -v -z -w 2 192.0.2.1 443` | ブロックされる | 同じコマンドを profile の外で動かし、標準エラーに `Operation not permitted` がないことを確認する。あれば、Mac のほかの仕組みが通信をブロックしているので、テストは失敗する |
-| `test_write_inside_run_allowed` | `touch <RUN>/tmp/x` | 成功 | — |
-| `test_write_outside_run_denied` | `touch /private/tmp/<一意の名前>` | ブロックされる。ファイルができない | profile の外で成功 |
-| `test_write_sibling_denied` | `touch <RUN>-sibling/x`。`<RUN>-sibling` は、テストが profile の外で作る、名前の先頭が同じディレクトリ | ブロックされる | 同上 |
-| `test_unix_socket_inside_run_allowed` | `nc -U -l <RUN>/tmp/s` と、`nc -U <RUN>/tmp/s` | 接続でき、送った 1 行が届く | — |
-| `test_unix_bind_outside_run_denied` | `nc -U -l /private/tmp/<一意の名前>.sock` | ブロックされる | profile の外で、bind できる |
-| `test_shell_exec_denied` | `<RUN>/mirror/bin/env /bin/sh -c true` | ブロックされる | profile の中で、`<RUN>/mirror/bin/env <RUN>/mirror/bin/true` が成功 |
-| `test_system_binary_exec_denied` | `<RUN>/mirror/bin/env /usr/bin/true` | ブロックされる | 同上 |
-| `test_exec_under_work_denied` | `<RUN>/work/x` にコピーした `true` | ブロックされる | 同じファイルが profile の外で成功 |
-| `test_exec_under_providers_allowed` | `<RUN>/work/.terraform/providers/x` にコピーした `true` | 成功 | — |
+| `test_home_listing_denied` | `probe list <人間のホーム>` | ブロックされる | profile の外で成功 |
+| `test_users_listing_denied` | `probe list /Users` | ブロックされる | 同上 |
+| `test_usr_local_denied` | `probe list /usr/local` と、`probe read` で `/usr/local` の下 3 階層までの通常のファイル 1 つ。ファイルがなければ、一覧だけを確認する | ブロックされる | 同上 |
+| `test_system_read_allowed` | `probe read /private/etc/hosts` | 成功 | — |
+| `test_tcp_localhost_denied` | `probe tcp 127.0.0.1 <テストが profile の外で開いたポート>` | ブロックされる | profile の外で成功 |
+| `test_tcp_external_denied` | `probe tcp 192.0.2.1 443` | ブロックされる | 同じコマンドを profile の外で動かし、標準エラーに `Operation not permitted` がないことを確認する。あれば、Mac のほかの仕組みが通信をブロックしているので、テストは失敗する |
+| `test_write_inside_run_allowed` | `probe write <RUN>/tmp/x` | 成功 | — |
+| `test_write_outside_run_denied` | `probe write /private/tmp/<一意の名前>` | ブロックされる。ファイルができない | profile の外で成功 |
+| `test_write_sibling_denied` | `probe write <RUN>-sibling/x`。`<RUN>-sibling` は、テストが profile の外で作る、名前の先頭が同じディレクトリ | ブロックされる | 同上 |
+| `test_unix_socket_inside_run_allowed` | `probe unix-listen <RUN>/tmp/s` と、`probe unix-send <RUN>/tmp/s <1 行>` | 接続でき、送った 1 行が届く | — |
+| `test_unix_bind_outside_run_denied` | `probe unix-listen /private/tmp/<一意の名前>.sock` | ブロックされる | profile の外で、bind できる |
+| `test_shell_exec_denied` | `probe exec /bin/sh -c true` | ブロックされる | profile の中で、`probe exec <RUN>/mirror/bin/probe` が成功 |
+| `test_system_binary_exec_denied` | `probe exec /usr/bin/true` | ブロックされる | 同上 |
+| `test_exec_under_work_denied` | `<RUN>/work/x` にコピーした探査のプログラム | ブロックされる | 同じファイルが profile の外で成功 |
+| `test_exec_under_providers_allowed` | `<RUN>/work/.terraform/providers/x` にコピーした探査のプログラム | 成功 | — |
 | `test_stages_pass` | 段のテスト。`terraform_data` と、それを確認する `.tftest.hcl` の構成で、4 つの段 | 4 つとも終了コード 0 | — |
 | `test_local_exec_fails_in_test` | 段のテスト。`terraform_data` の `local-exec` の provisioner で `true` を実行する構成 | 段 4 が 0 以外で終わり、標準エラーに `local-exec` がある | `test_stages_pass` |
 | `test_registry_module_fails_init` | 段のテスト。registry のモジュールを使う構成 | 段 2 が 0 以外で終わる | 同じ構成からモジュールの呼び出しを除くと、段 2 は終了コード 0 |
@@ -909,7 +910,7 @@ git commit -m "docs(KAD-233): record how the profile rules map to the design"
 | `test_lock_two_providers_pass` | provider の節が 2 つで、`constraints` と `hashes` を含むロックファイル | 2 つの組を返す |
 | `test_lock_size_limit` | ちょうど 1,048,576 バイトと 1,048,577 バイトの正しいロックファイル | ちょうどの値は通り、超えた値は `Denied` |
 | `test_lock_no_providers_pass` | 部分テストで、節がないロックファイル、ロックファイルがない。どちらも `.terraform/providers` のない作業ツリー | どちらも通り、tar の `mirror` は空 |
-| `test_lock_denied` | 部分テストで、`provider "x" {` のアドレスの形が違う、`{` がない、字下げした `provider` の行、`version` の行がない、`version` の行が 2 つ、節の外に余分な行、節の中に知らない属性の行、節の中に `#` の行、`/*` を含む、同じアドレスの節が 2 つ、閉じていない節 | どれも `Denied` |
+| `test_lock_denied` | 部分テストで、`provider "x" {` のアドレスの形が違う、`{` がない、字下げした `provider` の行、`version` の行がない、`version` の行が 2 つ、節の外に余分な行、節の中に知らない属性の行、節の中に `#` の行、`/*` を含む、同じアドレスの節が 2 つ、閉じていない節、`hashes` が `zh:` の行だけの節、`hashes` のない節 | どれも `Denied` |
 | `test_lock_second_provider_version_twice_denied` | 2 つ目の節だけに `version` の行が 2 つ | `Denied` |
 
 provider の置き場所:
