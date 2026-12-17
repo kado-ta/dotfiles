@@ -146,7 +146,7 @@ def say(line: str) -> None:
 
 
 def check_stdio() -> None:
-    """標準入力・標準出力・標準エラーが、向きの正しい別々のパイプであることを確かめる。
+    """標準入力・標準出力・標準エラーが、向きの正しい別々のパイプであることを確認する。
 
     sudo が疑似端末を挟むと、段の結果の行と terraform の出力が混ざるため。
     """
@@ -173,7 +173,7 @@ def check_account() -> None:
 
 
 def check_root_file(path: Path) -> None:
-    """ファイルと、TOP までの親のディレクトリを、OWNER だけが書けることを確かめる（cc-crit と同じ方法）。"""
+    """ファイルと、TOP までの親のディレクトリを、OWNER だけが書けることを確認する（cc-crit と同じ方法）。"""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     except OSError:
@@ -346,7 +346,7 @@ def write_member(reader: Reader, path: Path, size: int, mode: int) -> None:
 
 
 def extract(stream: BinaryIO, run: Path) -> str:
-    """tar の項目を確かめてから、実行ディレクトリに展開する。manifest の版を返す。"""
+    """tar の項目を確認してから、実行ディレクトリに展開する。manifest の版を返す。"""
     reader = Reader(stream)
     entries = total = 0
     previous = None

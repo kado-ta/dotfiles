@@ -1,7 +1,7 @@
 """cc-tf-runner（Terraform の検査のランナー）の単体のテスト。
 
 Claude Code の sandbox の中でも動く。sandbox-exec と terraform は、偽のスクリプトに差し替える。
-ランナーの main・標準入出力の確認・シグナルは、ランナーを読み込む短いスクリプトを子のプロセスとして動かして確かめる。
+ランナーの main・標準入出力の確認・シグナルは、ランナーを読み込む短いスクリプトを子のプロセスとして動かして確認する。
 設計は docs/work/20261217_KAD-233_tf-check-wrapper/plan.md の Task 1。
 """
 from __future__ import annotations
