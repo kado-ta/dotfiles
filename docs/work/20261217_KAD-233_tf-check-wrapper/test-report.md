@@ -20,16 +20,36 @@ created: 2026-12-17
 | 前提 | 日付 | 結果 |
 | --- | --- | --- |
 | P10. ラッパーが一時のディレクトリを作る `DARWIN_USER_TEMP_DIR` の下には、Claude Code の sandbox の中から書けない | 2026-12-17 | 成り立った。Claude Code の Bash ツールから `getconf DARWIN_USER_TEMP_DIR` の下に `mkdir` すると、`Operation not permitted` で失敗した。macOS 26（Darwin 25.6.0）で計測した |
-
 | D4 の前提。Python 3.9.6 の `tarfile` は、各部分が 100 バイト以下で全体が 255 バイトの名前でも、USTAR の欄に分けられなければ `ValueError` を起こす | 2026-12-18 | 成り立った。`work/` と、100・100・48 バイトの部分を並べた 255 バイトの名前で、`TarInfo.tobuf` が `name is too long` の `ValueError` を起こした。ディレクトリの名前には、`tarfile` が末尾に `/` を付けることも確認した |
+| P4. エージェントが sandbox の中で行う `terraform init` は、provider を起動しない | 2026-12-18 | 成り立った。Claude Code の sandbox の中で、`hashicorp/null` 3.2.4 だけを使う構成に、terraform 1.17.3 の `init -backend=false -input=false` を `TF_LOG=trace` で実行した。CLI 設定は `/dev/null`、plugin cache は空にした。init は終了コード 0 で終わり、provider を `.terraform/providers` にインストールし、ロックファイルを書いた。trace のログ（86 行）に、plugin を起動した行（`starting plugin`）はなかった。比べるために実行した `validate` は、plugin を起動しようとし、Unix ソケットの bind が `operation not permitted` で失敗して、終了コード 1 で終わった |
+| P5. 検査用アカウントが入っているグループのうち、専用の主グループのほかのグループには、どれも人間のアカウントがメンバーとして入っている | 2026-12-18 | 成り立った。専用の主グループのほかに 6 つのグループがあり、6 つとも人間のアカウントのグループの一覧にあった。plan の Step 3 の `dseditgroup -o checkmember` は、sandbox の中では `getNodeRef failed to obtain a node reference` で失敗したので、代わりに `id -G` で 2 つのアカウントのグループの一覧を得て、グループごとに照合した。グループの名前は KAD-233 にある |
+| P11. 段 2 の `terraform init` は、filesystem mirror の展開した形の provider も、ロックファイルのハッシュと照合する | 2026-12-18 | 成り立った。ただし、ロックファイルの書き方による例外が 1 つある。例外の条件と対応の案は KAD-233 にある。Claude が `docs-researcher` で、HashiCorp の公式文書と terraform 1.17.3 のソースを読んだ。実機では計測していないので、マージの後の手順の 7 で計測する。dependency-lock の文書は、init がインストールするパッケージを、ロックファイルのハッシュの少なくとも 1 つと照合し、どれとも一致しなければエラーにすると書いている。init の文書は、`-lockfile=readonly` でもハッシュを照合すると書いている。CLI 設定の文書は、展開した形の provider を、mirror のディレクトリへの symlink でインストールすると書いている。この symlink の先は、検査の profile が実行を許可する `RUN/mirror` の下にある |
 
-P4・P5・P11 は、plan の Task 0 で計測して、この表に追記する。
+P11 の出典（2026-12-18 に確認した）:
+
+- https://developer.hashicorp.com/terraform/language/files/dependency-lock
+- https://developer.hashicorp.com/terraform/cli/commands/init
+- https://developer.hashicorp.com/terraform/cli/config/config-file
 
 <a name="negative-first"></a>
 
 ## 否定テストの失敗の記録
 
 plan の Task 1〜4 で追記する。
+
+<a name="negative-first-runner"></a>
+
+### Task 1: ランナー（2026-12-18）
+
+Claude が、`claude/hooks/tests/test-cc-tf-runner.py` の 50 件のテストを、スタブのランナーに対して `/usr/bin/python3 -B`（3.9.6）で動かした。Claude Code の sandbox の中で動かした。
+
+- 通ったのは 3 件で、どれもブロックしてはいけない入力のテストである（`test_account_pass`・`test_root_file_pass`・`test_stdio_pipes_pass`）。
+- 失敗したのは 47 件である。理由は次の 4 つのどれかだった。
+  - `Denied` が起きない。部分テストを含めて 66 か所だった
+  - 標準出力の行か、終了コードか、確認の結果が違う
+  - 展開したはずのファイル、CLI 設定のファイル、偽の terraform の記録がない
+  - 削除されるはずの実行ディレクトリが残る、モードが違う
+- 例外で失敗したものが 1 か所あった。大きさの欄が base-256 のヘッダーで、スタブが 8 進として読めずに `ValueError` を起こした。スタブがヘッダーを確認しないことによる失敗である。
 
 <a name="reviews"></a>
 
