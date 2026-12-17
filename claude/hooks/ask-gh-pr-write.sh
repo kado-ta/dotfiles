@@ -35,6 +35,8 @@ OPT='([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*'
 GH="(^|[^[:alnum:]_.-])gh${OPT}[[:space:]]+"
 VERB='(create|new|edit|merge|close|ready|reopen|revert|update-branch|lock|unlock|review|comment)'
 HELPER="$(dirname "${BASH_SOURCE[0]}")/judge-gh-api.py"
+# 判定の処理が自動のときに出す 1 行。judge-gh-api.py の AUTO_MARK と同じ値にする。
+AUTO_MARK='judge-gh-api: auto'
 
 # matches <pattern>: 一致すれば 0、しなければ 1 を返す。grep か入力側が失敗したら exit 2。
 matches() {
@@ -50,11 +52,12 @@ if matches "${GH}pr${OPT}[[:space:]]+${VERB}([^[:alnum:]-]|\$)"; then
   reasons+=("gh の PR 書き込みは人間の承認が必要です")
 fi
 if matches "${GH}api([^[:alnum:]-]|\$)"; then
-  # 判定の処理は、0 なら自動（出力なし）、3 なら承認（説明を 1 行）。それ以外は判定できなかったとして承認に回す。
+  # 判定の処理は、0 と自動の印（AUTO_MARK と完全一致）なら自動、3 なら承認（説明を 1 行）。
+  # それ以外は、何も出さずに 0 で終わった場合（ファイルが空のときなど）も含め、判定できなかったとして承認に回す。
   rc=0
   api_reason=$(printf '%s' "$INPUT" | /usr/bin/python3 -I -B "$HELPER" 2>/dev/null) || rc=$?
   case "$rc:$api_reason" in
-    0:) ;;
+    "0:${AUTO_MARK}") ;;
     3:?*) reasons+=("$api_reason") ;;
     *) reasons+=("gh api の中身を判定できなかった（終了コード ${rc}）。どこに対して何をするかは、コマンドを読んで確かめる") ;;
   esac
