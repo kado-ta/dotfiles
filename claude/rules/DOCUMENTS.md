@@ -9,7 +9,7 @@
 | 種類 | 寿命 | 更新方針 | 置き場所 |
 | --- | --- | --- | --- |
 | 仕様書 | 機能が存在する間 | 振る舞いを変える PR で一緒に更新し、常に最新に保つ | `docs/specs/` |
-| ADR | 恒久 | 書く前に決定・理由・代替案を確かめる。本文は原則変えない。覆すときは新しい ADR を作り、旧 ADR を `superseded by ADR-NNNN` にする | `docs/decisions/` |
+| ADR | 恒久 | 書く前に決定・理由・代替案を確認する。本文は原則変えない。覆すときは新しい ADR を作り、旧 ADR を `superseded by ADR-NNNN` にする | `docs/decisions/` |
 | runbook | 運用が続く間 | 随時更新する | `docs/runbooks/` |
 | 作業文書（plan / design / 調査 / 試験記録 / epic） | 作業完了まで | 完了後は変更しない（履歴として残す） | `docs/work/YYYYMMDD_<ID>_<slug>/` |
 
@@ -51,7 +51,7 @@ docs/
 
 ## Headings
 
-superpowers の writing-plans が書く plan と、brainstorming が書く設計書を日本語で書くときは、見出しと項目名を次の表の形にする。英語で書く文書と、リポジトリに見出しの規則がある文書には当てはめない。英語の名前を括弧で残すのは、executing-plans・subagent-driven-development とレビュワーのプロンプトが、節を英語の名前で探すため。
+superpowers の writing-plans が書く plan と、brainstorming が書く設計書を日本語で書くときは、見出しと項目名を次の表の形にする。英語で書く文書と、リポジトリに見出しの規則がある文書には適用しない。英語の名前を括弧で残すのは、executing-plans・subagent-driven-development とレビュワーのプロンプトが、節を英語の名前で探すため。
 
 | writing-plans の名前 | 日本語で書く形 |
 | --- | --- |
@@ -67,7 +67,7 @@ superpowers の writing-plans が書く plan と、brainstorming が書く設計
 | `- [ ] **Step N: …**` | `- [ ] **Step N: 〈日本語〉**` |
 | `Run:`・`Expected:` | `実行（Run）:`・`期待する結果（Expected）:` |
 
-brainstorming は設計書の見出しを決めておらず、英語の名前で求める節は Approaches だけ。設計書の見出しは次の表の形にする。ほかのスキル（epic-slicing・security-plan など）が設計書に求める節は、そのスキルの指示の位置に、表の見出しに足して置く。
+brainstorming は設計書の見出しを決めておらず、英語の名前で求める節は Approaches だけ。設計書の見出しは次の表の形にする。ほかのスキル（epic-slicing・security-plan など）が設計書に求める節は、そのスキルの指示の位置に、表の見出しに追加して置く。
 
 | brainstorming が求める内容 | 日本語の見出し |
 | --- | --- |
@@ -84,4 +84,4 @@ brainstorming は設計書の見出しを決めておらず、英語の名前で
 - epic.md は、承認してマージする PR で `in-progress` にし、全スライスが終わるまで更新し、最後のスライスの PR か、中止のときに `done` にする。epic-slicing のスライスは別の作業ディレクトリを作り、epic へリンクする。
 - 仕様書は、振る舞いを変える作業の PR で一緒に更新する。
 - 作業文書・仕様書の更新・ADR は、その作業のブランチでコミットする。
-- 生成物（ログ、retrieve の結果など）はコミットせず、Git 管理外の `tmp/` に出し、要点だけを `research-<topic>.md` に書く。`tmp/` が Git の管理外になっていなければ、書き出す前に `.gitignore` への追加を提案する。
+- 生成物（ログ、retrieve の結果など）はコミットせず、Git 管理外の `tmp/` に出し、要点だけを `research-<topic>.md` に書く。`tmp/` が Git の管理外になっていなければ、出力する前に `.gitignore` への追加を提案する。

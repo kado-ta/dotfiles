@@ -7,6 +7,6 @@ Claude への指示（CLAUDE.md・rules・skills・subagents・hooks・permissio
 - 特定のファイルにだけ効く規約は、paths 付きの rules にする。paths 付きの rules は一致するファイルを Read・Write・Edit したときに読み込まれるので、どのファイルを触るかを決める前に必要な規則（置き場所の判断など）には paths を付けない。
 - 手順は skills に置き、途中経過のいらない調査は subagents に任せる。
 - 個人の好みはユーザーレベル（`~/.claude/`）に置き、プロジェクトには書かない。
-- 読み込みのタイミング・frontmatter の項目・フックの種類などの仕様は、記事や記憶に頼らず公式ドキュメントで確かめる。記事と食い違うときは公式ドキュメントに従い、食い違いを報告する。
+- 読み込みのタイミング・frontmatter の項目・フックの種類などの仕様は、記事や記憶に頼らず公式ドキュメントで確認する。記事と食い違うときは公式ドキュメントに従い、食い違いを報告する。
 
 出典: [Steering Claude Code: when to use CLAUDE.md, skills, hooks, and subagents](https://claude.com/ja/resources/articles/steering-claude-code-skills-hooks-rules-subagents-and-more)（2026-06-18）
