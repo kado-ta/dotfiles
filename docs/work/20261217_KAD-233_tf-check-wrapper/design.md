@@ -217,9 +217,10 @@ sudoers の 1 行は、`<人間のアカウント名> ALL=(_tfcheck) NOPASSWD: /
    - `[tools]` の節の中に、`terraform` のキーの行がちょうど 1 つでない。
    - その行が `terraform = "<版>"` の形でないか、版が `terraform_version` と一致しない。
 9. ラッパーは、取り出し用のリポジトリの、構成のディレクトリの `.terraform.lock.hcl` から、provider のアドレスと版を読む。次のどれかがあれば中止する。`provider` の行と `version` の行のほかの行（`constraints`・`hashes` など）は読まない。
-   - ロックファイルがない。
    - `provider` で始まる行が、`provider "<アドレス>" {` の形でない。
    - provider の節の中に、`version = "<版>"` の形の行がちょうど 1 つでない。
+
+   ロックファイルがないとき、ラッパーは中止せず、provider が 0 個のロックファイルと同じに扱う。provider を使う構成では、段 2 の `terraform init` が `-lockfile=readonly` のために失敗する。
 10. ラッパーは、ロックファイルにある provider ごとに、provider の置き場所の直下のファイルを、作業ツリーから読む。`<OS>_<CPU>` は、この Mac のものにする。作業ツリーの最上位から置き場所までを、symlink をたどらずに 1 階層ずつ開く（`O_NOFOLLOW`）。
 11. 次のどれかがあれば、ラッパーは中止する。11 の確認は、人間のファイルを実行ディレクトリへ渡さないためのものである。
     - 途中のディレクトリか、置き場所か、置き場所の中のファイルが symlink である。

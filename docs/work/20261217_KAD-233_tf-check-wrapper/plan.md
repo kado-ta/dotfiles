@@ -1104,7 +1104,7 @@ Claude が、HashiCorp の公式文書で、macOS の terraform の配布物を�
 
 - [ ] **Step 4: CLAUDE.md と mise.toml を変える**
 
-- `CLAUDE.md` の規約に、「`claude/bin/cc-tf-check`・`cc-tf-runner`・`cc-tf-check.sb` を変更したら、`/usr/bin/python3 -B claude/hooks/tests/test-cc-tf-check.py` と `test-cc-tf-runner.py` を実行し、sandbox の外で `test-cc-tf-profile.py` を実行する」旨の文を、cc-crit の文の次に追記する。
+- `CLAUDE.md` の規約に、「`claude/bin/cc-tf-check`・`cc-tf-runner`・`cc-tf-check.sb` を変更したら、`/usr/bin/python3 -B claude/hooks/tests/test-cc-tf-check.py` と `test-cc-tf-runner.py` を実行する。`test-cc-tf-profile.py` は PR の CI の macOS のジョブが実行し、worktree のテストを sandbox の外で実行しない。インストールした profile は、マージの後に人間が main のチェックアウトで `mise run tf:profile-test` を実行して試す」旨の文を、cc-crit の文の次に追記する。
 - `CLAUDE.md` の mise タスクの節に、`mise run tf:profile-test` を実行する時点（3 つのファイル・terraform・macOS を更新した後）を追記する。
 - `mise.toml` の `crit:profile-test` の次に、タスクを追加する。インストールした profile と terraform のパスを明示し、人間のシェルに残った同じ名前の環境変数を上書きする。
 
