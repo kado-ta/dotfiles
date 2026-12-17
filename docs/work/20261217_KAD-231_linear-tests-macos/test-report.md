@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-17
 ---
 
@@ -58,4 +58,30 @@ Task 1 のコードのコミットは `454c3d4` である。
 - 結果: 指摘なし。`ci.yaml` のゲートに当たる 4 つの hunk は、macOS のジョブが動く条件を広げるか、テストを足すもので、ゲートを緩めるものはなかった。
 - edge case の確かめ: Claude は、ロケールを `C` と `en_US.UTF-8` にして、手元の確かめの 2 と、plan の P2 を実行し直した。どちらのロケールでも、今の版では runner が終了コード 0 で、`5 tests, 0 failed` と `27 tests, 0 failed` を出した。修正の前の版では、runner が終了コード 1 で、`test_multibyte_title_across_chunks` と `test_raw_response_redacted_intact` の失敗を報告した。
 
-PR の CI の結果は、クローズアウトの PR で、この記録に書く。
+Claude は、このレビューの記録を、`e1e8417` のコミットに amend で入れた。push したコミットは `7aa1e5d` である。
+
+<a name="pr-ci"></a>
+
+## PR の CI の結果
+
+2026-12-17 に、Claude が、PR 297（head `7aa1e5d`）の run 50043849281 を確かめた。Claude Code の版は 2.1.351 である。
+
+- `gh pr checks 297`: `Detect hook test changes`、`Repository checks`、`Hook regression tests` の 3 つが pass した。
+- macOS のジョブ（`Hook regression tests`、ジョブの ID 154272715622）のログ: Claude は `gh api --allow-escape-sequences repos/kado-ta/dotfiles/actions/jobs/154272715622/logs` で読んだ。
+  - ランナーのイメージは `macos-26-arm64` だった。
+  - `Show interpreters` の `/usr/bin/jq --version` は `jq-1.7.1-apple` を出した。人間の Mac の版（plan の P1）と一致する。`/bin/bash` は `3.2.57(1)-release` だった。
+  - `Hook, wrapper and update task tests` のステップに、`PASS config/linear/test-linear-archive-run.sh` と `5 tests, 0 failed`、`PASS config/linear/test-linear-archive.sh` と `27 tests, 0 failed` があった。後退を検出する `test_multibyte_title_across_chunks` と `test_raw_response_redacted_intact` は `ok` だった。
+  - runner の合計は `22 files, 0 failed` だった。
+
+結果は plan の Task 2 の Step 3 と Step 4 の期待どおりだった。Claude は、決めた案と CI の結果を、Linear の KAD-231 のコメントに書いた。
+
+人間は、PR 297 を 2026-12-17 にマージした。マージのコミットは `c5477f5` である。
+
+<a name="main-ci"></a>
+
+## main への push の CI の結果
+
+2026-12-17 に、Claude が、マージのコミット `c5477f5` の main への push の run 50044946019 を確かめた。
+
+- run は success だった。`Detect hook test changes` と `Repository checks` は success、`Hook regression tests` は skipped だった。main への push の最初の試行の run で macOS のジョブを動かさないのは、KAD-52 の決めたとおりである。
+- `Repository checks`（ジョブの ID 154276443710）のログに、`bash config/linear/test-linear-archive.sh` と `bash config/linear/test-linear-archive-run.sh` の実行と、`27 tests, 0 failed`、`5 tests, 0 failed` があった。Linux のジョブのステップは、plan の全体の制約のとおり、main への push の run でも動いている。
