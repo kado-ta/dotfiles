@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-17
 ---
 
@@ -177,3 +177,28 @@ Codex の最終のメッセージは、指摘なし（`patch is correct`、確�
 - plan の[受け入れるリスク](plan.md#accepted-risks)の R1 と R2 を、どちらも受け入れる。
 - R1 のうち、応答の本文が非常に大きいときの 1 件について、応答の本文の大きさに上限を設ける作業を、後続の KAD-230 にする。
 - plan の Q1 には「2 つとも足す」と答えた。
+
+<a name="pr-ci"></a>
+
+## PR の CI
+
+2026-12-17 に、Claude が `gh pr checks 293` で、PR 293 の CI を確かめた（plan の Task 2 の Step 5）。PR の HEAD は `54169fc` だった。
+
+| チェック | 結果 |
+| --- | --- |
+| `Repository checks` | pass。アーカイブのスクリプトのテストは `27 tests, 0 failed`、起動用のスクリプトのテストは `5 tests, 0 failed` だった |
+| `Detect hook test changes` | pass |
+| `Hook regression tests` | skip。変わったファイルが、macOS のジョブの対象のパスに入っていないため |
+
+`Repository checks` の成功で、plan の P3（Linux の CI で `--rawfile in /dev/stdin` が動くこと）を確かめた。ランナーのイメージは `ubuntu-26.04`（20261129.15.1）だった。イメージの同梱ソフトの一覧では、jq は `1.8.1-4ubuntu2` である。CI のログには jq の版が出ない。Ubuntu のパッチが上流の修正を取り込んでいるかは、Claude は確かめておらず、KAD-231 に書いた。
+
+<a name="after-merge-results"></a>
+
+## マージの後の手順の結果
+
+2026-12-17 に、人間が通常のターミナルで、plan の[マージの後の手順](plan.md#after-merge)の 1 と 2 を行った。Claude Code の版は `2.1.351 (Claude Code)` である。人間が確かめた後の `~/dotfiles` は `main` ブランチで、HEAD は PR 293 のマージのコミット `4fea7c3` だった。worktree のガードが `git -C ~/dotfiles` を止めるので、Claude はこの値を人間の出力から取った。
+
+| 手順 | 人間の答え | 結果 |
+| --- | --- | --- |
+| 1. `~/dotfiles` を main に更新する | `git -C ~/dotfiles status --short --branch` の出力は `## main...origin/main`、`git -C ~/dotfiles log -1 --oneline` の出力は `4fea7c3 (HEAD -> main, origin/main, origin/HEAD) Merge pull request #293 from kado-ta/fix/KAD-224-jq-raw-utf8` | 済み |
+| 2. `--run` を付けずに表示だけを行い、表示の標準出力に U+FFFD がないことを確かめる | `[linear:archive] $ /bin/bash -p "$HOME/.config/linear/linear-archive-run.sh"`、`0`、`mise=0` | 期待どおり。U+FFFD の数は 0 で、アーカイブのタスクは成功した |
