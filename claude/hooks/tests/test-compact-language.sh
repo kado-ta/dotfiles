@@ -76,11 +76,12 @@ text session_start_text session-start "$T/session-start.exp"
 
 # The output is plain text (not JSON, which could carry a decision) and under the 10,000-character cap.
 # hooks.md reads stdout as JSON when one JSON object has nothing around it but whitespace, and does not say
-# which characters are whitespace, so check the first character after every str.isspace() character.
+# which characters are whitespace, so check the first character after every str.isspace() character and U+FEFF.
+# Claude Code 2.1.351 read a U+FEFF followed by a JSON object as JSON output (KAD-216), and str.isspace() is false for U+FEFF.
 for mode in precompact session-start; do
   run "$T/empty.json" "$mode"
   size=$(wc -c <"$T/out" | tr -d ' ')
-  plain=$(/usr/bin/python3 -I -B -c 'import sys; print(sys.stdin.buffer.read().decode("utf-8").lstrip()[:1] != "{")' <"$T/out" 2>/dev/null)
+  plain=$(/usr/bin/python3 -I -B -c 'import itertools, sys; s = sys.stdin.buffer.read().decode("utf-8"); print(next(itertools.dropwhile(lambda c: c.isspace() or c == chr(0xFEFF), s), "") != "{")' <"$T/out" 2>/dev/null)
   if [ "$code" = 0 ] && [ "$size" -gt 0 ] && [ "$size" -lt 10000 ] && [ "$plain" = True ]; then
     ok "output_shape ($mode, $size bytes)"
   else
