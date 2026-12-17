@@ -267,3 +267,34 @@ Task 6 のコミット（59e7099）の作業ツリーで、Task 7 の Step 1〜3
   | `git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' \| xargs -0 shellcheck -S warning` | 終了コード 0 |
   | `actionlint` | 終了コード 0 |
   | `zizmor --offline .` | 終了コード 0。`No findings to report.` |
+
+<a name="checks-after-merge"></a>
+
+### main の取り込みの後
+
+Claude が gstack の `/review` でブランチの差分をレビューし、CRITICAL の指摘が 1 件あった。2324d5b の後に main にマージされた KAD-218（PR 302）と KAD-230（PR 303・304）が、このブランチと同じ行を変えていた。対象は `claude/skills/close-out/SKILL.md` と `claude/skills/security-plan/PITFALLS.md` で、`git merge-tree --write-tree origin/main HEAD` は 2 つのファイルの衝突を出力した（終了コード 1）。main の close-out の手順 6 の文には古い表記が 7 件あり、点検スクリプトは、試しにマージした結果の close-out で `total=7` を出力した。
+
+人間が通常のターミナルで main（126f0a2）をこのブランチにマージした（`--no-commit`）。Claude が Edit ツールで衝突を解消し、マージのコミット（83897c1）を作った。
+
+- close-out の 55 行目は、このブランチの文（Task 4 で変えた文）にした。main はこの行を変えていない。
+- close-out の 56 行目は、main の文に新しい表記を 5 か所適用した（「足す」→「追加する」、「確かめ」→「確認」の 2 か所、「止められる」→「ブロックされる」、「守り」→「防御」）。
+- close-out の 55 行目と 56 行目の、main の文との差は、55 行目の 2 か所と、56 行目の 5 か所だけだった。
+- PITFALLS.md の 50 行目は、main の文の見出しの名前だけを「導入する順序と戻す順序」にした。main の文との差は、この 1 か所だけだった。51 行目（main が根拠の一覧を変えた行）は、main の文にした。
+
+マージの後に、Task 7 の Step 1〜3 をやり直した。比べる基点は、新しい merge-base の 126f0a2 にした。
+
+- 点検スクリプトは、`total=0` を出力した。
+- 同じ文字を含む別の 8 語の行の数は、25 本のファイルのすべてで、126f0a2 とも 2324d5b とも同じだった。
+- `git diff -U0 126f0a2 HEAD -- <対象ファイルの pathspec> | grep -E '^[-+]<a name='` は、何も出力しなかった。
+- [変えた見出し](#headings)の節の、変える前の文字列 8 つを `git grep -n -F -e '<文字列>' -- ':!docs/work'` で探した。どれも何も出力しなかった。
+- `git diff --numstat 126f0a2 HEAD` は、28 本のファイル・追加 1137 行・削除 333 行で、マージの前の 2324d5b との差と同じだった。main が変えた 9 本のうち、このブランチが変えていない 7 本は含まれなかった。
+- 6 つの検査を 1 つずつ実行した。
+
+  | コマンド | 結果 |
+  | --- | --- |
+  | `/usr/bin/python3 -B claude/scripts/skills-check.py check` | 終了コード 0。`RESULT: no differences` |
+  | `python3 -B .github/scripts/check-repo.py` | 終了コード 0。`PASS` が 34 行 |
+  | `python3 -B .github/scripts/test-check-repo.py` | 終了コード 0。`Ran 370 tests`、`OK` |
+  | `git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' \| xargs -0 shellcheck -S warning` | 終了コード 0 |
+  | `actionlint` | 終了コード 0 |
+  | `zizmor --offline .` | 終了コード 0。`No findings to report.` |
