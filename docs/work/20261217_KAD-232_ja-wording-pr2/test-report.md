@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-17
 ---
 
@@ -330,3 +330,17 @@ Claude が `cc-safe-push` で 7442820 を push し、`cc-safe-pr create` で PR 
   | `zizmor --offline .` | 終了コード 0。`No findings to report.` |
 
 マージの後に、main は bb8646c（KAD-237 の PR 308）に進んだ。PR 308 が変えたのは `claude/README.md` だけで、このブランチは変えていない。`git merge-tree --write-tree origin/main HEAD` は終了コード 0 で、衝突はなかったので、bb8646c は取り込まなかった。
+
+<a name="ci"></a>
+
+## CI
+
+PR 309 は、2026-12-18 にマージされた。マージのコミットは `b1c258c` である。PR 309 の CI の 3 つのジョブの結果は、`gh pr checks 309` で、次のとおりだった。
+
+| ジョブ | 結果 | 所要時間 |
+| --- | --- | --- |
+| Repository checks | 成功 | 3 分 50 秒 |
+| Detect hook test changes | 成功 | 13 秒 |
+| Hook regression tests | 成功 | 4 分 8 秒 |
+
+`Detect hook test changes` は、CI の workflow（`.github/workflows/ci.yaml`）の `changes` ジョブである。`changes` ジョブは、変わったファイルから、macOS のジョブ（`hook-tests`。画面の名前は `Hook regression tests`）を動かすかを判定する。PR 309 は、`changes` ジョブの挙げるパスの `claude/skills/codex-handoff` の下の `SKILL.md` を変えたので、`Hook regression tests` が動いた。
