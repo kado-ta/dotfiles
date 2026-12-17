@@ -94,7 +94,7 @@ Claude Code の設定を管理するディレクトリ。`setup.sh` で `~/.clau
 - `settings.json`・`CLAUDE.md`・`rules/`・`themes/`・`hooks/`・`scripts/statusline.sh` を、`~/.claude/` にリンクする。`~/.claude/hooks/` が実ディレクトリの場合、`setup.sh` は `~/.claude/hooks/` を削除してから、リンクに置き換える。
 - `skills/*/` の個人スキルを、`~/.claude/skills/` にリンクする。リンクした個人スキルは、全プロジェクトで使える。
 - 公式のマーケットプレイスのプラグイン `superpowers`・`claude-code-setup`・`ruby-lsp` と、スキル集 [gstack](https://github.com/garrytan/gstack) をインストールする。インストール済みのものは、スキップする。
-- `mcp/*.json` の MCP サーバーを、`scripts/register-mcp.sh` で user スコープに登録する。登録済みのサーバーは、置き換える。ネットワークや npm が使えずに登録が失敗した場合、`setup.sh` は警告を出して先に進む。MCP サーバーの説明は、[MCP サーバー](#mcp) にある。
+- `mcp/*.json` の MCP サーバーを、`scripts/register-mcp.sh` で user スコープに登録する。登録済みのサーバーは、置き換える。ネットワークや npm が使えずに登録が失敗した場合、`setup.sh` は `Warning: MCP servers were not registered.` で始まる警告を出して先に進む。警告が出た場合、人間は、原因を直してから、通常のターミナルで `/bin/bash ~/dotfiles/claude/scripts/register-mcp.sh` を実行し、登録をやり直す。MCP サーバーの説明は、[MCP サーバー](#mcp) にある。
 - 最後に、`agents/` を `~/.claude/agents` にリンクする。サブエージェントの説明は、[サブエージェント](#agents) にある。
 
 `ruby-lsp` プラグインは、LSP サーバーを含まない。人間は、`ruby-lsp` gem を別途インストールし、PATH に通す。
@@ -103,11 +103,11 @@ Claude Code の設定を管理するディレクトリ。`setup.sh` で `~/.clau
 
 <a name="setup-new-existing"></a>
 
-#### `~/.claude` に実ディレクトリやほかのリンクがあるとき
+#### `~/.claude` に、リンクでないファイルやディレクトリ、ほかのリンクがあるとき
 
 | 状況 | `setup.sh` の動作 | 人間が行うこと |
 | --- | --- | --- |
-| `~/.claude/themes/` が実ディレクトリ | `/theme` で作ったテーマを消さないよう、そこで終了する | 中のテーマを `claude/themes/` に移し、`~/.claude/themes/` を消してから、もう一度実行する |
+| `~/.claude/` の下の次のどれかが、リンクでないファイルかディレクトリ: `settings.json`・`CLAUDE.md`・`rules/`・`themes/`・`scripts/statusline.sh`・`skills/<個人スキルの名前>/`。`~/.claude/hooks` がファイルの場合も、この行に該当する | 中身を消さないよう、削除せずに `Not a symlink: <パス>. Move or remove it, then rerun.` を出し、そこで終了する。`setup.command` から実行した場合は、`setup.command` も終了し、後の `codex/setup.sh`・`vscode/setup.sh` を実行しない | メッセージの `<パス>` の中身をほかの場所へ移し、`<パス>` を消してから、最初に実行したスクリプト（`setup.sh` か `setup.command`）をもう一度実行する。`~/.claude/themes/` の中の、`/theme` で作ったテーマは、`claude/themes/` に移す |
 | `~/.claude/agents` が実ディレクトリ | 警告を出し、`~/.claude/agents` をそのまま残す | 中のファイルをほかの場所へ移し、`~/.claude/agents/` を消してから、もう一度実行する。このリポジトリは公開しているので、`claude/agents/` へ移すのは、公開してよく、`check-repo.py` の `agent-definitions` を通る定義だけにする |
 | `~/.claude/agents` がほかの場所へのリンク | 警告を出し、`~/.claude/agents` をそのまま残す | リンクを消してから、もう一度実行する。リンクを消しても、リンク先は残る |
 
