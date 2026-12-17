@@ -1,6 +1,7 @@
 """cc-tf-check.sb（Terraform の検査の profile）が、要るものだけを許可していることを確認する。
 
-Claude Code の sandbox の中では sandbox-exec を入れ子にできないので、すべてスキップする。
+Claude Code の sandbox の中では sandbox-exec を入れ子にできないので、探査のプログラムだけを試すテスト（ProbeTests）の
+ほかは、すべてスキップする。
 人間が通常のターミナルで実行するか（mise run tf:profile-test）、CI（macOS）で実行する。
 探査は、テストの準備で /usr/bin/cc がコンパイルした小さなプログラム（PROBE_C）を、実行ディレクトリの
 mirror/bin に置いて、検査の profile の中で動かす。Apple のコマンドは、コピーするとシステムのボリュームの外では
@@ -46,7 +47,7 @@ DENIED = "Operation not permitted"
 EXTERNAL = "192.0.2.1"
 
 # 探査のプログラム。失敗は perror で標準エラーに出し、0 以外で終わる。引数がなければ何もせずに 0 で終わる。
-#   read <path> / list <dir> / write <path>（作るだけ）/ tcp <IPv4> <port>（2 秒で時間切れ）
+#   read <path>（読むだけで、中身は出さない）/ list <dir> / write <path>（作るだけ）/ tcp <IPv4> <port>（2 秒で時間切れ）
 #   tcp6 <IPv6> <port> / udp <IPv4> <port>（1 バイトを送る）
 #   unix-listen <path>（1 回受けて、読んだものを標準出力に出す）/ unix-send <path> <text> / exec <path> [args...]
 PROBE_C = r"""
@@ -81,7 +82,7 @@ int main(int argc, char **argv) {
         ssize_t n;
         int fd = open(argv[2], O_RDONLY);
         if (fd < 0) return fail(argv[2]);
-        while ((n = read(fd, buf, sizeof buf)) > 0) fwrite(buf, 1, (size_t)n, stdout);
+        while ((n = read(fd, buf, sizeof buf)) > 0) {}
         return n < 0 ? fail(argv[2]) : 0;
     }
     if (!strcmp(cmd, "list") && argc == 3) {
@@ -222,6 +223,27 @@ def usr_local_file():
             if stat.S_ISDIR(st.st_mode) and depth < 2:
                 stack.append((entry.path, depth + 1))
     return None
+
+
+class ProbeTests(unittest.TestCase):
+    """探査のプログラムだけを、profile の外で試す。Claude Code の sandbox の中でも動く。"""
+
+    def test_read_writes_nothing(self):
+        # 読んだ中身を出すと、実行ファイルを読んだときに、テストの文字列への変換が失敗する（KAD-233 の F2）。
+        if not os.path.exists(CC):
+            skip_or_fail(f"{CC} is not installed (install the Command Line Tools)")
+        with tempfile.TemporaryDirectory() as build:
+            source = Path(build) / "probe.c"
+            probe = str(Path(build) / "probe")
+            source.write_text(PROBE_C)
+            cp = subprocess.run([CC, "-O1", "-o", probe, str(source)], capture_output=True, text=True, timeout=120)
+            self.assertEqual(cp.returncode, 0, cp.stderr)
+            cp = subprocess.run([probe, "read", "/bin/ls"], stdin=subprocess.DEVNULL, capture_output=True,
+                                text=True, timeout=30)
+            self.assertEqual((cp.returncode, cp.stdout), (0, ""), cp.stderr)
+            cp = subprocess.run([probe, "read", str(Path(build) / "missing")], stdin=subprocess.DEVNULL,
+                                capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(cp.returncode, 0)
 
 
 class ProfileTests(unittest.TestCase):
