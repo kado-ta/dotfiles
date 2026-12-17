@@ -298,3 +298,35 @@ Claude が gstack の `/review` でブランチの差分をレビューし、CRI
   | `git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' \| xargs -0 shellcheck -S warning` | 終了コード 0 |
   | `actionlint` | 終了コード 0 |
   | `zizmor --offline .` | 終了コード 0。`No findings to report.` |
+
+<a name="checks-after-merge-2"></a>
+
+### 2 回目の main の取り込みの後
+
+Claude が `cc-safe-push` で 7442820 を push し、`cc-safe-pr create` で PR 309 を作った。その後、`gh pr view 309` は `mergeable` が `CONFLICTING` であることを出力し、`gh pr checks 309` はチェックを 1 件も出力しなかった。126f0a2 の後に main にマージされた KAD-235（PR 306・307）が、`claude/skills/close-out/SKILL.md` の 4 か所で、このブランチと同じ行を変えていた。KAD-235 は、plan のない作業文書のディレクトリを close-out で扱う文を追加した。
+
+人間が通常のターミナルで main（ff9618f）をこのブランチにマージした（`--no-commit`）。Claude が Edit ツールで衝突を解消し、マージのコミット（e0df98c）を作った。
+
+- 4 か所の衝突は、main の文（KAD-235 が追加した文と変えた文）に、新しい表記を適用した形にした。
+- 解消した close-out を、`difflib` で行ごとに比べた。main（ff9618f）の文との差は、新しい表記への置き換えだけだった（`git diff --numstat ff9618f` は、追加 29 行・削除 29 行）。マージの前のこのブランチ（7442820）の文との差は、KAD-235 の変更だけだった。
+- KAD-235 が追加した文のうち、前の表記があったのは、手順 3 の 1 つ目の箇条の「確かめや操作の手順」だけで、「確認や操作の手順」にした。
+
+マージの後に、Task 7 の Step 1〜3 をやり直した。比べる基点は、新しい merge-base の ff9618f にした。
+
+- 点検スクリプトは、`total=0` を出力した。
+- 同じ文字を含む別の 8 語の行の数は、25 本のファイルのすべてで、ff9618f と同じだった。2324d5b との差は close-out の 1 行だけで、KAD-235 が追加した行（「使う場面と範囲」を含む行）だった。
+- `git diff -U0 ff9618f HEAD -- <対象ファイルの pathspec> | grep -E '^[-+]<a name='` は、何も出力しなかった。
+- [変えた見出し](#headings)の節の、変える前の文字列 8 つを `git grep -n -F -e '<文字列>' -- ':!docs/work'` で探した。どれも何も出力しなかった。
+- `git diff --numstat ff9618f HEAD` は 28 本のファイルだった。KAD-235 の作業文書 3 本と `claude/README.md` は含まれなかった。`docs/work/` の外の 24 本は、追加と削除がどちらも 332 行で、追加した行に見えない文字はなかった。`git diff --check ff9618f HEAD` は終了コード 0 だった。
+- 6 つの検査を 1 つずつ実行した。
+
+  | コマンド | 結果 |
+  | --- | --- |
+  | `python3 -B claude/scripts/skills-check.py check` | 終了コード 0。`RESULT: no differences` |
+  | `python3 -B .github/scripts/check-repo.py` | 終了コード 0。`PASS` が 34 行、`FAIL` が 0 行 |
+  | `python3 -B .github/scripts/test-check-repo.py` | 終了コード 0。`Ran 370 tests`、`OK` |
+  | `git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' \| xargs -0 shellcheck -S warning` | 終了コード 0 |
+  | `actionlint` | 終了コード 0 |
+  | `zizmor --offline .` | 終了コード 0。`No findings to report.` |
+
+マージの後に、main は bb8646c（KAD-237 の PR 308）に進んだ。PR 308 が変えたのは `claude/README.md` だけで、このブランチは変えていない。`git merge-tree --write-tree origin/main HEAD` は終了コード 0 で、衝突はなかったので、bb8646c は取り込まなかった。
