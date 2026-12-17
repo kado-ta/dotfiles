@@ -120,6 +120,15 @@ created: 2026-12-18
 
 指摘 1 の修正の確認: 修正の前に、元の 4 つの文字列が `PITFALLS.md` に 0 件であることを確認し、修正の後に 4 件あることを確認した。全体の点検は `total=0`、`PITFALLS.md` の項目と根拠は 50 と 50 だった。[検査](#checks)の節は、修正の後の作業ツリーで実行し直した結果である。
 
+<a name="gstack-review"></a>
+
+### gstack の `/review`
+
+最終レビューの修正の後（0b2310c）に、gstack の `/review` を、サブエージェントなしの 1 回の読み（single-pass-inline）で実行した。Codex の外部の意見は、設定で無効（`CODEX_MODE: disabled`）なので使っていない。結論は INFORMATIONAL が 1 件で、CRITICAL はなかった。
+
+- 指摘: `PITFALLS.md` の 50 行目の「違えば停止するか」（元は「違えば止めるか」）が、[表にない使い分け](#off-table)の一覧にない。40・53 行目と同じく、セットアップの手順が停止する意味なので、同じ行に 50 行目を追加した。
+- 確認したこと: 18 本の文書で、コードスパンとリンク先の並びが 47a302c と同じで、表の行の列数がそろっていること（`problems=0`）。変えた見出し（`PITFALLS.md` の 100 行目）を名前で参照するのは `SKILL.md` の 110 行目だけで、見出しの自動のアンカーへのリンクはないこと。テスト・CI・検査の設定の変更がないこと（`gstack-gate-diff` の `listed=0`）。
+
 <a name="kept"></a>
 
 ## 変えなかった箇所
@@ -188,7 +197,7 @@ created: 2026-12-18
 | `claude/skills/security-plan/PITFALLS.md` | 15 | 接頭辞は完全一致で外す | 接頭辞は完全一致で削除する | 文字列から文字を除く意味。`config/README.md` の 54 行目と同じく、削除するにした |
 | `claude/skills/security-plan/PITFALLS.md` | 17・67 | （テストに）入れる | 含める | テストのケースに加える意味。E13 の含める（コミット・PR・Task・手順に含める）に最も近いので、含めるにした。17 行目の「否定テストは、限ったカテゴリーごとに入れ」は、テストを一覧に加える意味なので、C7 の追加するにした |
 | `claude/skills/security-plan/PITFALLS.md` | 88・92 | （穴を閉じたとみなす）条件に入れたか・検査の対象に入れたか | 条件に含めたか・検査の対象に含めたか | 条件や検査の対象に加える意味で、E13 の対象（コミット・PR・Task・手順）ではない。92 行目は E2 の「対象に含める」と同じ形なので、88 行目もそろえて含めるにした |
-| `claude/skills/security-plan/PITFALLS.md` | 40・53 | （処理・セットアップのスクリプトの手順が）止まる・止めずに | 停止する・停止せずに | 主体がスクリプトの処理。`aws/README.md` の 18 行目と同じく、E12 のタスク・プロセスに最も近いので、停止するにした |
+| `claude/skills/security-plan/PITFALLS.md` | 40・50・53 | （処理・セットアップのスクリプトの手順が）止まる・（前提が違えば）止める・止めずに | 停止する・停止せずに | 主体がスクリプトの処理。`aws/README.md` の 18 行目と同じく、E12 のタスク・プロセスに最も近いので、停止するにした |
 | `claude/skills/security-plan/PITFALLS.md` | 50 | 急いで止める手順 | 急いで無効にする手順 | 仕組みを働かなくする意味（例は防御の登録の削除）で、タスク・プロセスを終わらせる E12 ではない。C2 の無効にするに最も近いので、無効にするにした |
 | `claude/skills/security-plan/PITFALLS.md` | 59 | 資格情報を入れるツール | 資格情報を保存するツール | ログインで資格情報を置くツールの意味。B4 の保存する（項目の欄に値を置く）に最も近いので、保存するにした |
 | `claude/skills/security-plan/PITFALLS.md` | 79・108 | （CLI・処理が）途中で止まった・止まるので | 途中で失敗した・失敗するので | エラーで処理が続かなくなる意味。PR 1 の前例（ルートの `CLAUDE.md` の 21 行目の「途中で止まる」→「途中で失敗する」）のとおり、失敗するにした |
@@ -198,7 +207,7 @@ created: 2026-12-18
 
 ## 検査
 
-2fb2cbf の作業ツリーで、2026-12-18 に実行した。plan の Task 6 の手順である。[最終レビュー](#final-review)の修正（1ccb534 の後の作業ツリー）の後にもう一度実行し、同じ結果だった。修正の後の `PITFALLS.md` の差分は、47a302c から 50 行の追加と 50 行の削除である。
+2fb2cbf の作業ツリーで、2026-12-18 に実行した。plan の Task 6 の手順である。[最終レビュー](#final-review)の修正（1ccb534 の後の作業ツリー）の後と、[gstack の `/review`](#gstack-review) の修正（0b2310c の後の作業ツリー）の後にもう一度実行し、同じ結果だった。修正の後の `PITFALLS.md` の差分は、47a302c から 50 行の追加と 50 行の削除である。
 
 全体の点検と、変えてはいけないものの確認:
 
@@ -221,3 +230,17 @@ created: 2026-12-18
 | `git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' \| xargs -0 shellcheck -S warning` | 終了コード 0 |
 | `actionlint` | 終了コード 0 |
 | `zizmor --offline .` | 終了コード 0、`No findings to report.` |
+
+<a name="main-merge"></a>
+
+### main との衝突
+
+plan の「Task の後」の手順 3 である。2026-12-18 に、0b2310c の後の作業ツリーで確認した。
+
+| 確認 | 結果 |
+| --- | --- |
+| `git fetch -q https://github.com/kado-ta/dotfiles.git +refs/heads/main:refs/remotes/origin/main` の後の `origin/main` | 13f0cd9 |
+| `git merge-tree --write-tree origin/main HEAD` | 終了コード 0（衝突なし） |
+| `git diff --name-only 47a302c origin/main` | `claude/README.md` と `claude/hooks/tests/test-ask-shared-tree-git.sh` だけ。`PITFALLS.md` を含まない |
+
+`PITFALLS.md` が含まれないので、plan の手順 3 のとおり、このブランチの `check-repo.py` の結果で、`claude/skills/security-plan/SKILL.md` の求め（`PITFALLS.md` を変える PR は、マージの前に main を取り込んで `check-repo.py` を実行する）を満たしたとみなす。PR をマージする前に、ほかの PR のマージで main の `PITFALLS.md` が変わったら、手順 3 をもう一度行う。
