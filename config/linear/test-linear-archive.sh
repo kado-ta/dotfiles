@@ -650,12 +650,55 @@ test_key_not_in_jq_args() {
   expect_lacks "$FAKE_DIR/jq.args" "$KEY" "jq の引数"
 }
 
+# 区切りに当たる文字の確かめ（KAD-224）。macOS の jq の -R は、各行の先頭から 4,095 バイトごとに入力を区切り、
+# 区切りに当たる UTF-8 の文字を U+FFFD にする。3・4・2・1・1 バイトの文字の 11 バイトの並びを 3,000 回繰り返すと、
+# 4,095 を 11 で割った余りが 3 なので、行の中の 8 つの区切りのうち 3 つ以上が、1 文字の途中に当たる。
+FFFD=$(printf '\357\277\275')
+MB_TEXT=$(jq -nr '"あ😀éaa" * 3000') || exit 2
+
+# 区切りに当たる文字を含む長いタイトル。失敗の表示に長い文字列を出さないよう、MB_TEXT の比較に expect_eq を使わない。
+test_multibyte_title_across_chunks() {
+  local title
+  new_case multibyte_title_across_chunks
+  printf '%s\n' "$ALL" | jq -c --arg t "$MB_TEXT" \
+    '{data: {issues: {nodes: [.["1"] + {title: $t}], pageInfo: {hasNextPage: false, endCursor: null}}}}' \
+    > "$FAKE_DIR/page1.json"
+  run_script ''
+  expect_eq "$CODE" 0 "終了コード"
+  expect_eq "$(grep -c '^KAD-' "$FAKE_DIR/out")" 1 "KAD- で始まる行の数"
+  title=$(grep '^KAD-' "$FAKE_DIR/out" | cut -f 3)
+  [ "$title" = "$MB_TEXT" ] || problem "タイトルの欄が MB_TEXT と一致しない"
+  ! LC_ALL=C grep -qF -- "$FFFD" "$FAKE_DIR/out" || problem "標準出力に U+FFFD がある"
+}
+
+# CR と改行と区切りに当たる文字を含む、JSON でない応答の本文。伏字の処理は API キーだけを置き換え、ほかのバイトを
+# 変えない。jq を差し替え、伏字の処理の呼び出し（プログラムに [redacted] を含むのはこれだけ）の出力を
+# redacted.out に写す。末尾の改行を落とさないよう、$(...) で取り込まずに cmp で比べる。
+test_raw_response_redacted_intact() {
+  new_case raw_response_redacted_intact
+  printf '<html>\r\n%s\r\n%s\r\nend</html>' "$MB_TEXT" "$KEY" > "$FAKE_DIR/page1.json"
+  printf '<html>\r\n%s\r\n[redacted]\r\nend</html>' "$MB_TEXT" > "$FAKE_DIR/redacted.expected"
+  run_script 'jq() { case "$*" in *"[redacted]"*) command jq "$@" | tee "$FAKE_DIR/redacted.out" ;;
+    *) command jq "$@" ;; esac; }; export -f jq' --run
+  expect_eq "$CODE" 1 "終了コード"
+  expect_eq "$(count_calls archive)" 0 "ArchiveIssue の要求の数"
+  api_error_has "応答が JSON ではありません"
+  if [ ! -f "$FAKE_DIR/redacted.out" ]; then
+    problem "伏字の処理の出力（redacted.out）がない"
+    return
+  fi
+  cmp -s "$FAKE_DIR/redacted.out" "$FAKE_DIR/redacted.expected" || problem "伏字の処理の出力が期待する出力と一致しない"
+  ! LC_ALL=C grep -qF -- "$FFFD" "$FAKE_DIR/redacted.out" || problem "伏字の処理の出力に U+FFFD がある"
+  ! grep -qF -- "$KEY" "$FAKE_DIR/redacted.out" || problem "伏字の処理の出力に API キーがある"
+}
+
 TESTS='test_targets_and_order test_dry_run_sends_no_archive test_run_stops_at_first_failure test_run_archives_all
 test_no_targets test_days_boundary test_list_error_stops test_api_failure_kinds test_other_team_stops
 test_closed_time_fields test_key_handling test_trace_hides_key test_api_url_is_fixed test_path_ignores_caller_jq
 test_refuses_inside_claude_code test_title_control_characters test_arguments test_trailing_newline_stops
 test_empty_error_messages_fail test_home_jq_config_ignored test_key_in_response_redacted_first test_date_failure_stops
-test_duplicate_identifier_stops test_escaped_key_in_response_redacted test_key_not_in_jq_args'
+test_duplicate_identifier_stops test_escaped_key_in_response_redacted test_key_not_in_jq_args
+test_multibyte_title_across_chunks test_raw_response_redacted_intact'
 
 failed=0
 total=0
