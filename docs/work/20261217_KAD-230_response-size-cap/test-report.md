@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-17
 ---
 
@@ -240,3 +240,17 @@ B の `test_response_over_limit_stops` の失敗の表示は、伏字の処理�
 | `/bin/bash config/linear/test-linear-archive-run.sh` | `5 tests, 0 failed` |
 | 写し A・B・C（[Task 1 の Step 5](#task-1-mutants) と同じ写し） | A は `2 failed`、B は `3 failed`、C は `2 failed` で、Task 1 の Step 5 と同じだった |
 | 写し D。アーカイブのスクリプトの、理由の前に `curl の終了コード N; ` を付ける行を、何もしない行（`:`）に変えた | `29 tests, 1 failed`。失敗したのは `test_response_over_limit_stops` で、表示は `API エラー の行に [curl の終了コード 63; 応答が JSON ではありません] がない` だった |
+
+<a name="after-merge"></a>
+
+## マージの後の手順
+
+2026-12-17 に、PR 303 のマージの後の手順（plan の[マージの後の手順](plan.md#after-merge)）を、1 台目の Mac で行った。Claude Code の版は 2.1.351 である。人間が `~/dotfiles` を main に更新した後の HEAD は `b539a80` で、PR 303 のマージのコミットである。Claude は、この作業ツリーで `git worktree list --porcelain` を実行し、main のチェックアウトが `~/dotfiles` で、そのブランチが main であることを確認した。
+
+| 手順 | 主体 | 結果 |
+| --- | --- | --- |
+| 1. `~/dotfiles` を main に更新する | 人間 | 済んでいた。人間が通常のターミナルで実行した `git -C ~/dotfiles status --short --branch` の出力は `## main...origin/main` だけで、変更のあるファイルはなかった。この確認は plan の手順になく、Claude が追加した。sandbox の中の Claude は、main のチェックアウトに git を実行できないためである |
+| 2. 起動するスクリプトに上限が入ったことを確認し、表示だけの実行をする | 人間 | `readlink` の出力は `~/dotfiles/config/linear/linear-archive.sh` で、`--max-filesize 4194304` を含む行の数は `1` だった。表示だけの実行の出力は、mise が出す `[linear:archive] $ /bin/bash -p "$HOME/.config/linear/linear-archive-run.sh"` の行と、`未アーカイブ: 229 件 / 対象: 57 件 / 実行後の見込み: 172 件` と `表示のみです。アーカイブするには --run を付けてください。` の 2 行で、`mise=0` だった。標準エラーに `API エラー:` で始まる行は出なかった。plan の成功の条件を満たす |
+| 3. 結果を記録し、KAD-227 を書き換える | Claude | この節に結果を記録した。KAD-227 の本文の 3 番で、curl の版の下限を 7.76.0 から 8.5.0 に書き換え、`config/README.md` の「curl の版の確かめ方」の節を指す文を追加した |
+
+plan のロールバックの条件（`mise=` が 0 でないか、curl が上限の超過の文を出す）には当たらなかった。ほかの Mac には、KAD-227 の 1 番の pull でこの変更が入り、3 番で curl の版を確認する。
