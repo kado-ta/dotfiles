@@ -8,6 +8,8 @@ set -u
 SCRIPT=config/linear/linear-archive.sh
 KEY=dummy_key_for_test
 API_URL=https://api.linear.app/graphql
+# アーカイブのスクリプトが curl の --max-filesize に渡す、応答の本文の上限（KAD-230）。
+MAX_BODY=4194304
 
 if [ ! -f "$SCRIPT" ]; then
   echo "リポジトリのルートで実行してください" >&2
@@ -27,8 +29,11 @@ trap '/bin/rm -rf -- "$WORK"' EXIT
 # テストを動かす人の環境のトークンを残さないため。応答は、要求の本文の query の操作名で選ぶ。要求の形が違えば、
 # 記録に bad= を付けてエラーを返す。アーカイブのスクリプトは PATH を /usr/bin:/bin に固定するので、ここで使う
 # コマンドもそこにあるものだけにする。この関数は環境変数に入るので、API キーの値を書かず、$FAKE_DIR/key から読む。
+# 引数に --max-filesize があれば、最後に現れた値を上限とする。応答のファイルが上限より大きければ、先頭から上限の
+# バイト数だけを出して 63 を返す。Content-Length のない HTTP/1.x の応答での macOS の curl と同じ扱い（KAD-230）。
 curl() {
   local fc_dir=$FAKE_DIR fc_n fc_stdin='' fc_body='' fc_prev='' fc_arg fc_query fc_bad='' fc_resp fc_exit=0 fc_page fc_id fc_count
+  local fc_max='' fc_size
   fc_n=$(( $(wc -l < "$fc_dir/calls.log") + 1 ))
   printf '%s\n' "$@" > "$fc_dir/call-$fc_n.args"
   IFS= read -r -d '' fc_stdin || true
@@ -38,6 +43,7 @@ curl() {
     if [ "$fc_prev" = --data-binary ]; then
       if [ "$fc_arg" = @- ]; then fc_body=$fc_stdin; else fc_body=$fc_arg; fi
     fi
+    if [ "$fc_prev" = --max-filesize ]; then fc_max=$fc_arg; fi
     fc_prev=$fc_arg
   done
   printf '%s' "$fc_body" > "$fc_dir/call-$fc_n.body"
@@ -88,6 +94,11 @@ curl() {
   if [ -n "$fc_bad" ]; then
     fc_resp=$fc_dir/boom.json
     fc_exit=0
+  fi
+  fc_size=$(( $(wc -c < "$fc_resp") ))
+  if [ -n "$fc_max" ] && [ "$fc_size" -gt "$fc_max" ]; then
+    /usr/bin/head -c "$fc_max" "$fc_resp"
+    return 63
   fi
   cat "$fc_resp"
   return "$fc_exit"
@@ -171,6 +182,17 @@ new_case() {
   printf '%s\n' '{"data":{"issueArchive":{"success":true}}}' > "$FAKE_DIR/success.json"
   printf '%s\n' '{"data":{"issues":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}' \
     > "$FAKE_DIR/empty-page.json"
+}
+
+# $1: 元のファイル、$2: 書き出すファイル、$3: バイト数（KAD-230）。元のファイルの末尾の改行をすべて落とした中身の
+# 後ろに空白を足し、ちょうど $3 バイトのファイルを書く。JSON の後ろの空白は JSON として読めるので、書き出した
+# ファイルは元のファイルと同じ JSON の値として読める。中身が $3 バイトより大きければ、何も書かずに 1 を返す。
+pad_to() {
+  local pt_body pt_size
+  pt_body=$(<"$1")
+  pt_size=$(( $(printf '%s' "$pt_body" | wc -c) ))
+  [ "$pt_size" -le "$3" ] || return 1
+  { printf '%s' "$pt_body"; head -c "$(( $3 - pt_size ))" /dev/zero | tr '\0' ' '; } > "$2"
 }
 
 # $1: アーカイブのスクリプトを起動する前に、サブシェルで eval する文。残り: スクリプトの引数。
@@ -413,6 +435,11 @@ test_key_handling() {
       *" --max-time 60 "*) ;;
       *) problem "${f##*/} の引数に --max-time 60 がない" ;;
     esac
+    # 引数が 1 つにまとまる・重なる・値が変わることも検出するよう、行の数と次の行を見る（KAD-230）。
+    if [ "$(grep -cx -- '--max-filesize' "$f.args")" != 1 ] ||
+      [ "$(grep -x -A 1 -- '--max-filesize' "$f.args" | tail -n 1)" != "$MAX_BODY" ]; then
+      problem "${f##*/} の引数に --max-filesize $MAX_BODY がない"
+    fi
     # 差し替えた curl は標準入力を必ず読むので、標準入力の中身だけでは、ヘッダーを標準入力から渡しているかが分からない。
     case " $(tr '\n' ' ' < "$f.args")" in
       *" -H @- "*) ;;
@@ -692,13 +719,73 @@ test_raw_response_redacted_intact() {
   ! grep -qF -- "$KEY" "$FAKE_DIR/redacted.out" || problem "伏字の処理の出力に API キーがある"
 }
 
+# 応答の本文の上限（KAD-230）。上限を超える応答では、上限を超える部分を伏字の処理に渡さずに、API の失敗にする。
+# 失敗の表示に応答の本文を出さないよう、標準出力と応答の本文を expect_eq で比べない。
+test_response_over_limit_stops() {
+  # 一覧の要求の応答が上限を超える。先頭の MAX_BODY バイトは、空白を除けば元の 1 ページ目と同じ JSON の値。
+  # 伏字の処理の呼び出し（プログラムに [redacted] を含むのはこれだけ）の標準入力を redact.in に写す。
+  new_case response_over_limit_list
+  pad_to "$WORK/page1.json" "$FAKE_DIR/page1.json" $((MAX_BODY + 1)) || { problem "pad_to が失敗した"; return; }
+  run_script 'jq() { case "$*" in *"[redacted]"*) tee "$FAKE_DIR/redact.in" | command jq "$@" ;;
+    *) command jq "$@" ;; esac; }; export -f jq' --run
+  expect_eq "$CODE" 1 "一覧の要求の場合の終了コード"
+  expect_eq "$(count_calls list)" 1 "一覧の要求の数"
+  expect_eq "$(count_calls archive)" 0 "一覧の要求の場合の ArchiveIssue の要求の数"
+  [ ! -s "$FAKE_DIR/out" ] || problem "一覧の要求の場合の標準出力が空でない"
+  api_error_has "curl の終了コード 63"
+  if [ -f "$FAKE_DIR/redact.in" ]; then
+    # API キーの行と改行の分を足す。
+    expect_eq "$(( $(wc -c < "$FAKE_DIR/redact.in") ))" "$((MAX_BODY + ${#KEY} + 1))" "伏字の処理の入力のバイト数"
+  else
+    problem "伏字の処理の入力（redact.in）がない"
+  fi
+
+  # 一覧の要求の応答が上限を超え、上限のところで JSON の文字列の途中で切れる。Content-Length のない応答で、実際に
+  # 上限を超えたときの形。応答の検査は JSON として読めずに失敗し、curl の終了コードを理由の前に付ける。
+  new_case response_over_limit_mid_json
+  { printf '{"data":{"issues":{"nodes":[{"title":"'; head -c "$MAX_BODY" /dev/zero | tr '\0' a; printf '"}]}}}'; } \
+    > "$FAKE_DIR/page1.json"
+  run_script '' --run
+  expect_eq "$CODE" 1 "JSON の途中で切れる場合の終了コード"
+  expect_eq "$(count_calls list)" 1 "JSON の途中で切れる場合の一覧の要求の数"
+  expect_eq "$(count_calls archive)" 0 "JSON の途中で切れる場合の ArchiveIssue の要求の数"
+  [ ! -s "$FAKE_DIR/out" ] || problem "JSON の途中で切れる場合の標準出力が空でない"
+  api_error_has "curl の終了コード 63; 応答が JSON ではありません"
+
+  # アーカイブの要求の応答が上限を超える。一覧の要求の応答は、new_case が用意する 2 つのページのまま。
+  new_case response_over_limit_archive
+  pad_to "$FAKE_DIR/success.json" "$FAKE_DIR/archive-over.json" $((MAX_BODY + 1)) ||
+    { problem "pad_to が失敗した"; return; }
+  export FAKE_ARCHIVE1=$FAKE_DIR/archive-over.json
+  run_script '' --run
+  expect_eq "$CODE" 1 "アーカイブの要求の場合の終了コード"
+  expect_eq "$(count_calls archive)" 1 "アーカイブの要求の場合の ArchiveIssue の要求の数"
+  expect_lacks "$FAKE_DIR/out" "archived:" "標準出力"
+  expect_has "$FAKE_DIR/err" "failed:   KAD-9（残りは処理せずに止めます）" "標準エラー"
+  api_error_has "curl の終了コード 63"
+  expect_eq "$(last_out)" "完了: アーカイブ 0 件 / 対象 9 件" "最後の行"
+}
+
+# 上限ちょうどの応答は通る（KAD-230）。2 つのページをどちらも上限ちょうどにする。一覧の全体は上限を超えるので、
+# 上限が 1 つの応答ごとに当たることも確かめる。
+test_response_at_limit_passes() {
+  new_case response_at_limit_passes
+  pad_to "$WORK/page1.json" "$FAKE_DIR/page1.json" "$MAX_BODY" &&
+    pad_to "$WORK/page2.json" "$FAKE_DIR/page2.json" "$MAX_BODY" || { problem "pad_to が失敗した"; return; }
+  run_script ''
+  expect_eq "$CODE" 0 "終了コード"
+  expect_eq "$(out)" "$(printf '%s\n%s\n%s' "$EXPECTED_LINES" "$SUMMARY" "$DRY_RUN")" "標準出力"
+  expect_eq "$(err)" "" "標準エラー"
+}
+
 TESTS='test_targets_and_order test_dry_run_sends_no_archive test_run_stops_at_first_failure test_run_archives_all
 test_no_targets test_days_boundary test_list_error_stops test_api_failure_kinds test_other_team_stops
 test_closed_time_fields test_key_handling test_trace_hides_key test_api_url_is_fixed test_path_ignores_caller_jq
 test_refuses_inside_claude_code test_title_control_characters test_arguments test_trailing_newline_stops
 test_empty_error_messages_fail test_home_jq_config_ignored test_key_in_response_redacted_first test_date_failure_stops
 test_duplicate_identifier_stops test_escaped_key_in_response_redacted test_key_not_in_jq_args
-test_multibyte_title_across_chunks test_raw_response_redacted_intact'
+test_multibyte_title_across_chunks test_raw_response_redacted_intact test_response_over_limit_stops
+test_response_at_limit_passes'
 
 failed=0
 total=0

@@ -198,10 +198,16 @@ def clean: gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; " ");
 # -R は使わない。macOS の jq の -R は、各行の 4,095 バイトごとに入力を区切り、区切りに当たる UTF-8 の文字を
 # U+FFFD にするため（KAD-224）。bash の ${var//…} は、キーを含む長い文字列で時間がかかるので使わない。
 # 置き換えの jq が失敗したら 0 以外を返す。
+# 応答の本文は、curl の --max-filesize で 4 MiB（4,194,304 バイト）までにする。上限を超えると、curl は転送を
+# 打ち切って 0 以外の終了コードで終わり、理由を標準エラーに出す。終了コードは、HTTP/1.x の応答では 63、HTTP/2 の
+# 応答では 56 である。アーカイブのスクリプトは、API の失敗として終わる（KAD-230）。上限の理由は、置き換えの jq が
+# 作る文字列（本文の最大 28 倍）を、macOS の jq が扱える大きさより十分小さく保つこと。
+# この動きは macOS の curl 8.5.0 以降を前提とする。終了コードの値は、macOS の curl 8.7.1 で測った。古い curl は、
+# Content-Length のない応答を上限で打ち切らないことがある。版の確かめ方は config/README.md にある。
 call_api() {
   curl_rc=0
   response=$(printf 'Authorization: %s\n' "$api_key" |
-    curl -q -sS --fail-with-body --max-time 60 -H 'Content-Type: application/json' -H @- \
+    curl -q -sS --fail-with-body --max-time 60 --max-filesize 4194304 -H 'Content-Type: application/json' -H @- \
       --data-binary "$1" "$API") || curl_rc=$?
   response=$(printf '%s\n%s' "$api_key" "$response" |
     jq -nj --rawfile in /dev/stdin '$in | split("\n") | .[0] as $key | .[1:] | join("\n") | split($key)
