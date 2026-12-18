@@ -101,6 +101,14 @@
 ; gcloud の設定の場所。ログインの資格情報と ADC がある。
 ; denyRead: ~/.config/gcloud
 (deny file-read* (subpath (home-path "/.config/gcloud")))
+; macOS のアプリのコンテナと、1Password のアプリのデータ。
+; denyRead: ~/Library/Containers
+; denyRead: ~/Library/Group Containers
+; denyRead: ~/Library/Application Support/1Password
+(deny file-read*
+  (subpath (home-path "/Library/Containers"))
+  (subpath (home-path "/Library/Group Containers"))
+  (subpath (home-path "/Library/Application Support/1Password")))
 ; 以下は permissions.deny の Read(...) に相当する。
 (deny file-read*
   (regex #"/\.env[^/]*$")
