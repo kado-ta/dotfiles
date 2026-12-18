@@ -117,10 +117,10 @@ Linear と Notion は claude.ai のコネクタ（Claude Code ではツール名
 
 `claude/settings.json` の `permissions.deny` に `Bash(op *)` を置き、`check-repo.py` の `op-cli` が、この規則と完全一致する項目があることを確認する。
 
-- 守りの本体は sandbox である。`op` は、1Password のアプリが立てる Mach のサービス（`2BUA8C4S2C.com.1password.browser-helper`）を探してアプリにつなぐ。sandbox はこの名前を探すことをブロックするので、sandbox の中の `op` はアプリにつながらない。2026-12-18 に、Claude Code 2.1.351 の 2 台の Mac で測った。
+- 守りの本体は sandbox である。`op` は、1Password のアプリが立てる Mach のサービス（`2BUA8C4S2C.com.1password.browser-helper`）を探してアプリに接続する。sandbox はこの名前を探すことをブロックするので、sandbox の中の `op` はアプリに接続できない。2026-12-18 に、Claude Code 2.1.351 の 2 台の Mac で測った。
 - `Bash(op *)` は、Claude がふだん書く形（`op` で始まるコマンドと、複合コマンドの中のそれ）を実行の前に拒否する予防策で、防御の境界ではない。公式文書も、Bash の規則を境界とはしていない。Claude Code の新しいバージョンで sandbox がこの名前を探すことを許すようになっても、規則がこれらの形にマッチし、mod が呼び出しを承認しないあいだは、ふだんの形の `op` はアプリに届かない。公式文書 permissions の Precedence among rules, hooks, and mods によると、managed settings・`managed-mcp.json`・Team か Enterprise のログインのどれもない構成では、`tool.check` を扱う mod が、deny の規則が拒否する呼び出しの一部を承認しうる。規則がマッチすることは、マージの後に測る（plan の Task 5）。Bash の規則の解釈は Claude Code のバージョンで変わりうるが、更新した後の確認は `op` を起動しないので、規則がマッチするかを確認しない。
 - `sandbox.network.allowMachLookup` を設定しない。この設定は、sandbox が探してよい Mach のサービスの名前を追加する。`"*"` だけの項目はすべてのサービスにマッチするので、1Password の名前を含む項目と同じく、この守りを外す（公式文書の settings-reference）。`check-repo.py` の `push-permissions` が、空でない値を拒否する。
-- 検査に条件を付けない。1Password を入れていない Mac でも、規則が残って困ることはない。`bin/.Brewfile` に `1password-cli` があるあいだだけ求めると、検査が Brewfile を Homebrew と同じに解釈する必要がある。1Password を使わなくなったら、`Bash(op *)` の規則と `op-cli` の検査を同じ PR で削除する。`allowMachLookup` と `allowAppleEvents` の拒否は、1Password 以外のサービスやアプリへの経路も閉じるので、残す。
+- 検査に条件を付けない。1Password をインストールしていない Mac でも、規則が残って困ることはない。`bin/.Brewfile` に `1password-cli` があるあいだだけ求めると、検査が Brewfile を Homebrew と同じに解釈する必要がある。1Password を使わなくなったら、`Bash(op *)` の規則と `op-cli` の検査を同じ PR で削除する。`allowMachLookup` と `allowAppleEvents` の拒否は、1Password 以外のサービスやアプリへの経路も閉じるので、残す。
 - 副作用として、Claude は `op --version` も実行できない。sandbox の退行は、Claude Code を新しいバージョンに更新した後の確認（[claude/README.md](../../claude/README.md#setup-claude-code-update)）で見つける。この確認は `op` を起動しない。
 
 経緯は [docs/work/20261218_KAD-242_op-deny/plan.md](../../docs/work/20261218_KAD-242_op-deny/plan.md) と Linear の KAD-242 にある。

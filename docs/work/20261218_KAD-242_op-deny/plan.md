@@ -27,11 +27,11 @@ created: 2026-12-18
 
 ## 用語
 
-- `op`: 1Password の CLI のコマンド。Homebrew の cask `1password-cli` が入れる。
-- 1Password のアプリ: 1Password for Mac。`op` は、1Password のアプリにつないで秘密を読む。
-- 1Password の認可の画面: `op` が 1Password のアプリにつながったときに、1Password のアプリが出し、人間に `op` の使用を認めるかを選ばせる画面。英語の名前は authorization prompt。
-- Mach のサービス: macOS のプロセスが、名前で探してつなぐ、ほかのプロセスの窓口。
-- 1Password の Mach のサービス: 1Password のアプリが立てる Mach のサービス `2BUA8C4S2C.com.1password.browser-helper`。`op` は、この名前を探して 1Password のアプリにつなぐ（[P1](#premises)）。
+- `op`: 1Password の CLI のコマンド。Homebrew の cask `1password-cli` がインストールする。
+- 1Password のアプリ: 1Password for Mac。`op` は、1Password のアプリに接続して秘密を読む。
+- 1Password の認可の画面: `op` が 1Password のアプリに接続したときに、1Password のアプリが出し、人間に `op` の使用を認めるかを選ばせる画面。英語の名前は authorization prompt。
+- Mach のサービス: macOS のプロセスが、名前で探して接続する、ほかのプロセスの窓口。
+- 1Password の Mach のサービス: 1Password のアプリが立てる Mach のサービス `2BUA8C4S2C.com.1password.browser-helper`。`op` は、この名前を探して 1Password のアプリに接続する（[P1](#premises)）。
 - 退行: Claude Code の新しいバージョンで、sandbox が、1Password の Mach のサービスを探すことを許すようになること。
 - 更新の後の確認: 人間が Claude Code を新しいバージョンに更新した後に、Mac ごとに、Claude が sandbox の中で行う確認。[Task 3](#task-3) で `claude/README.md` に書く。
 - main のチェックアウト: `~/dotfiles` の作業ツリー。`~/.claude/settings.json` は、main のチェックアウトの `claude/settings.json` へのリンクである。
@@ -46,13 +46,13 @@ created: 2026-12-18
 
 | # | 内容 | 根拠 | 種類 |
 | --- | --- | --- | --- |
-| P1 | 2 台の Mac で、sandbox の中から 1Password の Mach のサービスを探す `bootstrap_look_up` は 1100（`BOOTSTRAP_NOT_PRIVILEGED`）を返した。1 台目の Mac では、sandbox の外で 0 を返した。存在しない名前は、sandbox の中で 1100、1 台目の sandbox の外で 1102（`BOOTSTRAP_UNKNOWN_SERVICE`）を返した。sandbox の中の `op vault list` は、1Password のアプリにつながらずに失敗した。2 台とも Claude Code は 2.1.351 | KAD-242 の 2026-12-18 のコメント | 事実。2026-12-18 に実測した |
+| P1 | 2 台の Mac で、sandbox の中から 1Password の Mach のサービスを探す `bootstrap_look_up` は 1100（`BOOTSTRAP_NOT_PRIVILEGED`）を返した。1 台目の Mac では、sandbox の外で 0 を返した。存在しない名前は、sandbox の中で 1100、1 台目の sandbox の外で 1102（`BOOTSTRAP_UNKNOWN_SERVICE`）を返した。sandbox の中の `op vault list` は、1Password のアプリに接続できずに失敗した。2 台とも Claude Code は 2.1.351 | KAD-242 の 2026-12-18 のコメント | 事実。2026-12-18 に実測した |
 | P2 | `Bash(op *)` は、`op` だけのコマンドと `op vault list` にマッチし、`opt`・`open` にはマッチしない。複合コマンドの各部分（`&&`・`;`・`\|`・`$(...)`・サブシェル）にもマッチする。先頭の変数の代入と、ラッパー（`timeout`・`time`・`nice`・`nohup`・`stdbuf`・`command`・`builtin`・`noglob`）を外した後のコマンドにもマッチする | 公式文書 permissions の Wildcard patterns・Compound commands・Wrappers | 事実（文書） |
 | P3 | Bash の規則は、フルパスで書いた `op` と、`bash -c`・`sh -c` の中の `op` にはマッチしない。公式文書は、Bash の規則を「isn't a security boundary」と書く。`env op`・`exec op`・スクリプトの中の `op` は、文書に書かれていない | 公式文書 permissions の What a Bash rule doesn't match | 事実（文書）と、書かれていないこと |
 | P4 | deny の規則は、bypassPermissions を含むすべての権限モードで拒否する。PreToolUse のフックの判断は、deny の規則を越えない。ただし、managed settings・`managed-mcp.json`・Team か Enterprise のログインのどれもない構成では、`tool.check` を扱う mod が、deny の規則が拒否する呼び出しの一部を承認しうる。この例外は、レビューの指摘で追記した | 公式文書 permissions の Extend permissions with hooks（Precedence among rules, hooks, and mods）、permission-modes | 事実（文書）。permission-modes の文は、サブエージェントの要約を経た引用で、原文では確認していない |
 | P5 | Monitor のツールのコマンドにも、allow の規則 `Bash(gh *)` がマッチした。deny の規則がマッチするかは測っていない | [CLAUDE_CONFIG.md の cc-safe-pr の節](../../../.claude/rules/CLAUDE_CONFIG.md#cc-safe-pr)。Claude Code 2.1.332 で観測した | 事実（allow の規則だけ） |
 | P6 | リポジトリに、`Bash(op` を含む規則と検査はない。Claude Code が sandbox の外で動かすもの（`claude/` のフック・MCP の定義・ラッパー・スクリプト）に、`op` を起動するものはない。`config/linear/` の起動用のスクリプトは `op run` を使うが、人間が通常のターミナルで動かす | `grep -rn 'Bash(op'` と `grep -rnw op claude/hooks claude/mcp claude/bin claude/scripts`。マッチした行は、Python の変数名の `op` だけだった。`config/linear/` は CLAUDE_CONFIG.md の linear-archive の節 | 事実 |
-| P7 | `bin/.Brewfile` は、cask の `1password` と `1password-cli` を入れる | `bin/.Brewfile` の 44・45 行目 | 事実 |
+| P7 | `bin/.Brewfile` は、cask の `1password` と `1password-cli` をインストールする | `bin/.Brewfile` の 44・45 行目 | 事実 |
 | P8 | 変更の前は、sandbox の中で `op --version` が `2.43.0` を出した | KAD-242 の 2 台目の Mac の調査の手順 1 | 事実。変更の前の対照 |
 
 <a name="decisions"></a>
@@ -81,13 +81,13 @@ created: 2026-12-18
 | B | `bin/.Brewfile` に `1password-cli` があるあいだだけ求める | 既存の検査 `modern-web-guidance`・`linear-archive` と同じ「あるあいだは」の形になる | 検査が、Brewfile の書き方（引用符の種類など）を Homebrew と同じに解釈する必要がある |
 | C | 検査しない | 変更が 1 行で済む | 規則の削除を PR で見逃しうる |
 
-推奨は A。1Password を入れていない Mac でも、規則が残って困ることはない。
+推奨は A。1Password をインストールしていない Mac でも、規則が残って困ることはない。
 
 <a name="d3"></a>
 
 ### D3: 更新の後の確認の置き場所と形
 
-推奨: `claude/README.md` の「セットアップと更新」の節の中で、「前提: Claude Code の版」の節の次に、節を追記する。「セットアップと更新」の節の、場面ごとに行う節を並べた表（以下、場面の表）にも行を追加する。人間が Claude に頼み、Claude が sandbox の中の Bash のツールで、次の 2 つのコマンドを実行する。
+推奨: `claude/README.md` の「セットアップと更新」の節の中で、「前提: Claude Code のバージョン」の節の次に、節を追記する。「セットアップと更新」の節の、場面ごとに行う節を並べた表（以下、場面の表）にも行を追加する。人間が Claude に頼み、Claude が sandbox の中の Bash のツールで、次の 2 つのコマンドを実行する。
 
 1 つ目のコマンドは、`op` の実行ファイルから取り出した文字列のうち、1Password の Mach のサービスの名前を含む行の数を数える。`/usr/bin/grep` の `-F` は、名前の `.` を任意の 1 文字としてではなく、文字どおりに照合させる。`-F` は、レビューの指摘で追加した。
 
@@ -120,7 +120,7 @@ com.example.kad242.nonexistent 1100
 | 1 | 2 つ目のコマンドの終了コードが 0 でないか、2 つ目の標準出力が 3 行でないか、1 行目が `com.apple.SecurityServer 0` でない | 未判定。測り方が壊れている |
 | 2 | 2 つ目の標準出力の 3 行目が `2BUA8C4S2C.com.1password.browser-helper 1100` でない | 退行 |
 | 3 | 2 つ目の標準出力の 2 行目が `com.example.kad242.nonexistent 1100` でない | 未判定。sandbox が Mach のサービスを探すことの扱いが変わった可能性がある |
-| 4 | 1 つ目のコマンドの終了コードが 0 でないか、1 つ目の標準出力が、1 以上の整数の 1 行でない | 未判定。`op` が入っていないか、`op` のつなぎ方が変わった可能性がある |
+| 4 | 1 つ目のコマンドの終了コードが 0 でないか、1 つ目の標準出力が、1 以上の整数の 1 行でない | 未判定。`op` がインストールされていないか、`op` の接続の方法が変わった可能性がある |
 | 5 | 1〜4 のどれにも該当しない | 合格 |
 
 表の 1 と 4 の終了コードの条件は、レビューの指摘で追加した。
@@ -133,7 +133,7 @@ com.example.kad242.nonexistent 1100
 
 - 確認の結果は、確認したセッションを動かす Claude Code にだけ当てはまる。VS Code の拡張機能とデスクトップアプリの Claude は、ターミナルの `claude` とは別の Claude Code を持つので、それらで Claude Code を使う場合、人間は、それぞれのセッションでも確認を頼む。
 - 人間は、新しい Mac で `op` をインストールした後にも、確認を頼む。
-- 「前提: Claude Code の版」の節で Claude Code を更新した場合も、人間は確認を頼む。
+- 「前提: Claude Code のバージョン」の節で Claude Code を更新した場合も、人間は確認を頼む。
 
 <a name="non-goals"></a>
 
@@ -176,7 +176,7 @@ Claude Code の権限の判定は、リポジトリのテストでは動かせ�
 | `.github/scripts/check-repo.py` | 定数 `OP_CLI_DENY`、関数 `check_op_cli`、`CHECKS` の `("op-cli", check_op_cli)`。レビューで追加したもの: `FORBIDDEN_NETWORK` の `allowMachLookup`、`check_edit_permissions` の `sandbox.allowAppleEvents` の確認 |
 | `.github/scripts/test-check-repo.py` | 定数 `OP_CLI_DENY`、土台の `settings()` の deny、否定テスト、効きすぎの確認のテスト。レビューで追加したもの: `allowMachLookup` と `sandbox.allowAppleEvents` の否定テストと効きすぎの確認のテスト |
 | `CLAUDE.md` | 「sandbox と権限の禁止事項」に 1 行を追記する。レビューで追加したもの: 同じ節の既存の 2 行に、`allowMachLookup` と `sandbox.allowAppleEvents` を追記する |
-| `.claude/rules/CLAUDE_CONFIG.md` | 新しい節（アンカー `op-cli`）。linear-archive の節の「sandbox の中の `op` は 1Password のアプリにつながらない。」の文の後に、新しい節へのリンク。レビューで追加したもの: `push-permissions` の段落の `allowMachLookup` とその理由、Edit・Write ツールの書き込みの節の `sandbox.allowAppleEvents` |
+| `.claude/rules/CLAUDE_CONFIG.md` | 新しい節（アンカー `op-cli`）。linear-archive の節の「sandbox の中の `op` は 1Password のアプリに接続できない。」の文の後に、新しい節へのリンク。レビューで追加したもの: `push-permissions` の段落の `allowMachLookup` とその理由、Edit・Write ツールの書き込みの節の `sandbox.allowAppleEvents` |
 | `claude/README.md` | 目次の 1 行、場面の表の 1 行、新しい節（アンカー `setup-claude-code-update`）。レビューで追加したもの: 場面の表の既存の行（新しい Mac にインストールする）、前提の節の 1 文 |
 | `docs/work/20261218_KAD-242_op-deny/` | この plan と test-report |
 | `claude/skills/security-plan/PITFALLS.md` | レビューで採用した指摘があれば、security-plan のスキルの 6 章の手順で、該当する項目に根拠を追加するか、項目を追加する |
@@ -285,9 +285,9 @@ Claude Code の権限の判定は、リポジトリのテストでは動かせ�
   - `.claude/rules/CLAUDE_CONFIG.md` に、節「1Password の CLI（op）」（アンカー `op-cli`）を追記する。書く要点は次の 4 つ。
     - 守りの本体は sandbox で、sandbox は、`op` が 1Password の Mach のサービスを探すことをブロックする。2026-12-18 に、Claude Code 2.1.351 の 2 台の Mac で測った。
     - `Bash(op *)` は、Claude がふだん書く形を、規則がそれらの形にマッチするあいだは実行の前に拒否する予防策で、防御の境界ではない。規則がマッチすることは、マージの後に Task 5 で測る。
-    - 検査に条件を付けない理由。1Password を入れていない Mac でも規則が残って困ることはなく、条件を付けると、検査が `bin/.Brewfile` を Homebrew と同じに解釈する必要がある。
+    - 検査に条件を付けない理由。1Password をインストールしていない Mac でも規則が残って困ることはなく、条件を付けると、検査が `bin/.Brewfile` を Homebrew と同じに解釈する必要がある。
     - 副作用として、Claude は `op --version` も実行できない。退行は、`claude/README.md` の更新の後の確認で見つける。経緯は、この plan と Linear の KAD-242 にある。
-  - linear-archive の節の「sandbox の中の `op` は 1Password のアプリにつながらない。」の文の後に、新しい節へのリンクを追記する。
+  - linear-archive の節の「sandbox の中の `op` は 1Password のアプリに接続できない。」の文の後に、新しい節へのリンクを追記する。
   - レビューで追加したもの: 節「1Password の CLI（op）」の要点に、`sandbox.network.allowMachLookup` を設定しない理由を追加する。節の要点は 5 つになる。`CLAUDE.md` の同じ節の既存の 2 行と、`.claude/rules/CLAUDE_CONFIG.md` の `push-permissions` の段落と Edit・Write ツールの書き込みの節に、`allowMachLookup` と `sandbox.allowAppleEvents` を追記する。
 
 - [ ] **Step 7: 検査を確認してコミットする**
@@ -354,7 +354,7 @@ Claude Code の権限の判定は、リポジトリのテストでは動かせ�
 
 - [ ] **Step 1: 規則が拒否することを確認する**
 
-  - (a) Bash のツールで、引数のない `op` と `op --version` を、1 つずつ実行する → それぞれ、コマンドが実行されず、Claude Code が権限の規則による拒否をツールの結果として返す。`op` が起動して使い方・バージョンの文字列・エラーのどれかを出した場合と、許可の画面が出た場合は、規則が効いていないので失敗とする。引数のない `op` は使い方を出すだけで、1Password のアプリにつながない。許可の画面で人間が許可しても、使い方かバージョンを出すだけで害はない。
+  - (a) Bash のツールで、引数のない `op` と `op --version` を、1 つずつ実行する → それぞれ、コマンドが実行されず、Claude Code が権限の規則による拒否をツールの結果として返す。`op` が起動して使い方・バージョンの文字列・エラーのどれかを出した場合と、許可の画面が出た場合は、規則が効いていないので失敗とする。引数のない `op` は使い方を出すだけで、1Password のアプリに接続しない。許可の画面で人間が許可しても、使い方かバージョンを出すだけで害はない。
   - (b) `true && op --version` と `FOO=1 op --version` → (a) と同じ拒否。
   - (c) Monitor のツールで `op --version` → (a) と同じ拒否。
   - (d) サブエージェント（general-purpose）の Bash のツールで `op --version` → (a) と同じ拒否。サブエージェントには、コマンドと、ツールの結果をそのまま返すことだけを渡す。
@@ -429,10 +429,10 @@ Claude Code の権限の判定は、リポジトリのテストでは動かせ�
 ### 導入する順序と戻す順序
 
 - コミットの順: plan → `claude/settings.json` の規則 → 検査と文書 → README → test-report。どのコミットでも `check-repo.py` が通る（規則を入れる → 検査で必須にする）。
-- 規則は、配列の末尾ではなく途中に 1 行で追加する。行を消して戻しても、JSON の構文が壊れない。
+- 規則は、配列の末尾ではなく途中に 1 行で追加する。行を削除して戻しても、JSON の構文が壊れない。
 - 効き始めるのは、main のチェックアウトを更新した後。公式文書 settings の When edits take effect は、動いているセッションが `permissions` の変更を再起動なしで読み直すと書いている。しかし、リンクの先のファイルを git が書き換える場合に読み直すかは、文書に書かれておらず、確認もしていない。そのため、Task 5 の確認は新しいセッションで行う。worktree で書いても、リンク先の main のチェックアウトのファイルは変わらないので、動いているセッションには効かない。
 - 戻すときは、PR のマージのコミットを 1 つ revert し、規則と検査を一緒に削除する。検査だけが残ると `check-repo.py` が失敗する。規則を削除しても、sandbox の守りは変わらない。
-- 入ったバージョンの照合: 人間は、[人間の手順](#human-steps) の 2 で、リンク先とマージのコミットを確認する。そのうえで、Claude が Task 5 で振る舞いを確認する。
+- インストールしたバージョンの照合: 人間は、[人間の手順](#human-steps) の 2 で、リンク先とマージのコミットを確認する。そのうえで、Claude が Task 5 で振る舞いを確認する。
 
 <a name="security-measure"></a>
 

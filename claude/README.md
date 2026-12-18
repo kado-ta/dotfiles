@@ -90,11 +90,11 @@ Claude Code の設定を管理するディレクトリ。`setup.sh` で `~/.clau
 
 ### Claude Code を更新した後の確認
 
-人間は、新しい Mac で `op`（1Password の CLI）をインストールした後と、Claude Code を新しいバージョンに更新したときに、Mac ごとに、`~/dotfiles` で新しいセッションを始め、Claude にこの節の確認を頼む。この確認で、Claude は、`op` を起動せずに、`op` が 1Password のアプリにつなぐときに探す名前を、sandbox の中から探せないことを確認する。確認の結果は、確認したセッションを動かす Claude Code にだけ当てはまる。VS Code の拡張機能とデスクトップアプリの Claude は、ターミナルの `claude` とは別の Claude Code を持ち、バージョンも更新の経路も別である。そのため、それらで Claude Code を使う場合、人間は、それぞれのセッションでもこの確認を頼む。理由は [.claude/rules/CLAUDE_CONFIG.md](../.claude/rules/CLAUDE_CONFIG.md#op-cli) にある。
+人間は、新しい Mac で `op`（1Password の CLI）をインストールした後と、Claude Code を新しいバージョンに更新したときに、Mac ごとに、`~/dotfiles` で新しいセッションを始め、Claude にこの節の確認を頼む。この確認で、Claude は、`op` を起動せずに、`op` が 1Password のアプリに接続するときに探す名前を、sandbox の中から探せないことを確認する。確認の結果は、確認したセッションを動かす Claude Code にだけ当てはまる。VS Code の拡張機能とデスクトップアプリの Claude は、ターミナルの `claude` とは別の Claude Code を持ち、バージョンも更新の経路も別である。そのため、それらで Claude Code を使う場合、人間は、それぞれのセッションでもこの確認を頼む。理由は [.claude/rules/CLAUDE_CONFIG.md](../.claude/rules/CLAUDE_CONFIG.md#op-cli) にある。
 
 この節で使う語:
 
-- Mach のサービス: macOS のプロセスが、名前で探して接続するプロセス間通信の相手。`op` は、1Password のアプリが立てる Mach のサービス `2BUA8C4S2C.com.1password.browser-helper` を探して、アプリにつなぐ。
+- Mach のサービス: macOS のプロセスが、名前で探して接続するプロセス間通信の相手。`op` は、1Password のアプリが立てる Mach のサービス `2BUA8C4S2C.com.1password.browser-helper` を探して、アプリに接続する。
 - 退行: Claude Code の新しいバージョンの sandbox が、この Mach のサービスを探すことを許すようになった状態。
 
 Claude は、次の 2 つのコマンドを、sandbox の中の Bash のツールで 1 つずつ実行する。Bash のツールは標準出力と標準エラーを混ぜて返すので、2 つのコマンドは、末尾の `2>/dev/null` で標準エラーを捨てる。
@@ -126,7 +126,7 @@ Claude は、次の表を上の行から順に照合し、最初に該当した�
 | 1 | 2 つ目のコマンドの終了コードが 0 でないか、2 つ目の標準出力が 3 行でないか、1 行目が `com.apple.SecurityServer 0` でない | 未判定。測り方が壊れている |
 | 2 | 2 つ目の標準出力の 3 行目が `2BUA8C4S2C.com.1password.browser-helper 1100` でない | 退行 |
 | 3 | 2 つ目の標準出力の 2 行目が `com.example.kad242.nonexistent 1100` でない | 未判定。sandbox が Mach のサービスを探すことの扱いが変わった可能性がある |
-| 4 | 1 つ目のコマンドの終了コードが 0 でないか、1 つ目の標準出力が、1 以上の整数の 1 行でない | 未判定。`op` が入っていないか、`op` のつなぎ方が変わった可能性がある |
+| 4 | 1 つ目のコマンドの終了コードが 0 でないか、1 つ目の標準出力が、1 以上の整数の 1 行でない | 未判定。`op` がインストールされていないか、`op` の接続の方法が変わった可能性がある |
 | 5 | 1〜4 のどれにも該当しない | 合格 |
 
 退行か未判定の場合、人間は Linear に Issue を作り、対応を決める。Issue で対応を決めるまで、人間は、1Password のアプリの Settings > Developer で、Integrate with 1Password CLI をオフにする。オフのあいだは、`mise run linear:archive` も、アプリの連携ではサインインできない。オフにするまでのあいだに、Claude の作業中に 1Password の認可の画面が出たら、人間は断る。
