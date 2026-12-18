@@ -21,6 +21,7 @@ import os
 import posixpath
 import re
 import secrets
+import signal
 import stat
 import subprocess
 import sys
@@ -31,6 +32,10 @@ from pathlib import Path
 
 LIMIT = 5
 POLL_SECONDS = 2
+# git のプロセスごとの制限時間（秒）。ローカルの確認、GitHub への問い合わせ、先端の取得。
+LOCAL_TIMEOUT = 10
+QUERY_TIMEOUT = 20
+FETCH_TIMEOUT = 60
 MAX_PROMPT = 8000
 # Bash ツールの出力（既定で 30000 文字）とチャットに、ほかの行と一緒に収まる長さ。
 MAX_COMMAND = 20000
@@ -71,6 +76,42 @@ def git(*args, env=None):
         return cp.stdout.decode("utf-8").removesuffix("\n")
     except UnicodeDecodeError:
         raise Refused("git printed bytes that are not UTF-8") from None
+
+
+def run_git(cwd, args, timeout, env):
+    """cwd で git を制限時間付きで動かし、終了コードと標準出力のバイト列を返す。制限時間を超えたら (None, b"")。
+    git の子（git-remote-https など）が残らないよう、プロセスのグループごと終わらせる。別のセッションに移った子が標準出力を
+    持っていても待たないよう、読み切らずに閉じる。標準エラーは捨てる。"""
+    try:
+        proc = subprocess.Popen(["git", "-C", cwd, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, env=env, start_new_session=True)
+    except OSError:
+        raise Refused("git could not be started") from None
+    try:
+        out, _ = proc.communicate(timeout=timeout)
+        return proc.returncode, out
+    except subprocess.TimeoutExpired:
+        return None, b""
+    finally:
+        if proc.returncode is None:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                pass  # 終わった git だけのグループに送ると、macOS は EPERM を返す。
+            proc.wait()
+        proc.stdout.close()
+
+
+def fetch_env():
+    """作業リポジトリで動かす git の環境。グローバルとシステムの設定を読ませず、資格情報を対話で聞かせない。
+    sandbox の資格情報ヘルパーとプロキシは環境変数の設定（GIT_CONFIG_COUNT など）で渡るので、それは残す。"""
+    return {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": ""}
+
+
+def query_env():
+    """/ で動かす git の環境。作業リポジトリの設定を読ませないよう、リポジトリを指す環境変数も除く。"""
+    return {k: v for k, v in fetch_env().items() if k not in ("GIT_DIR", "GIT_COMMON_DIR")}
 
 
 def breaks_lines(text):

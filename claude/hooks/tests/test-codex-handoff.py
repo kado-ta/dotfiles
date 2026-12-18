@@ -72,7 +72,10 @@ class Base(unittest.TestCase):
                         CLAUDE_CODE_SESSION_ID=SESSION_ID,
                         GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1",
                         GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com",
-                        GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com")
+                        GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com",
+                        # 書き換えのない https://github.com/ の URL に通信しない（ローカルのパスは file に含まれる）。
+                        GIT_ALLOW_PROTOCOL="file")
+        self.real_git = shutil.which("git", path=self.env.get("PATH"))
         self.make_repo(self.tmp / "repo")
         self.state_dir = self.tmpdir / "codex-handoff" / SESSION_ID
         self.marker_root = self.home / "Library" / "Caches" / "codex-handoff" / SESSION_ID
@@ -103,6 +106,25 @@ class Base(unittest.TestCase):
         return subprocess.run([sys.executable, "-I", str(SCRIPT), *args], cwd=cwd or self.repo,
                               env=self.env if env is None else env, capture_output=True, text=True, check=False,
                               timeout=30)
+
+    def load_module(self):
+        loader = importlib.machinery.SourceFileLoader("codex_handoff_agents_under_test", str(SCRIPT))
+        module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(module)
+        return module
+
+    def add_env_config(self, key, value):
+        """self.env に、環境変数による git の設定（GIT_CONFIG_COUNT など）を 1 つ追加する。"""
+        n = int(self.env.get("GIT_CONFIG_COUNT", "0"))
+        self.env.update({"GIT_CONFIG_COUNT": str(n + 1), f"GIT_CONFIG_KEY_{n}": key, f"GIT_CONFIG_VALUE_{n}": value})
+
+    def git_stub(self, body):
+        """body を中身とする偽の git を新しいディレクトリに置き、それを先頭にした PATH を返す。
+        body から本物の git を呼ぶときは、self.real_git の絶対パスで呼ぶ。"""
+        stub = Path(tempfile.mkdtemp(prefix="git-stub.", dir=self.tmp))
+        (stub / "git").write_text(f"#!/bin/sh\n{body}", encoding="utf-8")
+        (stub / "git").chmod(0o755)
+        return f"{stub}:{self.env.get('PATH', '')}"
 
     def write_session(self, ts, final=None, source="exec", parent=None, cwd=None, branch=BRANCH,
                       complete=True, zst=False, extra=(), meta_extra=None, sid=None):
@@ -458,12 +480,6 @@ class PrepareTest(Base):
         (probe / ("agent" + chr(0x17F) + ".md")).write_text("", encoding="utf-8")
         if not (probe / "AGENTS.md").exists():
             self.skipTest("the volume does not fold U+017F")
-
-    def load_module(self):
-        loader = importlib.machinery.SourceFileLoader("codex_handoff_agents_under_test", str(SCRIPT))
-        module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
-        loader.exec_module(module)
-        return module
 
     @contextlib.contextmanager
     def fail_lstat(self, error, *names):
@@ -1097,6 +1113,75 @@ class PrepareTest(Base):
         out = self.run_script("prepare", "review")
         self.assertEqual(self.agents_lines(out), [])
         self.assertIn("?? AGENTS.md\n", out.stdout)
+
+
+class GitRunnerTest(Base):
+    """制限時間付きの git（run_git）と、問い合わせ・取得の環境。"""
+
+    def test_run_git_returns_code_and_output(self):
+        module = self.load_module()
+        code, out = module.run_git(self.top, ["rev-parse", "--is-inside-work-tree"], 5, self.env)
+        self.assertEqual((code, out), (0, b"true\n"))
+
+    def test_run_git_kills_the_process_group(self):
+        # 偽の git は、標準出力を持ったまま眠る子を残して、自分も眠る。子の pid をファイルに書く。
+        pid_file = self.tmp / "child.pid"
+        env = dict(self.env, PATH=self.git_stub(f"sleep 30 &\necho $! > {shlex.quote(str(pid_file))}\nsleep 30\n"))
+        module = self.load_module()
+        started = time.monotonic()
+        self.assertEqual(module.run_git(self.top, ["ls-remote"], 1, env), (None, b""))
+        self.assertLess(time.monotonic() - started, 5)
+        # 子も終わっている（launchd が回収するまで、少し待つ）。
+        pid = int(pid_file.read_text(encoding="utf-8"))
+        with self.assertRaises(ProcessLookupError):
+            for _ in range(40):
+                os.kill(pid, 0)
+                time.sleep(0.05)
+
+    def test_run_git_returns_when_a_detached_child_holds_the_pipe(self):
+        # 偽の git は、別のセッションに移って標準出力を持ったまま眠る子を残して、自分も眠る。
+        child = "/usr/bin/python3 -c 'import os, time; os.setsid(); time.sleep(30)' &\nsleep 30\n"
+        env = dict(self.env, PATH=self.git_stub(child))
+        module = self.load_module()
+        started = time.monotonic()
+        self.assertEqual(module.run_git(self.top, ["ls-remote"], 1, env), (None, b""))
+        self.assertLess(time.monotonic() - started, 5)
+
+    def test_run_git_returns_when_git_exited_but_the_pipe_is_held(self):
+        # 偽の git は先に終わり、別のセッションに移った子だけが標準出力を持ち続ける。グループには終わった git しか残らず、
+        # macOS の killpg は PermissionError を出す。子がグループを離れてから終わるよう、印のファイルを待つ。
+        ready = self.tmp / "detached"
+        child = (f"/usr/bin/python3 -c 'import os, sys, time; os.setsid(); open(sys.argv[1], \"w\").close(); "
+                 f"time.sleep(30)' {shlex.quote(str(ready))} &\n"
+                 f"while [ ! -e {shlex.quote(str(ready))} ]; do sleep 0.05; done\n")
+        env = dict(self.env, PATH=self.git_stub(child))
+        module = self.load_module()
+        started = time.monotonic()
+        self.assertEqual(module.run_git(self.top, ["ls-remote"], 3, env), (None, b""))
+        self.assertLess(time.monotonic() - started, 8)
+        self.assertTrue(ready.exists())
+
+    def test_run_git_refuses_without_git(self):
+        # PATH に git がない。
+        module = self.load_module()
+        with self.assertRaises(module.Refused):
+            module.run_git(self.top, ["status"], 5, dict(self.env, PATH=str(self.tmp)))
+
+    def test_query_env_skips_global_and_system_config(self):
+        module = self.load_module()
+        kept = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "a.b", "GIT_CONFIG_VALUE_0": "c"}
+        repo = {"GIT_DIR": "/d", "GIT_COMMON_DIR": "/c"}
+        base = {k: v for k, v in self.env.items() if not k.startswith("GIT_")}
+        with mock.patch.dict(os.environ, {**base, **kept, **repo, "GIT_ASKPASS": "/x"}, clear=True):
+            query, fetch = module.query_env(), module.fetch_env()
+        for name, env in (("query_env", query), ("fetch_env", fetch)):
+            with self.subTest(env=name):
+                self.assertEqual({k: v for k, v in env.items() if k.startswith("GIT_") and k not in repo},
+                                 {**kept, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
+                                  "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": ""})
+                self.assertEqual(env["PATH"], base["PATH"])
+        self.assertEqual({k: fetch.get(k) for k in repo}, repo)
+        self.assertEqual([k for k in repo if k in query], [])
 
 
 class WaitTest(Base):
