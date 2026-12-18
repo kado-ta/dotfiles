@@ -196,6 +196,25 @@ dotfiles で起動したセッションでは、`~/dotfiles/obsidian/`（Vault �
 
 経緯は [docs/work/20261126_KAD-19_obsidian-vault-sandbox/plan.md](../../docs/work/20261126_KAD-19_obsidian-vault-sandbox/plan.md) を参照する。
 
+<a name="app-data"></a>
+
+## アプリのデータ
+
+macOS のアプリのデータを、sandbox の中のコマンドと Read ツールに読ませない。ユーザー設定に次を置き、`check-repo.py` の `app-data` が確認する。
+
+- 対象の場所は 3 つ。`~/Library/Containers` と `~/Library/Group Containers`（アプリのコンテナ）は全体をブロックする。Claude の作業に、ほかのアプリのデータは要らない。アプリごとに並べると、後からインストールしたアプリのデータが漏れる。`~/Library/Application Support` は、1Password のもの（`~/Library/Application Support/1Password`）だけをブロックする。全体をブロックすると、Claude の作業で使うツールの設定（`~/Library/Application Support/biome` など）も読めなくなる。
+- `sandbox.filesystem.denyRead` の 3 項目と、`permissions.deny` の `Read(<場所>/**)` の 3 規則の両方を置く。`denyRead` は Read ツールの呼び出しを拒否しないため（[Obsidian の Vault](#obsidian-vault) と同じ）。
+- 名前の空白は、項目にも規則にもそのまま書く。2026-12-18 に Claude Code 2.1.351 で、この書き方で Bash がブロックされ、Read・Write ツールが拒否されることを確認した（[試験記録](../../docs/work/20261218_KAD-243_app-data-deny-read/test-report.md#task-0)）。
+- `check-repo.py` の `app-data` は、リポジトリの `claude/settings.json` で次を確認する。
+  - `sandbox`・`sandbox.filesystem`・`permissions` がオブジェクトで、`denyRead`・`permissions.deny`・`allowRead` が文字列の配列であること。型の誤りがあるキーは照合しない。
+  - 3 項目と 3 規則があること。完全一致で照合し、末尾に `/` を付けた項目は、ないとみなす。
+  - `allowRead` に、`~/Library` の下を読ませ直しうる項目がないこと。公式文書（settings-reference の `sandbox.filesystem.allowRead`）は、allowRead が denyRead のブロックする場所の中の読み取りを許可し直すと書いている。判定は glob を解釈せず、形で行う。glob の文字（`*`・`?`・`[`・`]`・`{`・`}`・`\`）を含む項目、`~/` の後から先頭の `/` を除いて正規化すると、最初の要素が `Library`（大文字・小文字を問わない）で要素が 2 つ以上になる項目、`~/..` でホームの外に出る項目、要素のどれかが `Library` の絶対パスを失敗にする。対象の場所と重ならない `~/Library/Caches/x` なども失敗にするので、そうした項目が要るようになったら、検査と一緒に変える PR で判断する。`~/Library` そのものは通す。
+  - 失敗の行には、項目の値ではなく、配列の添字を出す。値が実際のユーザー名を含むと、公開の CI のログに出るため。
+- `app-data` が見ないもの: symlink を通して対象の場所を指す項目と、ほかの設定ファイルの `allowRead`。dotfiles のプロジェクト設定（`.claude/settings.json`）の `allowRead` は、`project-permissions` が許さない。
+- `denyRead` を変えたら、cc-crit の `COVERED_DENY_READ` と `cc-crit.sb` も直し、全 Mac で再インストールする（[Crit のレビュー](#cc-crit)）。cc-crit の profile は、対象の場所を `subpath` でブロックする。
+
+この設定でブロックされない経路は、Linear の KAD-243 に記録している。経緯は [docs/work/20261218_KAD-243_app-data-deny-read/plan.md](../../docs/work/20261218_KAD-243_app-data-deny-read/plan.md) を参照する。
+
 <a name="codex-dir"></a>
 
 ## Codex の設定ディレクトリ（`.codex`）
