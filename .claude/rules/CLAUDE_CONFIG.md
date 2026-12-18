@@ -37,6 +37,19 @@ push のレビュー（依頼 `{"push": …}`）では、cc-crit が承認の記
 
 `sandbox.network` の `allowUnixSockets`・`allowAllUnixSockets`・`allowLocalBinding` は設定しない（`check-repo.py` の `push-permissions` が失敗する）。Colima は既定で `$HOME` を書き込み可能でマウントするので、Docker のソケットや VM の SSH に届くと、`$HOME` のどこにでも書けて sandbox から脱出できる。同じ理由で、Colima（Lima）の VM に入る鍵（`~/.colima/_lima/_config`）を `denyRead` で読ませない。経緯は [docs/work/20261113_sandbox-escape-hardening/research-sandbox-escape.md](../../docs/work/20261113_sandbox-escape-hardening/research-sandbox-escape.md#risk-colima) を参照する。
 
+<a name="cc-tf-check"></a>
+
+## Terraform の検査（cc-tf-check）
+
+エージェントは、Terraform の検査（`terraform version`・`init`・`validate`・`test` の 4 つの段）を、Claude Code の sandbox の中では実行しない。terraform は provider と Unix ソケットで通信するので、sandbox の中で実行するには `allowUnixSockets` が要るが、その設定は認めない（理由は [Crit のレビュー](#cc-crit)の節）。sandbox の外で人間の uid のまま実行すると、エージェントが書きうる構成・テスト・provider のコードが、人間の資格情報・シェルの設定・ほかのリポジトリにアクセスできる。そのため、検査は、専用の macOS のアカウント `_tfcheck`（検査用アカウント）で、Seatbelt の profile の中で実行する。
+
+- 分担: エージェントは、root が所有するラッパー（`claude/bin/cc-tf-check` を `/usr/local/libexec/claude-tf/` にインストールしたもの）を、コマンドライン引数なしで単独で呼ぶ。ラッパーは、人間の uid で sandbox の外で動く。ラッパーは、作業リポジトリを許可の設定ファイルと照合し、HEAD のコミットの構成のディレクトリを、ハッシュを確認した取り出し用のリポジトリから読み、provider を作業ツリーの provider の置き場所から symlink をたどらずに読んで、1 つの tar にまとめる。ラッパーは `sudo` で、検査用アカウントとしてランナー（`cc-tf-runner`）を起動する。ランナーは、自分の実行ディレクトリに tar を展開し、検査の profile（`cc-tf-check.sb`）の中で 4 つの段を実行する。ラッパーとランナーはファイルの場所を共有せず、データを標準入力・標準出力・標準エラー・終了コードだけで渡す。人間の uid と検査用アカウントの両方が書ける場所を作らないためである。
+- 設定の検査: `settings.json` は、ラッパーの完全一致だけを `permissions.allow` と `sandbox.excludedCommands` に置く。`check-repo.py` の `push-permissions` は、この 2 行を `WRAPPER_COMMANDS` で照合する。加えて、`permissions.deny` に `Bash(sudo *)` があることと、検査用アカウントでランナーを起動する `sudo` のコマンドにマッチする allow の規則がないことを確認する（[plan の D17](../../docs/work/20261217_KAD-233_tf-check-wrapper/plan.md#d17)）。sudoers の 1 行は、人間の uid に、パスワードなしでランナーを起動することを許すので、その経路をラッパーだけに保つためである。
+- `validate-command.sh` は、ラッパーをほかのコマンドと連結した形と、コマンドライン引数を付けた形と、インストール先のほかのファイルの実行をブロックする。これは誤用を減らすためのもので、境界ではない。境界は、ラッパー自身の確認（コマンドライン引数がないこと、sandbox の外で動いていること、作業リポジトリの照合）と、検査用アカウントと、検査の profile である。
+- 許可の設定ファイル（`/usr/local/etc/claude-tf/config`）と sudoers の 1 行（`/etc/sudoers.d/claude-tf`）は、リポジトリの外に置き、root が所有する。対象のリポジトリの名前とローカルのパスを公開のリポジトリに載せないためと、エージェントに書き換えさせないためである。
+
+手順は [claude/README.md](../../claude/README.md#cc-tf-check) にある。設計は [design](../../docs/work/20261217_KAD-233_tf-check-wrapper/design.md) と [plan](../../docs/work/20261217_KAD-233_tf-check-wrapper/plan.md) を参照する。この守りの外に残る経路と、受容したリスクは、Linear の KAD-233 に記録している。
+
 <a name="playwright-mcp"></a>
 
 ## Playwright MCP
@@ -189,7 +202,7 @@ dotfiles で起動したセッションでは、`~/dotfiles/obsidian/`（Vault �
 
 Codex は sandbox の外でユーザーの権限で動き、trusted なリポジトリの `.codex/`（設定・rules・フック・MCP のサーバーの定義）と `~/.codex/` を読む。codex-handoff で貼るコマンドの Codex（`codex review`・`codex exec`）も、対話の Codex も、同じ読み込みを使う見込み（`codex debug prompt-input` で設定と rules を確認した。実際の `review`・`exec` の経路と、hooks・MCP の読み込みは確認していない）。そのため、ユーザー設定に次を置き、`check-repo.py` の `codex-dir` が確認する。
 
-- `sandbox.filesystem.denyWrite` の `/**/.codex` と、`permissions.deny` の `Edit(//**/.codex/**)`: 場所を問わず、`.codex` という名前で書かせない。大文字と小文字を変えた名前（`.CODEX` など）、`.codex` という名前の symlink、`mv` での名前の変更も拒否される（2026-12-07、Claude Code 2.1.337 で実測。Monitor とサブエージェントの Bash でも同じ）。Edit を ask ではなく deny にするのは、Claude に `.codex` を編集させる場面が少なく、許可の画面で設定や rules の中身を確認し切るのは難しいため（`.obsidian` と同じ）。
+- `sandbox.filesystem.denyWrite` の `/**/.codex` と、`permissions.deny` の `Edit(//**/.codex/**)`: 場所を問わず、`.codex` という名前で書かせない。大文字と小文字を変えた名前（`.CODEX` など）、`.codex` という名前の symlink、`mv` での名前の変更も拒否される（2026-12-07、Claude Code 2.1.337 で実測。Monitor とサブエージェントの Bash でも同じ）。Edit・Write 以外でファイルを書く組み込みのツール（NotebookEdit、`out_dir` に保存する Artifact の `read` と ArtifactData の読み取り）も、この Edit の deny で拒否される（2026-12-18、Claude Code 2.1.351 で実測。KAD-248）。Edit を ask ではなく deny にするのは、Claude に `.codex` を編集させる場面が少なく、許可の画面で設定や rules の中身を確認し切るのは難しいため（`.obsidian` と同じ）。
 - `allowWrite` に `.codex` を含むパスを置かない。同じ場所にマッチするときは denyWrite が勝つ（同じ日に実測）が、二重の防御として検査がブロックする。
 - `sandbox.filesystem.denyWrite` の `~/dotfiles/codex` と、`permissions.ask` の `Edit(~/dotfiles/codex/**)`: `~/.codex/AGENTS.md`（Codex のすべての実行が読む全体の指示）は、`codex/setup.sh` が `~/dotfiles/codex/AGENTS.md` へのリンクにする。sandbox は書き込みをリンクの先で判定するので、`.codex` の名前の規則では保護できない。dotfiles で起動したセッションからは、もとから書けない（プロジェクト設定の `./codex` の denyWrite と `Edit(/codex/**)` の ask）が、`~` で起動したセッションのために置く（mise の土台と同じ）。Claude が dotfiles の `codex/` を編集する場面はあるので、Edit は ask にする。
 
