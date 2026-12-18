@@ -8,6 +8,7 @@ Claude Code の設定を管理するディレクトリ。`setup.sh` で `~/.clau
 
 - [セットアップと更新](#setup)
   - [前提: Claude Code の版](#setup-version)
+  - [Claude Code を更新した後の確認](#setup-claude-code-update)
   - [新規セットアップ（`setup.sh`）](#setup-new)
   - [スキル・プラグインのアップデート](#setup-update)
 - [サードパーティのマーケットプレイスの固定](#marketplace-pins)
@@ -58,8 +59,9 @@ Claude Code の設定を管理するディレクトリ。`setup.sh` で `~/.clau
 
 | 場面 | 行う節 |
 | --- | --- |
-| 新しい Mac にインストールする | [前提: Claude Code の版](#setup-version) → [新規セットアップ](#setup-new) → [入ったコミットの確かめ方](#marketplace-pins-verify) |
+| 新しい Mac にインストールする | [前提: Claude Code の版](#setup-version) → [新規セットアップ](#setup-new) → [入ったコミットの確かめ方](#marketplace-pins-verify) → `op`（`bin/.Brewfile` の `1password-cli`）をインストールした後に [Claude Code を更新した後の確認](#setup-claude-code-update) |
 | `~/dotfiles` で `git pull` する | [前提: Claude Code の版](#setup-version) |
+| Claude Code を新しいバージョンに更新した | 各 Mac で [Claude Code を更新した後の確認](#setup-claude-code-update) |
 | gstack・user スコープのプラグイン・crit の CLI を更新する | [スキル・プラグインのアップデート](#setup-update) |
 | crit・understand-anything・pstack・egm のプラグインを更新する | [固定先のコミットを上げる](#marketplace-pins-bump) → マージした後に、各 Mac で [入ったコミットの確かめ方](#marketplace-pins-verify) |
 | workbook-intake のプラグインを更新する | [プラグインの版を上げる](#workbook-intake-update) |
@@ -71,11 +73,56 @@ Claude Code の設定を管理するディレクトリ。`setup.sh` で `~/.clau
 
 ### 前提: Claude Code の版
 
-人間は、`setup.sh` を実行する前と、`~/dotfiles` で `git pull` する前に、`claude --version` で、Claude Code が 2.1.341 以上であることを確認する。2.1.341 より古い場合、人間は先に Claude Code を更新する。
+人間は、`setup.sh` を実行する前と、`~/dotfiles` で `git pull` する前に、`claude --version` で、Claude Code が 2.1.341 以上であることを確認する。2.1.341 より古い場合、人間は先に Claude Code を更新する。更新した場合、人間は [Claude Code を更新した後の確認](#setup-claude-code-update) を Claude に頼む。
 
 - 2.1.341 以上が要るのは、ユーザー設定が `sandbox.credentials.preset` を含むためである。`sandbox.credentials.preset` は、sandbox の中のコマンドから資格情報の決まった場所を隠すかを決める設定で、Claude Code 2.1.341 以降で効く。古い版で起動したときに起きうることと理由は、[.claude/rules/CLAUDE_CONFIG.md](../.claude/rules/CLAUDE_CONFIG.md#credentials-preset) にある。
 - [サードパーティのマーケットプレイスの固定](#marketplace-pins) の SHA の `ref` に要るのは、2.1.324 以上である。2.1.341 以上なら、この条件も満たす。SHA の `ref` を読めない版で Claude Code がどう動くかは、確認していない。
 - Claude Code を起動したときに Settings Error（設定ファイルの誤りを知らせる画面）が出た場合、人間は `Continue without these settings` を選ばずに `Exit and fix manually` を選び、原因を直す。
+
+<a name="setup-claude-code-update"></a>
+
+### Claude Code を更新した後の確認
+
+人間は、新しい Mac で `op`（1Password の CLI）をインストールした後と、Claude Code を新しいバージョンに更新したときに、Mac ごとに、`~/dotfiles` で新しいセッションを始め、Claude にこの節の確認を頼む。この確認で、Claude は、`op` を起動せずに、`op` が 1Password のアプリにつなぐときに探す名前を、sandbox の中から探せないことを確認する。確認の結果は、確認したセッションを動かす Claude Code にだけ当てはまる。VS Code の拡張機能とデスクトップアプリの Claude は、ターミナルの `claude` とは別の Claude Code を持ち、バージョンも更新の経路も別である。そのため、それらで Claude Code を使う場合、人間は、それぞれのセッションでもこの確認を頼む。理由は [.claude/rules/CLAUDE_CONFIG.md](../.claude/rules/CLAUDE_CONFIG.md#op-cli) にある。
+
+この節で使う語:
+
+- Mach のサービス: macOS のプロセスが、名前で探して接続するプロセス間通信の相手。`op` は、1Password のアプリが立てる Mach のサービス `2BUA8C4S2C.com.1password.browser-helper` を探して、アプリにつなぐ。
+- 退行: Claude Code の新しいバージョンの sandbox が、この Mach のサービスを探すことを許すようになった状態。
+
+Claude は、次の 2 つのコマンドを、sandbox の中の Bash のツールで 1 つずつ実行する。Bash のツールは標準出力と標準エラーを混ぜて返すので、2 つのコマンドは、末尾の `2>/dev/null` で標準エラーを捨てる。
+
+1 つ目のコマンドは、`op` の実行ファイルから取り出した文字列のうち、1Password の Mach のサービスの名前を含む行の数を数える。`/usr/bin/grep` の `-F` は、名前の `.` を任意の 1 文字としてではなく、文字どおりに照合させる。`/usr/bin/strings` は、sandbox の中では xcrun のキャッシュを書けないという警告を標準エラーに出すが、標準出力の数には影響しない。
+
+```sh
+{ /usr/bin/strings -a "$(/usr/bin/readlink -f "$(/usr/bin/which op)")" | /usr/bin/grep -c -F 2BUA8C4S2C.com.1password.browser-helper; } 2>/dev/null
+```
+
+2 つ目のコマンドは、sandbox の中から 3 つの名前を、macOS の関数 `bootstrap_look_up` で探す。名前を探すだけで、1Password のアプリには何も送らない。
+
+```sh
+/usr/bin/python3 -I -c 'import ctypes as c,sys;L=c.CDLL("/usr/lib/libSystem.B.dylib");bp=c.c_uint.in_dll(L,"bootstrap_port").value;L.bootstrap_look_up.argtypes=[c.c_uint,c.c_char_p,c.POINTER(c.c_uint)];[print(n,L.bootstrap_look_up(bp,n.encode(),c.byref(c.c_uint(0)))) for n in sys.argv[1:]]' com.apple.SecurityServer com.example.kad242.nonexistent 2BUA8C4S2C.com.1password.browser-helper 2>/dev/null
+```
+
+2 つ目のコマンドの期待する標準出力は、次の 3 行である。
+
+```text
+com.apple.SecurityServer 0
+com.example.kad242.nonexistent 1100
+2BUA8C4S2C.com.1password.browser-helper 1100
+```
+
+Claude は、次の表を上の行から順に照合し、最初に該当した行の判定にする。Claude は、2 つのコマンドの標準出力と判定を、人間に報告する。未判定の場合、Claude は、2 つのコマンドの末尾の `2>/dev/null` を外してもう一度実行し、標準エラーも人間に報告する。
+
+| # | 条件 | 判定 |
+| --- | --- | --- |
+| 1 | 2 つ目のコマンドの終了コードが 0 でないか、2 つ目の標準出力が 3 行でないか、1 行目が `com.apple.SecurityServer 0` でない | 未判定。測り方が壊れている |
+| 2 | 2 つ目の標準出力の 3 行目が `2BUA8C4S2C.com.1password.browser-helper 1100` でない | 退行 |
+| 3 | 2 つ目の標準出力の 2 行目が `com.example.kad242.nonexistent 1100` でない | 未判定。sandbox が Mach のサービスを探すことの扱いが変わった可能性がある |
+| 4 | 1 つ目のコマンドの終了コードが 0 でないか、1 つ目の標準出力が、1 以上の整数の 1 行でない | 未判定。`op` が入っていないか、`op` のつなぎ方が変わった可能性がある |
+| 5 | 1〜4 のどれにも該当しない | 合格 |
+
+退行か未判定の場合、人間は Linear に Issue を作り、対応を決める。Issue で対応を決めるまで、人間は、1Password のアプリの Settings > Developer で、Integrate with 1Password CLI をオフにする。オフのあいだは、`mise run linear:archive` も、アプリの連携ではサインインできない。オフにするまでのあいだに、Claude の作業中に 1Password の認可の画面が出たら、人間は断る。
 
 <a name="setup-new"></a>
 
