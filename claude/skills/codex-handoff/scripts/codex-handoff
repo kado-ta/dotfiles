@@ -146,6 +146,72 @@ def github_repo(url):
     return None if repo in ("", ".", "..") else (owner, repo)
 
 
+def github_url(owner, repo):
+    return f"https://github.com/{owner}/{repo}.git"
+
+
+def query_default_branch(owner, repo):
+    """GitHub の default branch の名前と先端の SHA を問い合わせ、(名前, SHA, None) を返す。確認できなければ (None, None, 理由)。
+    リポジトリの設定を読ませないよう / で動かす。応答が決まった形でなければ Refused を出す。"""
+    code, out = run_git("/", ["ls-remote", "--symref", github_url(owner, repo), "HEAD"], QUERY_TIMEOUT, query_env())
+    if code != 0:
+        return None, None, "the GitHub query failed"
+    unexpected = Refused(f"unexpected reply from GitHub for {owner}/{repo}")
+    if out and not out.endswith(b"\n"):
+        raise unexpected
+    heads = []
+    for line in out.split(b"\n")[:-1]:
+        value, tab, ref = line.rpartition(b"\t")
+        if not tab:
+            raise unexpected
+        # ls-remote の HEAD は、名前の末尾が HEAD のブランチにもマッチする。その行は、UTF-8 でなくても読まない。
+        if ref == b"HEAD":
+            heads.append(value)
+    try:
+        heads = [value.decode("utf-8") for value in heads]
+    except UnicodeDecodeError:
+        raise unexpected from None
+    symref = re.fullmatch(r"ref: refs/heads/(.+)", heads[0]) if heads else None
+    if not heads or (symref and len(heads) == 1):
+        return None, None, "GitHub returned no default branch tip"
+    if len(heads) != 2 or not symref or not re.fullmatch(r"[0-9a-f]{40}", heads[1]):
+        raise unexpected
+    name = symref.group(1)
+    if (name.startswith("-") or breaks_lines(name)
+            or run_git("/", ["check-ref-format", f"refs/heads/{name}"], LOCAL_TIMEOUT, query_env())[0] != 0):
+        raise unexpected
+    return name, heads[1], None
+
+
+def object_type(top, sha):
+    """手元のオブジェクトの種類を返す。なければ None。"""
+    code, out = run_git(top, ["--no-replace-objects", "cat-file", "-t", sha], LOCAL_TIMEOUT, fetch_env())
+    if code is None:
+        raise Refused(f"could not check the object {sha} in time; run prepare again")
+    return out.decode("utf-8", errors="replace").removesuffix("\n") if code == 0 else None
+
+
+def fetch_base(top, owner, repo, name, sha):
+    """先端のコミットが手元になければ、ref も FETCH_HEAD も書かずに取得する。取得できなければ Refused を出す。"""
+    kind = object_type(top, sha)
+    if kind is None:
+        # 空の --refmap= がないと、URL と同じ名前の remote の設定で ref が書かれる。
+        run_git(top, ["fetch", "--no-tags", "--no-recurse-submodules", "--no-auto-maintenance", "--no-write-fetch-head",
+                      "--refmap=", github_url(owner, repo), f"refs/heads/{name}"], FETCH_TIMEOUT, fetch_env())
+        kind = object_type(top, sha)
+    if kind == "commit":
+        return
+    if kind is not None:
+        raise Refused(f"the tip of {name} on {owner}/{repo} is not a commit")
+    failed = f"could not fetch {name} from {owner}/{repo}"
+    command = (f"git -C {sh_quote(top)} fetch --no-tags --no-recurse-submodules {github_url(owner, repo)} "
+               f"{sh_quote(f'refs/heads/{name}')}")
+    if runnable(command):
+        raise Refused(f"{failed}; run this in a normal terminal, then run prepare again: {command}")
+    raise Refused(f"{failed}; the command has characters that cannot be shown, so fetch refs/heads/{name} from "
+                  f"{github_url(owner, repo)} in a normal terminal, then run prepare again")
+
+
 def breaks_lines(text):
     """行を変える文字か、表示の順序を変える文字を含むか。"""
     return any(unicodedata.category(ch) in LINE_BREAKING or ch in BIDI for ch in text)
@@ -427,6 +493,11 @@ def visible(text):
         else:
             out.append(f"\\U{ord(ch):08x}")
     return "".join(out)
+
+
+def runnable(command):
+    """表示のとおりに貼って動くコマンドか。main はメッセージに visible() を通すので、エスケープされるコマンドは示せない。"""
+    return visible(command) == command
 
 
 def invisible_agents_files(top):

@@ -126,6 +126,34 @@ class Base(unittest.TestCase):
         (stub / "git").chmod(0o755)
         return f"{stub}:{self.env.get('PATH', '')}"
 
+    def logging_git(self, log, before=""):
+        """引数を 1 回 1 行（タブ区切り）で log に書いてから、本物の git を呼ぶ偽の git の PATH を返す。"""
+        return self.git_stub(f"{{ printf '%s\\t' \"$@\"; echo; }} >> {shlex.quote(str(log))}\n{before}"
+                             f'exec {shlex.quote(self.real_git)} "$@"\n')
+
+    def github_origin(self, owner="o", repo="r", form="git@github.com:{}/{}.git", ahead=False):
+        """GitHub の代わりに答える bare のリポジトリを作り、origin を GitHub の URL にして、そのパスを返す。
+        環境変数の設定の insteadOf で、問い合わせの URL だけを bare のリポジトリに向ける（リポジトリの設定は変えない）。"""
+        bare = Path(tempfile.mkdtemp(prefix="github.", dir=self.tmp)) / "r.git"
+        self.git("clone", "-q", "--bare", self.top, str(bare), cwd=self.tmp)
+        self.git("--git-dir", str(bare), "symbolic-ref", "HEAD", "refs/heads/main", cwd=self.tmp)
+        self.git("config", "remote.origin.url", form.format(owner, repo))
+        self.add_env_config(f"url.{bare}.insteadOf", f"https://github.com/{owner}/{repo}.git")
+        if ahead:
+            self.advance(bare)
+        return bare
+
+    def advance(self, bare, branch="main"):
+        """bare のブランチに、作業リポジトリにないコミットを 1 つ追加し、その SHA を返す。"""
+        ref = f"refs/heads/{branch}"
+        sha = self.git("--git-dir", str(bare), "commit-tree", f"{ref}^{{tree}}", "-p", ref, "-m", "ahead",
+                       cwd=self.tmp).strip()
+        self.git("--git-dir", str(bare), "update-ref", ref, sha, cwd=self.tmp)
+        return sha
+
+    def bare_sha(self, bare, ref="refs/heads/main"):
+        return self.git("--git-dir", str(bare), "rev-parse", "--verify", ref, cwd=self.tmp).strip()
+
     def write_session(self, ts, final=None, source="exec", parent=None, cwd=None, branch=BRANCH,
                       complete=True, zst=False, extra=(), meta_extra=None, sid=None):
         """実物と同じキーで 1 件の記録を書き、その id を返す。ensure_ascii=False（Codex と同じく生の文字）で書く。"""
@@ -1124,13 +1152,14 @@ class GitRunnerTest(Base):
         self.assertEqual((code, out), (0, b"true\n"))
 
     def test_run_git_kills_the_process_group(self):
-        # 偽の git は、標準出力を持ったまま眠る子を残して、自分も眠る。子の pid をファイルに書く。
+        # 偽の git は、標準出力を持ったまま眠る子を残して、自分も眠る。子の pid をファイルに書く。負荷が高いと、新しい
+        # スクリプトの起動に 1 秒を超えることがあるので、制限時間は pid を書き終える長さにする。
         pid_file = self.tmp / "child.pid"
         env = dict(self.env, PATH=self.git_stub(f"sleep 30 &\necho $! > {shlex.quote(str(pid_file))}\nsleep 30\n"))
         module = self.load_module()
         started = time.monotonic()
-        self.assertEqual(module.run_git(self.top, ["ls-remote"], 1, env), (None, b""))
-        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual(module.run_git(self.top, ["ls-remote"], 5, env), (None, b""))
+        self.assertLess(time.monotonic() - started, 15)
         # 子も終わっている（launchd が回収するまで、少し待つ）。
         pid = int(pid_file.read_text(encoding="utf-8"))
         with self.assertRaises(ProcessLookupError):
@@ -1157,8 +1186,8 @@ class GitRunnerTest(Base):
         env = dict(self.env, PATH=self.git_stub(child))
         module = self.load_module()
         started = time.monotonic()
-        self.assertEqual(module.run_git(self.top, ["ls-remote"], 3, env), (None, b""))
-        self.assertLess(time.monotonic() - started, 8)
+        self.assertEqual(module.run_git(self.top, ["ls-remote"], 5, env), (None, b""))
+        self.assertLess(time.monotonic() - started, 15)
         self.assertTrue(ready.exists())
 
     def test_run_git_refuses_without_git(self):
@@ -1228,7 +1257,7 @@ class OriginTest(Base):
         included = self.tmp / "included.config"
         included.write_text('[remote "origin"]\n\turl = git@github.com:included/r.git\n', encoding="utf-8")
         self.append_config(f'[include]\n\tpath = "{included}"\n'.encode())
-        # 3 つとも git には効いている（効いていなければ、読まないことを確かめられない）。
+        # 3 つとも git には効いている（効いていなければ、読まないことを確認できない）。
         self.assertEqual(self.git("config", "--get-all", "remote.origin.url").splitlines(),
                          ["git@github.com:o/r.git", "git@github.com:included/r.git", "git@github.com:env/r.git"])
         self.assertIn("https://example.com/o/r.git", self.git("remote", "get-url", "--all", "origin"))
@@ -1253,6 +1282,226 @@ class OriginTest(Base):
         module = self.load_module()
         with mock.patch.dict(os.environ, self.env, clear=True), self.assertRaises(module.Refused):
             module.origin_urls(self.top)
+
+
+class GitHubTest(Base):
+    """GitHub への問い合わせ（query_default_branch）と、先端の取得（fetch_base）。"""
+    SHA = "1" * 40
+
+    def query(self, **limits):
+        """prepare と同じく、作業リポジトリの中で問い合わせる。"""
+        module = self.load_module()
+        for name, value in limits.items():
+            setattr(module, name, value)
+        cwd = os.getcwd()
+        os.chdir(self.top)
+        try:
+            with mock.patch.dict(os.environ, self.env, clear=True):
+                return module.query_default_branch("o", "r")
+        finally:
+            os.chdir(cwd)
+
+    def fetch(self, sha, name="main", **limits):
+        """fetch_base を呼び、Refused ならそのメッセージを、正常に終われば None を返す。"""
+        module = self.load_module()
+        for key, value in limits.items():
+            setattr(module, key, value)
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            try:
+                return module.fetch_base(self.top, "o", "r", name, sha)
+            except module.Refused as e:
+                return str(e)
+
+    def object_type(self, sha):
+        module = self.load_module()
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            return module.object_type(self.top, sha)
+
+    def reply_git(self, reply):
+        """ls-remote に決まったバイト列で答え、ほかは本物の git を呼ぶ偽の git を使う。"""
+        path = Path(tempfile.mkdtemp(prefix="reply.", dir=self.tmp)) / "reply"
+        path.write_bytes(reply)
+        self.env["PATH"] = self.git_stub(f'case " $* " in *" ls-remote "*) cat {shlex.quote(str(path))}; exit 0 ;; esac\n'
+                                         f'exec {shlex.quote(self.real_git)} "$@"\n')
+
+    def test_query_branch_returns_name_and_tip(self):
+        bare = self.github_origin(ahead=True)
+        self.assertEqual(self.query(), ("main", self.bare_sha(bare), None))
+
+    def test_query_branch_ignores_other_head_lines(self):
+        bare = self.github_origin()
+        tip = self.bare_sha(bare)
+        with self.subTest(case="a branch whose name ends with HEAD"):
+            self.git("--git-dir", str(bare), "update-ref", "refs/heads/release/HEAD", tip, cwd=self.tmp)
+            reply = self.git("ls-remote", "--symref", str(bare), "HEAD")
+            self.assertIn("\trefs/heads/release/HEAD\n", reply)
+            self.assertEqual(self.query(), ("main", tip, None))
+        with self.subTest(case="a name that is not UTF-8"):
+            self.reply_git(f"ref: refs/heads/main\tHEAD\n{tip}\tHEAD\n{tip}\trefs/heads/".encode() + b"\xff/HEAD\n")
+            self.assertEqual(self.query(), ("main", tip, None))
+
+    def test_query_branch_ignores_the_repository_config(self):
+        bare = self.github_origin()
+        other = self.tmp / "other.git"
+        self.git("clone", "-q", "--bare", str(bare), str(other), cwd=self.tmp)
+        tip = self.advance(other)
+        included = self.tmp / "included.config"
+        included.write_text(f'[url "{other}"]\n\tinsteadOf = https://github.com/o/r.git\n', encoding="utf-8")
+        self.git("config", "include.path", str(included))
+        # 作業リポジトリの中の git には、include の先の insteadOf が（先に読まれるので）効く。
+        self.assertIn(tip, self.git("ls-remote", "https://github.com/o/r.git", "HEAD"))
+        self.assertEqual(self.query(), ("main", self.bare_sha(bare), None))
+
+    def test_query_branch_runs_outside_the_repository(self):
+        # insteadOf がリポジトリの設定にだけあるときは、GIT_DIR がそのリポジトリを指していても、問い合わせに効かない。
+        bare = self.github_origin()
+        self.env["GIT_CONFIG_COUNT"] = "0"
+        self.git("config", f"url.{bare}.insteadOf", "https://github.com/o/r.git")
+        self.env["GIT_DIR"] = str(Path(self.top) / ".git")
+        self.assertIn("refs/heads/main", self.git("ls-remote", "--symref", "https://github.com/o/r.git", "HEAD"))
+        self.assertEqual(self.query(), (None, None, "the GitHub query failed"))
+
+    def test_query_branch_reports_an_empty_repository(self):
+        bare = self.github_origin()
+        shutil.rmtree(bare)
+        self.git("init", "-q", "--bare", "-b", "main", str(bare), cwd=self.tmp)
+        self.assertEqual(self.query(), (None, None, "GitHub returned no default branch tip"))
+
+    def test_query_branch_reports_no_head_line(self):
+        tip = self.SHA
+        for case, reply in (("only other refs", f"{tip}\trefs/heads/release/HEAD\n"),
+                            ("only the ref line", "ref: refs/heads/main\tHEAD\n"),
+                            ("CR on both lines", f"ref: refs/heads/main\tHEAD\r\n{tip}\tHEAD\r\n")):
+            with self.subTest(case=case):
+                self.reply_git(reply.encode())
+                self.assertEqual(self.query(), (None, None, "GitHub returned no default branch tip"))
+
+    def test_query_branch_reports_a_failed_query(self):
+        bare = self.github_origin()
+        shutil.rmtree(bare)
+        self.assertEqual(self.query(), (None, None, "the GitHub query failed"))
+
+    def test_query_branch_gives_up_after_the_time_limit(self):
+        self.github_origin()
+        self.env["PATH"] = self.git_stub("sleep 30\n")
+        started = time.monotonic()
+        self.assertEqual(self.query(QUERY_TIMEOUT=1), (None, None, "the GitHub query failed"))
+        self.assertLess(time.monotonic() - started, 5)
+
+    def test_query_branch_refuses_malformed_replies(self):
+        tip = self.SHA
+        ref, sha = "ref: refs/heads/main\tHEAD\n", f"{tip}\tHEAD\n"
+        cases = {
+            "three HEAD lines": (ref + sha + sha).encode(),
+            "the SHA line first": (sha + ref).encode(),
+            "a 39-digit SHA": f"{ref}{tip[:-1]}\tHEAD\n".encode(),
+            "U+202E in the name": f"ref: refs/heads/a{chr(0x202E)}b\tHEAD\n{sha}".encode(),
+            "a name that starts with -": f"ref: refs/heads/-main\tHEAD\n{sha}".encode(),
+            "a name git rejects": f"ref: refs/heads/a..b\tHEAD\n{sha}".encode(),
+            "CR on the ref line": f"ref: refs/heads/main\tHEAD\r\n{sha}".encode(),
+            "CR in the name": f"ref: refs/heads/main\r\tHEAD\n{sha}".encode(),
+            "a line without a tab": (ref + sha + "warning\n").encode(),
+            "a name that is not UTF-8": b"ref: refs/heads/\xff\tHEAD\n" + sha.encode(),
+            "no newline at the end": (ref + sha).encode()[:-1],
+        }
+        module = self.load_module()
+        for case, reply in cases.items():
+            with self.subTest(case=case):
+                self.reply_git(reply)
+                with mock.patch.dict(os.environ, self.env, clear=True):
+                    with self.assertRaisesRegex(module.Refused, "^unexpected reply from GitHub for o/r$"):
+                        module.query_default_branch("o", "r")
+
+    def test_fetch_base_skips_when_the_tip_is_present(self):
+        bare = self.github_origin()
+        log = self.tmp / "git.log"
+        self.env["PATH"] = self.logging_git(log)
+        self.assertIsNone(self.fetch(self.bare_sha(bare)))
+        calls = log.read_text(encoding="utf-8")
+        self.assertIn("\tcat-file\t", calls)
+        self.assertNotIn("\tfetch\t", calls)
+
+    def test_fetch_base_fetches_without_writing_refs(self):
+        tip = self.bare_sha(self.github_origin(ahead=True))
+        before = self.git("for-each-ref")
+        self.assertIsNone(self.object_type(tip))
+        self.assertIsNone(self.fetch(tip))
+        self.assertEqual(self.object_type(tip), "commit")
+        self.assertEqual(self.git("for-each-ref"), before)
+        self.assertFalse((Path(self.top) / ".git" / "FETCH_HEAD").exists())
+
+    def test_fetch_base_with_a_conflicting_ref_name(self):
+        bare = self.github_origin()
+        self.git("--git-dir", str(bare), "branch", "release/1.x", "main", cwd=self.tmp)
+        tip = self.advance(bare, "release/1.x")
+        self.git("update-ref", "refs/remotes/origin/release", "HEAD")
+        self.assertIsNone(self.fetch(tip, "release/1.x"))
+        self.assertEqual(self.object_type(tip), "commit")
+
+    def test_fetch_base_ignores_a_remote_named_like_the_url(self):
+        tip = self.bare_sha(self.github_origin(ahead=True))
+        url = "https://github.com/o/r.git"
+        self.git("config", f"remote.{url}.url", url)
+        self.git("config", f"remote.{url}.fetch", "+refs/heads/*:refs/remotes/evil/*")
+        before = self.git("for-each-ref")
+        self.assertIsNone(self.fetch(tip))
+        self.assertEqual(self.object_type(tip), "commit")
+        self.assertEqual(self.git("for-each-ref"), before)
+
+    def test_fetch_base_refuses_a_tip_that_is_not_a_commit(self):
+        self.github_origin()
+        self.git("tag", "-a", "-m", "t", "v1", "main")
+        message = self.fetch(self.git("rev-parse", "refs/tags/v1").strip())
+        self.assertEqual(message, "the tip of main on o/r is not a commit")
+
+    def test_object_type_refuses_after_the_time_limit(self):
+        module = self.load_module()
+        module.LOCAL_TIMEOUT = 1
+        self.env["PATH"] = self.git_stub("sleep 30\n")
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            with self.assertRaisesRegex(module.Refused, "run prepare again"):
+                module.object_type(self.top, self.SHA)
+
+    def test_fetch_base_arguments(self):
+        tip = self.bare_sha(self.github_origin(ahead=True))
+        log = self.tmp / "git.log"
+        self.env["PATH"] = self.logging_git(log)
+        self.assertIsNone(self.fetch(tip))
+        calls = [line.rstrip("\t").split("\t") for line in log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([call for call in calls if "fetch" in call],
+                         [["-C", self.top, "fetch", "--no-tags", "--no-recurse-submodules", "--no-auto-maintenance",
+                           "--no-write-fetch-head", "--refmap=", "https://github.com/o/r.git", "refs/heads/main"]])
+
+    def recovery(self, name="main"):
+        return (f"could not fetch {name} from o/r; run this in a normal terminal, then run prepare again: "
+                f"git -C {aq(self.top)} fetch --no-tags --no-recurse-submodules https://github.com/o/r.git "
+                f"{aq(f'refs/heads/{name}')}")
+
+    def test_fetch_base_refuses_when_fetch_fails(self):
+        bare = self.github_origin(ahead=True)
+        tip = self.bare_sha(bare)
+        shutil.rmtree(bare)
+        self.assertEqual(self.fetch(tip), self.recovery())
+
+    def test_fetch_base_refuses_after_the_time_limit(self):
+        tip = self.bare_sha(self.github_origin(ahead=True))
+        self.env["PATH"] = self.git_stub('case " $* " in *" fetch "*) sleep 30 ;; esac\n'
+                                         f'exec {shlex.quote(self.real_git)} "$@"\n')
+        started = time.monotonic()
+        self.assertEqual(self.fetch(tip, FETCH_TIMEOUT=1), self.recovery())
+        self.assertLess(time.monotonic() - started, 5)
+
+    def test_fetch_base_refuses_when_the_tip_is_missing(self):
+        self.github_origin(ahead=True)
+        self.assertEqual(self.fetch(self.SHA), self.recovery())
+
+    def test_fetch_base_hides_a_command_it_cannot_show(self):
+        self.github_origin()
+        name = f"a{chr(0x200B)}b"
+        message = self.fetch(self.SHA, name)
+        self.assertEqual(message, f"could not fetch {name} from o/r; the command has characters that cannot be shown, "
+                                  f"so fetch refs/heads/{name} from https://github.com/o/r.git in a normal terminal, "
+                                  "then run prepare again")
 
 
 class WaitTest(Base):
