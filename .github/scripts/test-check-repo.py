@@ -130,6 +130,9 @@ OBSIDIAN_DENY_WRITE = ["/**/.obsidian", "~/Obsidian/*/.gitignore"]
 OBSIDIAN_DENY_READ = ["/**/.obsidian/plugins"]
 OBSIDIAN_DENY = ["Edit(//**/.obsidian/**)", "Read(//**/.obsidian/plugins/**)"]
 OBSIDIAN_ASK = ["Edit(~/Obsidian/*/.gitignore)"]
+APP_DATA_DENY_READ = ["~/Library/Containers", "~/Library/Group Containers", "~/Library/Application Support/1Password"]
+APP_DATA_DENY = ["Read(~/Library/Containers/**)", "Read(~/Library/Group Containers/**)",
+                 "Read(~/Library/Application Support/1Password/**)"]
 CODEX_DIR_DENY_WRITE = ["/**/.codex", "~/dotfiles/codex"]
 CODEX_DIR_DENY = ["Edit(//**/.codex/**)"]
 CODEX_DIR_ASK = ["Edit(~/dotfiles/codex/**)"]
@@ -277,7 +280,7 @@ def settings():
         "permissions": {
             "allow": [f"Bash({c})" for c in WRAPPER_COMMANDS] + CODEX_HANDOFF_RULES + list(CONNECTOR_READS),
             "deny": list(DENY_PUSH) + CRIT_DENY + LIMA_DENY + EDIT_DENY + MISE_EDIT_DENY + PLAYWRIGHT_DENY + OBSIDIAN_DENY
-                    + CODEX_DIR_DENY + [CODEX_HANDOFF_EDIT_DENY] + CONNECTOR_DENY + [NPM_CACHE_EDIT_DENY],
+                    + CODEX_DIR_DENY + [CODEX_HANDOFF_EDIT_DENY] + CONNECTOR_DENY + [NPM_CACHE_EDIT_DENY] + APP_DATA_DENY,
             "ask": list(MISE_ASK) + EDIT_ASK + MISE_EDIT_ASK + OBSIDIAN_ASK + CODEX_DIR_ASK,
             "blockWritesOutsideWorkingDirectories": True,
             "additionalDirectories": ["~/.gstack/projects"],
@@ -289,7 +292,8 @@ def settings():
             "excludedCommands": list(WRAPPER_COMMANDS),
             "filesystem": {
                 "allowWrite": ["~/.gstack/projects"],
-                "denyRead": CRIT_DENY_READ + LIMA_DENY_READ + PLAYWRIGHT_DENY_READ + OBSIDIAN_DENY_READ,
+                "denyRead": CRIT_DENY_READ + LIMA_DENY_READ + PLAYWRIGHT_DENY_READ + OBSIDIAN_DENY_READ
+                            + APP_DATA_DENY_READ,
                 "denyWrite": list(MISE_DENY_WRITE) + PLAYWRIGHT_DENY_WRITE + OBSIDIAN_DENY_WRITE + CODEX_DIR_DENY_WRITE
                              + [CODEX_HANDOFF_MARKERS] + CRIT_DENY_WRITE + [NPM_CACHE],
             },
@@ -1458,6 +1462,136 @@ class CheckRepoTests(unittest.TestCase):
                 data["permissions"]["ask"].remove(rule)
                 self.write_settings(data)
                 self.assert_fails("FAIL obsidian-vault", f"permissions.ask lacks {rule}")
+
+    # KAD-243: アプリのコンテナと 1Password のアプリのデータ。節の行の集合を比べる（断片の一致では、ほかの項目の行にも
+    # 一致するため）。
+    def app_data_lines(self):
+        """check-repo.py を動かし、app-data の節が FAIL であることを確かめて、その節の行（字下げを除く）の集合を返す。"""
+        code, out = self.check()
+        self.assertEqual(code, 1, out)
+        section = check_section(out, "app-data")
+        self.assertTrue(section.startswith("FAIL app-data\n"), out)
+        return {line.removeprefix("  ").removesuffix("\n") for line in section.splitlines(keepends=True)[1:]}
+
+    def test_missing_app_data_deny_read_fails(self):
+        for path in APP_DATA_DENY_READ:
+            with self.subTest(path=path):
+                data = settings()
+                data["sandbox"]["filesystem"]["denyRead"].remove(path)
+                self.write_settings(data)
+                self.assertEqual(self.app_data_lines(),
+                                 {f"claude/settings.json: sandbox.filesystem.denyRead lacks {path}"})
+
+    def test_missing_app_data_deny_fails(self):
+        # denyRead は Read ツールの呼び出しを拒否しないので、Read の deny の規則も要る。
+        for rule in APP_DATA_DENY:
+            with self.subTest(rule=rule):
+                data = settings()
+                data["permissions"]["deny"].remove(rule)
+                self.write_settings(data)
+                self.assertEqual(self.app_data_lines(), {f"claude/settings.json: permissions.deny lacks {rule}"})
+
+    def test_app_data_trailing_slash_fails(self):
+        # 項目は完全一致で照らす。末尾の / を付けた項目は、項目がないとみなす。
+        for path in APP_DATA_DENY_READ:
+            with self.subTest(path=path):
+                data = settings()
+                deny_read = data["sandbox"]["filesystem"]["denyRead"]
+                deny_read[deny_read.index(path)] = path + "/"
+                self.write_settings(data)
+                self.assertEqual(self.app_data_lines(),
+                                 {f"claude/settings.json: sandbox.filesystem.denyRead lacks {path}"})
+
+    def test_app_data_missing_keys_fail(self):
+        # キーがなければ空の配列とみなすので、3 項目か 3 規則がないことになる。
+        read_lines = {f"claude/settings.json: sandbox.filesystem.denyRead lacks {path}" for path in APP_DATA_DENY_READ}
+        deny_lines = {f"claude/settings.json: permissions.deny lacks {rule}" for rule in APP_DATA_DENY}
+        cases = (("sandbox.filesystem.denyRead", lambda data: data["sandbox"]["filesystem"].pop("denyRead"), read_lines),
+                 ("sandbox.filesystem", lambda data: data["sandbox"].pop("filesystem"), read_lines),
+                 ("sandbox", lambda data: data.pop("sandbox"), read_lines),
+                 ("permissions.deny", lambda data: data["permissions"].pop("deny"), deny_lines))
+        for key, remove, expected in cases:
+            with self.subTest(key=key):
+                data = settings()
+                remove(data)
+                self.write_settings(data)
+                self.assertEqual(self.app_data_lines(), expected)
+
+    def test_app_data_allow_read_fails(self):
+        # allowRead は、denyRead がブロックする場所の中の読み取りを許可し直す。glob は解釈せず、形で失敗にする。
+        for path in ("~/Library/Containers", "~/Library/Group Containers/x", "~/Library/Application Support/1Password/x",
+                     "~/library/group containers", "~/Library/./Containers/x", "~/Library/Caches/../Containers",
+                     "~/Library/Caches/x", "~/**", "~/*/Containers", "/**/Group Containers",
+                     "/Users/example/Library/Containers/x", "~/../example/Library/Containers",
+                     "~//Library/Containers/x", "~///Library/Group Containers/x", "~//../example/Library/Containers",
+                     "~/{Library,x}/Containers", "~/Library{,}/Containers", "~/Li\\brary/Containers",
+                     "~/Library]/Containers"):
+            with self.subTest(path=path):
+                data = settings()
+                data["sandbox"]["filesystem"]["allowRead"] = [path]
+                self.write_settings(data)
+                self.assertEqual(self.app_data_lines(),
+                                 {"claude/settings.json: sandbox.filesystem.allowRead[0] may reopen app data under ~/Library"})
+
+    def test_app_data_wrong_types_fail(self):
+        # 型の誤りがあるキーは照らさない（オブジェクトを反復すると、キーだけが見えて照合が通る）。
+        def set_sandbox(data):
+            data["sandbox"] = "x"
+
+        def set_filesystem(data):
+            data["sandbox"]["filesystem"] = "x"
+
+        def set_permissions(data):
+            data["permissions"] = "x"
+
+        def set_key(*keys):
+            def change(data):
+                *parents, last = keys
+                parent = data
+                for key in parents:
+                    parent = parent[key]
+                parent[last] = {}
+            return change
+
+        def append_number(*keys):
+            def change(data):
+                value = data
+                for key in keys:
+                    value = value.setdefault(key, [])
+                value.append(1)
+                return len(value) - 1
+            return change
+
+        cases = [
+            (set_sandbox, "claude/settings.json: sandbox is not an object"),
+            (set_filesystem, "claude/settings.json: sandbox.filesystem is not an object"),
+            (set_permissions, "claude/settings.json: permissions is not an object"),
+            (set_key("sandbox", "filesystem", "denyRead"), "claude/settings.json: sandbox.filesystem.denyRead is not a list"),
+            (set_key("permissions", "deny"), "claude/settings.json: permissions.deny is not a list"),
+            (set_key("sandbox", "filesystem", "allowRead"), "claude/settings.json: sandbox.filesystem.allowRead is not a list"),
+        ]
+        for change, line in cases:
+            with self.subTest(line=line):
+                data = settings()
+                change(data)
+                self.write_settings(data)
+                self.assertEqual(self.app_data_lines(), {line})
+        for keys, name in ((("sandbox", "filesystem", "denyRead"), "sandbox.filesystem.denyRead"),
+                           (("permissions", "deny"), "permissions.deny"),
+                           (("sandbox", "filesystem", "allowRead"), "sandbox.filesystem.allowRead")):
+            with self.subTest(name=name):
+                data = settings()
+                index = append_number(*keys)(data)
+                self.write_settings(data)
+                self.assertEqual(self.app_data_lines(), {f"claude/settings.json: {name}[{index}] is not a string"})
+
+    def test_unrelated_allow_read_passes(self):
+        # ~/Library そのもの、~/Library の外、ホームの外のパスは通す。
+        data = settings()
+        data["sandbox"]["filesystem"]["allowRead"] = ["~/Library", "~/.config/x", "/opt/homebrew"]
+        self.write_settings(data)
+        code, out = self.check()
+        self.assertEqual(check_section(out, "app-data"), "PASS app-data\n", out)
 
     def test_missing_codex_dir_deny_write_fails(self):
         # Codex は trusted なリポジトリの .codex/ と ~/.codex/ を sandbox の外で読み、設定・フック・MCP のサーバーを動かす。
