@@ -1184,6 +1184,77 @@ class GitRunnerTest(Base):
         self.assertEqual([k for k in repo if k in query], [])
 
 
+class OriginTest(Base):
+    """origin の URL の読み取りと、GitHub のリポジトリへの変換。"""
+
+    def origin_urls(self):
+        module = self.load_module()
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            return module.origin_urls(self.top)
+
+    def append_config(self, data):
+        with (Path(self.top) / ".git" / "config").open("ab") as f:
+            f.write(data)
+
+    def test_github_repo_accepts_three_forms(self):
+        module = self.load_module()
+        for url in ("git@github.com:o/r", "git@github.com:o/r.git", "ssh://git@github.com/o/r",
+                    "ssh://git@github.com/o/r.git", "https://github.com/o/r", "https://github.com/o/r.git"):
+            with self.subTest(url=url):
+                self.assertEqual(module.github_repo(url), ("o", "r"))
+
+    def test_github_repo_rejects_other_forms(self):
+        module = self.load_module()
+        # 末尾の /、http://、git@ のない形、ポート、3 階層、owner の先頭の _ と -、ホストの大文字、改行、空の repo、
+        # . と ..、.git を外すと空か . になる repo、空の文字列
+        for url in ("https://github.com/o/r/", "http://github.com/o/r", "github.com:o/r",
+                    "ssh://git@github.com:22/o/r", "git@github.com:o/r/x", "git@github.com:_o/r",
+                    "git@github.com:-o/r", "git@GitHub.com:o/r", "git@github.com:o/r\n", "git@github.com:o/",
+                    "git@github.com:o/.", "git@github.com:o/..", "git@github.com:o/.git", "git@github.com:o/..git", ""):
+            with self.subTest(url=url):
+                self.assertIsNone(module.github_repo(url))
+
+    def test_github_repo_keeps_case(self):
+        module = self.load_module()
+        self.assertEqual(module.github_repo("git@github.com:Kado-Ta/Dotfiles.git"), ("Kado-Ta", "Dotfiles"))
+        # GitHub の管理対象ユーザーの名前には _ が入る。
+        self.assertEqual(module.github_repo("git@github.com:o-x_y/r.git"), ("o-x_y", "r"))
+
+    def test_origin_urls_reads_only_the_repository_config(self):
+        self.assertEqual(self.origin_urls(), [])
+        self.git("remote", "add", "origin", "git@github.com:o/r.git")
+        self.add_env_config("remote.origin.url", "git@github.com:env/r.git")
+        self.add_env_config("url.https://example.com/.insteadOf", "git@github.com:")
+        included = self.tmp / "included.config"
+        included.write_text('[remote "origin"]\n\turl = git@github.com:included/r.git\n', encoding="utf-8")
+        self.append_config(f'[include]\n\tpath = "{included}"\n'.encode())
+        # 3 つとも git には効いている（効いていなければ、読まないことを確かめられない）。
+        self.assertEqual(self.git("config", "--get-all", "remote.origin.url").splitlines(),
+                         ["git@github.com:o/r.git", "git@github.com:included/r.git", "git@github.com:env/r.git"])
+        self.assertIn("https://example.com/o/r.git", self.git("remote", "get-url", "--all", "origin"))
+        self.assertEqual(self.origin_urls(), ["git@github.com:o/r.git"])
+
+    def test_origin_urls_returns_every_value(self):
+        self.git("config", "--add", "remote.origin.url", "git@github.com:o/r.git")
+        self.git("config", "--add", "remote.origin.url", "")
+        self.assertEqual(self.origin_urls(), ["git@github.com:o/r.git", ""])
+
+    def test_origin_urls_keeps_a_value_with_a_newline(self):
+        self.append_config(b'[remote "origin"]\n\turl = "git@github.com:o/r\\nx"\n')
+        self.assertEqual(self.origin_urls(), ["git@github.com:o/r\nx"])
+
+    def test_origin_urls_empties_a_non_utf8_value(self):
+        self.append_config(b'[remote "origin"]\n\turl = git@github.com:o/\xff\n')
+        self.assertEqual(self.origin_urls(), [""])
+
+    def test_origin_urls_refuses_a_broken_config(self):
+        self.git("remote", "add", "origin", "git@github.com:o/r.git")
+        self.append_config(b'[remote "broken\n')
+        module = self.load_module()
+        with mock.patch.dict(os.environ, self.env, clear=True), self.assertRaises(module.Refused):
+            module.origin_urls(self.top)
+
+
 class WaitTest(Base):
     def test_wait_returns_after_all_markers(self):
         self.write_state("2026-11-28T09:30:00.000Z", mode="full")

@@ -60,6 +60,9 @@ AGENTS_NAMES = ("AGENTS.override.md", "AGENTS.md")
 # pathspec の解釈を変える環境変数。照会の pathspec の magic を外したり、照会を失敗させたりする。
 PATHSPEC_ENV = ("GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS")
 EARLIEST = datetime.min.replace(tzinfo=timezone.utc)
+# GitHub のリポジトリとして受け付ける origin の URL。ほかの形は、問い合わせ先を決められないものとして扱う。
+GITHUB_URL = re.compile(r"(?:git@github\.com:|ssh://git@github\.com/|https://github\.com/)"
+                        r"([A-Za-z0-9][A-Za-z0-9_-]{0,38})/([A-Za-z0-9._-]+)")
 
 
 class Refused(Exception):
@@ -112,6 +115,35 @@ def fetch_env():
 def query_env():
     """/ で動かす git の環境。作業リポジトリの設定を読ませないよう、リポジトリを指す環境変数も除く。"""
     return {k: v for k, v in fetch_env().items() if k not in ("GIT_DIR", "GIT_COMMON_DIR")}
+
+
+def origin_urls(top):
+    """リポジトリの設定（.git/config）に書かれた origin の URL を、書かれたとおりにすべて返す。環境変数の設定・include の先・
+    グローバルの設定は読まず、insteadOf も適用しない。UTF-8 でない値は空の文字列にする（GitHub の URL とみなさせない）。"""
+    code, out = run_git(top, ["config", "--local", "--no-includes", "-z", "--get-all", "remote.origin.url"],
+                        LOCAL_TIMEOUT, dict(os.environ))
+    if code == 1:
+        return []
+    if code != 0:
+        raise Refused("cannot read remote.origin.url from the repository config")
+    urls = []
+    for value in out.split(b"\0")[:-1]:
+        try:
+            urls.append(value.decode("utf-8"))
+        except UnicodeDecodeError:
+            urls.append("")
+    return urls
+
+
+def github_repo(url):
+    """GitHub の URL なら (owner, repo) を、そうでなければ None を返す。大文字と小文字は変えない。"""
+    m = GITHUB_URL.fullmatch(url)
+    if not m:
+        return None
+    owner, repo = m.group(1), m.group(2)
+    if repo.endswith(".git"):
+        repo = repo[:-len(".git")]
+    return None if repo in ("", ".", "..") else (owner, repo)
 
 
 def breaks_lines(text):
