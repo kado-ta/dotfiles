@@ -1483,6 +1483,14 @@ class GitHubTest(Base):
         shutil.rmtree(bare)
         self.assertEqual(self.fetch(tip), self.recovery())
 
+    def test_fetch_base_refuses_when_fetch_fails_after_storing_the_tip(self):
+        # fetch が先端を書いた後に失敗しても、取得できたとみなさない。
+        tip = self.bare_sha(self.github_origin(ahead=True))
+        self.env["PATH"] = self.git_stub(f'case " $* " in *" fetch "*) {shlex.quote(self.real_git)} "$@"; exit 1 ;; esac\n'
+                                         f'exec {shlex.quote(self.real_git)} "$@"\n')
+        self.assertEqual(self.fetch(tip), self.recovery())
+        self.assertEqual(self.object_type(tip), "commit")
+
     def test_fetch_base_refuses_after_the_time_limit(self):
         tip = self.bare_sha(self.github_origin(ahead=True))
         self.env["PATH"] = self.git_stub('case " $* " in *" fetch "*) sleep 30 ;; esac\n'

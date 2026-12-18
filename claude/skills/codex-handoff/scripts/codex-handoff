@@ -198,9 +198,10 @@ def fetch_base(top, owner, repo, name, sha):
     kind = object_type(top, sha)
     if kind is None:
         # 空の --refmap= がないと、URL と同じ名前の remote の設定で ref が書かれる。
-        run_git(top, ["fetch", "--no-tags", "--no-recurse-submodules", "--no-auto-maintenance", "--no-write-fetch-head",
-                      "--refmap=", github_url(owner, repo), f"refs/heads/{name}"], FETCH_TIMEOUT, fetch_env())
-        kind = object_type(top, sha)
+        code, _ = run_git(top, ["fetch", "--no-tags", "--no-recurse-submodules", "--no-auto-maintenance",
+                                "--no-write-fetch-head", "--refmap=", github_url(owner, repo), f"refs/heads/{name}"],
+                          FETCH_TIMEOUT, fetch_env())
+        kind = object_type(top, sha) if code == 0 else None
     if kind == "commit":
         return
     if kind is not None:
