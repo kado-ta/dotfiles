@@ -1130,7 +1130,7 @@ Claude Code から Terraform の検査を実行するためのラッパー。Ter
 | 検査の profile | `cc-tf-check.sb`。ランナーが terraform に適用する Seatbelt の profile |
 | 対象のリポジトリ | Terraform の構成を持ち、許可の設定ファイルに書いたリポジトリ |
 | 構成のディレクトリ | 対象のリポジトリの中で、Terraform の構成のファイル（`.tf`・`.tftest.hcl`・`.terraform.lock.hcl` など）を置くディレクトリ |
-| 許可の設定ファイル | `/usr/local/etc/claude-tf/config`。対象のリポジトリと terraform の版を書いた、root が所有するファイル |
+| 許可の設定ファイル | `/usr/local/etc/claude-tf/config`。対象のリポジトリと terraform のバージョンを書いた、root が所有するファイル |
 | 実行ディレクトリ | ランナーが実行のたびに `/private/tmp/tfc.*` に作り、終わったら削除するディレクトリ |
 
 インストール先は次のとおり。どれもリポジトリの外にあり、root が所有する。
@@ -1158,10 +1158,10 @@ Claude は、次の順で Terraform の検査を実行する。
    /usr/local/libexec/claude-tf/cc-tf-check
    ```
 
-4. Claude は、出力の最後の行を読む。terraform の出力は、行ごとに先頭に `| ` が付いて出る。最後の行は次の形で、`stages=` の 4 つの値は、段 1〜4 の順に、`pass`（合格）・`fail`（不合格）・`not-run`（未実施）のどれかである。`terraform=` は段 1 が返した版で、段 1 が版を返さなかったときは空になる。後ろの 3 つは、インストールした 3 つのファイルの SHA-256 である。
+4. Claude は、出力の最後の行を読む。terraform の出力は、行ごとに先頭に `| ` が付いて出る。最後の行は次の形で、`stages=` の 4 つの値は、段 1〜4 の順に、`pass`（合格）・`fail`（不合格）・`not-run`（未実施）のどれかである。`terraform=` は段 1 が返したバージョンで、段 1 がバージョンを返さなかったときは空になる。後ろの 3 つは、インストールした 3 つのファイルの SHA-256 である。
 
    ```text
-   cc-tf-check: commit=<SHA> stages=pass,pass,pass,pass terraform=<版> cc-tf-check=<SHA-256> cc-tf-runner=<SHA-256> cc-tf-check.sb=<SHA-256>
+   cc-tf-check: commit=<SHA> stages=pass,pass,pass,pass terraform=<バージョン> cc-tf-check=<SHA-256> cc-tf-runner=<SHA-256> cc-tf-check.sb=<SHA-256>
    ```
 
 ラッパーの終了コードは次の 3 つである。
@@ -1187,7 +1187,7 @@ Claude は、次の順で Terraform の検査を実行する。
 - 構成は、registry のモジュールと、構成のディレクトリの外のローカルのモジュール（`../modules/x` など）を使えない。ランナーは通信を許可せず、ラッパーは構成のディレクトリだけを渡すので、段 2 が不合格になる。
 - 構成のディレクトリにテストのファイル（`.tftest.hcl`）が 1 つもなくても、段 4 は合格する。
 - 構成のディレクトリの中のファイルとディレクトリの名前は、`/` で区切った各部分を、英数字と `._+-` だけでできた 100 文字以下の名前にする。`work/` を前に付けた全体は 255 文字以下にする。大文字と小文字だけが違う名前を置かない。ほかの名前があれば、ラッパーは中止する。
-- 対象のリポジトリの最上位の `mise.toml` は、次の形で書く。ラッパーは、TOML を読むライブラリを使わず、決まった形の行だけから terraform の版を読むので、ほかの書き方では中止する（理由のコード `bad-mise`）。
+- 対象のリポジトリの最上位の `mise.toml` は、次の形で書く。ラッパーは、TOML を読むライブラリを使わず、決まった形の行だけから terraform のバージョンを読むので、ほかの書き方では中止する（理由のコード `bad-mise`）。
   - UTF-8 で 64 KiB 以下にし、NUL・CR・複数行の文字列（`"""`・`'''`）を使わない。
   - 表の見出しは、`[名前]` か `[[名前]]` の形の行にする。名前には英数字と `_.-` だけを使い、引用符・空白・行末のコメントを付けない。
   - `[tools]` の見出しをちょうど 1 つ置き、`[tools.<名前>]`・`[[tools]]` を使わない。最初の見出しより前に `tools` を書かない。
@@ -1258,7 +1258,7 @@ Claude は、次の順で Terraform の検査を実行する。
    sudo install -o root -g wheel -m 0755 claude/bin/cc-tf-check /usr/local/libexec/claude-tf/cc-tf-check
    ```
 
-3. 人間は、terraform 本体を releases.hashicorp.com から取得し、HashiCorp の公式の手順で確認してから、インストールする。HashiCorp は zip に署名せず、zip の SHA-256 を書いた `SHA256SUMS` に PGP の鍵で署名している。macOS の実行ファイルには、Apple の Developer ID で code sign している。`v=` には、許可の設定ファイルの `terraform_version` に書く版を書く。`arch` は、ラッパーと同じく `sysctl` の `hw.optional.arm64` で決める。Rosetta の下で動くシェルでは、Apple Silicon の Mac でも `uname -m` が `x86_64` を返すためである。鍵は、ふだんの鍵の束を変えないように、一時のディレクトリの `GNUPGHOME` に取り込む。gpg は `bin/.Brewfile` の `gnupg` のものを使う。
+3. 人間は、terraform 本体を releases.hashicorp.com から取得し、HashiCorp の公式の手順で確認してから、インストールする。HashiCorp は zip に署名せず、zip の SHA-256 を書いた `SHA256SUMS` に PGP の鍵で署名している。macOS の実行ファイルには、Apple の Developer ID で code sign している。`v=` には、許可の設定ファイルの `terraform_version` に書くバージョンを書く。`arch` は、ラッパーと同じく `sysctl` の `hw.optional.arm64` で決める。Rosetta の下で動くシェルでは、Apple Silicon の Mac でも `uname -m` が `x86_64` を返すためである。鍵は、ふだんの鍵の束を変えないように、一時のディレクトリの `GNUPGHOME` に取り込む。gpg は `bin/.Brewfile` の `gnupg` のものを使う。
 
    ```sh
    v=<版>
@@ -1337,7 +1337,7 @@ Terraform の検査を使わない Mac では、人間は 2 の 3 つのファ�
 | `git_common_dir` | 対象のリポジトリの共通の `.git` のディレクトリの実パス。`/` で始まり、symlink を解決したもの。`/bin/realpath "$(git -C <対象のリポジトリ> rev-parse --path-format=absolute --git-common-dir)"` が出すパス |
 | `github` | origin の `<OWNER>/<REPO>`。ラッパーは、origin の URL が 1 つだけで、`git@github.com:<OWNER>/<REPO>.git` と完全一致することを確認する |
 | `config_dir` | 構成のディレクトリ。リポジトリの最上位からの相対パスで、`/` で区切った各部分は、英数字と `._+-` だけでできた 100 文字以下の名前で、`.`・`..` でない |
-| `terraform_version` | `<数>.<数>.<数>` の形の版。インストールした terraform の版と同じにする。ラッパーは、対象のリポジトリの最上位の `mise.toml` の `[tools]` の `terraform = "<版>"` が、この版と一致することを確認する |
+| `terraform_version` | `<数>.<数>.<数>` の形のバージョン。インストールした terraform のバージョンと同じにする。ラッパーは、対象のリポジトリの最上位の `mise.toml` の `[tools]` の `terraform = "<版>"` が、このバージョンと一致することを確認する |
 
 次のどれかがあれば、ラッパーは中止する。
 
@@ -1362,7 +1362,7 @@ sudo install -o root -g wheel -m 0644 "$t" /usr/local/etc/claude-tf/config
 
 ### 更新するとき
 
-- ラッパー・ランナー・検査の profile のどれかを変えたら、人間は、[インストール](#cc-tf-check-install)の 1・2・5・6 をやり直す。terraform の版を変えるときは、人間は、3〜6 をやり直す。許可の設定ファイルの `terraform_version` と、対象のリポジトリの `mise.toml` の版も変える。
+- ラッパー・ランナー・検査の profile のどれかを変えたら、人間は、[インストール](#cc-tf-check-install)の 1・2・5・6 をやり直す。terraform のバージョンを変えるときは、人間は、3〜6 をやり直す。許可の設定ファイルの `terraform_version` と、対象のリポジトリの `mise.toml` のバージョンも変える。
 - 人間は、検査の実行中にはインストールし直さない。`pgrep -u _tfcheck` が何も出さないことを確認してからインストールする。
 - macOS を更新したら、人間は `mise run tf:profile-test` をやり直す。検査の profile は、terraform の起動に要る macOS の規則に依存する。macOS の更新でその規則が変わると、段が失敗する。
 
