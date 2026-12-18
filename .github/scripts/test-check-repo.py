@@ -29,7 +29,9 @@ WRAPPER_COMMANDS = [
     "/usr/local/libexec/claude-push/cc-safe-pr edit",
     "/usr/local/libexec/claude-crit/cc-crit review",
     "/usr/local/libexec/claude-crit/cc-crit reply",
+    "/usr/local/libexec/claude-tf/cc-tf-check",
 ]
+SUDO_DENY = "Bash(sudo *)"
 CODEX_HANDOFF = "~/.claude/skills/codex-handoff/scripts/codex-handoff"
 CODEX_HANDOFF_RULES = [f"Bash({CODEX_HANDOFF} {args})"
                        for args in ("prepare review", "prepare full", "prepare challenge", "wait", "result")]
@@ -280,7 +282,8 @@ def settings():
         "permissions": {
             "allow": [f"Bash({c})" for c in WRAPPER_COMMANDS] + CODEX_HANDOFF_RULES + list(CONNECTOR_READS),
             "deny": list(DENY_PUSH) + CRIT_DENY + LIMA_DENY + EDIT_DENY + MISE_EDIT_DENY + PLAYWRIGHT_DENY + OBSIDIAN_DENY
-                    + CODEX_DIR_DENY + [CODEX_HANDOFF_EDIT_DENY] + CONNECTOR_DENY + [NPM_CACHE_EDIT_DENY] + APP_DATA_DENY,
+                    + CODEX_DIR_DENY + [CODEX_HANDOFF_EDIT_DENY] + CONNECTOR_DENY + [NPM_CACHE_EDIT_DENY, SUDO_DENY]
+                    + APP_DATA_DENY,
             "ask": list(MISE_ASK) + EDIT_ASK + MISE_EDIT_ASK + OBSIDIAN_ASK + CODEX_DIR_ASK,
             "blockWritesOutsideWorkingDirectories": True,
             "additionalDirectories": ["~/.gstack/projects"],
@@ -1146,6 +1149,33 @@ class CheckRepoTests(unittest.TestCase):
         data["sandbox"]["excludedCommands"].remove("/usr/local/libexec/claude-crit/cc-crit reply")
         self.write_settings(data)
         self.assert_fails("FAIL push-permissions")
+
+    def test_push_permissions_without_tf_check_exclusion_fails(self):
+        data = settings()
+        data["sandbox"]["excludedCommands"].remove("/usr/local/libexec/claude-tf/cc-tf-check")
+        self.write_settings(data)
+        self.assert_fails("FAIL push-permissions", "sandbox.excludedCommands is")
+
+    def test_push_permissions_without_tf_check_allow_fails(self):
+        data = settings()
+        data["permissions"]["allow"].remove("Bash(/usr/local/libexec/claude-tf/cc-tf-check)")
+        self.write_settings(data)
+        self.assert_fails("FAIL push-permissions", "permissions.allow has wrapper rules")
+
+    def test_push_permissions_without_sudo_deny_fails(self):
+        # sudoers の 1 行で、人間の uid はパスワードなしで検査用アカウントのランナーを起動できる。
+        data = settings()
+        data["permissions"]["deny"].remove(SUDO_DENY)
+        self.write_settings(data)
+        self.assert_fails("FAIL push-permissions", f"permissions.deny lacks {SUDO_DENY}")
+
+    def test_push_permissions_sudo_allow_fails(self):
+        for rule in (SUDO_DENY, "Bash(/usr/bin/sudo -n -u _tfcheck *)", "Bash(/usr/bin/sudo *)"):
+            with self.subTest(rule=rule):
+                data = settings()
+                data["permissions"]["allow"].append(rule)
+                self.write_settings(data)
+                self.assert_fails("FAIL push-permissions", f"permissions.allow has {rule}, which")
 
     def test_missing_cc_crit_deny_read_fails(self):
         # crit がレビュー中のファイルを書き出す ~/.cc-crit を、Claude の sandbox から読ませない。

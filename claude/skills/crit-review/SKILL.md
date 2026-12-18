@@ -61,7 +61,7 @@ Plan Mode の plan のレビューは、Crit プラグインの hook が ExitPla
 
 ## 5. 次のラウンド
 
-1 の依頼ファイルを同じ内容で書き直し、2 をもう一度実行する。同じ daemon につながり、次の Finish Review まで待つ。コメントなしで Finish されたら終わり。
+1 の依頼ファイルを同じ内容で書き直し、2 をもう一度実行する。同じ daemon に接続し、次の Finish Review まで待つ。コメントなしで Finish されたら終わり。
 
 <a name="push-review"></a>
 
@@ -108,8 +108,8 @@ Plan Mode の plan のレビューは、Crit プラグインの hook が ExitPla
   - `file names crit cannot show`: UTF-8 でない名前、NFC でない名前、制御文字を含む名前、「:」で始まる名前は、crit の画面で中身を取り損ねるので、人間がターミナルで push する。
   - `files crit does not show`: crit は拡張子（`.svg`・`.png`・`.pdf`・`.bin`・`.zip` など）だけで画面からファイルを除外するので、その拡張子のファイルを追加するか変える push は、人間がターミナルで push する。
   - `empty directories (empty trees) cannot be pushed from Claude`: 空のディレクトリ（空のツリー）は名前だけが公開され、画面にも一覧にも出ないので、人間がターミナルで push する。通常の `git add` では作られない。
-  - `the previous Crit approval could not be removed`: 前の承認の記録を消せなかった。`~/.cc-crit/approvals` の状態を人間に確認してもらう。
+  - `the previous Crit approval could not be removed`: 前の承認の記録を削除できなかった。`~/.cc-crit/approvals` の状態を人間に確認してもらう。
   - `.cc-crit-push is reserved`: その名前のディレクトリ（大文字・小文字、全角、記号や空白だけが違う名前も。base から残っているものも）は、push のレビューの一覧のために空けておく。
-  - `adding the listing changes how crit pairs renames`: 一覧のファイルが、範囲で消したファイルの名前の変更の相手に組まれるなどして、画面のファイルが一覧と合わなくなる。人間がターミナルで push する。
-  - `cc-safe-push and cc-safe-pr must be installed`: 2 つのラッパーが `/usr/local/libexec/claude-push/` に入っていない。
+  - `adding the listing changes how crit pairs renames`: 一覧のファイルが、範囲で削除したファイルの名前の変更の相手に組まれるなどして、画面のファイルが一覧と合わなくなる。人間がターミナルで push する。
+  - `cc-safe-push and cc-safe-pr must be installed`: 2 つのラッパーが `/usr/local/libexec/claude-push/` にインストールされていない。
 - `cc-safe-push`・`cc-safe-pr` の拒否で `open the push review` と出た: 承認がないか、承認の後に HEAD が変わったか、PR の文面が承認と違う。6 を開き直す。`the reviewed range does not start at a commit on GitHub` なら、`since` か origin の ref が GitHub と合っていない。`git fetch` してから開き直す。

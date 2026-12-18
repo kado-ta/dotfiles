@@ -68,6 +68,15 @@ check 2 '/usr/local/libexec/claude-crit/cc-crit review docs/plan.md' 'cc-crit wi
 check 2 '/usr/local/libexec/claude-crit/cc-crit' 'cc-crit without a subcommand'
 check 0 '/usr/bin/python3 -B claude/hooks/tests/test-cc-crit.py' 'the cc-crit tests'
 
+# cc-tf-check も、sandbox.excludedCommands と完全一致したときだけ sandbox の外で動く
+check 0 '/usr/local/libexec/claude-tf/cc-tf-check'
+check 2 '/usr/local/libexec/claude-tf/cc-tf-check; echo "exit=$?"' 'cc-tf-check with a command after it'
+check 2 'cd /tmp && /usr/local/libexec/claude-tf/cc-tf-check' 'cc-tf-check after cd'
+check 2 '/usr/local/libexec/claude-tf/cc-tf-check x' 'cc-tf-check with an argument'
+check 2 'timeout 600 /usr/local/libexec/claude-tf/cc-tf-check' 'cc-tf-check after timeout'
+check 2 '/usr/local/libexec/claude-tf/cc-tf-runner' 'another file in the cc-tf-check directory'
+check 0 '/usr/bin/python3 -B claude/hooks/tests/test-cc-tf-check.py' 'the cc-tf-check tests'
+
 # A broken or missing jq blocks every command, because it cannot be inspected (fail closed)
 BROKEN_JQ="$T/broken-jq"
 NO_JQ="$T/no-jq"

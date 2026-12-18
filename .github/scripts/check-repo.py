@@ -70,6 +70,14 @@ WRAPPER_COMMANDS = (
     "/usr/local/libexec/claude-push/cc-safe-pr edit",
     "/usr/local/libexec/claude-crit/cc-crit review",
     "/usr/local/libexec/claude-crit/cc-crit reply",
+    "/usr/local/libexec/claude-tf/cc-tf-check",
+)
+# sudoers の 1 行で、人間の uid はパスワードなしで、検査用アカウントとしてランナーを起動できる。この経路を
+# cc-tf-check だけに保つため、sudo を deny にし、ランナーを起動する sudo に当たる allow の規則を認めない。
+SUDO_DENY = "Bash(sudo *)"
+TF_RUNNER_COMMANDS = (
+    "sudo -n -u _tfcheck /usr/local/libexec/claude-tf/cc-tf-runner",
+    "/usr/bin/sudo -n -u _tfcheck /usr/local/libexec/claude-tf/cc-tf-runner",
 )
 # ラッパーを置くディレクトリ。permissions.allow のうち、ここを指す規則はすべて WRAPPER_COMMANDS と一致させる。
 WRAPPER_RULE_PREFIX = "Bash(/usr/local/libexec/claude-"
@@ -878,8 +886,13 @@ def check_push_permissions(root):
     if excluded != sorted(WRAPPER_COMMANDS):
         errors.append(f"{SETTINGS}: sandbox.excludedCommands is {excluded}, expected {sorted(WRAPPER_COMMANDS)}")
     deny = set(permissions.get("deny", []))
-    errors += [f"{SETTINGS}: permissions.deny lacks {rule}" for rule in DENY_PUSH + CRIT_DENY + LIMA_DENY
-               if rule not in deny]
+    errors += [f"{SETTINGS}: permissions.deny lacks {rule}"
+               for rule in DENY_PUSH + CRIT_DENY + LIMA_DENY + (SUDO_DENY,) if rule not in deny]
+    for rule in permissions.get("allow", []):
+        hit = next((c for c in TF_RUNNER_COMMANDS if isinstance(rule, str) and bash_rule_matches(rule, c)), None)
+        if hit:
+            errors.append(f"{SETTINGS}: permissions.allow has {rule}, which matches `{hit}` "
+                          f"(only cc-tf-check may start the Terraform check runner)")
     deny_read = settings.get("sandbox", {}).get("filesystem", {}).get("denyRead", [])
     errors += [f"{SETTINGS}: sandbox.filesystem.denyRead lacks {path}" for path in CRIT_DENY_READ + LIMA_DENY_READ
                if path not in deny_read]
