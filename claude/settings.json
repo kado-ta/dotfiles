@@ -213,6 +213,7 @@
       "Bash(terraform apply *)",
       "Bash(terraform destroy *)",
       "Bash(mise *linear:archive*)",
+      "Bash(op *)",
       "Edit(~/.config/linear/**)",
       "Edit(~/dotfiles/config/linear/**)",
       "Bash(npx *modern-web-guidance*)",
