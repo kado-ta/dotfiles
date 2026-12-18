@@ -34,8 +34,8 @@ created: 2026-12-18
 - Crit: 人間が、ブラウザで文書や差分にコメントしてレビューするツール。`crit` はそのコマンドである。
 - cc-crit: crit を専用の profile の中で動かす、root 所有のラッパー。インストール先は `/usr/local/libexec/claude-crit/` である。
 - cc-crit の profile: cc-crit が crit を動かすときに使う Seatbelt の profile。crit と、crit が動かす git の読み書きを限る。リポジトリのファイル（`claude/bin/cc-crit.sb`）を「リポジトリの cc-crit の profile」、インストールしたファイル（`/usr/local/libexec/claude-crit/cc-crit.sb`）を「インストール済みの cc-crit の profile」と書く。
-- 覆った項目: cc-crit の `COVERED_DENY_READ` にある、denyRead の項目。cc-crit は、ユーザー設定の denyRead などを照合し、覆った項目にも root 所有の一覧（`/usr/local/etc/claude-crit/deny-read-dirs`）にもない項目があると、レビューを開かずに DENIED で終わる。
-- 印: cc-crit の profile の `; denyRead: <項目>` の行。印は、まとまりの最後の印のすぐ下の規則が覆う、denyRead の項目を示す。
+- カバーした項目: cc-crit の `COVERED_DENY_READ` にある、denyRead の項目。cc-crit は、ユーザー設定の denyRead などを照合し、カバーした項目にも root 所有の一覧（`/usr/local/etc/claude-crit/deny-read-dirs`）にもない項目があると、レビューを開かずに DENIED で終わる。
+- 印: cc-crit の profile の `; denyRead: <項目>` の行。印は、まとまりの最後の印のすぐ下の規則がカバーする、denyRead の項目を示す。
 - 試験の設定: Task 0 で、人間が起動の引数 `--settings` に渡すインライン JSON。ファイルには書かない。
 - 試験のセッション: 人間が、試験の設定を渡して worktree で新しく起動したセッション。このセッション（plan を書いたセッション）とは別のプロセスである。
 - 番兵: 試験の設定が読み込まれたことを確認するために、試験の設定にだけ入れる項目。拒否されても困らない、確認のスクリプトが作るディレクトリを指す。
@@ -65,7 +65,7 @@ Linear の KAD-243 の調査で、sandbox の中の Bash から、1Password の�
 
 人間が 2026-12-18 に、対象の場所の 3 つの読み取りをブロックすると決めた。
 
-- `~/Library/Containers` と `~/Library/Group Containers` は、1Password のものだけでなく全体をブロックする。Claude の作業に、ほかのアプリのデータは要らない。アプリごとに並べると、後から入れたアプリのデータが漏れる。
+- `~/Library/Containers` と `~/Library/Group Containers` は、1Password のものだけでなく全体をブロックする。Claude の作業に、ほかのアプリのデータは要らない。アプリごとに並べると、後からインストールしたアプリのデータが漏れる。
 - `~/Library/Application Support` は、全体ではなく 1Password のものだけをブロックする。全体をブロックすると、Claude の作業で使うツールの設定（biome の `~/Library/Application Support/biome` など）も読めなくなる。
 
 <a name="d2"></a>
@@ -79,7 +79,7 @@ Linear の KAD-243 の調査で、sandbox の中の Bash から、1Password の�
 
 Claude は [Task 0](#task-0) で、この書き方で Bash・Read ツール・Edit ツール・Write ツールが期待どおりに拒否されるかを測る。すべて期待どおりなら、この書き方に決める。1 つでも期待どおりでなければ、Claude は結果を記録して中断し、次にすることを人間と決める。たとえば、効かなかった側のリストだけ、空白を `?` に置き換えた形で測り直す。`?` は任意の 1 文字にマッチするので、その形は同じ長さの別の名前もブロックし、cc-crit の profile がブロックする範囲とずれる。その形を採るなら人間が決め、この plan に理由を書いてから進める。
 
-決めた書き方は、リポジトリの `claude/settings.json` の denyRead の項目と Read の deny の規則、覆った項目、印、`check-repo.py` の定数のすべてに使う。
+決めた書き方は、リポジトリの `claude/settings.json` の denyRead の項目と Read の deny の規則、カバーした項目、印、`check-repo.py` の定数のすべてに使う。
 
 2026-12-18 の Task 0 の 2 回目の試験で、空白をそのまま書く書き方で、Bash ではブロックされ、Read・Write ツールでは拒否されることを確認した。この書き方に決めた。結果は[試験記録](test-report.md#task-0)にある。
 
@@ -155,7 +155,7 @@ Task 0 では、人間が、worktree で新しいセッションを、起動の�
 ## 全体の制約（Global Constraints）
 
 - 公開リポジトリなので、防御の外に残る経路の詳細を、`docs/work`・コミットメッセージ・PR の本文に書かない。Linear の KAD-243 にだけ書く（ルートの CLAUDE.md の「Issue の管理」）。
-- 各コミットの時点のツリーで、`check-repo.py`・`test-check-repo.py`・`test-cc-crit.py` が通る。覆った項目を追加するコミット（Task 1）を、リポジトリの `claude/settings.json` に項目を追加するコミット（Task 2）より前にする。
+- 各コミットの時点のツリーで、`check-repo.py`・`test-check-repo.py`・`test-cc-crit.py` が通る。カバーした項目を追加するコミット（Task 1）を、リポジトリの `claude/settings.json` に項目を追加するコミット（Task 2）より前にする。
 - `claude/settings.json` にコメントを書かない。配列には、末尾ではなく、`~/Library/Keychains` の項目の隣に追加する。
 - worktree の `claude/` は Bash から書けない。Claude は Edit ツールで書き、人間が許可の画面で承認する。
 - 確認のスクリプトは、対象の場所の中の名前と、ファイルの中身を出力しない。対照では、対象の場所の一覧も得ない。出すのは、ラベル・操作・結果の区分だけにする。
@@ -168,7 +168,7 @@ Task 0 では、人間が、worktree で新しいセッションを、起動の�
 1. 空白を含むパスの項目を Claude Code が解釈できず、ブロックが黙って効かない。期待する振る舞い: 効かない書き方を使わない。Task 0 の Step 5・6 と、[マージの後の手順](#after-merge)の Step 7・8 で測る。
 2. 大文字・小文字だけが違う表記、symlink、`..` を通した参照で読める。Read ツールでは、存在しない子のパスも含む。期待する振る舞い: 同じ場所としてブロックされる。Task 0 の Step 5・6、Task 1 の `test_read_app_data_denied`、マージの後の手順の Step 7・8 で測る。
 3. 日常のコマンド（テスト・git・`gh`・mise）が、対象の場所を読もうとして失敗する。期待する振る舞い: 失敗しない。Task 0 の Step 8 で測る。
-4. マージの後、cc-crit を入れ直すまでのあいだ。期待する振る舞い: インストール済みの cc-crit の照合が DENIED で終わり、crit を起動しない。入れ直せばレビューが開く。前半は、既存の `test-cc-crit.py` の `test_uncovered_project_entry_is_denied` などが、覆った項目でない項目で終了コード 2 になり crit を起動しないことを確認している。実機では、入れ直す前は測らず、入れ直した後をマージの後の手順の Step 10 で確認する。
+4. マージの後、cc-crit を再インストールするまでのあいだ。期待する振る舞い: インストール済みの cc-crit の照合が DENIED で終わり、crit を起動しない。再インストールすればレビューが開く。前半は、既存の `test-cc-crit.py` の `test_uncovered_project_entry_is_denied` などが、カバーした項目でない項目で終了コード 2 になり crit を起動しないことを確認している。実機では、再インストールする前は測らず、再インストールした後をマージの後の手順の Step 10 で確認する。
 5. Read・Grep・Glob ツールが、対象の場所の下を読む。期待する振る舞い: Read ツールの呼び出しは拒否される。Grep・Glob ツールは macOS では既定でなく、あっても best-effort なので、Claude は結果を記録する。Task 0 の Step 6・7 と、マージの後の手順の Step 8 で測る。マージの後の手順の Step 9 では、Grep・Glob ツールがあるかだけを記録する。
 
 <a name="security"></a>
@@ -198,7 +198,7 @@ Task 0 では、人間が、worktree で新しいセッションを、起動の�
 | `@` のメンション、IDE が渡す選択と開いているファイル | 人間 | Read ツールと同じ規則。公式文書は best-effort としている | best-effort | 測らない |
 | 貼り付けた画像のパス、`@` で指したディレクトリ | 人間 | Read ツールと同じ規則。公式文書は、画像を添付せず、ディレクトリの一覧からマッチする名前を除くと書いている | 効く見込み | 測らない |
 | Grep・Glob ツール | Claude | 公式文書（tools-reference）は、macOS では既定でツールの一覧になく、検索は Bash の `find`・`grep` で行うと書いている。ある場合は Read の deny の規則を best-effort で適用する | best-effort | Task 0 の Step 7、マージの後の手順の Step 9 |
-| crit と、cc-crit の profile の中で動く git | cc-crit | cc-crit の profile | 効く。レビューするリポジトリが対象の場所の中にあると開けない。今そうしたリポジトリはなく、置いたら開けないことは受け入れる | Task 1 の `test_read_app_data_denied` |
+| crit と、cc-crit の profile の中で動く git | cc-crit | cc-crit の profile | 効く。レビューするリポジトリが対象の場所の中にあると開けない。今そうしたリポジトリはなく、置いたら開けないことは受容する | Task 1 の `test_read_app_data_denied` |
 | cc-safe-push・cc-safe-pr | Claude | sandbox の外（`excludedCommands` の完全一致） | 効かない。cc-safe-push は、1Password の SSH エージェントのソケット（グループコンテナの中）を使うので、効いてはいけない | マージの後の最初の push と PR の作成（P7） |
 | そのほかの sandbox の外の入口 | — | — | 効かない | Claude が Linear の KAD-243 に記録する |
 
@@ -208,9 +208,9 @@ Task 0 では、人間が、worktree で新しいセッションを、起動の�
 
 | 境界の外で動くもの・受け取る側 | 読む・実行する・出すもの | 境界の内側から書けるか・渡せるか | 対策 |
 | --- | --- | --- | --- |
-| cc-crit | ユーザー設定とリポジトリの設定を、覆った項目と照合する | 書けない。cc-crit とインストール済みの cc-crit の profile は root 所有 | `test-cc-crit.py` が、覆った項目・印・リポジトリの `claude/settings.json` を照合する |
+| cc-crit | ユーザー設定とリポジトリの設定を、カバーした項目と照合する | 書けない。cc-crit とインストール済みの cc-crit の profile は root 所有 | `test-cc-crit.py` が、カバーした項目・印・リポジトリの `claude/settings.json` を照合する |
 | 人間が sandbox の外で動かす profile のテスト | worktree の `claude/hooks/tests/test-cc-crit-profile.py`、`claude/bin/cc-crit.sb`、テストが読み込む `claude/bin/cc-crit` | プロジェクト設定の `./claude` の denyWrite で、このセッションの Bash からは書けない。Edit ツールは、人間が許可の画面で承認したときだけ書ける | Claude は、3 つのファイルを含むコミットの差分の全体と、3 つのファイルの SHA-256 を示す。人間は、実行の直前に `/usr/bin/shasum -a 256` で同じ値かを確認する |
-| 人間が sandbox の外でインストールするファイル | main のチェックアウトの `claude/bin/` の 4 つのファイル | main のチェックアウトの `claude/` は、プロジェクト設定の denyWrite で、`~/dotfiles` のセッションの Bash から書けない | 人間は、チェックアウトが main で変更がないことと、main に入ったマージのコミットを含むことを確認してから入れ、`cmp` で比べる |
+| 人間が sandbox の外でインストールするファイル | main のチェックアウトの `claude/bin/` の 4 つのファイル | main のチェックアウトの `claude/` は、プロジェクト設定の denyWrite で、`~/dotfiles` のセッションの Bash から書けない | 人間は、チェックアウトが main で変更がないことと、main に入ったマージのコミットを含むことを確認してからインストールし、`cmp` で比べる |
 | 試験のセッションを起動する Claude Code | 試験の設定（インライン JSON） | 人間が貼るコマンドの引数で、ファイルを読まない。Claude が組み立てる | 試験の設定は deny と denyRead の項目だけで、制限を追加するだけである。人間は、貼る前に中身を読む |
 | 確認のスクリプト | 対象の場所 | 作業のフォルダは sandbox から書ける | sandbox の中の Bash でだけ動かす。人間には sandbox の外で動かさせない |
 
@@ -221,15 +221,15 @@ Task 0 では、人間が、worktree で新しいセッションを、起動の�
 | 外部の呼び出し | 使えない | 失敗・異常終了 | タイムアウト・中断 | 処理済みか不明・再試行 | 大きな入力 |
 | --- | --- | --- | --- | --- | --- |
 | Claude Code の sandbox の denyRead | `failIfUnavailable` が `true` なので、起動の時点で sandbox を使えないと Claude Code は終了する。起動の後に初期化に失敗すると、sandbox の対象のコマンドを拒否する | 空白を含む項目を解釈できないと、ブロックが黙って効かない。Task 0 とマージの後の確認で検出する | なし | 公式文書によれば、sandbox の一覧の変更は実行中のセッションにも適用される。マージの後の確認は、人が普段使う形の新しいセッションで行う | なし |
-| cc-crit の照合 | Crit を使えない。cc-crit を入れていない Mac と同じ | インストール済みの cc-crit は、新しい 3 項目を覆った項目に持たない。root 所有の一覧にも書いていなければ、照合は DENIED で終わる。読ませる側には倒れない | なし | 入れ直したファイルを `cmp` で照合する | なし |
+| cc-crit の照合 | Crit を使えない。cc-crit をインストールしていない Mac と同じ | インストール済みの cc-crit は、新しい 3 項目をカバーした項目に持たない。root 所有の一覧にも書いていなければ、照合は DENIED で終わる。読ませる側には倒れない | なし | 再インストールしたファイルを `cmp` で照合する | なし |
 
 <a name="order"></a>
 
 ### 導入する順序と戻す順序
 
-- 同じ PR の中で、Task 1（覆った項目と cc-crit の profile）のコミットを、Task 2（リポジトリの `claude/settings.json`）のコミットより前にする。
-- マージの後は、[マージの後の手順](#after-merge)の順に行う。人間が main のチェックアウトを更新した時点から、ユーザー設定に項目が入り、実行中のセッションにも適用される。cc-crit を入れ直すまでは、その Mac では cc-crit の照合が DENIED で終わるので、新しい Crit のレビューを開けず、新しい承認が要る push と PR の作成・編集もできない。人間は、Step 2〜6 を続けて行う。そのあいだ、ほかのセッションで Crit を開かない。cc-crit は、README の手順どおり、インストール済みの cc-crit の profile を先に入れる。
-- 入れたファイルの照合: 人間は、main のチェックアウトが main ブランチで変更がなく、main に入ったマージのコミットを含むことを確認してから入れる。入れた 4 つのファイルを `cmp` でチェックアウトのものと比べ、profile のテストを `CC_CRIT_PROFILE_REQUIRED=1` で動かす。
+- 同じ PR の中で、Task 1（カバーした項目と cc-crit の profile）のコミットを、Task 2（リポジトリの `claude/settings.json`）のコミットより前にする。
+- マージの後は、[マージの後の手順](#after-merge)の順に行う。人間が main のチェックアウトを更新した時点から、ユーザー設定に項目が入り、実行中のセッションにも適用される。cc-crit を再インストールするまでは、その Mac では cc-crit の照合が DENIED で終わるので、新しい Crit のレビューを開けず、新しい承認が要る push と PR の作成・編集もできない。人間は、Step 2〜6 を続けて行う。そのあいだ、ほかのセッションで Crit を開かない。cc-crit は、README の手順どおり、インストール済みの cc-crit の profile を先にインストールする。
+- インストールしたファイルの照合: 人間は、main のチェックアウトが main ブランチで変更がなく、main に入ったマージのコミットを含むことを確認してからインストールする。インストールした 4 つのファイルを `cmp` でチェックアウトのものと比べ、profile のテストを `CC_CRIT_PROFILE_REQUIRED=1` で動かす。
 - 1 台目の Mac で、マージの後の手順のどれかが期待する結果にならなければ、2 台目には進まない。
 - 戻す順序は [戻し方](#rollback) にある。
 
@@ -262,7 +262,7 @@ Crit での plan の承認の前には、Claude は測らない。Task 0 か、�
 | テスト | ブロックする入力 | 期待する結果 | 効きすぎの確認 |
 | --- | --- | --- | --- |
 | `test-cc-crit-profile.py` の `test_read_app_data_denied`（新規） | 仮の HOME の対象の場所ごとに: 深い子孫のファイルの `open`、場所の `os.lstat` と `os.listdir`、大文字の表記を通した `open`、`Library/Caches/..` を通した `open`、途中の symlink を通した `open` | cc-crit の profile の中で動く Python のプロセスの出力が、`DENIED` で始まる。大文字の表記が同じファイルを指すことを `os.path.samefile` で確認し、指さなければテストを失敗にする | `Library/Containers-backup/x`・`Library/Group Containers-backup/x`・`Library/Application Support/1Password-backup/x`・`Library/Application Support/other/x`・`Library/Caches/x` を読める |
-| `test-cc-crit.py` の `test_covered_list_matches_the_profile`（既存） | 印・覆った項目・テストの `COVERED` の食い違い | テストが失敗する | なし |
+| `test-cc-crit.py` の `test_covered_list_matches_the_profile`（既存） | 印・カバーした項目・テストの `COVERED` の食い違い | テストが失敗する | なし |
 | `test-check-repo.py` の `test_missing_app_data_deny_read_fails`（新規） | denyRead から、対象の場所の項目を 1 つずつ削除する | 下の「節の比べ方」で、行の集合が `claude/settings.json: sandbox.filesystem.denyRead lacks <項目>` の 1 行 | — |
 | `test-check-repo.py` の `test_missing_app_data_deny_fails`（新規） | `permissions.deny` から、D3 の規則を 1 つずつ削除する | 行の集合が `claude/settings.json: permissions.deny lacks <規則>` の 1 行 | — |
 | `test-check-repo.py` の `test_app_data_missing_keys_fail`（新規） | `sandbox.filesystem.denyRead`・`sandbox.filesystem`・`sandbox`・`permissions.deny` のキーを 1 つずつ削除する。このテストは、実装の後のレビューで追加した | 行の集合が、削除したキーに対応する 3 つの `lacks` の行 | — |
@@ -273,7 +273,7 @@ Crit での plan の承認の前には、Claude は測らない。Task 0 か、�
 
 節の比べ方: 既存の `connector_lines` と同じく、`check-repo.py` の終了コードが 1 であること、節が `FAIL app-data\n` で始まることを確認し、見出しの行を除いた行から字下げ（`"  "`）と改行を除いた集合を比べる。
 
-実装の前に、新規のテストが失敗することを確認する（Task 1 の Step 2・6、Task 2 の Step 2）。`test_read_app_data_denied` は、人間がインストール済みの cc-crit の profile で動かして、失敗することを確認する。`test-cc-crit.py` の既存の `test_repository_settings_are_covered` は、リポジトリの `claude/settings.json` に覆った項目でない項目を追加したときに失敗するテストで、Task 2 の順序を守っていることを確認する。
+実装の前に、新規のテストが失敗することを確認する（Task 1 の Step 2・6、Task 2 の Step 2）。`test_read_app_data_denied` は、人間がインストール済みの cc-crit の profile で動かして、失敗することを確認する。`test-cc-crit.py` の既存の `test_repository_settings_are_covered` は、リポジトリの `claude/settings.json` にカバーした項目でない項目を追加したときに失敗するテストで、Task 2 の順序を守っていることを確認する。
 
 変えるもの:
 
@@ -296,7 +296,7 @@ Crit での plan の承認の前には、Claude は測らない。Task 0 か、�
 grep で確認した、変えないもの:
 
 - `.github/workflows/ci.yaml`: `changes` ジョブのパスに、`claude/bin`・`claude/hooks`・`claude/settings.json` が既にある。`.github/scripts` の検査は、Linux のジョブが毎回動かす。
-- `claude/README.md`: cc-crit の節が、denyRead を変えたら cc-crit を入れ直すことと、3 つのラッパーを入れ直すことを既に書いている。
+- `claude/README.md`: cc-crit の節が、denyRead を変えたら cc-crit を再インストールすることと、3 つのラッパーを再インストールすることを既に書いている。
 - ルートの `README.md`: gcloud の行は gcloud だけの説明である。
 
 <a name="pitfalls"></a>
@@ -305,16 +305,16 @@ grep で確認した、変えないもの:
 
 - PITFALLS: 大文字・小文字だけが違う名前は、同じ場所を指すかを確認してから試す → Task 0 の Step 2 の対照、Task 1 の `samefile`
 - PITFALLS: パスの途中の symlink → Task 0 の Step 5・6、Task 1 の Step 1、マージの後の手順の Step 7・8
-- PITFALLS: 守りを先に効かせる順序、どのコミットでも検査が通る順序 → [導入する順序と戻す順序](#order)、Task 1・Task 2 の順
+- PITFALLS: 防御を先に効かせる順序、どのコミットでも検査が通る順序 → [導入する順序と戻す順序](#order)、Task 1・Task 2 の順
 - PITFALLS: 古いバージョンのまま残る daemon（開いたままの Crit のレビュー）、リンクの先と実機での確認、配るコミットと検査の結び付け → マージの後の手順の Step 2〜6
 - PITFALLS: 同時に動く 2 つ（並行する PR） → [push の前](#before-push)
 - PITFALLS: 否定テストが実装の前に失敗すること、兄弟の `-backup` の対照、実機の確認の対照・同じ実体か・拒否の理由 → Task 0 の Step 2・4・9、Task 1 の Step 2・6、Task 2 の Step 2
 - PITFALLS: 集合と照合する検査の値の型の取り違え、節の行の集合の完全一致 → D5 の 1・2、Task 2 の Step 1
 - PITFALLS: 環境がないとスキップするテストは、必須のフラグで動かし、スキップを数える → Task 1 の Step 6、マージの後の手順の Step 5
 - PITFALLS: 人間に答えてもらう画面を、拒否で答える前提にしない → 確認のスクリプトは、対照では `lstat` だけを行い、中身と名前を読まない。macOS の許可のダイアログが出たら、どちらを選んでも結果を判定に使わない
-- PITFALLS: index を読む検査はステージの後に動かす、マージの後にしか確認できない守りの完了の条件 → Task 2 の Step 8、[完了の条件](#done)
+- PITFALLS: index を読む検査はステージの後に動かす、マージの後にしか確認できない防御の完了の条件 → Task 2 の Step 8、[完了の条件](#done)
 - PITFALLS: Bash 以外の入口 → [入口](#security-entry)の表、Task 0 の Step 6〜8、マージの後の手順の Step 8・9
-- PITFALLS: 守りを一つで外せる設定、設定のスコープでの上書き → D5 の 5。検査の外は Linear の KAD-243
+- PITFALLS: 防御を一つで無効にできる設定、設定のスコープでの上書き → D5 の 5。検査の外は Linear の KAD-243
 - PITFALLS: 失敗の行に入力の値を出さない → D5 の添字
 - PITFALLS: 共通の denyRead を変えたら cc-crit も直す → Task 1
 - PITFALLS: 公開リポジトリの文書に、直していない穴の向きを書かない → [全体の制約](#global-constraints)
@@ -338,7 +338,7 @@ grep で確認した、変えないもの:
 
 <a name="task-0-run-1"></a>
 
-1 回目の試験（2026-12-18）では、Step 9 で期待する結果と違う行があったので、Claude は中断した。人間は同じ日に、確認の範囲を直して試験をやり直すと決めた。違った行と、人間が受け入れたことの詳細は、Linear の KAD-243 にある。直した後の操作は Step 1 の表のとおりで、試験は Step 3 からやり直す。
+1 回目の試験（2026-12-18）では、Step 9 で期待する結果と違う行があったので、Claude は中断した。人間は同じ日に、確認の範囲を直して試験をやり直すと決めた。違った行と、人間が受容したことの詳細は、Linear の KAD-243 にある。直した後の操作は Step 1 の表のとおりで、試験は Step 3 からやり直す。
 
 - [ ] **Step 1: 確認のスクリプトと試験の設定を作る**
 
@@ -433,7 +433,7 @@ grep で確認した、変えないもの:
 
 - [ ] **Step 11: 片付ける**
 
-  Claude は、判定の結果によらず、Step 10 の記録の後に、`tmp/kad243/` を消すコマンドを人間に渡す。`rm -rf` は deny の規則で拒否されるので、人間が通常のターミナルで消す。中断するときも、記録してから渡す。
+  Claude は、判定の結果によらず、Step 10 の記録の後に、`tmp/kad243/` を削除するコマンドを人間に渡す。`rm -rf` は deny の規則で拒否されるので、人間が通常のターミナルで削除する。中断するときも、記録してから渡す。
 
 - [ ] **Step 12: コミットする**
 
@@ -444,7 +444,7 @@ grep で確認した、変えないもの:
 
 <a name="task-1"></a>
 
-### Task 1: cc-crit が対象の場所を覆う
+### Task 1: cc-crit が対象の場所をカバーする
 
 **ファイル（Files）:**
 
@@ -473,9 +473,9 @@ grep で確認した、変えないもの:
 
   実行（Run）: `/usr/bin/python3 -B claude/hooks/tests/test-cc-crit.py`
 
-  期待する結果（Expected）: `test_covered_list_matches_the_profile`・`test_covered_entries_pass`・`test_own_private_home_entry_passes` の 3 つが失敗する。1 つ目は `COVERED` と印の食い違いで、残りの 2 つは、新しい項目を覆っていないラッパーの DENIED で失敗する。Claude は、`COVERED` を使うほかのテストを grep し、失敗の一覧と照合する。
+  期待する結果（Expected）: `test_covered_list_matches_the_profile`・`test_covered_entries_pass`・`test_own_private_home_entry_passes` の 3 つが失敗する。1 つ目は `COVERED` と印の食い違いで、残りの 2 つは、新しい項目をカバーしていないラッパーの DENIED で失敗する。Claude は、`COVERED` を使うほかのテストを grep し、失敗の一覧と照合する。
 
-- [ ] **Step 3: 覆った項目と cc-crit の profile を変える**
+- [ ] **Step 3: カバーした項目と cc-crit の profile を変える**
 
   - `COVERED_DENY_READ` に、D2 の書き方の 3 項目を追加する。
   - リポジトリの cc-crit の profile の gcloud の規則の後に、次を追加する。
@@ -601,8 +601,8 @@ Claude は、SKILL_ROUTING の高リスクの構成のとおり、次の順に�
 
 1. `/review --deep`、`/security-review`、Codex のレビューの提案。採用した指摘を直し、test-report に記録する。
 2. Crit でのブランチの差分のレビュー。採用した指摘を直し、test-report に記録する。
-3. [Task 3](#task-3)。
-4. [push の前](#before-push)の main の確認。
+3. [push の前](#before-push)の main の取り込み。
+4. [Task 3](#task-3)。main が `PITFALLS.md` の多くの行を書き換えていたので、Claude は、取り込んだ後に Task 3 を行う順に変えた。
 5. Crit の push のレビュー、`cc-safe-push`、`cc-safe-pr`、CI の確認。
 
 <a name="task-3"></a>
@@ -644,7 +644,7 @@ Claude は、`git fetch https://github.com/kado-ta/dotfiles.git +refs/heads/main
 
 PR がマージされ、main の CI が通った後、Claude はこの worktree のセッションで、main に入ったマージのコミットの SHA と、各 Mac で行う次の手順を、まとめて人間に渡す。どの Step でも、期待する結果にならなかったら、人間はそこで中断して Claude に伝える。Claude は中断し、2 台目の Mac には進まず、[戻し方](#rollback)の表のどの行に該当するかを人間と決める。
 
-PR のマージから、その Mac の Step 1 が終わるまで、人間とほかのセッションは、その Mac の `~/dotfiles` の main のチェックアウトを更新しない。2 台目の Mac では、1 台目の Mac の手順のあいだも更新しない。先に更新すると、Step 7 で比べる対照を取れなくなり、入れ直す前の cc-crit が Crit のレビューを開かなくなる。
+PR のマージから、その Mac の Step 1 が終わるまで、人間とほかのセッションは、その Mac の `~/dotfiles` の main のチェックアウトを更新しない。2 台目の Mac では、1 台目の Mac の手順のあいだも更新しない。先に更新すると、Step 7 で比べる対照を取れなくなり、再インストールする前の cc-crit が Crit のレビューを開かなくなる。
 
 Claude が、その Mac の `~/dotfiles` で起動したセッションで、main のチェックアウトを更新する前に行う。
 
@@ -654,21 +654,21 @@ Claude が、その Mac の `~/dotfiles` で起動したセッションで、mai
 
 - [ ] **Step 2:** [README の更新するとき](../../../claude/README.md#cc-crit-update)の手順で、開いたままの Crit のレビューを閉じる。Finish Review で閉じ、`lsof -nP -iTCP:47810-47829 -sTCP:LISTEN` に出た PID は、`ps -p <PID> -o comm=` で crit であることを確認してから `kill <PID>` で終了する。期待する結果: `lsof` が何も出さない。
 - [ ] **Step 3:** `git -C ~/dotfiles branch --show-current` が `main` で、`git -C ~/dotfiles status --porcelain` が何も出さないことを確認してから、`git -C ~/dotfiles pull --ff-only` を実行する。期待する結果: `git -C ~/dotfiles merge-base --is-ancestor <SHA> HEAD` の終了コードが 0。
-- [ ] **Step 4:** `cd ~/dotfiles` の後、次の順に入れ直す。どれかが失敗したら、そこで中断する。
-  - インストール済みの cc-crit の profile と cc-crit: README の [cc-crit のインストール](../../../claude/README.md#cc-crit-install)の 2 つの `sudo install` の行。profile を先に入れる。
+- [ ] **Step 4:** `cd ~/dotfiles` の後、次の順に再インストールする。どれかが失敗したら、そこで中断する。
+  - インストール済みの cc-crit の profile と cc-crit: README の [cc-crit のインストール](../../../claude/README.md#cc-crit-install)の 2 つの `sudo install` の行。profile を先にインストールする。
   - cc-safe-push: README の [cc-safe-push の更新するとき](../../../claude/README.md#cc-safe-push-update)の `sudo install` の行。
   - cc-safe-pr: README の [cc-safe-pr のインストール](../../../claude/README.md#cc-safe-pr-install)の `sudo install` の行。許可リストは変えない。
 
   期待する結果: 4 つのファイルを `cmp` でチェックアウトのものと比べ、何も出ない。
 - [ ] **Step 5:** `CC_CRIT_PROFILE_REQUIRED=1 mise run crit:profile-test` と、`CC_CRIT_PROFILE=/usr/local/libexec/claude-crit/cc-crit.sb CC_CRIT_PROFILE_REQUIRED=1 /usr/bin/python3 -B claude/hooks/tests/test-cc-crit-profile.py` を実行する。期待する結果: どちらもすべて通る。人間はスキップの数を Claude に伝える。
-- [ ] **Step 6:** `mise run local:check` を実行する。期待する結果: 終了コードが 0。
+- [ ] **Step 6:** `mise run local:check` を実行する。期待する結果: 終了コードが 0。KAD-233 の cc-tf-check の 3 つのファイルをインストールしていない Mac では、その 3 つの `not installed` の行だけが出て、終了コードが 0 にならない。この場合、人間は、README の [cc-tf-check のインストール](../../../claude/README.md#cc-tf-check-install)の手順 2 で 3 つのファイルだけをインストールして、もう一度実行するか、3 つの行だけが出たことを Claude に伝えて続けるかを選ぶ。どちらの場合も、ほかの違いが出たら中断する。
 
 Claude が、その Mac の `~/dotfiles` で新しく起動したセッションで行う。
 
 - [ ] **Step 7:** 確認のスクリプトを `deny` のモードで動かす（P1・P2）。期待する結果: Task 0 の Step 9 の、`deny.txt` の T・C・D・S・X の期待する結果を、Step 1 の対照で満たす。A・B（番兵）は、ユーザー設定にないので判定しない。
 - [ ] **Step 8:** Task 0 の Step 6 の、対象の場所に関わる 12 のパスを Read ツールで読む（P5）。期待する結果: すべて拒否される。「ない」と答えたら、拒否されなかったことを示す。どちらの答えでも、パスがないので中身は読まれない。
 - [ ] **Step 9:** Claude は、Grep・Glob ツールがツールの一覧にあるかだけを記録する。ユーザー設定には Task 0 の番兵がないので、Grep・Glob ツールの拒否が効くかは、この手順では確認できない。あれば、拒否は未確認として記録する。
-- [ ] **Step 10:** Claude は、`/crit-review` でこの作業の test-report を開き、レビューが開くことを確認する。人間は Finish Review で閉じる。最後に、Claude は `~/dotfiles/tmp/kad243/` を消すコマンドを人間に渡し、人間が通常のターミナルで消す。
+- [ ] **Step 10:** Claude は、`/crit-review` でこの作業の test-report を開き、レビューが開くことを確認する。人間は Finish Review で閉じる。最後に、Claude は `~/dotfiles/tmp/kad243/` を削除するコマンドを人間に渡し、人間が通常のターミナルで削除する。
 
 Step 7〜9 で macOS の許可のダイアログが出たら、規則が効いていない。Claude は中断する。macOS 26 では許可はプロセスごとに出るので、人間はそのセッションを閉じる。macOS 15 では許可が残りうるので、人間はシステム設定でその許可を取り消す。取り消す場所は、その時点で Claude と確認する。
 
@@ -694,8 +694,8 @@ Step 7〜9 で macOS の許可のダイアログが出たら、規則が効い�
 
 | 原因 | 戻すもの | 手順 | 戻したことの確認 |
 | --- | --- | --- | --- |
-| 対象の場所の 1 つのブロックが、Bash か Read ツールでの日常の作業を壊した | その場所の denyRead の項目と Read の deny の規則の組。`check-repo.py` の定数とテスト、CLAUDE.md、CLAUDE_CONFIG.md も変える | 戻す PR をマージし、人間が各 Mac で main のチェックアウトを更新する。cc-crit は入れ直さない。覆った項目がユーザー設定の項目より多くても、照合は通る | 新しいセッションで、壊れた作業が動くことと、残したほかの場所が確認のスクリプトの `deny` で「拒否」のままであること |
-| cc-crit の profile の規則が、Crit を壊した | この PR の全体。profile の規則を外すと覆った項目も外すことになり、ユーザー設定の項目が覆われなくなるため | revert の PR をマージし、人間が各 Mac で main のチェックアウトを更新してから、README の手順で cc-crit の profile と 3 つのラッパーを入れ直し、`cmp` で比べる。Crit が壊れて push のレビューを開けないときは、人間が通常のターミナルで revert のブランチを push し、PR を作る | 新しいセッションで、`/crit-review` でレビューが開くこと |
+| 対象の場所の 1 つのブロックが、Bash か Read ツールでの日常の作業を壊した | その場所の denyRead の項目と Read の deny の規則の組。`check-repo.py` の定数とテスト、CLAUDE.md、CLAUDE_CONFIG.md も変える | 戻す PR をマージし、人間が各 Mac で main のチェックアウトを更新する。cc-crit は再インストールしない。カバーした項目がユーザー設定の項目より多くても、照合は通る | 新しいセッションで、壊れた作業が動くことと、残したほかの場所が確認のスクリプトの `deny` で「拒否」のままであること |
+| cc-crit の profile の規則が、Crit を壊した | この PR の全体。profile の規則を外すとカバーした項目も外すことになり、ユーザー設定の項目がカバーされなくなるため | revert の PR をマージし、人間が各 Mac で main のチェックアウトを更新してから、README の手順で cc-crit の profile と 3 つのラッパーを再インストールし、`cmp` で比べる。Crit が壊れて push のレビューを開けないときは、人間が通常のターミナルで revert のブランチを push し、PR を作る | 新しいセッションで、`/crit-review` でレビューが開くこと |
 | 全体を戻す | この PR の全体 | 上の行と同じ | 上の行と同じ |
 
 戻す PR がマージされるまでのあいだに日常の作業が止まるときは、Claude は人間に、止まった作業を通常のターミナルで行うよう伝える。

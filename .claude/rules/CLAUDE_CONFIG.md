@@ -202,7 +202,7 @@ dotfiles で起動したセッションでは、`~/dotfiles/obsidian/`（Vault �
 
 macOS のアプリのデータを、sandbox の中のコマンドと Read ツールに読ませない。ユーザー設定に次を置き、`check-repo.py` の `app-data` が確認する。
 
-- 対象の場所は 3 つ。`~/Library/Containers` と `~/Library/Group Containers`（アプリのコンテナ）は全体をブロックする。Claude の作業に、ほかのアプリのデータは要らない。アプリごとに並べると、後から入れたアプリのデータが漏れる。`~/Library/Application Support` は、1Password のもの（`~/Library/Application Support/1Password`）だけをブロックする。全体をブロックすると、Claude の作業で使うツールの設定（`~/Library/Application Support/biome` など）も読めなくなる。
+- 対象の場所は 3 つ。`~/Library/Containers` と `~/Library/Group Containers`（アプリのコンテナ）は全体をブロックする。Claude の作業に、ほかのアプリのデータは要らない。アプリごとに並べると、後からインストールしたアプリのデータが漏れる。`~/Library/Application Support` は、1Password のもの（`~/Library/Application Support/1Password`）だけをブロックする。全体をブロックすると、Claude の作業で使うツールの設定（`~/Library/Application Support/biome` など）も読めなくなる。
 - `sandbox.filesystem.denyRead` の 3 項目と、`permissions.deny` の `Read(<場所>/**)` の 3 規則の両方を置く。`denyRead` は Read ツールの呼び出しを拒否しないため（[Obsidian の Vault](#obsidian-vault) と同じ）。
 - 名前の空白は、項目にも規則にもそのまま書く。2026-12-18 に Claude Code 2.1.351 で、この書き方で Bash がブロックされ、Read・Write ツールが拒否されることを確認した（[試験記録](../../docs/work/20261218_KAD-243_app-data-deny-read/test-report.md#task-0)）。
 - `check-repo.py` の `app-data` は、リポジトリの `claude/settings.json` で次を確認する。
