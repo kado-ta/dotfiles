@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-18
 ---
 
@@ -244,3 +244,17 @@ plan の「Task の後」の手順 3 である。2026-12-18 に、0b2310c の後
 | `git diff --name-only 47a302c origin/main` | `claude/README.md` と `claude/hooks/tests/test-ask-shared-tree-git.sh` だけ。`PITFALLS.md` を含まない |
 
 `PITFALLS.md` が含まれないので、plan の手順 3 のとおり、このブランチの `check-repo.py` の結果で、`claude/skills/security-plan/SKILL.md` の求め（`PITFALLS.md` を変える PR は、マージの前に main を取り込んで `check-repo.py` を実行する）を満たしたとみなす。PR をマージする前に、ほかの PR のマージで main の `PITFALLS.md` が変わったら、手順 3 をもう一度行う。
+
+<a name="ci"></a>
+
+## CI
+
+PR 317 は、2026-12-18 にマージされた。マージのコミットは `1e0af4c` である。PR 317 の CI の 3 つのジョブの結果は、`gh pr checks 317` で、次のとおりだった。
+
+| ジョブ | 結果 | 所要時間 |
+| --- | --- | --- |
+| Repository checks | 成功 | 2 分 53 秒 |
+| Detect hook test changes | 成功 | 8 秒 |
+| Hook regression tests | skipping | — |
+
+`Detect hook test changes` は、CI の workflow（`.github/workflows/ci.yaml`）の `changes` ジョブである。`changes` ジョブは、変わったファイルから、macOS のジョブの `hook-tests` を動かすかを判定する。GitHub の画面では、`hook-tests` は `Hook regression tests` と表示される。PR 317 は、`changes` ジョブの挙げるパスのファイルを変えなかったので、`Hook regression tests` は動かなかった。

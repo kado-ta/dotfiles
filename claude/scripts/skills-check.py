@@ -268,8 +268,8 @@ def check_docs(repo, state, old):
     listed = set()
     for row in re.findall(r"^\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|", section(inventory, "sources"), re.M):
         provider, version = row
-        if version in ("版", "—", "-") or set(version) <= set("-: "):
-            continue  # 見出し・区切り・版のない行
+        if version in ("バージョン", "—", "-") or set(version) <= set("-: "):
+            continue  # 見出し・区切り・バージョンのない行
         listed.add(provider)
         if provider == "gstack":
             installed = (state.get("gstack") or {}).get("version")
