@@ -232,8 +232,10 @@ jobs:
         # runner の回帰テストが失敗しても動かし、その run のテストの結果を残す（ジョブは前のステップの失敗で失敗する）。
         if: ${{ !cancelled() }}
         # test-check-vault-note.sh は sandbox-exec を使えないとき Seatbelt の確認をスキップする。CI ではスキップを失敗にする。
+        # test-cc-tf-profile.py の probes: terraform を入れないので段のテストだけをスキップし、ほかのスキップは失敗にする。
         env:
           CHECK_VAULT_NOTE_SEATBELT_REQUIRED: "1"
+          CC_TF_PROFILE_REQUIRED: "probes"
         run: |
           exec /bin/bash .github/scripts/run-tests.sh 3 \
             claude/hooks/tests/test-*.sh \

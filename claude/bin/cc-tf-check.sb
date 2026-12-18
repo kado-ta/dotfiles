@@ -1,0 +1,137 @@
+(version 1)
+; Terraform の検査の profile。既定は拒否で、terraform と provider の 4 つの段に要るものだけを許可する。
+; /usr/local/libexec/claude-tf/cc-tf-check.sb に root 所有でインストールし、ランナー（cc-tf-runner）が
+; 検査用アカウントで sandbox-exec -f で使う。
+; 値は sandbox-exec -D で受け取る:
+;   RUN  実行ディレクトリ（ランナーが /private/tmp の下に作った場所。実パス）
+;   TF   terraform 本体（/usr/local/libexec/claude-tf/terraform）
+; 設計: docs/work/20261217_KAD-233_tf-check-wrapper/design.md の 6 と、同じディレクトリの plan.md の Task 2
+(debug deny)
+(deny default)
+
+; --- プロセス ---
+; 実行できるのは terraform と、実行ディレクトリの中の provider だけ。シェルとシステムのコマンドは実行できない。
+(allow process-exec
+  (literal (param "TF"))
+  (subpath (string-append (param "RUN") "/mirror"))
+  (subpath (string-append (param "RUN") "/work/.terraform/providers")))
+(allow process-fork)
+(allow process-info* (target same-sandbox))
+(allow signal (target same-sandbox))
+
+; --- 起動に要るもの ---
+; libignition は / を openat(2) の起点として開く。
+(allow file-read* (literal "/"))
+; dyld の共有キャッシュ（cryptex）とシステムのライブラリと、実行を許可したファイルを、実行用に割り当てる。
+(allow file-map-executable
+  (subpath "/System/Volumes/Preboot/Cryptexes/OS")
+  (subpath "/System/Cryptexes/OS")
+  (subpath "/System/Library/Frameworks")
+  (subpath "/System/Library/PrivateFrameworks")
+  (subpath "/System/Library/SubFrameworks")
+  (subpath "/usr/lib")
+  (literal (param "TF"))
+  (subpath (string-append (param "RUN") "/mirror"))
+  (subpath (string-append (param "RUN") "/work/.terraform/providers")))
+(allow file-read-data file-write-data (subpath "/dev/fd"))
+(allow ipc-posix-shm-read* (ipc-posix-name "apple.shm.notification_center"))
+
+; --- Mach サービス ---
+; アカウントとグループの名前の解決、ログ、通知だけ。LaunchServices、Apple Events、Keychain は許可しない。
+(allow mach-lookup
+  (global-name "com.apple.system.opendirectoryd.libinfo")
+  (global-name "com.apple.system.opendirectoryd.membership")
+  (global-name "com.apple.system.logger")
+  (global-name "com.apple.system.notification_center")
+  (global-name "com.apple.logd")
+  (global-name "com.apple.bsd.dirhelper"))
+
+; --- sysctl ---
+; cc-crit.sb と同じ一覧。ハードウェア・OS の版・プロセスの情報の名前である。
+(allow sysctl-read
+  (sysctl-name "hw.activecpu")
+  (sysctl-name "hw.byteorder")
+  (sysctl-name "hw.cacheconfig")
+  (sysctl-name "hw.cachelinesize_compat")
+  (sysctl-name "hw.cpufamily")
+  (sysctl-name "hw.cputype")
+  (sysctl-name "hw.logicalcpu")
+  (sysctl-name "hw.logicalcpu_max")
+  (sysctl-name "hw.machine")
+  (sysctl-name "hw.memsize")
+  (sysctl-name "hw.ncpu")
+  (sysctl-name "hw.nperflevels")
+  (sysctl-name "hw.pagesize")
+  (sysctl-name "hw.pagesize_compat")
+  (sysctl-name "hw.physicalcpu")
+  (sysctl-name "hw.physicalcpu_max")
+  (sysctl-name "kern.argmax")
+  (sysctl-name "kern.hostname")
+  (sysctl-name "kern.maxfiles")
+  (sysctl-name "kern.maxfilesperproc")
+  (sysctl-name "kern.maxproc")
+  (sysctl-name "kern.ngroups")
+  (sysctl-name "kern.osproductversion")
+  (sysctl-name "kern.osrelease")
+  (sysctl-name "kern.ostype")
+  (sysctl-name "kern.osvariant_status")
+  (sysctl-name "kern.osversion")
+  (sysctl-name "kern.secure_kernel")
+  (sysctl-name "kern.usrstack64")
+  (sysctl-name "kern.version")
+  (sysctl-name "machdep.cpu.brand_string")
+  (sysctl-name "machdep.ptrauth_enabled")
+  (sysctl-name "security.mac.lockdown_mode_state")
+  (sysctl-name "sysctl.proc_cputype")
+  (sysctl-name "vm.loadavg")
+  (sysctl-name-prefix "hw.optional.")
+  (sysctl-name-prefix "hw.perflevel")
+  (sysctl-name-prefix "kern.proc.all")
+  (sysctl-name-prefix "kern.proc.pgrp.")
+  (sysctl-name-prefix "kern.proc.pid.")
+  (sysctl-name-prefix "machdep.cpu."))
+
+; --- 読み取り ---
+; システムの場所と実行ディレクトリだけ。/Users（人間とほかのアカウントのホーム）と /private/var は読ませない。
+(allow file-read*
+  (subpath "/System")
+  (subpath "/usr")
+  (subpath "/private/etc")
+  (subpath "/private/var/db/timezone")
+  (literal "/dev/null")
+  (literal "/dev/zero")
+  (literal "/dev/random")
+  (literal "/dev/urandom")
+  (literal "/dev/autofs_nowait")
+  (literal "/dev/dtracehelper")
+  (subpath (param "RUN")))
+; /usr/local の下は、terraform 本体のほかは読ませない。後に書いた規則が、上の /usr の許可より優先される。
+(deny file-read* (subpath "/usr/local"))
+(allow file-read* (literal (param "TF")))
+(allow file-read-metadata
+  (literal "/usr/local")
+  (literal "/usr/local/libexec")
+  (literal "/usr/local/libexec/claude-tf"))
+; 途中のディレクトリと、システムの symlink の属性。中身の一覧は読ませない。
+(allow file-read-metadata
+  (literal "/private")
+  (literal "/private/tmp")
+  (literal "/private/var")
+  (literal "/tmp")
+  (literal "/var")
+  (literal "/etc")
+  (literal "/dev"))
+
+; --- 書き込み ---
+(allow file-write*
+  (subpath (param "RUN"))
+  (literal "/dev/null")
+  (literal "/dev/dtracehelper"))
+(allow file-ioctl
+  (literal "/dev/null")
+  (literal "/dev/dtracehelper"))
+
+; --- 通信 ---
+; Unix ソケットの bind と connect を、実行ディレクトリの下だけ。TCP と UDP は、localhost も含めて許可しない。
+(allow network-bind (local unix-socket (subpath (param "RUN"))))
+(allow network-outbound (remote unix-socket (subpath (param "RUN"))))

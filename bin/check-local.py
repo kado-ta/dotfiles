@@ -114,6 +114,9 @@ COPIES = (
     ("claude/bin/cc-crit.sb", "/usr/local/libexec/claude-crit/cc-crit.sb"),
     ("claude/bin/cc-safe-push", "/usr/local/libexec/claude-push/cc-safe-push"),
     ("claude/bin/cc-safe-pr", "/usr/local/libexec/claude-push/cc-safe-pr"),
+    ("claude/bin/cc-tf-check", "/usr/local/libexec/claude-tf/cc-tf-check"),
+    ("claude/bin/cc-tf-runner", "/usr/local/libexec/claude-tf/cc-tf-runner"),
+    ("claude/bin/cc-tf-check.sb", "/usr/local/libexec/claude-tf/cc-tf-check.sb"),
 )
 
 # 出力でエスケープする文字（制御文字・書式文字・行の区切り・解読できないバイト）。端末の表示を変えたり、行を足したり

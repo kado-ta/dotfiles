@@ -1,7 +1,8 @@
 """gh api の呼び出しが、読み取り（GET）だと確かに言えるかを判定する。
 
 ask-gh-pr-write.sh が、gh api を含むコマンドのときだけ /usr/bin/python3 -I -B で呼ぶ。標準入力はフックの JSON。
-終了コードは 0: 自動（何も出さない）、3: 承認に回す（承認画面の説明を 1 行出す）、2: 入力を読めない。
+終了コードは 0: 自動（AUTO_MARK の 1 行を出す）、3: 承認に回す（承認画面の説明を 1 行出す）、2: 入力を読めない。
+自動でも 1 行を出すのは、何も出さずに 0 で終わる場合（ファイルが空のときなど）を、フックが自動と取り違えないため。
 TIME_LIMIT 秒を超えると SIGALRM で終わり、フックは「判定できなかった」として承認に回す。
 自動にするのは、自動の条件をすべて満たすと分かったときだけ。判定できないものは承認に回す。
 """
@@ -11,6 +12,7 @@ import signal
 import sys
 
 AUTO, ASK = "auto", "ask"
+AUTO_MARK = "judge-gh-api: auto"
 # フックの timeout（settings.json で 30 秒。check-repo.py の GH_WRITE_MIN_TIMEOUT が下限の 20 秒）より短くする。
 TIME_LIMIT = 10
 MAX_COMMAND = 500_000
@@ -798,6 +800,7 @@ def main():
         return 2
     decision, reason = judge(command)
     if decision == AUTO:
+        print(AUTO_MARK)
         return 0
     print(reason)
     return 3

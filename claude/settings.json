@@ -30,6 +30,7 @@
       "Bash(/usr/local/libexec/claude-push/cc-safe-pr create)",
       "Bash(/usr/local/libexec/claude-push/cc-safe-pr edit)",
       "Bash(/usr/local/libexec/claude-crit/cc-crit review)",
+      "Bash(/usr/local/libexec/claude-tf/cc-tf-check)",
       "Bash(/usr/local/libexec/claude-crit/cc-crit reply)",
       "Bash(~/.claude/skills/codex-handoff/scripts/codex-handoff prepare review)",
       "Bash(~/.claude/skills/codex-handoff/scripts/codex-handoff prepare full)",
@@ -344,6 +345,7 @@
     ]
   },
   "model": "opus[1m]",
+  "tui": "fullscreen",
   "disabledMcpjsonServers": [
     "playwright"
   ],
@@ -657,6 +659,7 @@
       "/usr/local/libexec/claude-push/cc-safe-pr create",
       "/usr/local/libexec/claude-push/cc-safe-pr edit",
       "/usr/local/libexec/claude-crit/cc-crit review",
+      "/usr/local/libexec/claude-tf/cc-tf-check",
       "/usr/local/libexec/claude-crit/cc-crit reply"
     ]
   },

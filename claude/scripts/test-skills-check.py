@@ -24,7 +24,7 @@ INVENTORY = textwrap.dedent("""\
 
     ## Sources
 
-    | 提供元 | 版 | 入れ方 |
+    | 提供元 | バージョン | 入れ方 |
     | --- | --- | --- |
     | demo | 1.0.0 | plugin |
     | gstack | 1.0 | skills |
