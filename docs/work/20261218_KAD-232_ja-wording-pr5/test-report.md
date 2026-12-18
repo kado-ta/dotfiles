@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-18
 ---
 
@@ -377,3 +377,28 @@ Step 3 の 7 つの検査とテストは、1 つずつ実行し、すべて期�
 - Step 1: `total=0`。
 - Step 2: 別の語の行は合計 41 行、「停止」は 15 行に 22 か所で、2 回目と同じ。「終了する」などは 31 行に 36 か所で、増えた 2 か所は main から取り込んだ文である。アンカーの行の差分と、変える前の 8 つの見出しの文字列は、どちらも出力がなかった。範囲のファイルは 52 本で変わらない。
 - Step 3: 7 つとも期待どおり。`test-check-repo.py` は 374 件が `OK` で、増えた 4 件は main から取り込んだテストである。ほかの結果は 2 回目と同じ。
+
+<a name="ci"></a>
+
+## CI
+
+PR 5 は、PR 322 として、2026-12-18 にマージされた。マージのコミットは `c8baa88` である。PR 322 の HEAD（`5e5e1c2`）の CI の 3 つのジョブの結果は、`gh pr checks 322` で、次のとおりだった。3 つとも、plan の [Task の後](plan.md#after-tasks)の手順 7 の期待どおりである。
+
+| ジョブ | 結果 | 所要時間 |
+| --- | --- | --- |
+| Detect hook test changes | 成功 | 13 秒 |
+| Repository checks | 成功 | 3 分 46 秒 |
+| Hook regression tests | 成功 | 4 分 26 秒 |
+
+<a name="after-merge"></a>
+
+## マージの後
+
+2026-12-18 に、Claude Code 2.1.351 で、plan の[人間が sandbox の外で行う手順](plan.md#sandbox-steps)と、マージの前の条件を確認した。
+
+| 手順か確認 | 行った主体 | 結果 |
+| --- | --- | --- |
+| 手順 1: この Mac の `~/dotfiles` で `git pull` を実行する | 人間 | 済んだ。エラーは出なかった。`~/dotfiles` のブランチは `main` で、HEAD は `c8baa88` だった |
+| 手順 2: ほかの Mac で `git pull` を実行する | 人間 | この節では確認していない。pull だけで効き、`setup.sh` の実行は要らない |
+| pull の後の `~/dotfiles` で、`skills-check.py check` を実行する | Claude | 出力の最後の行は `RESULT: no differences` だった。提供元の表の列名と、`skills-check.py` の判定はそろっている |
+| PR 322 のマージの前に、main の `PITFALLS.md` が変わっていないかを確認する | Claude | 変わっていなかった。取り込んだ `f4efcf5` の後に main に入った PR は、KAD-233 のクローズアウトの PR 321 だけで、`docs/work/` の 3 本だけを変えた |
