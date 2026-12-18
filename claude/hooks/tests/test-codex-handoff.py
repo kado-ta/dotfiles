@@ -1504,6 +1504,103 @@ class GitHubTest(Base):
                                   "then run prepare again")
 
 
+class HistoryTest(Base):
+    """履歴の解釈か差分の見せ方を変えるファイルがあるときの拒否と、それを使わない git（history_git）。"""
+
+    def info(self, name, text):
+        path = Path(self.top) / ".git" / "info" / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def replace_head_tree(self):
+        self.git("replace", "HEAD", self.git("commit-tree", "main^{tree}", "-p", "HEAD~1", "-m", "replaced").strip())
+
+    def graft_head(self):
+        self.info("grafts", f"{self.git('rev-parse', 'HEAD').strip()} {self.git('rev-parse', 'main').strip()}\n")
+
+    def shallow_main(self):
+        (Path(self.top) / ".git" / "shallow").write_text(self.git("rev-parse", "main"), encoding="utf-8")
+
+    def assert_refused(self, change, message):
+        """GitHub の origin がないリポジトリとあるリポジトリのどちらでも、change の前は通り、後は拒否される。"""
+        for case in ("no origin", "GitHub origin"):
+            with self.subTest(case=case):
+                self.make_repo(self.tmp / case.replace(" ", "-"))
+                if case == "GitHub origin":
+                    self.github_origin()
+                self.commit("a.txt")
+                self.commit("b.txt")
+                out = self.run_script("prepare", "review")
+                self.assertEqual(out.returncode, 0, out.stderr)
+                change()
+                out = self.run_script("prepare", "review")
+                self.assertEqual(out.returncode, 2, out.stdout)
+                self.assertIn(message, out.stderr)
+                self.assertNotIn("command:", out.stdout)
+
+    def test_prepare_refuses_replace_refs(self):
+        self.assert_refused(self.replace_head_tree, "replace refs")
+
+    def test_prepare_refuses_grafts(self):
+        self.assert_refused(self.graft_head, "graft file")
+
+    def test_prepare_refuses_grafts_with_the_environment_variable(self):
+        # GIT_GRAFT_FILE があると、git rev-parse --git-path info/grafts はその値を返す。
+        self.env["GIT_GRAFT_FILE"] = "/dev/null"
+        self.assert_refused(self.graft_head, "graft file")
+
+    def test_prepare_refuses_files_that_change_diffs(self):
+        self.assert_refused(lambda: self.info("attributes", "* -diff\n"), "different diffs")
+
+    def test_prepare_refuses_shallow_repository(self):
+        self.assert_refused(self.shallow_main, "fetch --unshallow")
+
+    def refusal(self):
+        module = self.load_module()
+        with mock.patch.dict(os.environ, self.env, clear=True), self.assertRaises(module.Refused) as caught:
+            module.refuse_rewrites(self.top)
+        return str(caught.exception)
+
+    def test_refuse_rewrites_shows_only_a_runnable_command(self):
+        self.shallow_main()
+        self.assertEqual(self.refusal(), "the repository is shallow; run this in a normal terminal, then run prepare "
+                                         f"again: git -C {aq(self.top)} fetch --unshallow")
+        self.make_repo(self.tmp / f"a{chr(0x200B)}b")
+        self.shallow_main()
+        self.assertEqual(self.refusal(), "the repository is shallow; run git fetch --unshallow in the repository in a "
+                                         "normal terminal, then run prepare again")
+
+    def test_refuse_rewrites_in_a_linked_worktree(self):
+        # info の下のファイルは、どの worktree でも共通の git ディレクトリのものが使われる。
+        self.info("attributes", "* -diff\n")
+        self.git("worktree", "add", "-q", str(self.tmp / "linked"), "-b", "linked")
+        self.top = str(self.tmp / "linked")
+        self.assertIn("different diffs", self.refusal())
+
+    def test_refuse_rewrites_when_git_fails(self):
+        for word in ("for-each-ref", "--git-common-dir", "--is-shallow-repository"):
+            with self.subTest(word=word):
+                self.env["PATH"] = self.git_stub(f'case " $* " in *" {word} "*) exit 128 ;; esac\n'
+                                                 f'exec {shlex.quote(self.real_git)} "$@"\n')
+                self.assertEqual(self.refusal(), "cannot check the repository for files that change history or diffs")
+
+    def test_history_git_disables_commit_graph(self):
+        self.commit("a.txt")
+        log = self.tmp / "git.log"
+        self.env["PATH"] = self.git_stub(f"{{ printf '%s\\t' \"$GIT_GRAFT_FILE\" \"$@\"; echo; }} >> {shlex.quote(str(log))}\n"
+                                         f'exec {shlex.quote(self.real_git)} "$@"\n')
+        out = self.run_script("prepare", "review")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        calls = [line.rstrip("\t").split("\t") for line in log.read_text(encoding="utf-8").splitlines()]
+        for command in ("rev-list", "merge-base", "diff"):
+            with self.subTest(command=command):
+                found = [call for call in calls if command in call]
+                self.assertNotEqual(found, [])
+                for call in found:
+                    self.assertEqual(call[:6], ["/dev/null", "-C", self.top, "--no-replace-objects",
+                                                "-c", "core.commitGraph=false"])
+
+
 class WaitTest(Base):
     def test_wait_returns_after_all_markers(self):
         self.write_state("2026-11-28T09:30:00.000Z", mode="full")

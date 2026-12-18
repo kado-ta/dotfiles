@@ -230,7 +230,30 @@ review の依頼文は、次の 3 つの行にあった。
 
 A1〜A5 は、どれも覆らなかった。Task 0 の Codex の 3 回の実行は、plan の C9 のとおり、このブランチの Codex の回数に数えない。plan では 2 回の予定だったが、3 つ目の環境変数の確認のために 1 回増えた。
 
-`GIT_GRAFT_FILE` の値を `/dev/null/none` に変えるかは、人間に聞いている。この値は、plan の Task 4 から使う。
+`GIT_GRAFT_FILE` の値を `/dev/null/none` に変えるかは、人間に聞いている。返事が来るまで、Claude は plan で承認された `/dev/null` で実装する。
+
+<a name="mutation"></a>
+
+## 防御を削除したコピーでの確認
+
+Claude は、スクリプトのコピーから防御を 1 つずつ削除し、削除するたびにテストを実行した。この確認は、防御がなくなったときにテストが失敗することを確かめるためのものである。コピーとテストは一時ディレクトリに置き、元のファイルは変えていない。
+
+<a name="mutation-task-4"></a>
+
+### Task 4: 履歴と差分を変えるファイル
+
+2026-12-18 に、plan の Task 4 の Step 5 の 7 つと、Claude が追加した 1 つ（8 番）を確認した。8 つとも、テストが失敗した。
+
+| 番号 | 削除したもの | 失敗したテスト |
+| --- | --- | --- |
+| 1 | 置き換えの ref の確認 | `test_prepare_refuses_replace_refs` |
+| 2 | graft のファイルの確認 | `test_prepare_refuses_grafts`、`test_prepare_refuses_grafts_with_the_environment_variable` |
+| 3 | 差分の見せ方を変えるファイルの確認 | `test_prepare_refuses_files_that_change_diffs`、`test_refuse_rewrites_in_a_linked_worktree` |
+| 4 | shallow の確認 | `test_prepare_refuses_shallow_repository`、`test_refuse_rewrites_shows_only_a_runnable_command` |
+| 5 | `history_git` の `GIT_GRAFT_FILE` | `test_history_git_disables_commit_graph` |
+| 6 | `history_git` の `-c core.commitGraph=false` | `test_history_git_disables_commit_graph` |
+| 7 | `history_git` の `--no-replace-objects` | `test_history_git_disables_commit_graph` |
+| 8 | 共通の git ディレクトリを使うこと（worktree ごとのディレクトリに変えた） | `test_refuse_rewrites_in_a_linked_worktree`、`test_refuse_rewrites_when_git_fails` |
 
 <a name="pitfall-candidates"></a>
 

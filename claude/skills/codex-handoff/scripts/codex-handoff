@@ -63,6 +63,8 @@ EARLIEST = datetime.min.replace(tzinfo=timezone.utc)
 # GitHub のリポジトリとして受け付ける origin の URL。ほかの形は、問い合わせ先を決められないものとして扱う。
 GITHUB_URL = re.compile(r"(?:git@github\.com:|ssh://git@github\.com/|https://github\.com/)"
                         r"([A-Za-z0-9][A-Za-z0-9_-]{0,38})/([A-Za-z0-9._-]+)")
+# graft のファイルを使わせないための GIT_GRAFT_FILE の値。
+NO_GRAFT_FILE = "/dev/null"
 
 
 class Refused(Exception):
@@ -567,8 +569,39 @@ def invisible_agents_files(top):
         raise Refused("cannot read the AGENTS files; check the repository before handing over Codex") from None
 
 
+def history_git(top, *args):
+    """置き換えの ref・graft のファイル・commit-graph のファイルを使わずに、履歴と差分を読む git。戻り値は git() と同じ。"""
+    return git("-C", top, "--no-replace-objects", "-c", "core.commitGraph=false", *args,
+               env={**os.environ, "GIT_GRAFT_FILE": NO_GRAFT_FILE})
+
+
+def refuse_rewrites(top):
+    """履歴の解釈か差分の見せ方を変えるファイルがあれば Refused を出す。sandbox から書けるうえに、Codex が読む中身を変えても、
+    merge-base や status には出ないことがあるため。"""
+    replaced = git("-C", top, "for-each-ref", "--count=1", "refs/replace/")
+    # --git-path info/grafts は、GIT_GRAFT_FILE があるとその値を返すので、共通の git ディレクトリから組み立てる。
+    common = git("-C", top, "rev-parse", "--git-common-dir")
+    shallow = git("-C", top, "rev-parse", "--is-shallow-repository")
+    if replaced is None or not common or shallow is None:
+        raise Refused("cannot check the repository for files that change history or diffs")
+    if replaced:
+        raise Refused("the repository has replace refs (refs/replace/); Codex could read replaced objects")
+    if os.path.lexists(os.path.join(top, common, "info", "grafts")):
+        raise Refused("the repository has a graft file (info/grafts); Codex could read rewritten parents")
+    if os.path.lexists(os.path.join(top, common, "info", "attributes")):
+        raise Refused("the repository has info/attributes; Codex could be shown different diffs")
+    if shallow == "true":
+        command = f"git -C {sh_quote(top)} fetch --unshallow"
+        if runnable(command):
+            raise Refused("the repository is shallow; run this in a normal terminal, then run prepare again: "
+                          f"{command}")
+        raise Refused("the repository is shallow; run git fetch --unshallow in the repository in a normal terminal, "
+                      "then run prepare again")
+
+
 def review_command(top):
     """渡す codex review、読ませる範囲の説明、merge-base からの変更（--base のとき。ないときは None）を返す。"""
+    refuse_rewrites(top)
     head = git("symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
     default = head[len("origin/"):] if head and head.startswith("origin/") else "main"
     if breaks_lines(default):
@@ -582,7 +615,7 @@ def review_command(top):
         base, full_ref, fetch = default, f"refs/heads/{default}", False
     else:
         return uncommitted, NO_BASE, None
-    ahead = git("rev-list", "--count", f"{full_ref}..HEAD")
+    ahead = history_git(top, "rev-list", "--count", f"{full_ref}..HEAD")
     if ahead is None or not ahead.isdigit():
         raise Refused(f"cannot count the commits ahead of {base}")
     if int(ahead) == 0:
@@ -593,8 +626,8 @@ def review_command(top):
         review = f"git fetch --no-recurse-submodules origin {refspec} && {review}"
     # --base の Codex が読む範囲を確かめられないときは渡さない（浅いクローンなど）。diff.relative の設定と
     # 実行した場所によらず、リポジトリ全体の変更を出す。
-    merge_base = git("merge-base", full_ref, "HEAD")
-    changes = git("-C", top, "diff", "--no-relative", "--name-status", merge_base, "--") if merge_base else None
+    merge_base = history_git(top, "merge-base", full_ref, "HEAD")
+    changes = history_git(top, "diff", "--no-relative", "--name-status", merge_base, "--") if merge_base else None
     if changes is None:
         raise Refused(f"cannot list the changes against the merge base with {base} (no common history?)")
     return review, f"--base {base} ({ahead} commits ahead)", changes
