@@ -63,6 +63,9 @@ COVERED_DENY_READ = frozenset({
     "/**/.obsidian/plugins",
     "~/Dev/workbook_intake",
     "~/.config/gcloud",
+    "~/Library/Containers",
+    "~/Library/Group Containers",
+    "~/Library/Application Support/1Password",
 })
 # Claude Code の sandbox から専用 HOME を読ませないための項目。crit 自身は読むので、profile では覆わない。
 OWN_DENY_READ = frozenset({"~/.cc-crit"})

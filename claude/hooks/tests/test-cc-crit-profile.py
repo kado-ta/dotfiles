@@ -400,6 +400,61 @@ class ProfileTests(unittest.TestCase):
                 out = probe(f"attempt(lambda: open({str(path)!r}, 'rb').read())")
                 self.assertTrue(out.startswith("ALLOWED"), out)
 
+    def test_read_app_data_denied(self):
+        # macOS のアプリのコンテナと 1Password のアプリのデータ。規則がディレクトリ自身と深い子孫まで覆い、
+        # 名前の先頭が同じ兄弟と隣のディレクトリは覆わないことを、HOME_REAL だけを仮のディレクトリにして確かめる。
+        home = self.root / "fake-home-app-data"
+        lib = home / "Library"
+        targets = (lib / "Containers", lib / "Group Containers", lib / "Application Support" / "1Password")
+        denied = (lib / "Containers" / "com.example.app" / "Data" / "x",
+                  lib / "Group Containers" / "group.example" / "a" / "b" / "x",
+                  lib / "Application Support" / "1Password" / "a" / "x")
+        allowed = (lib / "Containers-backup" / "x", lib / "Group Containers-backup" / "x",
+                   lib / "Application Support" / "1Password-backup" / "x",
+                   lib / "Application Support" / "other" / "x", lib / "Caches" / "x")
+        for path in denied + allowed:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"x")
+        links = tuple(home / f"link-{i}" for i in (1, 2, 3))
+        for link, target in zip(links, targets):
+            link.symlink_to(target)
+
+        def probe(statement):
+            argv = [SANDBOX_EXEC, "-f", str(self.test_profile),
+                    "-D", f"HOME_REAL={home}",
+                    "-D", f"CRIT_HOME={self.crit_home}",
+                    "-D", f"PRIVATE_TMP={self.private_tmp}",
+                    sys.executable, "-I", "-S", "-c", PROBE + statement]
+            cp = subprocess.run(argv, cwd=self.repo, env=self.env(), capture_output=True, text=True, timeout=30)
+            return cp.stdout.strip() + cp.stderr.strip()
+
+        def under(path):
+            return path.relative_to(lib)
+
+        # 大文字の表記が同じファイルを指すこと（大文字と小文字を区別しないボリューム）を先に確かめる。指さなければ、
+        # 大文字の表記でブロックされることを確かめられないので、テストを失敗にする。
+        upper = (home / "LIBRARY" / "CONTAINERS" / "com.example.app" / "Data" / "x",
+                 home / "LIBRARY" / "GROUP CONTAINERS" / "group.example" / "a" / "b" / "x",
+                 home / "LIBRARY" / "APPLICATION SUPPORT" / "1PASSWORD" / "a" / "x")
+        for alias, path in zip(upper, denied):
+            self.assertTrue(alias.exists() and os.path.samefile(alias, path), f"{alias} is not the same file as {path}")
+        reads = denied + upper
+        reads += tuple(Path(f"{lib / 'Caches'}/../{under(p)}") for p in denied)
+        reads += tuple(link / p.relative_to(t) for link, t, p in zip(links, targets, denied))
+        for path in reads:
+            with self.subTest(path=str(path)):
+                out = probe(f"attempt(lambda: open({str(path)!r}, 'rb').read())")
+                self.assertTrue(out.startswith("DENIED"), out)
+        for target in targets:
+            for op in ("os.lstat", "os.listdir"):
+                with self.subTest(path=str(target), op=op):
+                    out = probe(f"attempt(lambda: {op}({str(target)!r}))")
+                    self.assertTrue(out.startswith("DENIED"), out)
+        for path in allowed:
+            with self.subTest(path=str(path)):
+                out = probe(f"attempt(lambda: open({str(path)!r}, 'rb').read())")
+                self.assertTrue(out.startswith("ALLOWED"), out)
+
     def test_read_real_crit_denied(self):
         # sandbox の外の crit（plan-hook）の状態。crit は使わない。
         p = self.home_real / ".crit"

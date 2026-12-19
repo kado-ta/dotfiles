@@ -51,7 +51,7 @@ description: Use when the user asks, in the dotfiles repository, for the close-o
 4. ブランチを作る。
    - HEAD が、機能の PR のうち最後にマージされたものの head か、そのマージを含む main のコミットでなければ、HEAD を伝えて終える。
    - origin と同じリポジトリの HTTPS の URL で `+refs/heads/main:refs/remotes/origin/main` を fetch し、`git merge-base --is-ancestor HEAD origin/main` が 0 でなければ、状態を伝えて終える。`origin/main` の作業文書（`git show origin/main:<パス>`）がすべて `done` なら、済んでいると伝えて終える。
-   - 今のブランチが `worktree-` で始まれば `git branch -m docs/<ID>-close-out` で名前を変える。`could not lock config file` と終了コード 128 が出ても名前は変わるので、後ろにコマンドをつながない。ほかのブランチなら、`git switch -c docs/<ID>-close-out` で作る。どちらも作業ツリーのファイルを書き換えない。その後、`git branch --show-current` が `docs/<ID>-close-out` でなければ、状態を伝えて終える。
+   - 今のブランチが `worktree-` で始まれば `git branch -m docs/<ID>-close-out` で名前を変える。`could not lock config file` と終了コード 128 が出ても名前は変わるので、後ろにコマンドを連結しない。ほかのブランチなら、`git switch -c docs/<ID>-close-out` で作る。どちらも作業ツリーのファイルを書き換えない。その後、`git branch --show-current` が `docs/<ID>-close-out` でなければ、状態を伝えて終える。
 5. 後続のタスクを決める。ほかの Mac の手順を[ほかの Mac](#other-macs)の表で扱う。作業の中で見つけたほかの後続の作業も、案を示して了承を待つ。作る前に、チーム KAD の完了していない Issue を、タイトルの語と元の ID で探す。同じ内容の Issue があれば、作らずに示して聞いて待つ。了承されなければ、ほかの Mac の手順を Linear のコメントの「残りの作業」に書く。了承されたものは、PR の文面を作る前に作る。
 6. 作業文書を直す。
    - plan がクローズアウトの PR に割り当てた変更を行う。`docs/work/` の外に及ぶなら、行う前に伝えて了承を待つ。plan が、人間が通常のターミナルで実行するスクリプトで行うと書いていれば、この作業ツリーの絶対パスを入れたコマンドを渡し、結果を待つ。
@@ -85,7 +85,7 @@ description: Use when the user asks, in the dotfiles repository, for the close-o
 | 作業文書のディレクトリがないか、作業文書が 1 つもない | そのことを伝えて終える。Linear にも書かない |
 | 作業文書のディレクトリに epic.md がある | `epic-slicing` が扱うと伝えて終える |
 | すべての作業文書がローカルで `done` か、4 の fetch の後の `origin/main` で `done` か、`docs/<ID>-close-out` を head にする開いている PR があるか、マージ済みの PR のない `docs/<ID>-close-out` のブランチがローカルか GitHub にある | 済んでいるか作りかけであることを伝えて終える |
-| `docs/<ID>-close-out` を head にするマージ済みの PR があり、そのブランチがローカルか GitHub に残っている | 済んでいるか、「3」を選んだクローズアウトのやり直しであることを伝える。やり直しなら、人間がブランチをローカルと GitHub から消してから頼み直すよう伝えて終える |
+| `docs/<ID>-close-out` を head にするマージ済みの PR があり、そのブランチがローカルか GitHub に残っている | 済んでいるか、「3」を選んだクローズアウトのやり直しであることを伝える。やり直しなら、人間がブランチをローカルと GitHub から削除してから頼み直すよう伝えて終える |
 | コミットしていない変更がある | 変更を伝えて終える |
 | 開いている機能の PR がある | その PR を伝えて終える |
 | マージせずに閉じた PR があるか、機能の PR を決められない | 候補を示して聞いて待つ |
@@ -134,7 +134,7 @@ description: Use when the user asks, in the dotfiles repository, for the close-o
 
 - PR の本文: 概要（機能の PR の番号とクローズアウトの理由）、変更（変えたすべてのファイルと中身）、確認したこと（マージの後の手順の結果と、検査の結果）、補足（ブランチの起点、後続のタスクの ID、ほかの Mac の扱い、Issue の扱い）。plan のないディレクトリでは、補足に、人間が直した一覧に追加したものと候補から除いたもの、Claude が除いた手順も書く。開けておく扱いのときだけ、末尾に `Refs: <ID>` を書く。後続のタスクの ID には、`Refs:`・`Fixes` などの語を付けない。
 - Linear のコメント: クローズアウトの PR の番号と CI の結果、マージの後の手順の結果、残りの作業（ほかの Mac の扱いと後続のタスクの ID）、Issue の扱い。plan のないディレクトリでは、人間が直した一覧に追加したものと候補から除いたもの、Claude が除いた手順も書く。Linear では `#` の後の数字と `/` を含まないファイル名がリンクに変わるので、PR は「PR 279」、番号付きの項目は「3 番」と書き、ファイル名にはパスを付ける（`claude/setup.sh`）。
-- 後続のタスク: チーム KAD・プロジェクト dotfiles・Backlog に作り、元の Issue と related でつなぐ。なぜ（元の Issue と切り出した理由）、やること（Mac ごとの番号付きの手順。通常のターミナルの手順と、新しいセッションの Claude の手順を分ける）、記録（結果を書く場所。後続のタスクのコメント）、完了の条件を含める。形は KAD-208 にそろえる。
+- 後続のタスク: チーム KAD・プロジェクト dotfiles・Backlog に作り、元の Issue と related で関連付ける。なぜ（元の Issue と切り出した理由）、やること（Mac ごとの番号付きの手順。通常のターミナルの手順と、新しいセッションの Claude の手順を分ける）、記録（結果を書く場所。後続のタスクのコメント）、完了の条件を含める。形は KAD-208 にそろえる。
 
 <a name="mistakes"></a>
 
@@ -148,5 +148,5 @@ description: Use when the user asks, in the dotfiles repository, for the close-o
 | 人間の「pull した」を、ほかの Mac の pull も済んだと読んだ | 手順 3、ほかの Mac |
 | Issue の扱いを決めずに、状態が変わるかを推測で伝えた | 手順 8、Issue の扱い |
 | 開けておく扱いなので、作業文書を `in-progress` のままにした | 手順 6 |
-| test-report に Claude Code の版を書かず、`status` を読み直さなかった | 手順 6 |
+| test-report に Claude Code のバージョンを書かず、`status` を読み直さなかった | 手順 6 |
 | plan がないので、何も書かずに終えた（KAD-234） | 使う場面と範囲、手順 1、手順 3 |

@@ -144,7 +144,7 @@ sudo ln -sfnv ~/.local/share/mise/installs/java/temurin-21/Contents \
   /Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents
 ```
 
-リンクは次のように辿られる。途中の `temurin-21` は mise が最新のパッチ版に張り替えるので、更新後も張り直す必要はない。
+リンクは次のように辿られる。途中の `temurin-21` は mise が最新のパッチバージョンに張り替えるので、更新後も張り直す必要はない。
 
 ```text
 /Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents
@@ -189,7 +189,7 @@ sudo ln -sfnv ~/.local/share/mise/installs/java/temurin-21/Contents \
 
 ```bash
 mise upgrade java
-readlink ~/.local/share/mise/installs/java/temurin-21   # 新しいパッチ版を指していることを確認
+readlink ~/.local/share/mise/installs/java/temurin-21   # 新しいパッチバージョンを指していることを確認
 /Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home/bin/java -version
 
 # 任意：使われなくなった古いバージョンを削除

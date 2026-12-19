@@ -58,7 +58,7 @@ Obsidian 標準の Markdown / Mermaid の表示が読みづらいため、Typora
 
 > [!WARNING]
 > **Obsidian 1.15 以降では `typora-mermaid.css` の配色が効かない**
-> 1.15 は Mermaid の代わりに独自ライブラリ Pele で図を描画し、要素のクラス名と配色の指定方法（`--mermaid-*` 変数）が変わる。1.15 に上げたら `typora-mermaid.css` を OFF にし、配色を再作成する。`typora-like.css` は Mermaid に依存しない。
+> 1.15 は Mermaid の代わりに独自ライブラリ Pele で図を描画し、要素のクラス名と配色の指定方法（`--mermaid-*` 変数）が変わる。1.15 に更新したら `typora-mermaid.css` を OFF にし、配色を再作成する。`typora-like.css` は Mermaid に依存しない。
 
 <a name="verify"></a>
 ## 動作確認

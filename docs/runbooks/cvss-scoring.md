@@ -36,7 +36,7 @@ Linear の dotfiles プロジェクト（チーム KAD）の Issue のうち、�
   | Medium | 4.0〜6.9 | Medium |
   | Low | 0.1〜3.9 | Low |
 
-- Security ラベルを付ける。`save_issue` の `addLabels` で追加し、ほかのラベルを消さない。
+- Security ラベルを付ける。`save_issue` の `addLabels` で追加し、ほかのラベルを削除しない。
 - ベクトルと根拠は、コメントに書く（下の [コメントの形](#comment-template)）。
 - 直して弱点が変わったら（範囲が狭まった、穴がないと分かったなど）、新しいコメントを追加して付け直す。穴がなくなったら、タイトルの点数を削除する。
 
@@ -108,14 +108,14 @@ UI:N は使わない。利用者がエージェントを使うことが前提の
 
 点数は、CVSS 4.0 の公式の計算方法で出す。4.0 は表を引いて補間するので、手では計算しない。RedHat の Python の `cvss` パッケージ（`CVSS4` クラス）を使う。使う前に、Anthropic が公表した Claude Code のアドバイザリのベクトルと点数で検算する。2026-12-07 は 36 件で、すべて一致した。
 
-sandbox の中で、`$TMPDIR` にインストールして使う。`==3.4` はパッケージの版で、CVSS の仕様の版ではない。
+sandbox の中で、`$TMPDIR` にインストールして使う。`==3.4` はパッケージのバージョンで、CVSS の仕様のバージョンではない。
 
 ```sh
 mkdir -p "$TMPDIR/cvsslib" "$TMPDIR/uvcache"
 UV_CACHE_DIR="$TMPDIR/uvcache" uv pip install --quiet --target "$TMPDIR/cvsslib" --python "$(command -v python3)" 'cvss==3.4'
 ```
 
-検算に使うアドバイザリを取る。`gh api` は 1 回の Bash の呼び出しに 1 つだけにする（承認なしで動く GET の判定に当てるため）。
+検算に使うアドバイザリを取る。`gh api` は 1 回の Bash の呼び出しに 1 つだけにする（承認なしで動く GET の判定を適用するため）。
 
 ```sh
 gh api '/repos/anthropics/claude-code/security-advisories?per_page=100' --jq '.[] | [.ghsa_id, .severity, (.cvss_severities.cvss_v4.score|tostring), (.cvss_severities.cvss_v4.vector_string // "-"), .summary] | @tsv' > "$TMPDIR/cc-advisories.tsv"
@@ -148,7 +148,7 @@ else:
         print(c.base_score, c.severity, vector)
 ```
 
-検算で 1 件でも食い違ったら、その版のパッケージは使わない。
+検算で 1 件でも食い違ったら、そのバージョンのパッケージは使わない。
 
 <a name="comment-template"></a>
 
