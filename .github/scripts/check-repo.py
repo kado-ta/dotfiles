@@ -342,6 +342,18 @@ GH_WRITE_MIN_TIMEOUT = 20
 # 守りのフックに許すキー。async・asyncRewake は判断を返す前にツールを動かし、if は対象の呼び出しのときにフックを
 # 動かさないことがある。
 STRICT_HOOK_KEYS = {"type", "command", "timeout", "onFailure"}
+# コマンドを検査する 2 つのフック。項目に onFailure がないと、Claude Code は、フックを起動できないとき・フックが 0 と 2
+# 以外で終わったとき・timeout（既定は 600 秒）に達したときに、コマンドをそのまま動かす。onFailure: block では、終了コード 2
+# と同じくブロックする。2 つのフックは、検査の途中の失敗に自分で気付いたときは 2 を返すが、起動できないとき（pull が
+# ファイルを書き換える途中など）とタイムアウトは、フックの外で決まる。timeout は 10 秒と 30 秒にし、下限を 10 秒にする。
+# matcher は Bash|Monitor。公式文書では、Bash だけの matcher のフックも Monitor のコマンドで動く（2.1.351 で、終了コード
+# 2 がコマンドをブロックした）。ただし、2.1.332 では ask-gh-pr-write.sh の ask が Monitor のコマンドに効かなかったので、
+# 暗黙の適用に頼らず Monitor を明示する。
+# 同じ command の項目が、条件を満たさない形でほかにもあれば失敗にする。同じハンドラは 1 回だけ動くが、どちらの項目の
+# onFailure と timeout が使われるかは、公式文書に書かれていない。
+BASH_GUARD_MATCHER = "Bash|Monitor"
+BASH_GUARD_COMMANDS = ("~/.claude/hooks/validate-command.sh", "~/.claude/hooks/protect-main-branch.sh")
+BASH_GUARD_MIN_TIMEOUT = 10
 # Linear と Notion の MCP（claude.ai のコネクタ、ツール名 mcp__claude_ai_Linear__*・mcp__claude_ai_Notion__*）。
 # hooks/guard-connector-mcp.sh が、コネクタごとの表（フックの LINEAR_READ などの 6 つの定数）に従って、読み取りの
 # 名前（Linear 39 個・Notion 27 個）だけを何も返さずに通常の判定に渡し、拒否の 5 つを止め、それ以外を人間の確認に回す。
@@ -952,6 +964,21 @@ def check_gh_write_hook(root):
         errors.append(f"{SETTINGS}: hooks.PreToolUse lacks {GH_WRITE_HOOK} for {GH_WRITE_MATCHER} with onFailure block "
                       f"(command {GH_WRITE_COMMAND}, timeout >= {GH_WRITE_MIN_TIMEOUT}, "
                       f"keys {', '.join(sorted(STRICT_HOOK_KEYS))} only)")
+    return errors
+
+
+def check_bash_guard_hooks(root):
+    groups = load_settings(root).get("hooks", {}).get("PreToolUse", [])
+    errors = []
+    for command in BASH_GUARD_COMMANDS:
+        # command が同じ項目を、組ごとすべて調べる。1 つでも条件を満たさなければ失敗にする。
+        valid = [group.get("matcher") == BASH_GUARD_MATCHER and strict_command_hook(hook, command, BASH_GUARD_MIN_TIMEOUT)
+                 for group in groups for hook in group.get("hooks", []) if hook.get("command") == command]
+        if any(valid) and all(valid):
+            continue
+        problem = f"has another {command} entry that is not" if any(valid) else f"lacks {command}"
+        errors.append(f"{SETTINGS}: hooks.PreToolUse {problem} for {BASH_GUARD_MATCHER} with onFailure block "
+                      f"(timeout >= {BASH_GUARD_MIN_TIMEOUT}, keys {', '.join(sorted(STRICT_HOOK_KEYS))} only)")
     return errors
 
 
@@ -2208,6 +2235,7 @@ CHECKS = (
     ("hook-scripts", check_hook_scripts),
     ("push-permissions", check_push_permissions),
     ("gh-write-hook", check_gh_write_hook),
+    ("bash-guard-hooks", check_bash_guard_hooks),
     ("codex-handoff", check_codex_handoff),
     ("edit-permissions", check_edit_permissions),
     ("credentials-preset", check_credentials_preset),

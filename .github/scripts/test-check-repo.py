@@ -81,6 +81,9 @@ PLAYWRIGHT_DENY_WRITE = ["~/.local/share/claude-mcp", "~/Library/Caches/playwrig
 PLAYWRIGHT_OUTPUT_DIR = "${HOME}/Library/Caches/playwright-mcp"
 PLAYWRIGHT_HOOK_ERROR = "hooks.PreToolUse lacks hooks/guard-playwright-mcp.sh"
 GH_WRITE_HOOK_ERROR = "hooks.PreToolUse lacks hooks/ask-gh-pr-write.sh for Bash|Monitor with onFailure block"
+# 土台に置く、コマンドを検査する 2 つのフックの項目の command と timeout。
+BASH_GUARD_HOOKS = (("~/.claude/hooks/validate-command.sh", 10), ("~/.claude/hooks/protect-main-branch.sh", 30))
+BASH_GUARD_MIN_TIMEOUT = 10
 CONNECTOR_MATCHER = ("^mcp__(?:(?![Ll][Ii][Nn][Ee][Aa][Rr]|[Nn][Oo][Tt][Ii][Oo][Nn]).)*"
                      "([Ll][Ii][Nn][Ee][Aa][Rr]|[Nn][Oo][Tt][Ii][Oo][Nn]).*__")
 # 前の matcher。キーワードの前の貪欲な .* が、長い名前で入力の長さの 2 乗の後戻りをする。
@@ -306,6 +309,10 @@ def settings():
                         {"type": "command", "command": "/bin/bash ~/.claude/hooks/viabash.sh"},
                     ],
                 },
+                # [0] と [-1] で組を触るテストがあるので、先頭と末尾には置かない。
+                *({"matcher": "Bash|Monitor",
+                   "hooks": [{"type": "command", "command": command, "timeout": timeout, "onFailure": "block"}]}
+                  for command, timeout in BASH_GUARD_HOOKS),
                 {
                     "matcher": "Bash|Monitor",
                     "hooks": [
@@ -459,6 +466,8 @@ class CheckRepoTests(unittest.TestCase):
         self.write_project_settings(project_settings())
         self.write("claude/hooks/direct.sh", "#!/bin/bash\n", 0o755)
         self.write("claude/hooks/viabash.sh", "#!/bin/bash\n")
+        self.write("claude/hooks/validate-command.sh", "#!/bin/bash\n", 0o755)
+        self.write("claude/hooks/protect-main-branch.sh", "#!/bin/bash\n", 0o755)
         self.write("claude/hooks/guard-additional-dirs.sh", "#!/bin/bash\n")
         self.write("claude/hooks/guard-playwright-mcp.sh", "#!/bin/bash\n")
         self.write("claude/hooks/guard-connector-mcp.sh", CONNECTOR_HOOK_TEXT)
@@ -1944,6 +1953,166 @@ class CheckRepoTests(unittest.TestCase):
                 data["disableAllHooks"] = value
                 self.write_settings(data)
                 self.assert_fails("FAIL gh-write-hook", "disableAllHooks must not be set")
+
+    def bash_guard_group(self, data, command):
+        return next(g for g in data["hooks"]["PreToolUse"] if any(h.get("command") == command for h in g["hooks"]))
+
+    def bash_guard_hook(self, data, command):
+        return next(h for h in self.bash_guard_group(data, command)["hooks"] if h.get("command") == command)
+
+    def assert_bash_guard_fails(self, *broken, problem="lacks {command}"):
+        """bash-guard-hooks の節が、失敗の見出しと、broken のフックの失敗の行 1 行ずつだけであること。"""
+        code, out = self.check()
+        self.assertEqual(code, 1, out)
+        expected = ["FAIL bash-guard-hooks"]
+        for command, _ in BASH_GUARD_HOOKS:
+            if command in broken:
+                expected.append(f"  claude/settings.json: hooks.PreToolUse {problem.format(command=command)} for Bash|Monitor "
+                                f"with onFailure block (timeout >= {BASH_GUARD_MIN_TIMEOUT}, "
+                                "keys command, onFailure, timeout, type only)")
+        self.assertEqual(check_section(out, "bash-guard-hooks").splitlines(), expected, out)
+
+    def assert_bash_guard_passes(self):
+        out = self.assert_passes()
+        self.assertIn("PASS bash-guard-hooks\n", out)
+
+    def test_missing_bash_guard_hook_fails(self):
+        # onFailure がない登録では、フックを起動できない・タイムアウトしたときに、コマンドがそのまま動く。
+        for command, _ in BASH_GUARD_HOOKS:
+            with self.subTest(command=command):
+                data = settings()
+                data["hooks"]["PreToolUse"].remove(self.bash_guard_group(data, command))
+                self.write_settings(data)
+                self.assert_bash_guard_fails(command)
+        data = settings()
+        for command, _ in BASH_GUARD_HOOKS:
+            data["hooks"]["PreToolUse"].remove(self.bash_guard_group(data, command))
+        self.write_settings(data)
+        self.assert_bash_guard_fails(*(command for command, _ in BASH_GUARD_HOOKS))
+
+    def test_bash_guard_hook_in_other_event_fails(self):
+        # PostToolUse のフックは、コマンドが動いた後に呼ばれる。
+        for command, _ in BASH_GUARD_HOOKS:
+            with self.subTest(command=command):
+                data = settings()
+                group = self.bash_guard_group(data, command)
+                data["hooks"]["PreToolUse"].remove(group)
+                data["hooks"].setdefault("PostToolUse", []).append(group)
+                self.write_settings(data)
+                self.assert_bash_guard_fails(command)
+
+    def test_bash_guard_hook_other_matcher_fails(self):
+        # matcher は文字列の完全一致で比べる。None は、matcher のキーがない組（すべてのツールにマッチする）。
+        for command, _ in BASH_GUARD_HOOKS:
+            for matcher in ("Bash", "Monitor", "Edit", "Monitor|Bash", "Bash|Monitor|Edit", " Bash|Monitor", "Bash|Monitor ",
+                            "Bash | Monitor", None):
+                with self.subTest(command=command, matcher=matcher):
+                    data = settings()
+                    group = self.bash_guard_group(data, command)
+                    if matcher is None:
+                        del group["matcher"]
+                    else:
+                        group["matcher"] = matcher
+                    self.write_settings(data)
+                    self.assert_bash_guard_fails(command)
+
+    def test_bash_guard_hook_without_block_fails(self):
+        for command, _ in BASH_GUARD_HOOKS:
+            for value in (None, "continue", "Block", "", True):
+                with self.subTest(command=command, value=value):
+                    data = settings()
+                    hook = self.bash_guard_hook(data, command)
+                    if value is None:
+                        del hook["onFailure"]
+                    else:
+                        hook["onFailure"] = value
+                    self.write_settings(data)
+                    self.assert_bash_guard_fails(command)
+
+    def test_bash_guard_hook_short_or_missing_timeout_fails(self):
+        # timeout がないと既定の 600 秒まで待つ。真偽値・文字列・小数は整数の秒数として扱わない。
+        for command, _ in BASH_GUARD_HOOKS:
+            for timeout in (9, 0, True, "30", 10.0, 10.5, None):
+                with self.subTest(command=command, timeout=timeout):
+                    data = settings()
+                    hook = self.bash_guard_hook(data, command)
+                    if timeout is None:
+                        del hook["timeout"]
+                    else:
+                        hook["timeout"] = timeout
+                    self.write_settings(data)
+                    self.assert_bash_guard_fails(command)
+
+    def test_bash_guard_hook_minimum_or_longer_timeout_passes(self):
+        # 検査は下限だけを見る。今の値（10 秒と 30 秒）より長くしても通る。
+        for timeout in (BASH_GUARD_MIN_TIMEOUT, 11, 45):
+            with self.subTest(timeout=timeout):
+                data = settings()
+                for command, _ in BASH_GUARD_HOOKS:
+                    self.bash_guard_hook(data, command)["timeout"] = timeout
+                self.write_settings(data)
+                self.assert_bash_guard_passes()
+
+    def test_bash_guard_hook_other_command_fails(self):
+        # 末尾や先頭だけを比べると、フックが動かない書き方（exit 0; …、… || true）でも通ってしまう。
+        for command, _ in BASH_GUARD_HOOKS:
+            for other in (f"exit 0; {command}", f"{command} || true", f"/bin/bash {command}", f" {command}", f"{command} ",
+                          "~/.claude/hooks/viabash.sh"):
+                with self.subTest(command=command, other=other):
+                    data = settings()
+                    self.bash_guard_hook(data, command)["command"] = other
+                    self.write_settings(data)
+                    self.assert_bash_guard_fails(command)
+
+    def test_bash_guard_hook_extra_keys_or_other_type_fail(self):
+        # async・asyncRewake のフックは、判断を返す前にツールが動く。if では、フックが動かない呼び出しがある。once は、
+        # 公式文書では設定ファイルのフックで無視される。害のないキー（statusMessage）も、許すキーの一覧にないので拒む。
+        for command, _ in BASH_GUARD_HOOKS:
+            for key, value in (("async", True), ("asyncRewake", True), ("if", "Bash(git *)"), ("once", True),
+                               ("statusMessage", "checking"), ("type", "http"), ("type", None)):
+                with self.subTest(command=command, key=key, value=value):
+                    data = settings()
+                    hook = self.bash_guard_hook(data, command)
+                    if value is None:
+                        del hook[key]
+                    else:
+                        hook[key] = value
+                    self.write_settings(data)
+                    self.assert_bash_guard_fails(command)
+
+    def bash_guard_with_duplicate(self, command, place, matcher="Bash|Monitor", **changes):
+        """正しい登録を残したまま、matcher か項目のキーを変えた複製を、先頭・末尾・同じ組に追加した設定を返す。値が None のキーは外す。"""
+        data = settings()
+        groups = data["hooks"]["PreToolUse"]
+        group = self.bash_guard_group(data, command)
+        hook = {**self.bash_guard_hook(data, command), **changes}
+        hook = {key: value for key, value in hook.items() if value is not None}
+        if place == "same-group":
+            group["hooks"].append(hook)
+        else:
+            groups.insert(0 if place == "start" else len(groups), {"matcher": matcher, "hooks": [hook]})
+        return data
+
+    def test_bash_guard_hook_loose_duplicate_fails(self):
+        # 同じハンドラを 1 回だけ動かすとき、どちらの項目の onFailure と timeout が使われるかは、公式文書に書かれていない。
+        # 条件を 1 つだけ崩した複製を使い、条件ごとに見ていることを確認する。正しい登録は残っているので、lacks とは出さない。
+        for command, _ in BASH_GUARD_HOOKS:
+            for place in ("start", "end", "same-group"):
+                for changes in ({"matcher": "Bash"}, {"timeout": 9}, {"async": True}, {"onFailure": "continue"},
+                                {"onFailure": None, "timeout": None}):
+                    if place == "same-group" and "matcher" in changes:
+                        continue
+                    with self.subTest(command=command, place=place, changes=changes):
+                        self.write_settings(self.bash_guard_with_duplicate(command, place, **changes))
+                        self.assert_bash_guard_fails(command, problem="has another {command} entry that is not")
+
+    def test_bash_guard_hook_strict_duplicate_passes(self):
+        # 条件を満たす複製は、どちらの項目が使われても同じ動作になる。
+        for command, _ in BASH_GUARD_HOOKS:
+            for place in ("start", "end", "same-group"):
+                with self.subTest(command=command, place=place):
+                    self.write_settings(self.bash_guard_with_duplicate(command, place))
+                    self.assert_bash_guard_passes()
 
     def test_missing_playwright_deny_fails(self):
         # Playwright MCP は sandbox の外で動く。run_code_unsafe は任意のコード、file_upload はプロジェクトのファイルを渡せる。
