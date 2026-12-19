@@ -255,6 +255,56 @@ Claude は、スクリプトのコピーから防御を 1 つずつ削除し、�
 | 7 | `history_git` の `--no-replace-objects` | `test_history_git_disables_commit_graph` |
 | 8 | 共通の git ディレクトリを使うこと（worktree ごとのディレクトリに変えた） | `test_refuse_rewrites_in_a_linked_worktree`、`test_refuse_rewrites_when_git_fails` |
 
+<a name="mutation-task-5"></a>
+
+### Task 5: base の決め方
+
+2026-12-19 に、Claude が plan に追加して確認した。12 個とも、テストが失敗した。8 番のコピーでは、表のテストのほかに、貼るコマンドの全体を比べる `ReviewBaseTest` のテストも失敗した。
+
+| 番号 | 削除したか変えたもの | 失敗したテスト |
+| --- | --- | --- |
+| 1 | 計算の後の、履歴の解釈を変えるファイルの確認 | `test_prepare_rechecks_history_after_computing` |
+| 2 | `--base` に渡す値の上流の確認 | `test_prepare_refuses_an_upstream_of_the_base` |
+| 3 | merge-base と同じ名前のパスの確認 | `test_prepare_refuses_a_path_named_like_the_merge_base` |
+| 4 | 3 番の確認で、リンク先のない symlink も見つけること | `test_prepare_refuses_a_path_named_like_the_merge_base` |
+| 5 | HEAD を 1 回だけ SHA にすること | `test_prepare_uses_one_head` |
+| 6 | origin の URL が 2 つ以上なら未確認にすること | `test_prepare_unconfirmed_when_origin_has_two_urls` |
+| 7 | 手元の `refs/remotes/origin/HEAD` を読めないときに、注記だけを省くこと | `test_prepare_confirmed_without_a_readable_origin_head` |
+| 8 | 履歴を固定する環境変数 | `test_prepare_confirmed_command` |
+| 9 | 未確認の default branch の名前の、行を変える文字と表示の順序を変える文字の確認 | `test_prepare_unconfirmed_refuses_a_bidi_default_branch` |
+| 10 | `scope:` の行の `visible()` | `test_prepare_escapes_new_scope_values` |
+| 11 | `--base` の値の、`'` を含む名前の引用 | `test_handed_command_quotes_the_base` |
+| 12 | fetch の取得元と取得先の、`'` を含む名前の引用 | `test_handed_command_quotes_the_base` |
+
+<a name="mutation-task-6"></a>
+
+### Task 6: `result` の merge-base
+
+2026-12-19 に、plan の Task 6 の Step 5 の 4 つと、Claude が追加した 2 つ（5 番と 6 番）を確認した。6 つとも、テストが失敗した。
+
+| 番号 | 変えたもの | 失敗したテスト |
+| --- | --- | --- |
+| 1 | `fullmatch` を `search` にした | `test_result_reads_only_the_exact_request` |
+| 2 | 子のない回でも、依頼文があれば review の回とした | `test_result_ignores_challenge_requests` |
+| 3 | 違う値が 2 つのとき、最初の値を使った | `test_result_reads_only_the_exact_request`、`test_result_collects_requests_from_every_child` |
+| 4 | 最後の子の依頼文だけを使った | `test_result_collects_requests_from_every_child` |
+| 5 | モデルが書いた文も、依頼文として読んだ | `test_result_ignores_requests_written_by_the_model` |
+| 6 | 同じ id の記録のコピーのうち、最初のコピーの依頼文だけを使った | `test_result_merges_requests_of_copies` |
+
+<a name="live-github"></a>
+
+## GitHub のリポジトリでの確認
+
+2026-12-19 に、Claude が sandbox の中で、この worktree のスクリプトの `prepare review` を、次の 2 つのリポジトリで実行した。どちらも origin は、この dotfiles の GitHub のリポジトリである。Codex は起動していない。
+
+| リポジトリ | 先端のコミット | 結果 |
+| --- | --- | --- |
+| この worktree | 実行の前から手元にあった | 約 6.5 秒で、終了コード 0 で終わった |
+| このブランチの履歴だけを取り込んだ、使い捨てのリポジトリ | 実行の前は手元になく、`prepare` が GitHub から取得した | 約 12 秒で、終了コード 0 で終わった。ref と `FETCH_HEAD` は変わらなかった |
+
+- `scope:` の行は、どちらも確認済みの形だった。先端の SHA は、`git ls-remote` が返した `HEAD` の SHA と同じだった。
+- merge-base は、どちらもこのブランチの起点のコミットだった。貼るコマンドは fetch を含まず、その SHA を `--base` に渡していた。
+
 <a name="pitfall-candidates"></a>
 
 ## 落とし穴の候補
@@ -276,3 +326,4 @@ Claude は、スクリプトのコピーから防御を 1 つずつ削除し、�
 | 2026-12-18 | G | 防げた | 複数の防御を 1 回で計測するときは、防御ごとに違う結果になる入力を使う | 同上の 24 | PITFALLS.md |
 | 2026-12-18 | F | 防げない | 機能を無効にする値が、警告などの別の出力を増やさないかを実機で確認する。存在するデバイスのパスと、存在しえないパスでは、動作が違うことがある | [Step 3](#task-0-codex) | PITFALLS.md |
 | 2026-12-18 | G | 防げない | モデルに値を出力させる計測では、モデルが値を伏せることがある。値ではなく、効き目と、期待する値と同じかを出力させる | 同上 | PITFALLS.md |
+| 2026-12-19 | G | 防げない | 制限時間のテストで代役のプログラムを使うときは、先に 1 回起動しておく。新しい実行ファイルの 1 回目の起動は、負荷の下で 5 秒近くかかることがある | Task 5 のテストの実行。1 回目は最大 4.85 秒、2 回目からは 0.02 秒以下だった | PITFALLS.md |

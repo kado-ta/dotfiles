@@ -84,6 +84,33 @@ def fetched_review(name):
     return f"git fetch --no-recurse-submodules origin {refspec} && " + codex_review(f"--base {base}")
 
 
+def review_request(sha, base=None):
+    """Codex 0.178.0 が codex review --base <base> のときに作る依頼文。"""
+    base = base or sha
+    return (f"Review the code changes against the base branch '{base}'. The merge base commit for this comparison is {sha}. "
+            f"Run `git diff {sha}` to inspect the changes relative to {base}. Provide prioritized, actionable findings.")
+
+
+# Codex 0.178.0 が codex review --uncommitted のときに作る依頼文。
+UNCOMMITTED_REQUEST = ("Review the current code changes (staged, unstaged, and untracked files) and provide prioritized "
+                       "findings.")
+
+
+def request_message(text, role="user", kind="input_text"):
+    """依頼文が入る記録の行のうち、response_item の形（実物の記録で確認した。子の記録にある）。"""
+    return json.dumps({"timestamp": "2026-11-28T10:00:00.000Z", "type": "response_item",
+                       "payload": {"type": "message", "role": role, "content": [{"type": kind, "text": text}]}},
+                      ensure_ascii=False) + "\n"
+
+
+def request_event(text):
+    """依頼文が入る記録の行のうち、event_msg の形（実物の記録で確認した。親と子の記録にある）。"""
+    return json.dumps({"timestamp": "2026-11-28T10:00:00.000Z", "type": "event_msg",
+                       "payload": {"type": "item_completed",
+                                   "item": {"type": "UserMessage", "content": [{"type": "text", "text": text}]}}},
+                      ensure_ascii=False) + "\n"
+
+
 def unconfirmed_scope(ref, reason, merge_base, ahead=1):
     return (f"--base {ref} (unconfirmed: {reason}; merge base {merge_base} at prepare; the listed changes may differ "
             f"from what Codex reads; {ahead} commits ahead)")
@@ -230,11 +257,15 @@ class Base(unittest.TestCase):
             path.write_text(text, encoding="utf-8")
         return sid
 
-    def write_review(self, ts, final, child_complete=True, **kw):
-        """codex review と同じく、親（exec、最終メッセージは null）と子（subagent review）を書く。"""
-        parent = self.write_session(ts, None, **kw)
+    def write_review(self, ts, final, child_complete=True, request=None, **kw):
+        """codex review と同じく、親（exec、最終メッセージは null）と子（subagent review）を書く。
+        request は、Codex が作った依頼文。文字列か、文字列のリスト。"""
+        requests = [request] if isinstance(request, str) else request or []
+        events = tuple(request_event(text) for text in requests)
+        parent = self.write_session(ts, None, **{**kw, "extra": (*kw.get("extra", ()), *events)})
         self.write_session(ts, final, source={"subagent": "review"}, parent=parent,
-                           cwd=kw.get("cwd"), branch=kw.get("branch", BRANCH), complete=child_complete)
+                           cwd=kw.get("cwd"), branch=kw.get("branch", BRANCH), complete=child_complete,
+                           extra=(*map(request_message, requests), *events))
         return parent
 
     def write_state(self, created, mode="review", branch=BRANCH, top=None, nonce=NONCE, markers=None):
@@ -276,7 +307,7 @@ class ResultTest(Base):
         self.write_session("2026-11-28T10:10:00.000Z", "C-MSG")
         out = self.run_script("result")
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertRegex(out.stdout, r"== review \S+ abc1234\n\| R-MSG\n")
+        self.assertRegex(out.stdout, r"== review \S+ abc1234\nmerge base: unknown\n\| R-MSG\n")
         self.assertRegex(out.stdout, r"== challenge \S+ abc1234\n\| C-MSG\n")
         self.assertLess(out.stdout.index("R-MSG"), out.stdout.index("C-MSG"))
         self.assertIn("codex runs on this branch: 2 of 5", out.stdout)
@@ -329,12 +360,105 @@ class ResultTest(Base):
         self.assertIn("OLD-MSG", out.stdout)
         self.assertIn("R-MSG", out.stdout)
 
+    def assert_merge_base(self, value, final="R-MSG"):
+        """result が、1 つの review の回に、merge base: の行を 1 つだけ出す。"""
+        out = self.run_script("result")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn(f"== review 2026-11-28T10:00:00.000Z abc1234\nmerge base: {value}\n| {final}\n", out.stdout)
+        self.assertEqual(out.stdout.count("merge base:"), 1)
+
+    def test_result_prints_the_merge_base(self):
+        self.write_review("2026-11-28T10:00:00.000Z", "R-MSG", request=review_request("a1" * 20))
+        self.assert_merge_base("a1" * 20)
+
+    def test_result_prints_a_sha256_merge_base(self):
+        self.write_review("2026-11-28T10:00:00.000Z", "R-MSG", request=review_request("a1" * 32))
+        self.assert_merge_base("a1" * 32)
+
+    def test_result_merge_base_with_a_long_base_name(self):
+        request = review_request("a1" * 20, base="refs/heads/" + "n" * 1000)
+        self.write_review("2026-11-28T10:00:00.000Z", "R-MSG", request=request)
+        self.assert_merge_base("a1" * 20)
+
+    def test_result_marks_uncommitted_review(self):
+        self.write_review("2026-11-28T10:00:00.000Z", "R-MSG", request=UNCOMMITTED_REQUEST)
+        self.assert_merge_base("not used (--uncommitted)")
+
+    def test_result_marks_unknown_merge_base(self):
+        self.write_review("2026-11-28T10:00:00.000Z", "R-MSG")
+        self.assert_merge_base("unknown")
+
+    def test_result_reads_only_the_exact_request(self):
+        # 依頼文と同じ句を含むだけの文（AGENTS.md の中身など）から、merge-base を読まない。
+        request = review_request("a1" * 20)
+        cases = {
+            "before": f"x{request}",
+            "after": f"{request}x",
+            "newline after": f"{request}\n",
+            "in AGENTS.md instructions": f"# AGENTS.md instructions for /repo\n\n{request}",
+            "two values": [request, review_request("b2" * 20)],
+            "base and uncommitted": [request, UNCOMMITTED_REQUEST],
+            "another sha in git diff": request.replace("git diff a1", "git diff b2"),
+        }
+        for case, text in cases.items():
+            with self.subTest(case=case):
+                for path in self.sessions.iterdir():
+                    path.unlink()
+                self.write_review("2026-11-28T10:00:00.000Z", "R-MSG", request=text)
+                self.assert_merge_base("unknown")
+
+    def test_result_ignores_requests_written_by_the_model(self):
+        # モデルの文は、レビューの対象のファイルの影響を受ける。依頼文と同じ文でも読まない。
+        parent = self.write_session("2026-11-28T10:00:00.000Z")
+        self.write_session("2026-11-28T10:00:01.000Z", "R-MSG", source={"subagent": "review"}, parent=parent,
+                           extra=(request_message(review_request("a1" * 20), role="assistant", kind="output_text"),
+                                  request_message(review_request("a1" * 20), role="assistant")))
+        self.assert_merge_base("unknown")
+
+    def test_result_ignores_challenge_requests(self):
+        # challenge の依頼文には、作業ツリーのファイルの中身が入る。review の依頼文と同じ文でも、review の回とみなさない。
+        request = review_request("a1" * 20)
+        self.write_session("2026-11-28T10:00:00.000Z", "C-MSG", extra=(request_message(request), request_event(request)))
+        out = self.run_script("result")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("== challenge 2026-11-28T10:00:00.000Z abc1234\n| C-MSG\n", out.stdout)
+        self.assertNotIn("merge base:", out.stdout)
+
+    def test_result_collects_requests_from_every_child(self):
+        # 親の記録には依頼文を書かない（子の依頼文をすべて集めることだけを確認する）。
+        parent = self.write_session("2026-11-28T10:00:00.000Z")
+        for second, sha in (("1", "a1" * 20), ("2", "b2" * 20)):
+            self.write_session(f"2026-11-28T10:00:0{second}.000Z", f"R-MSG-{second}", source={"subagent": "review"},
+                               parent=parent, extra=(request_message(review_request(sha)),))
+        self.assert_merge_base("unknown", final="R-MSG-2")
+
+    def test_result_merges_requests_of_copies(self):
+        # 同じ id の記録のコピー（.jsonl と .jsonl.zst）の片方にだけ、依頼文がある。
+        parent = self.write_session("2026-11-28T10:00:00.000Z")
+        child = {"source": {"subagent": "review"}, "parent": parent, "sid": "01a22251-dup4"}
+        self.write_session("2026-11-28T10:00:01.000Z", "R-MSG", **child)
+        self.write_session("2026-11-28T10:00:01.000Z", "R-MSG", zst=True,
+                           extra=(request_message(review_request("a1" * 20)),), **child)
+        self.assert_merge_base("a1" * 20)
+
+    def test_result_survives_malformed_requests(self):
+        broken = [{"type": "message", "role": "user", "content": content}
+                  for content in (None, "text", [None, "x", {"type": "input_text"}, {"type": "input_text", "text": 1}])]
+        lines = [{"type": "response_item", "payload": payload} for payload in broken]
+        lines += [{"type": "event_msg", "payload": {"type": "item_completed", "item": item}}
+                  for item in (None, "x", {"type": "UserMessage"}, {"type": "UserMessage", "content": {"a": 1}})]
+        parent = self.write_session("2026-11-28T10:00:00.000Z")
+        self.write_session("2026-11-28T10:00:01.000Z", "R-MSG", source={"subagent": "review"}, parent=parent,
+                           extra=(*(json.dumps(line) + "\n" for line in lines),
+                                  request_message(review_request("a1" * 20))))
+        self.assert_merge_base("a1" * 20)
+
     def test_result_marks_run_without_final_message(self):
         # Review Focus 4: 中断などで、review の子の記録に task_complete がない
         self.write_review("2026-11-28T10:00:00.000Z", None, child_complete=False)
         out = self.run_script("result")
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertIn(f"== review 2026-11-28T10:00:00.000Z abc1234\n{NO_FINAL}\n", out.stdout)
+        self.assertIn(f"== review 2026-11-28T10:00:00.000Z abc1234\nmerge base: unknown\n{NO_FINAL}\n", out.stdout)
 
     def test_result_labels_parent_without_child_or_message_as_run(self):
         # 子の記録ができる前に止まった review と、失敗した challenge は見分けられない。
