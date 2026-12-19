@@ -3851,8 +3851,8 @@ class CheckRepoTests(unittest.TestCase):
 
     def test_op_cli_other_spellings_fail(self):
         # Claude Code が同じ意味に読みうる書き方も、完全一致でなければ失敗にする（解釈をコピーしない）。
-        # 末尾に空白を付けた形は、規則を部分文字列に含む。部分一致で判定していないことを確認する。
-        for spelling in ("Bash(op:*)", "Bash(op*)", "bash(op *)", "Bash(op *) "):
+        # 前か後ろに空白を付けた形は、規則を部分文字列に含む。部分一致・前方一致・後方一致で判定していないことを確認する。
+        for spelling in ("Bash(op:*)", "Bash(op*)", "bash(op *)", "Bash(op *) ", " Bash(op *)"):
             with self.subTest(spelling=spelling):
                 data = settings()
                 deny = data["permissions"]["deny"]

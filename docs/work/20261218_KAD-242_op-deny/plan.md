@@ -243,7 +243,7 @@ Claude Code の権限の判定は、リポジトリのテストでは動かせ�
   `test-check-repo.py` に定数 `OP_CLI_DENY = ("Bash(op *)",)` を置く。隣の `LINEAR_ARCHIVE_DENY` と同じく、`check-repo.py` と同じタプルにする。土台の `settings()` の deny に `list(OP_CLI_DENY)` を加える。失敗の行は `check_section(out, "op-cli").splitlines()` で取り、行の集合を完全一致で比べる。
 
   - `test_op_cli_without_deny_fails`: 土台から `Bash(op *)` を除く → `["FAIL op-cli", "  claude/settings.json: permissions.deny lacks Bash(op *)"]`
-  - `test_op_cli_other_spellings_fail`: `subTest` で、`Bash(op *)` を `Bash(op:*)`・`Bash(op*)`・`bash(op *)`・`"Bash(op *) "` に置き換える → 上と同じ行。末尾に空白を付けた `"Bash(op *) "` は、規則を部分文字列に含む形で、レビューの指摘で追加した。検査は文字列を完全一致で照合し、Claude Code の解釈をコピーしない。
+  - `test_op_cli_other_spellings_fail`: `subTest` で、`Bash(op *)` を `Bash(op:*)`・`Bash(op*)`・`bash(op *)`・`"Bash(op *) "`・`" Bash(op *)"` に置き換える → 上と同じ行。末尾に空白を付けた `"Bash(op *) "` は、規則を部分文字列に含む形で、レビューの指摘で追加した。先頭に空白を付けた `" Bash(op *)"` は、KAD-244 の作業が落とし穴リストに追加した項目と照合して追加した。検査は文字列を完全一致で照合し、Claude Code の解釈をコピーしない。
   - `test_op_cli_deny_not_list_fails`: `subTest` で、`permissions.deny` を文字列 `"Bash(op *)"` と、オブジェクト `{"Bash(op *)": true}` にする → `["FAIL op-cli", "  claude/settings.json: permissions.deny must be a list of strings"]`
   - `test_op_cli_with_deny_passes`（効きすぎの確認）: 土台のまま → `check_section(out, "op-cli")` が `"PASS op-cli\n"`。失敗の文が示す規則のとおりに書けば通ることの確認も兼ねる。
   - `test_op_cli_wrong_shapes_fail`（レビューで追加）: `subTest` で、`permissions` を配列にする → `permissions must be an object (it is an array)`、`deny` に文字列でない項目を入れる → `permissions.deny must be a list of strings`。
@@ -268,15 +268,17 @@ Claude Code の権限の判定は、リポジトリのテストでは動かせ�
 
 - [ ] **Step 5: 守りを外したコピーで、テストが失敗することを確認する**
 
-  テストが読むファイル（`.github/scripts/` の全体と `claude/hooks/guard-connector-mcp.sh`）を、同じ相対パスで `$TMPDIR` の下の新しいディレクトリにコピーする。コピーの `check-repo.py` を次のように変え、それぞれでコピーの `test-check-repo.py` を実行する。変更 1〜4 と変更 7 では `-k op_cli` を、変更 5 と変更 6 では `-k apple_events` を付ける。
+  テストが読むファイル（`.github/scripts/` の全体と `claude/hooks/guard-connector-mcp.sh`）を、同じ相対パスで `$TMPDIR` の下の新しいディレクトリにコピーする。コピーの `check-repo.py` を次のように変え、それぞれでコピーの `test-check-repo.py` を実行する。変更 1〜4 と変更 7〜9 では `-k op_cli` を、変更 5 と変更 6 では `-k apple_events` を付ける。
 
   - 変更 1: `check_op_cli` が常に `[]` を返す。期待する結果（Expected）: 4 つの否定テスト（`test_op_cli_without_deny_fails`・`test_op_cli_other_spellings_fail`・`test_op_cli_deny_not_list_fails`・`test_op_cli_wrong_shapes_fail`）が失敗する。
-  - 変更 2: 型の確認を外す。期待する結果（Expected）: `test_op_cli_deny_not_list_fails` の 2 つの場合が、どちらも失敗する。
+  - 変更 2: 型の確認を外す。期待する結果（Expected）: `test_op_cli_deny_not_list_fails` の 2 つの場合と、レビューで追加した `test_op_cli_wrong_shapes_fail` の文字列でない項目の場合が失敗する。
   - 変更 3（レビューで追加）: `permissions` がオブジェクトかの確認を外す。期待する結果（Expected）: `test_op_cli_wrong_shapes_fail` の `permissions` が配列の場合が失敗する。
   - 変更 4（レビューで追加）: `deny` の各項目が文字列かの確認を外す。期待する結果（Expected）: `test_op_cli_wrong_shapes_fail` の文字列でない項目の場合が失敗する。
   - 変更 5（レビューで追加）: `check_edit_permissions` から `allowAppleEvents` の確認の 2 行を外す。期待する結果（Expected）: `test_apple_events_allowed_fails` のすべての場合が失敗し、`test_apple_events_explicitly_disabled_passes` は通る。
   - 変更 6（レビューで追加）: `allowAppleEvents` の判定の `is not False` を `!= False` にする。期待する結果（Expected）: `test_apple_events_allowed_fails` の `0` の場合だけが失敗する。
-  - 変更 7（レビューで追加）: `check_op_cli` の完全一致の判定を、部分一致の判定（`any(rule in item for item in deny)`）にする。期待する結果（Expected）: `test_op_cli_other_spellings_fail` の `"Bash(op *) "` の場合だけが失敗する。
+  - 変更 7（レビューで追加）: `check_op_cli` の完全一致の判定を、部分一致の判定（`any(rule in item for item in deny)`）にする。期待する結果（Expected）: `test_op_cli_other_spellings_fail` の `"Bash(op *) "` と `" Bash(op *)"` の場合だけが失敗する。
+  - 変更 8（落とし穴リストとの照合で追加）: `check_op_cli` の完全一致の判定を、後方一致の判定（`any(item.endswith(rule) for item in deny)`）にする。期待する結果（Expected）: `test_op_cli_other_spellings_fail` の `" Bash(op *)"` の場合だけが失敗する。
+  - 変更 9（落とし穴リストとの照合で追加）: `check_op_cli` の完全一致の判定を、前方一致の判定（`any(item.startswith(rule) for item in deny)`）にする。期待する結果（Expected）: `test_op_cli_other_spellings_fail` の `"Bash(op *) "` の場合だけが失敗する。
   - `FORBIDDEN_NETWORK` の `allowMachLookup` は、検査を書く前に `test_rejects_mach_lookup` が失敗することを確認した（TDD の RED）ので、外したコピーでは測らない。
 
 - [ ] **Step 6: 文書を書く**
