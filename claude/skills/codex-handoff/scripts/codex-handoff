@@ -8,7 +8,9 @@
   codex-handoff result    このブランチの Codex の結果と実行回数を出す
 
 sandbox の中で動き、Codex は実行しない。渡すコマンドは sandbox の外で動くので、sandbox から書ける場所を
-そのコマンドに読み書きさせない。目印は ~/Library/Caches/codex-handoff/<セッション>/<prepare ごとの乱数>/ に
+そのコマンドに読み書きさせない。review で比べる base は、手元の refs（sandbox から書ける）ではなく、GitHub に問い合わせた
+default branch の先端から決め、merge-base の SHA を渡す。問い合わせられないときだけ手元の refs で決め、scope: の行に
+unconfirmed と理由を出す。目印は ~/Library/Caches/codex-handoff/<セッション>/<prepare ごとの乱数>/ に
 コマンドが作り（sandbox からは書けない。settings.json の denyWrite と Edit の deny でも守る）、state は
 $TMPDIR/codex-handoff/<セッション>/state.json に置く。challenge のプロンプトは prepare が sandbox の中で読み、
 コマンドに埋め込む。Codex の記録からは、session_meta の時刻とコミット、task_complete の last_agent_message
@@ -53,7 +55,6 @@ BIDI = frozenset(map(chr, (0x061C, 0x200E, 0x200F, *range(0x202A, 0x202F), *rang
 PROMPT = Path(".gstack") / "tmp" / "codex-challenge.md"
 RO = "-c 'sandbox_mode=\"read-only\"' -c skills.include_instructions=false"
 NO_FINAL = "(no final message: interrupted or failed)"
-NO_BASE = "--uncommitted (default branch not found; committed changes are not reviewed)"
 USAGE = "usage: codex-handoff prepare {review|full|challenge} [--over-limit] | wait | result"
 # Codex がリポジトリの直下で開く名前（先に読む順）。
 AGENTS_NAMES = ("AGENTS.override.md", "AGENTS.md")
@@ -65,6 +66,11 @@ GITHUB_URL = re.compile(r"(?:git@github\.com:|ssh://git@github\.com/|https://git
                         r"([A-Za-z0-9][A-Za-z0-9_-]{0,38})/([A-Za-z0-9._-]+)")
 # graft のファイルを使わせないための GIT_GRAFT_FILE の値。
 NO_GRAFT_FILE = "/dev/null"
+# 渡すコマンドの codex review に付ける環境変数。prepare の後に履歴の解釈を変えるファイル（置き換えの ref・graft のファイル・
+# commit-graph のファイル）が増えても、Codex の git に使わせない。
+CODEX_GIT_ENV = (f"GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE={NO_GRAFT_FILE} "
+                 "GIT_CONFIG_PARAMETERS=\"'core.commitgraph'='false'\"")
+ORIGIN_REFS = "refs/remotes/origin/"
 
 
 class Refused(Exception):
@@ -600,38 +606,105 @@ def refuse_rewrites(top):
                       "then run prepare again")
 
 
+def origin_head(top):
+    """手元の refs/remotes/origin/HEAD が指すブランチの名前を返す。なければ、または origin のブランチを指していなければ None。
+    短い名前はローカルのブランチと紛らわしいことがあるので、完全な名前で読む。"""
+    target = git("-C", top, "symbolic-ref", "-q", f"{ORIGIN_REFS}HEAD")
+    return target[len(ORIGIN_REFS):] if target and target.startswith(ORIGIN_REFS) else None
+
+
+def compare(top, base, head, label):
+    """base（SHA か完全な ref 名）より先のコミットの数、merge-base、merge-base から作業ツリーまでの変更の一覧を返す。
+    先のコミットがなければ (0, None, None)。label は、メッセージに出す base の名前。"""
+    ahead = history_git(top, "rev-list", "--count", f"{base}..{head}")
+    if ahead is None or not ahead.isdigit():
+        raise Refused(f"cannot count the commits ahead of {label}")
+    if int(ahead) == 0:
+        return 0, None, None
+    # --base の Codex が読む範囲を確認できないとき（共通の祖先がないなど）は渡さない。diff.relative の設定と
+    # 実行した場所によらず、リポジトリ全体の変更を出す。
+    merge_base = history_git(top, "merge-base", base, head)
+    changes = history_git(top, "diff", "--no-relative", "--name-status", merge_base, "--") if merge_base else None
+    if changes is None:
+        raise Refused(f"cannot list the changes against the merge base with {label} (no common history?)")
+    # Codex の依頼文の git diff <SHA> には -- がないので、同じ名前のパスがあると失敗する。
+    if os.path.lexists(os.path.join(top, merge_base)):
+        raise Refused(f"a path named like the merge base {merge_base} is at the top of the work tree; "
+                      "Codex could not run git diff on it")
+    return int(ahead), merge_base, changes
+
+
+def codex_review_base(top, value):
+    """value と比べる codex review。Codex は、value の上流（@{upstream}）を解決できて、それが先に進んでいれば、上流と比べる。
+    普通の追跡の設定では、SHA と完全な ref 名の上流は解決できない。"""
+    if git("-C", top, "rev-parse", "--abbrev-ref", "--symbolic-full-name", f"{value}@{{upstream}}") is not None:
+        raise Refused(f"an upstream is configured for {value}; Codex could compare with it instead")
+    return f"{CODEX_GIT_ENV} codex review --base {sh_quote(value)} {RO}"
+
+
+def confirmed_review(top, head, owner, repo, name, tip):
+    """GitHub で確認した default branch の先端と比べる（確認済み）。手元の refs は、注記のほかには使わない。"""
+    fetch_base(top, owner, repo, name, tip)
+    try:
+        local = origin_head(top)
+    except Refused:
+        local = None
+    note = f"; local origin/HEAD points to {local}" if local not in (None, name) else ""
+    label = f"{owner}/{repo} {name} at {tip}"
+    ahead, merge_base, changes = compare(top, tip, head, label)
+    if not ahead:
+        return (f"{CODEX_GIT_ENV} codex review --uncommitted {RO}",
+                f"--uncommitted (no commits ahead of {label}, checked on GitHub{note})", None)
+    return (codex_review_base(top, merge_base),
+            f"--base {merge_base} (merge base with {label}, checked on GitHub; {ahead} commits ahead{note})", changes)
+
+
+def unconfirmed_review(top, head, reason):
+    """手元の refs で決めた base と比べる（未確認）。手元の base が古いとマージ済みの変更まで読むので、remote-tracking ref なら
+    渡すコマンドの中で取り直す。そのため、出す変更の一覧は、Codex が読む範囲とずれうる。"""
+    uncommitted = f"{CODEX_GIT_ENV} codex review --uncommitted {RO}"
+    name = origin_head(top) or "main"
+    if breaks_lines(name):
+        raise Refused("the default branch name contains a control character")
+    # 完全な ref 名を使う（同じ名前のタグと取り違えない。Codex にも、普通の追跡の設定の上流を使わせない）。
+    tracking = f"{ORIGIN_REFS}{name}"
+    ref = next((ref for ref in (tracking, f"refs/heads/{name}")
+                if git("-C", top, "rev-parse", "--verify", "--quiet", ref)), None)
+    if ref is None:
+        return (uncommitted, f"--uncommitted (unconfirmed: {reason}; default branch not found; committed changes are "
+                             "not reviewed)", None)
+    ahead, merge_base, changes = compare(top, ref, head, ref)
+    if not ahead:
+        return uncommitted, f"--uncommitted (unconfirmed: {reason}; no commits ahead of {ref})", None
+    review = codex_review_base(top, ref)
+    if ref == tracking:
+        refspec = sh_quote(f"+refs/heads/{name}:{tracking}")
+        review = f"git fetch --no-recurse-submodules origin {refspec} && {review}"
+    return (review, f"--base {ref} (unconfirmed: {reason}; merge base {merge_base} at prepare; the listed changes may "
+                    f"differ from what Codex reads; {ahead} commits ahead)", changes)
+
+
 def review_command(top):
     """渡す codex review、読ませる範囲の説明、merge-base からの変更（--base のとき。ないときは None）を返す。"""
     refuse_rewrites(top)
-    head = git("symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
-    default = head[len("origin/"):] if head and head.startswith("origin/") else "main"
-    if breaks_lines(default):
-        raise Refused("the default branch name contains a control character")
-    uncommitted = f"codex review --uncommitted {RO}"
-    # 手元の base が古いとマージ済みの変更まで読むので、origin があれば渡すコマンドの中で取り直す。
-    # 比べるときは完全な ref 名を使う（同じ名前のタグと取り違えない）。
-    if git("rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{default}"):
-        base, full_ref, fetch = f"origin/{default}", f"refs/remotes/origin/{default}", True
-    elif git("rev-parse", "--verify", "--quiet", f"refs/heads/{default}"):
-        base, full_ref, fetch = default, f"refs/heads/{default}", False
+    # 途中で HEAD が動いても、数と merge-base を同じコミットから求める。
+    head = history_git(top, "rev-parse", "--verify", "HEAD^{commit}")
+    if not head:
+        raise Refused("cannot resolve HEAD")
+    urls = origin_urls(top)
+    # URL が 2 つ以上あると、どれが使われるかを決められない。
+    repository = github_repo(urls[0]) if len(urls) == 1 else None
+    if repository:
+        name, tip, reason = query_default_branch(*repository)
     else:
-        return uncommitted, NO_BASE, None
-    ahead = history_git(top, "rev-list", "--count", f"{full_ref}..HEAD")
-    if ahead is None or not ahead.isdigit():
-        raise Refused(f"cannot count the commits ahead of {base}")
-    if int(ahead) == 0:
-        return uncommitted, "--uncommitted", None
-    review = f"codex review --base {sh_quote(base)} {RO}"
-    if fetch:
-        refspec = sh_quote(f"+{default}:refs/remotes/origin/{default}")
-        review = f"git fetch --no-recurse-submodules origin {refspec} && {review}"
-    # --base の Codex が読む範囲を確かめられないときは渡さない（浅いクローンなど）。diff.relative の設定と
-    # 実行した場所によらず、リポジトリ全体の変更を出す。
-    merge_base = history_git(top, "merge-base", full_ref, "HEAD")
-    changes = history_git(top, "diff", "--no-relative", "--name-status", merge_base, "--") if merge_base else None
-    if changes is None:
-        raise Refused(f"cannot list the changes against the merge base with {base} (no common history?)")
-    return review, f"--base {base} ({ahead} commits ahead)", changes
+        reason = "origin is not a GitHub URL" if urls else "no origin URL in the repository config"
+    if reason is None:
+        review = confirmed_review(top, head, *repository, name, tip)
+    else:
+        review = unconfirmed_review(top, head, reason)
+    # 調べている間に増えたファイルも見つける。
+    refuse_rewrites(top)
+    return review
 
 
 def cmd_prepare(ctx, mode, over_limit):

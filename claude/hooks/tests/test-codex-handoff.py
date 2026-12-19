@@ -29,15 +29,22 @@ BRANCH = "feat/x"
 COMMIT = "abc1234def567890"
 NONCE = "0123456789abcdef"
 NO_FINAL = "(no final message: interrupted or failed)"
-NO_BASE = "--uncommitted (default branch not found; committed changes are not reviewed)"
+# 未確認の理由（GitHub に問い合わせない 2 つ）。
+NO_URL = "no origin URL in the repository config"
+NOT_GITHUB = "origin is not a GitHub URL"
 RO = "-c 'sandbox_mode=\"read-only\"' -c skills.include_instructions=false"
+# 貼るコマンドの codex review に付ける、履歴を固定する環境変数。
+CODEX_GIT_ENV = ("GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null "
+                 "GIT_CONFIG_PARAMETERS=\"'core.commitgraph'='false'\"")
 PROMPT = Path(".gstack") / "tmp" / "codex-challenge.md"
 # シェルにとって特別な文字と、複数行・日本語を含むプロンプト。
 TRICKY = "it's \"q\" \\ back $HOME !! `x` %s 日本語\nline2\ttab"
-# 渡したコマンドを zsh で動かすときの偽の codex。cwd と引数を記録し、標準入力を別のファイルに写して、
-# 指定の終了コードで終わる。
+# 渡したコマンドを zsh で動かすときの偽の codex。cwd・履歴を固定する環境変数・引数を記録し、標準入力を別のファイルに
+# 写して、指定の終了コードで終わる。
 STUB_CODEX = """#!/bin/sh
-{ printf 'cwd=%s\\n' "$PWD"; printf 'arg=%s\\n' "$@"; } >> "$STUB_LOG"
+{ printf 'cwd=%s\\n' "$PWD"
+  printf 'env=%s|%s|%s\\n' "$GIT_NO_REPLACE_OBJECTS" "$GIT_GRAFT_FILE" "$GIT_CONFIG_PARAMETERS"
+  printf 'arg=%s\\n' "$@"; } >> "$STUB_LOG"
 case "$1" in
   review) exit "${STUB_REVIEW_EXIT:-0}" ;;
   exec) cat > "$STUB_STDIN"; exit "${STUB_EXEC_EXIT:-0}" ;;
@@ -54,6 +61,32 @@ def command_line(stdout):
 def aq(word):
     """常に単一引用符で包む（zsh のグローバル alias や = の展開に当たらないように）。"""
     return "'" + word.replace("'", "'\"'\"'") + "'"
+
+
+def scope_line(stdout):
+    """scope: の行の、見出しの後ろ。"""
+    return next(line[len("scope: "):] for line in stdout.splitlines() if line.startswith("scope: "))
+
+
+def review_part(stdout):
+    """貼るコマンドのうち review の部分（cd の後から、目印を書く前まで）。作業ツリーのパスに ' がないときだけ使える。"""
+    return re.search(r" && \{ cd '[^']*' && (.*?); builtin echo \"exit=", command_line(stdout)).group(1)
+
+
+def codex_review(scope):
+    return f"{CODEX_GIT_ENV} codex review {scope} {RO}"
+
+
+def fetched_review(name):
+    """未確認で、base が refs/remotes/origin/<name> のときの review の部分。"""
+    refspec = aq(f"+refs/heads/{name}:refs/remotes/origin/{name}")
+    base = aq(f"refs/remotes/origin/{name}")
+    return f"git fetch --no-recurse-submodules origin {refspec} && " + codex_review(f"--base {base}")
+
+
+def unconfirmed_scope(ref, reason, merge_base, ahead=1):
+    return (f"--base {ref} (unconfirmed: {reason}; merge base {merge_base} at prepare; the listed changes may differ "
+            f"from what Codex reads; {ahead} commits ahead)")
 
 
 class Base(unittest.TestCase):
@@ -120,10 +153,13 @@ class Base(unittest.TestCase):
 
     def git_stub(self, body):
         """body を中身とする偽の git を新しいディレクトリに置き、それを先頭にした PATH を返す。
-        body から本物の git を呼ぶときは、self.real_git の絶対パスで呼ぶ。"""
+        body から本物の git を呼ぶときは、self.real_git の絶対パスで呼ぶ。
+        新しいスクリプトの 1 回目の起動は、負荷が高いと 5 秒近くかかる（2 回目からは 0.02 秒以下。macOS で計測した）。
+        制限時間のテストに影響しないよう、先に body を動かさずに 1 回起動しておく。"""
         stub = Path(tempfile.mkdtemp(prefix="git-stub.", dir=self.tmp))
-        (stub / "git").write_text(f"#!/bin/sh\n{body}", encoding="utf-8")
+        (stub / "git").write_text(f'#!/bin/sh\n[ "$1" = warm-up ] && exit 0\n{body}', encoding="utf-8")
         (stub / "git").chmod(0o755)
+        subprocess.run([str(stub / "git"), "warm-up"], check=True, timeout=30)
         return f"{stub}:{self.env.get('PATH', '')}"
 
     def logging_git(self, log, before=""):
@@ -153,6 +189,22 @@ class Base(unittest.TestCase):
 
     def bare_sha(self, bare, ref="refs/heads/main"):
         return self.git("--git-dir", str(bare), "rev-parse", "--verify", ref, cwd=self.tmp).strip()
+
+    def add_origin(self, default):
+        """ファイルのパスの origin（GitHub の形でない）を追加して fetch し、作業ブランチに 1 コミットを追加する。"""
+        if default != "main":
+            self.git("branch", default, "main")
+        origin = self.tmp / "origin.git"
+        self.git("clone", "-q", "--bare", self.top, str(origin), cwd=self.tmp)
+        # 実物の origin と同じく、default branch を HEAD にする（fetch が origin/HEAD を作ることがある）。
+        self.git("--git-dir", str(origin), "symbolic-ref", "HEAD", f"refs/heads/{default}", cwd=self.tmp)
+        self.git("remote", "add", "origin", str(origin))
+        self.git("fetch", "-q", "origin")
+        self.git("remote", "set-head", "origin", default)
+        self.commit("work.txt")
+
+    def sha(self, ref):
+        return self.git("rev-parse", "--verify", ref).strip()
 
     def write_session(self, ts, final=None, source="exec", parent=None, cwd=None, branch=BRANCH,
                       complete=True, zst=False, extra=(), meta_extra=None, sid=None):
@@ -475,8 +527,7 @@ class PrepareTest(Base):
                 + f" }} }} always {{ {fills} }}")
 
     def review_piece(self, nonce, scope="--uncommitted"):
-        review = f"codex review {scope} {RO}"
-        return (f'cd {aq(self.top)} && {review}; '
+        return (f'cd {aq(self.top)} && {codex_review(scope)}; '
                 f'builtin echo "exit=$?" > {self.quoted_marker("review", nonce)}')
 
     def nonce(self):
@@ -548,7 +599,8 @@ class PrepareTest(Base):
         self.assertEqual(out.returncode, 0, out.stderr)
         nonce = self.nonce()
         self.assertEqual(command_line(out.stdout), self.expected([self.review_piece(nonce)], ["review"], nonce))
-        self.assertIn("scope: --uncommitted\n", out.stdout)
+        self.assertEqual(scope_line(out.stdout),
+                         f"--uncommitted (unconfirmed: {NO_URL}; no commits ahead of refs/heads/main)")
         self.assertIn("mode: review (codex runs on this branch: 0 -> 1 of 5)", out.stdout)
         state = self.read_state()
         self.assertEqual(state["mode"], "review")
@@ -559,18 +611,6 @@ class PrepareTest(Base):
         # 目印は sandbox から書ける $TMPDIR ではなく、Library/Caches の下に置く。
         self.assertFalse(str(self.marker_root).startswith(str(self.tmpdir)))
 
-    def add_origin(self, default):
-        if default != "main":
-            self.git("branch", default, "main")
-        origin = self.tmp / "origin.git"
-        self.git("clone", "-q", "--bare", self.top, str(origin), cwd=self.tmp)
-        # 実物の origin と同じく、default branch を HEAD にする（fetch が origin/HEAD を作ることがある）。
-        self.git("--git-dir", str(origin), "symbolic-ref", "HEAD", f"refs/heads/{default}", cwd=self.tmp)
-        self.git("remote", "add", "origin", str(origin))
-        self.git("fetch", "-q", "origin")
-        self.git("remote", "set-head", "origin", default)
-        self.commit("work.txt")
-
     def test_prepare_review_base_when_ahead(self):
         # Review Focus 3: base より先のコミットがあり、未追跡のファイルもある
         self.add_origin("main")
@@ -579,10 +619,9 @@ class PrepareTest(Base):
         (Path(self.top) / "new dir" / "inner.key").write_text("k", encoding="utf-8")
         out = self.run_script("prepare", "review")
         self.assertEqual(out.returncode, 0, out.stderr)
-        cmd = command_line(out.stdout)
-        self.assertIn("git fetch --no-recurse-submodules origin '+main:refs/remotes/origin/main'"
-                      f" && codex review --base 'origin/main' {RO};", cmd)
-        self.assertIn("scope: --base origin/main (1 commits ahead)", out.stdout)
+        self.assertEqual(review_part(out.stdout), fetched_review("main"))
+        self.assertEqual(scope_line(out.stdout),
+                         unconfirmed_scope("refs/remotes/origin/main", NOT_GITHUB, self.sha("main")))
         # --base で Codex が読む、コミット済みの差分も出す（status は未コミットの分だけ）。
         self.assertIn("changes against the merge base:\nA\twork.txt\n", out.stdout)
         self.assertIn("?? new.txt", out.stdout)
@@ -593,8 +632,7 @@ class PrepareTest(Base):
         self.add_origin("master")
         out = self.run_script("prepare", "review")
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertIn("git fetch --no-recurse-submodules origin '+master:refs/remotes/origin/master'"
-                      f" && codex review --base 'origin/master' {RO};", command_line(out.stdout))
+        self.assertEqual(review_part(out.stdout), fetched_review("master"))
 
     def test_prepare_review_local_base_without_origin(self):
         self.commit("work.txt")
@@ -602,23 +640,26 @@ class PrepareTest(Base):
         self.assertEqual(out.returncode, 0, out.stderr)
         nonce = self.nonce()
         self.assertEqual(command_line(out.stdout),
-                         self.expected([self.review_piece(nonce, "--base 'main'")], ["review"], nonce))
+                         self.expected([self.review_piece(nonce, "--base 'refs/heads/main'")], ["review"], nonce))
 
     def test_prepare_quotes_words_starting_with_equals(self):
-        # zsh は = で始まる語をコマンドのパスに展開する。shlex.quote はこの形を引用しない。
+        # zsh は = で始まる語をコマンドのパスに展開する。shlex.quote はこの形を引用しない。--base の値は完全な ref 名なので
+        # = では始まらないが、どの値も引用する。
         self.git("branch", "=x", "main")
         self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/=x")
         self.commit("work.txt")
         out = self.run_script("prepare", "review")
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertIn(f"codex review --base '=x' {RO};", command_line(out.stdout))
+        self.assertEqual(review_part(out.stdout), codex_review("--base 'refs/heads/=x'"))
 
     def test_prepare_review_without_default_branch(self):
         self.make_repo(self.tmp / "solo", with_main=False)
         self.commit("work.txt")
         out = self.run_script("prepare", "review")
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertIn(f"scope: {NO_BASE}\n", out.stdout)
+        self.assertEqual(review_part(out.stdout), codex_review("--uncommitted"))
+        self.assertEqual(scope_line(out.stdout), f"--uncommitted (unconfirmed: {NO_URL}; default branch not found; "
+                                                 "committed changes are not reviewed)")
 
     def test_prepare_refuses_before_first_commit(self):
         # 最初のコミットの前は、Codex の記録にブランチが入らず、結果も回数も追えない。
@@ -849,6 +890,9 @@ class PrepareTest(Base):
         env = dict(self.env, PATH=f"{stub}:/usr/bin:/bin", STUB_LOG=str(log), STUB_STDIN=str(stdin),
                    STUB_REVIEW_EXIT=str(review_exit), STUB_EXEC_EXIT=str(exec_exit),
                    TMPPREFIX="/nonexistent/zsh", **extra_env)
+        # 通常のターミナルにはない変数。sandbox の中では、GIT_CONFIG_PARAMETERS にプロキシなどの設定が入っている。
+        for name in ("GIT_NO_REPLACE_OBJECTS", "GIT_GRAFT_FILE", "GIT_CONFIG_PARAMETERS"):
+            env.pop(name, None)
         cmd = command_line(out.stdout)
         done = subprocess.run(["/bin/zsh", "-f", "-c", cmd], cwd=self.tmp, env=env,
                               capture_output=True, text=True, check=False)
@@ -864,16 +908,31 @@ class PrepareTest(Base):
         # 先頭の空白で、HIST_IGNORE_SPACE の zsh の履歴にプロンプトを残さない。
         self.assertTrue(cmd.startswith(" { command mkdir -p -m 700 "), cmd[:40])
         self.assertEqual(self.marker_path("review", nonce).read_text(encoding="utf-8"), "exit=0\n")
-        self.assertEqual(log, [f"cwd={self.top}", "arg=review", "arg=--uncommitted", "arg=-c",
-                               'arg=sandbox_mode="read-only"', "arg=-c", "arg=skills.include_instructions=false"])
+        # 履歴を固定する環境変数は、codex review にだけ渡る。
+        self.assertEqual(log, [f"cwd={self.top}", "env=1|/dev/null|'core.commitgraph'='false'", "arg=review",
+                               "arg=--uncommitted", "arg=-c", 'arg=sandbox_mode="read-only"', "arg=-c",
+                               "arg=skills.include_instructions=false"])
         cmd, log, stdin = self.run_handed("full", review_exit=0, exec_exit=1)
         nonce = self.nonce()
         self.assertNotIn("!!", cmd)  # 対話の zsh の履歴展開に当たらない書き方にする
         self.assertEqual(self.marker_path("review", nonce).read_text(encoding="utf-8"), "exit=0\n")
         self.assertEqual(self.marker_path("challenge", nonce).read_text(encoding="utf-8"), "exit=1\n")
-        self.assertEqual(log[7:], [f"cwd={self.top}", "arg=exec", "arg=-", "arg=-s", "arg=read-only", "arg=-c",
+        self.assertEqual(log[8:], [f"cwd={self.top}", "env=||", "arg=exec", "arg=-", "arg=-s", "arg=read-only", "arg=-c",
                                    "arg=skills.include_instructions=false"])
         self.assertEqual(stdin.read_text(encoding="utf-8"), TRICKY)
+
+    def test_handed_command_quotes_the_base(self):
+        # default branch の名前に ' がある。偽の git と偽の codex に、もとの名前のまま渡る。
+        name = "release/o'neil"
+        self.add_origin(name)
+        stub, git_log = self.tmp / "bin", self.tmp / "handed-git.log"
+        stub.mkdir()
+        (stub / "git").write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" >> {shlex.quote(str(git_log))}\n", encoding="utf-8")
+        (stub / "git").chmod(0o755)
+        _, log, _ = self.run_handed("review")
+        self.assertEqual(git_log.read_text(encoding="utf-8").splitlines(),
+                         ["fetch", "--no-recurse-submodules", "origin", f"+refs/heads/{name}:refs/remotes/origin/{name}"])
+        self.assertEqual(log[2:5], ["arg=review", "arg=--base", f"arg=refs/remotes/origin/{name}"])
 
     def test_handed_command_keeps_invisible_characters_under_c_locale(self):
         # 見えない文字は UTF-8 のバイトで埋め込むので、ロケールに左右されない（\u は C ロケールで失敗する）。
@@ -1152,8 +1211,8 @@ class GitRunnerTest(Base):
         self.assertEqual((code, out), (0, b"true\n"))
 
     def test_run_git_kills_the_process_group(self):
-        # 偽の git は、標準出力を持ったまま眠る子を残して、自分も眠る。子の pid をファイルに書く。負荷が高いと、新しい
-        # スクリプトの起動に 1 秒を超えることがあるので、制限時間は pid を書き終える長さにする。
+        # 偽の git は、標準出力を持ったまま眠る子を残して、自分も眠る。子の pid をファイルに書く。制限時間は、pid を書き終える
+        # 長さにする。
         pid_file = self.tmp / "child.pid"
         env = dict(self.env, PATH=self.git_stub(f"sleep 30 &\necho $! > {shlex.quote(str(pid_file))}\nsleep 30\n"))
         module = self.load_module()
@@ -1607,6 +1666,290 @@ class HistoryTest(Base):
                 for call in found:
                     self.assertEqual(call[:6], ["/dev/null", "-C", self.top, "--no-replace-objects",
                                                 "-c", "core.commitGraph=false"])
+
+
+class ReviewBaseTest(Base):
+    """review の base の決め方。GitHub で確認した先端を使う場合（確認済み）と、手元の ref を使う場合（未確認）。"""
+
+    def prepare(self, **kwargs):
+        out = self.run_script("prepare", "review", **kwargs)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return out
+
+    def refusal(self):
+        """prepare が終了コード 2 で終わり、貼るコマンドを出さないことを確認し、理由を返す。"""
+        out = self.run_script("prepare", "review")
+        self.assertEqual(out.returncode, 2, out.stdout)
+        self.assertNotIn("command:", out.stdout)
+        return out.stderr
+
+    def assert_confirmed(self, out, merge_base, tip, repo="o/r", name="main", ahead=1, note=""):
+        if ahead:
+            review = codex_review(f"--base '{merge_base}'")
+            scope = (f"--base {merge_base} (merge base with {repo} {name} at {tip}, checked on GitHub; "
+                     f"{ahead} commits ahead{note})")
+        else:
+            review = codex_review("--uncommitted")
+            scope = f"--uncommitted (no commits ahead of {repo} {name} at {tip}, checked on GitHub{note})"
+        self.assertEqual(scope_line(out.stdout), scope)
+        self.assertEqual(review_part(out.stdout), review)
+
+    def assert_unconfirmed(self, out, reason):
+        """origin の remote-tracking ref がなく、main より 1 コミット先のときの、未確認の形。"""
+        self.assertEqual(scope_line(out.stdout), unconfirmed_scope("refs/heads/main", reason, self.sha("main")))
+        self.assertEqual(review_part(out.stdout), codex_review("--base 'refs/heads/main'"))
+
+    def set_default(self, bare, name):
+        """bare のリポジトリの main と同じコミットにブランチを作り、default branch にする。"""
+        self.git("--git-dir", str(bare), "branch", name, "main", cwd=self.tmp)
+        self.git("--git-dir", str(bare), "symbolic-ref", "HEAD", f"refs/heads/{name}", cwd=self.tmp)
+
+    def failing_git(self, word, action="exit 1"):
+        """引数に word がある git だけ、action を行う偽の git を使う。"""
+        self.env["PATH"] = self.git_stub(f'case " $* " in *" {word} "*) {action} ;; esac\n'
+                                         f'exec {shlex.quote(self.real_git)} "$@"\n')
+
+    def test_prepare_confirmed_command(self):
+        main = self.bare_sha(self.github_origin())
+        self.commit("work.txt")
+        out = self.prepare()
+        self.assert_confirmed(out, main, main)
+        self.assertNotIn("git fetch", command_line(out.stdout))
+        self.assertIn("changes against the merge base:\nA\twork.txt\nstatus:\n", out.stdout)
+
+    def test_prepare_confirmed_https_form(self):
+        main = self.bare_sha(self.github_origin(form="https://github.com/{}/{}"))
+        self.commit("work.txt")
+        self.assert_confirmed(self.prepare(), main, main)
+
+    def test_prepare_confirmed_keeps_owner_case(self):
+        main = self.bare_sha(self.github_origin(owner="Kado-Ta", repo="Dotfiles"))
+        self.commit("work.txt")
+        self.assert_confirmed(self.prepare(), main, main, repo="Kado-Ta/Dotfiles")
+
+    def test_prepare_confirmed_uncommitted_when_not_ahead(self):
+        main = self.bare_sha(self.github_origin())
+        out = self.prepare()
+        self.assert_confirmed(out, main, main, ahead=0)
+        self.assertNotIn("changes against the merge base:", out.stdout)
+
+    def test_prepare_confirmed_fetches_a_missing_tip(self):
+        # GitHub の main が手元より先に進んでいる。merge-base は、先端ではなく、手元の main と同じ古いコミット。
+        tip = self.bare_sha(self.github_origin(ahead=True))
+        self.commit("work.txt")
+        self.assertNotEqual(tip, self.sha("main"))
+        self.assert_confirmed(self.prepare(), self.sha("main"), tip)
+
+    def test_prepare_confirmed_ignores_local_remote_refs(self):
+        # 手元の refs が HEAD を指していても、確認済みの範囲は変わらない。
+        main = self.bare_sha(self.github_origin())
+        self.commit("a.txt")
+        self.commit("b.txt")
+        for ref in ("refs/remotes/origin/main", "refs/heads/main"):
+            self.git("update-ref", ref, "HEAD")
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+        out = self.prepare()
+        self.assert_confirmed(out, main, main, ahead=2)
+        self.assertIn("changes against the merge base:\nA\ta.txt\nA\tb.txt\n", out.stdout)
+
+    def test_prepare_ignores_global_config(self):
+        # グローバルの設定の insteadOf で、問い合わせが別のリポジトリに届かない。
+        bare = self.github_origin()
+        self.env["GIT_CONFIG_COUNT"] = "0"
+        self.commit("work.txt")
+        config = self.tmp / "global.config"
+        config.write_text(f'[url "{bare}"]\n\tinsteadOf = https://github.com/o/r.git\n', encoding="utf-8")
+        self.env["GIT_CONFIG_GLOBAL"] = str(config)
+        self.assertIn("refs/heads/main", self.git("ls-remote", "--symref", "https://github.com/o/r.git", "HEAD"))
+        self.assert_unconfirmed(self.prepare(), "the GitHub query failed")
+
+    def test_prepare_confirmed_ignores_included_origin(self):
+        main = self.bare_sha(self.github_origin())
+        self.commit("work.txt")
+        included = self.tmp / "included.config"
+        included.write_text('[remote "origin"]\n\turl = git@github.com:included/r.git\n', encoding="utf-8")
+        self.git("config", "include.path", str(included))
+        self.assertIn("included/r", self.git("config", "--get-all", "remote.origin.url"))
+        self.assert_confirmed(self.prepare(), main, main)
+
+    def test_prepare_unconfirmed_when_origin_has_two_urls(self):
+        # 2 つとも同じ GitHub の URL でも、どちらが使われるかを決めない。
+        self.github_origin()
+        self.commit("work.txt")
+        self.git("config", "--add", "remote.origin.url", "git@github.com:o/r.git")
+        self.assert_unconfirmed(self.prepare(), NOT_GITHUB)
+
+    def test_prepare_confirmed_default_branch_with_slash(self):
+        bare = self.github_origin()
+        self.set_default(bare, "release/1.x")
+        tip = self.advance(bare, "release/1.x")
+        self.commit("work.txt")
+        self.assert_confirmed(self.prepare(), self.sha("main"), tip, name="release/1.x")
+
+    def test_prepare_confirmed_notes_stale_origin_head(self):
+        main = self.bare_sha(self.github_origin())
+        note = "; local origin/HEAD points to old"
+        for target, expected in (("refs/remotes/origin/old", note), ("refs/remotes/origin/main", ""),
+                                 ("refs/heads/old", "")):
+            with self.subTest(target=target):
+                self.git("symbolic-ref", "refs/remotes/origin/HEAD", target)
+                self.assert_confirmed(self.prepare(), main, main, ahead=0, note=expected)
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/old")
+        self.commit("work.txt")
+        self.assert_confirmed(self.prepare(), main, main, note=note)
+
+    def test_prepare_confirmed_without_a_readable_origin_head(self):
+        # 注記のためだけに読む手元の ref が読めなくても、確認済みの結果は変わらない。
+        main = self.bare_sha(self.github_origin())
+        self.commit("work.txt")
+        self.failing_git("symbolic-ref", "printf 'refs/remotes/origin/\\377\\n'; exit 0")
+        self.assert_confirmed(self.prepare(), main, main)
+
+    def test_prepare_confirmed_from_a_linked_worktree(self):
+        tip = self.bare_sha(self.github_origin(ahead=True))
+        main, original = self.sha("main"), self.repo
+        self.repo = self.tmp / "linked"
+        self.git("worktree", "add", "-q", str(self.repo), "-b", "linked", cwd=original)
+        self.top = str(self.repo)
+        self.commit("work.txt")
+        self.assert_confirmed(self.prepare(), main, tip)
+
+    def test_prepare_escapes_new_scope_values(self):
+        # 名前は GitHub の側で決められる。行も表示の順序も変えない見えない文字（U+200B）は、拒否せずにエスケープして出す。
+        bare = self.github_origin()
+        self.set_default(bare, f"a{chr(0x200B)}b")
+        self.commit("work.txt")
+        out = self.prepare()
+        self.assert_confirmed(out, self.sha("main"), self.sha("main"), name="a" + chr(0x5C) + "u200bb")
+        self.assertNotIn(chr(0x200B), out.stdout)
+
+    def test_prepare_rechecks_history_after_computing(self):
+        # 計算の途中に増えた置き換えの ref を、貼るコマンドを出す前に見つける。--uncommitted になる場合も同じ。
+        for case, word in (("--base", "merge-base"), ("--uncommitted", "rev-list")):
+            with self.subTest(case=case):
+                self.make_repo(self.tmp / word)
+                self.github_origin(repo=word)  # 同じ URL だと、前の回の bare のリポジトリに届く。
+                if case == "--base":
+                    self.commit("work.txt")
+                path = self.env["PATH"]
+                git = shlex.quote(self.real_git)
+                self.assertTrue(scope_line(self.prepare().stdout).startswith(f"{case} "))
+                self.failing_git(word, f'{git} "$@"; code=$?; {git} -C {aq(self.top)} update-ref refs/replace/{"1" * 40} '
+                                       "HEAD; exit $code")
+                self.assertIn("replace refs", self.refusal())
+                self.env["PATH"] = path
+
+    def test_prepare_refuses_an_upstream_of_the_base(self):
+        # Codex は、渡した値の上流が解決できて先に進んでいれば、上流と比べる。
+        for case in ("confirmed", "unconfirmed"):
+            with self.subTest(case=case):
+                self.make_repo(self.tmp / case)
+                if case == "confirmed":
+                    self.github_origin()
+                self.commit("work.txt")
+                value = self.sha("main") if case == "confirmed" else "refs/heads/main"
+                self.assertIn(f"codex review --base '{value}' ", review_part(self.prepare().stdout))
+                self.git("config", f"branch.{value}.remote", ".")
+                self.git("config", f"branch.{value}.merge", "refs/heads/main")
+                self.assertIn(f"an upstream is configured for {value}; Codex could compare with it instead", self.refusal())
+
+    def test_prepare_accepts_ordinary_tracking_config(self):
+        self.add_origin("main")
+        for branch in ("main", BRANCH):
+            self.git("branch", "-q", "--set-upstream-to=origin/main", branch)
+        self.assertEqual(self.git("rev-parse", "--abbrev-ref", "main@{upstream}"), "origin/main\n")
+        main = self.sha("main")
+        self.assertEqual(scope_line(self.prepare().stdout), unconfirmed_scope("refs/remotes/origin/main", NOT_GITHUB, main))
+        self.github_origin()
+        self.assert_confirmed(self.prepare(), main, main)
+
+    def test_prepare_refuses_a_path_named_like_the_merge_base(self):
+        # Codex の git diff <SHA> は、同じ名前のパスがあると、SHA とパスを区別できずに失敗する。
+        main = self.bare_sha(self.github_origin())
+        self.commit("work.txt")
+        path = Path(self.top) / main
+        for case, create in (("file", lambda: path.write_text("x", encoding="utf-8")),
+                             ("dangling symlink", lambda: path.symlink_to("missing"))):
+            with self.subTest(case=case):
+                create()
+                self.assertIn(f"a path named like the merge base {main} is at the top of the work tree; "
+                              "Codex could not run git diff on it", self.refusal())
+                path.unlink()
+        self.assert_confirmed(self.prepare(), main, main)
+
+    def test_prepare_unconfirmed_when_query_fails(self):
+        shutil.rmtree(self.github_origin())
+        self.commit("work.txt")
+        self.assert_unconfirmed(self.prepare(), "the GitHub query failed")
+
+    def test_prepare_unconfirmed_when_github_has_no_commits(self):
+        bare = self.github_origin()
+        shutil.rmtree(bare)
+        self.git("init", "-q", "--bare", "-b", "main", str(bare), cwd=self.tmp)
+        self.commit("work.txt")
+        self.assert_unconfirmed(self.prepare(), "GitHub returned no default branch tip")
+
+    def test_prepare_unconfirmed_reads_the_full_origin_head(self):
+        # 短い名前の origin/release がローカルのブランチと紛らわしくても、参照先を完全な名前で読む。
+        self.add_origin("release")
+        self.git("branch", "origin/release", "main")
+        out = self.prepare()
+        self.assertEqual(review_part(out.stdout), fetched_review("release"))
+        self.assertEqual(scope_line(out.stdout),
+                         unconfirmed_scope("refs/remotes/origin/release", NOT_GITHUB, self.sha("main")))
+
+    def test_prepare_unconfirmed_refuses_a_bidi_default_branch(self):
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", f"refs/remotes/origin/a{chr(0x202E)}b")
+        self.assertIn("the default branch name contains a control character", self.refusal())
+
+    def test_prepare_refuses_when_fetch_fails(self):
+        self.github_origin(ahead=True)
+        self.commit("work.txt")
+        self.failing_git("fetch")
+        self.assertIn("could not fetch main from o/r; run this in a normal terminal, then run prepare again: git -C ",
+                      self.refusal())
+
+    def test_prepare_refuses_when_head_cannot_be_resolved(self):
+        self.commit("work.txt")
+        self.failing_git("HEAD^{commit}")
+        self.assertIn("cannot resolve HEAD", self.refusal())
+
+    def test_prepare_hides_git_stderr(self):
+        self.github_origin()
+        self.commit("work.txt")
+        self.failing_git("ls-remote", "echo STDERR-MARK >&2; exit 128")
+        out = self.prepare()
+        self.assertNotIn("STDERR-MARK", out.stdout + out.stderr)
+        self.assert_unconfirmed(out, "the GitHub query failed")
+
+    def test_prepare_over_limit_does_not_query_github(self):
+        for i in range(5):
+            self.write_session(f"2026-11-28T0{i}:00:00.000Z", f"RUN-{i}")
+        self.github_origin()
+        log = self.tmp / "git.log"
+        self.env["PATH"] = self.logging_git(log)
+        out = self.run_script("prepare", "review")
+        self.assertEqual(out.returncode, 3, out.stderr)
+        self.assertNotIn("ls-remote\t", log.read_text(encoding="utf-8"))
+        self.assertEqual(self.run_script("prepare", "review", "--over-limit").returncode, 0)
+        self.assertIn("ls-remote\t", log.read_text(encoding="utf-8"))
+
+    def test_prepare_uses_one_head(self):
+        # 計算の途中で HEAD が動いても、数と merge-base を同じコミットから求める。
+        for case in ("unconfirmed", "confirmed"):
+            with self.subTest(case=case):
+                self.make_repo(self.tmp / case)
+                if case == "confirmed":
+                    self.github_origin()
+                self.commit("work.txt")
+                base = self.sha("main") if case == "confirmed" else "refs/heads/main"
+                head = self.sha("HEAD")
+                log = self.tmp / f"{case}.log"
+                self.prepare(env=dict(self.env, PATH=self.logging_git(log)))
+                calls = [line.rstrip("\t").split("\t") for line in log.read_text(encoding="utf-8").splitlines()]
+                self.assertEqual([call[-1] for call in calls if "rev-list" in call], [f"{base}..{head}"])
+                self.assertEqual([call[-2:] for call in calls if "merge-base" in call], [[base, head]])
+                self.assertEqual(len([call for call in calls if "HEAD^{commit}" in call]), 1)
 
 
 class WaitTest(Base):
