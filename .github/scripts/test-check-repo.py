@@ -205,6 +205,8 @@ LINEAR_ARCHIVE_TASK = "linear:archive"
 LINEAR_ARCHIVE_TASK_RUN = '/bin/bash -p "$HOME/.config/linear/linear-archive-run.sh"'
 LINEAR_ARCHIVE_TASK_TOML = (f'\n[tasks."{LINEAR_ARCHIVE_TASK}"]\ndescription = "Archive closed Linear issues"\n'
                             f"run = '{LINEAR_ARCHIVE_TASK_RUN}'\n")
+# Bash のツールの op の deny の規則（op-cli）。check-repo.py の定数と同じ値。
+OP_CLI_DENY = ("Bash(op *)",)
 SECURITY_PLAN_PITFALLS = "claude/skills/security-plan/PITFALLS.md"
 # 圧縮のフックの文と、グローバルの CLAUDE.md の Compaction policy の照合（compaction-policy）。
 COMPACTION_HOOK = "claude/hooks/compact-language.sh"
@@ -283,7 +285,7 @@ def settings():
             "allow": [f"Bash({c})" for c in WRAPPER_COMMANDS] + CODEX_HANDOFF_RULES + list(CONNECTOR_READS),
             "deny": list(DENY_PUSH) + CRIT_DENY + LIMA_DENY + EDIT_DENY + MISE_EDIT_DENY + PLAYWRIGHT_DENY + OBSIDIAN_DENY
                     + CODEX_DIR_DENY + [CODEX_HANDOFF_EDIT_DENY] + CONNECTOR_DENY + [NPM_CACHE_EDIT_DENY, SUDO_DENY]
-                    + APP_DATA_DENY,
+                    + list(OP_CLI_DENY) + APP_DATA_DENY,
             "ask": list(MISE_ASK) + EDIT_ASK + MISE_EDIT_ASK + OBSIDIAN_ASK + CODEX_DIR_ASK,
             "blockWritesOutsideWorkingDirectories": True,
             "additionalDirectories": ["~/.gstack/projects"],
@@ -1221,9 +1223,18 @@ class CheckRepoTests(unittest.TestCase):
                 self.write_settings(data)
                 self.assert_fails("FAIL push-permissions", key)
 
+    def test_rejects_mach_lookup(self):
+        # sandbox の中のすべてのコマンドが、並べた sandbox の外のサービス（"*" ならすべて）に届くようになる。
+        for value in (["*"], ["2BUA8C4S2C.*"], ["com.apple.CoreSimulator.*"]):
+            with self.subTest(value=value):
+                data = settings()
+                data["sandbox"].setdefault("network", {})["allowMachLookup"] = value
+                self.write_settings(data)
+                self.assert_fails("FAIL push-permissions", "sandbox.network.allowMachLookup must not be set")
+
     def test_disabled_local_binding_passes(self):
         data = settings()
-        data["sandbox"]["network"] = {"allowLocalBinding": False, "allowUnixSockets": []}
+        data["sandbox"]["network"] = {"allowLocalBinding": False, "allowUnixSockets": [], "allowMachLookup": []}
         self.write_settings(data)
         self.assert_passes()
 
@@ -1365,6 +1376,22 @@ class CheckRepoTests(unittest.TestCase):
                     data["sandbox"]["failIfUnavailable"] = value
                 self.write_settings(data)
                 self.assert_fails("FAIL edit-permissions", "sandbox.failIfUnavailable must be true")
+
+    def test_apple_events_allowed_fails(self):
+        # 既定は false。有効にすると、sandbox の中のコマンドが、確認なしに sandbox の外でアプリを起動できる。
+        # 0 は、False と == で等しくなる値。is で判定していることを確認する。
+        for value in (True, "true", 1, None, 0):
+            with self.subTest(value=value):
+                data = settings()
+                data["sandbox"]["allowAppleEvents"] = value
+                self.write_settings(data)
+                self.assert_fails("FAIL edit-permissions", "sandbox.allowAppleEvents must be false or absent")
+
+    def test_apple_events_explicitly_disabled_passes(self):
+        data = settings()
+        data["sandbox"]["allowAppleEvents"] = False
+        self.write_settings(data)
+        self.assert_passes()
 
     def test_credentials_preset_not_standard_fails(self):
         # 既定は "standard" だが、既定に頼らず明示する。"none" は一つの設定で、明示の拒否で止めていない資格情報を
@@ -3809,6 +3836,57 @@ class CheckRepoTests(unittest.TestCase):
                                          "WebFetch", "WebFetch(https://linear.app/docs)"]
         self.write_settings(data)
         self.assertIn("PASS linear-archive", self.assert_passes())
+
+    def op_cli_lines(self):
+        """check-repo.py の出力のうち、op-cli の節の行。"""
+        _, out = self.check()
+        return check_section(out, "op-cli").splitlines()
+
+    def test_op_cli_without_deny_fails(self):
+        data = settings()
+        data["permissions"]["deny"].remove("Bash(op *)")
+        self.write_settings(data)
+        self.assertEqual(self.op_cli_lines(),
+                         ["FAIL op-cli", "  claude/settings.json: permissions.deny lacks Bash(op *)"])
+
+    def test_op_cli_other_spellings_fail(self):
+        # Claude Code が同じ意味に読みうる書き方も、完全一致でなければ失敗にする（解釈をコピーしない）。
+        # 前か後ろに空白を付けた形は、規則を部分文字列に含む。部分一致・前方一致・後方一致で判定していないことを確認する。
+        for spelling in ("Bash(op:*)", "Bash(op*)", "bash(op *)", "Bash(op *) ", " Bash(op *)"):
+            with self.subTest(spelling=spelling):
+                data = settings()
+                deny = data["permissions"]["deny"]
+                deny[deny.index("Bash(op *)")] = spelling
+                self.write_settings(data)
+                self.assertEqual(self.op_cli_lines(),
+                                 ["FAIL op-cli", "  claude/settings.json: permissions.deny lacks Bash(op *)"])
+
+    def test_op_cli_deny_not_list_fails(self):
+        # 文字列では in が部分文字列を、オブジェクトではキーを含むと判定する。
+        for deny in ("Bash(op *)", {"Bash(op *)": True}):
+            with self.subTest(deny=deny):
+                data = settings()
+                data["permissions"]["deny"] = deny
+                self.write_settings(data)
+                self.assertEqual(self.op_cli_lines(),
+                                 ["FAIL op-cli", "  claude/settings.json: permissions.deny must be a list of strings"])
+
+    def test_op_cli_wrong_shapes_fail(self):
+        # 照合する入れ物のすべて（permissions と deny の要素）で、型の取り違えを失敗にする。
+        for name, mutate, error in (
+                ("permissions is an array", lambda data: data.__setitem__("permissions", [data["permissions"]]),
+                 "permissions must be an object (it is an array)"),
+                ("deny has a non-string item", lambda data: data["permissions"]["deny"].append(1),
+                 "permissions.deny must be a list of strings")):
+            with self.subTest(name=name):
+                data = settings()
+                mutate(data)
+                self.write_settings(data)
+                self.assertEqual(self.op_cli_lines(), ["FAIL op-cli", f"  claude/settings.json: {error}"])
+
+    def test_op_cli_with_deny_passes(self):
+        # 失敗の文が示す規則のとおりに書いた土台の設定で、すべての検査が通る。
+        self.assertEqual(check_section(self.assert_passes(), "op-cli"), "PASS op-cli\n")
 
     def test_security_plan_pitfalls_with_existing_evidence_passes(self):
         # 根拠はちょうど上限の 3 つ。本文の数字で始まるコードスパン（`2>&1`）は根拠とみなさない。

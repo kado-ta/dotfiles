@@ -114,8 +114,9 @@ CRIT_DENY_WRITE = ("~/.cc-crit",)
 # Colima（Lima）の VM に SSH で入る鍵。Colima は $HOME を書き込み可能でマウントするので、VM に入れると sandbox を抜けられる。
 LIMA_DENY = ("Read(~/.colima/_lima/_config/**)", "Read(~/.lima/_config/**)")
 LIMA_DENY_READ = ("~/.colima/_lima/_config", "~/.lima/_config")
-# Docker（Colima）のソケットや localhost の全ポートに、sandbox の中のすべてのコマンドから届くようにする設定。
-FORBIDDEN_NETWORK = ("allowUnixSockets", "allowAllUnixSockets", "allowLocalBinding")
+# Docker（Colima）のソケットや localhost の全ポート、sandbox の外の Mach のサービス（1Password のアプリなど）に、
+# sandbox の中のすべてのコマンドから届くようにする設定。
+FORBIDDEN_NETWORK = ("allowUnixSockets", "allowAllUnixSockets", "allowLocalBinding", "allowMachLookup")
 DENY_PUSH = ("Bash(git push)", "Bash(git push *)", "Bash(git -C * push *)", "Bash(git -c * push *)")
 # Edit・Write ツールは sandbox の外で動く。消すと、作業ディレクトリの外（ほかのリポジトリの .git/hooks、
 # ~/Library/LaunchAgents など）にも、auto mode の判定だけで書ける。
@@ -496,6 +497,9 @@ LINEAR_ARCHIVE_TASK_RUN = '/bin/bash -p "$HOME/.config/linear/linear-archive-run
 LINEAR_API_HOST = "api.linear.app"
 # sandbox の通信先から外すドメイン。拒否は、auto mode のコマンドごとの許可と、設定の許可よりも先に効く。
 LINEAR_ARCHIVE_DENIED_DOMAINS = (LINEAR_API_HOST,)
+# Bash のツールで op（1Password の CLI）から書き始めるコマンドの deny の規則（KAD-242）。Claude がふだん書く形を
+# 実行の前に拒否する予防策で、守りの境界ではない（境界は sandbox）。理由は .claude/rules/CLAUDE_CONFIG.md の op-cli の節。
+OP_CLI_DENY = ("Bash(op *)",)
 # security-plan の落とし穴リスト。根拠は作業ディレクトリの名前で書き、項目と根拠は読める数に抑える（SKILL.md の 6 章）。
 # 各項目の「（根拠:」より後ろだけを見る。そこにある数字で始まるコードスパンを作業ディレクトリの名前とみなし、形と、
 # docs/work の名前との一致（大小を区別する。APFS でも CI と揃える）を確かめる。集計の根拠も数に入れる。
@@ -1048,6 +1052,7 @@ def check_edit_permissions(root):
     # どれも、一つの設定で denyWrite を効かなくする。filesystem.disabled はネットワークの隔離だけを残す。
     # allowUnsandboxedCommands の既定は true で、allow の規則に当たるコマンドは確認なしで sandbox の外でもう一度動く。
     # failIfUnavailable の既定は false で、sandbox を起動できないとき、コマンドが sandbox なしで動く。
+    # allowAppleEvents を有効にすると、sandbox の中のコマンドが、確認なしに sandbox の外でアプリを起動できる。
     sandbox = settings.get("sandbox", {})
     if sandbox.get("enabled") is not True:
         errors.append(f"{SETTINGS}: sandbox.enabled must be true")
@@ -1057,6 +1062,8 @@ def check_edit_permissions(root):
         errors.append(f"{SETTINGS}: sandbox.allowUnsandboxedCommands must be false")
     if sandbox.get("failIfUnavailable") is not True:
         errors.append(f"{SETTINGS}: sandbox.failIfUnavailable must be true")
+    if sandbox.get("allowAppleEvents", False) is not False:
+        errors.append(f"{SETTINGS}: sandbox.allowAppleEvents must be false or absent")
     if not guard_hook_registered(settings):
         errors.append(f"{SETTINGS}: hooks.PreToolUse lacks {GUARD_HOOK} for {'|'.join(GUARD_TOOLS)} with onFailure block")
     errors += [f"{SETTINGS}: sandbox.filesystem.{key} has an unprefixed path {path}"
@@ -1589,6 +1596,17 @@ def check_linear_archive(root):
         if domain is not None and reaches_linear(domain):
             errors.append(f"{SETTINGS}: permissions.allow has {rule} {required}")
     return errors
+
+
+def check_op_cli(root):
+    permissions = load_settings(root).get("permissions", {})
+    if not isinstance(permissions, dict):
+        return [f"{SETTINGS}: permissions must be an object (it is {json_type(permissions)})"]
+    deny = permissions.get("deny", [])
+    # 文字列では in が部分文字列を、オブジェクトではキーを含むと判定するので、先に文字列の配列であることを確認する。
+    if not (isinstance(deny, list) and all(isinstance(rule, str) for rule in deny)):
+        return [f"{SETTINGS}: permissions.deny must be a list of strings"]
+    return [f"{SETTINGS}: permissions.deny lacks {rule}" for rule in OP_CLI_DENY if rule not in deny]
 
 
 def check_security_plan(root):
@@ -2282,6 +2300,7 @@ CHECKS = (
     ("marketplace-pins", check_marketplace_pins),
     ("modern-web-guidance", check_modern_web_guidance),
     ("linear-archive", check_linear_archive),
+    ("op-cli", check_op_cli),
     ("security-plan", check_security_plan),
     ("compaction-policy", check_compaction_policy),
     ("agent-definitions", check_agent_definitions),
