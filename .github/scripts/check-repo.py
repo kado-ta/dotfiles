@@ -423,6 +423,10 @@ OBSIDIAN_DENY_WRITE = ("/**/.obsidian", "~/Obsidian/*/.gitignore")
 OBSIDIAN_DENY_READ = ("/**/.obsidian/plugins",)
 OBSIDIAN_DENY = ("Edit(//**/.obsidian/**)", "Read(//**/.obsidian/plugins/**)")
 OBSIDIAN_ASK = ("Edit(~/Obsidian/*/.gitignore)",)
+# macOS のアプリのコンテナと、1Password のアプリのデータ（KAD-243）。空白はそのまま書く。
+APP_DATA_DENY_READ = ("~/Library/Containers", "~/Library/Group Containers", "~/Library/Application Support/1Password")
+APP_DATA_DENY = ("Read(~/Library/Containers/**)", "Read(~/Library/Group Containers/**)",
+                 "Read(~/Library/Application Support/1Password/**)")
 # Codex は trusted なリポジトリの .codex/ と ~/.codex/ を sandbox の外で読み、設定・フック・MCP のサーバーを動かす。
 # 場所を問わず .codex という名前で書かせない（大文字・小文字の違いも拒否されることを 2026-12-07 に実測）。denyWrite は
 # Bash しか止めないので、Edit・Write ツールは deny で止める。allowWrite に入れても denyWrite が勝つが、二重の守りとして
@@ -1331,6 +1335,63 @@ def check_obsidian_vault(root):
     return errors
 
 
+def app_data_reopened(path):
+    """allowRead の項目が、~/Library の下を読ませ直しうる形か。glob は解釈せず、形で判定する。"""
+    if any(c in path for c in "*?[]{}\\"):
+        return True
+    if path.startswith("~/"):
+        # normpath は「~/..」を打ち消して ~ を消すので、~/ の後だけを正規化する。ホームの外に出る形も失敗にする。
+        # ~// のように斜線が重なると先頭の要素が空になるので、先頭の斜線を除いてから正規化する。
+        parts = posixpath.normpath(path[2:].lstrip("/")).split("/")
+        return parts[0] == ".." or (len(parts) >= 2 and parts[0].casefold() == "library")
+    if path.startswith("/"):
+        return any(part.casefold() == "library" for part in posixpath.normpath(path).split("/"))
+    return False
+
+
+def check_app_data(root):
+    """アプリのコンテナと 1Password のアプリのデータを、sandbox と Read ツールから読ませない設定があるか。
+    失敗の行には、項目の値ではなく添字を出す（値がユーザー名を含むと、公開の CI のログに出る）。"""
+    settings = load_settings(root)
+    errors = []
+
+    def child(parent, key, name):
+        if parent is None:
+            return None
+        value = parent.get(key, {})
+        if not isinstance(value, dict):
+            errors.append(f"{SETTINGS}: {name} is not an object")
+            return None
+        return value
+
+    def strings(parent, key, name):
+        """文字列の配列を返す。キーがなければ空の配列。型が違えば行を足して None を返し、照合しない。"""
+        if parent is None:
+            return None
+        value = parent.get(key, [])
+        if not isinstance(value, list):
+            errors.append(f"{SETTINGS}: {name} is not a list")
+            return None
+        bad = [f"{SETTINGS}: {name}[{i}] is not a string" for i, item in enumerate(value) if not isinstance(item, str)]
+        errors.extend(bad)
+        return None if bad else value
+
+    filesystem = child(child(settings, "sandbox", "sandbox"), "filesystem", "sandbox.filesystem")
+    permissions = child(settings, "permissions", "permissions")
+    deny_read = strings(filesystem, "denyRead", "sandbox.filesystem.denyRead")
+    deny = strings(permissions, "deny", "permissions.deny")
+    allow_read = strings(filesystem, "allowRead", "sandbox.filesystem.allowRead")
+    if deny_read is not None:
+        errors += [f"{SETTINGS}: sandbox.filesystem.denyRead lacks {path}"
+                   for path in APP_DATA_DENY_READ if path not in deny_read]
+    if deny is not None:
+        errors += [f"{SETTINGS}: permissions.deny lacks {rule}" for rule in APP_DATA_DENY if rule not in deny]
+    if allow_read is not None:
+        errors += [f"{SETTINGS}: sandbox.filesystem.allowRead[{i}] may reopen app data under ~/Library"
+                   for i, path in enumerate(allow_read) if app_data_reopened(path)]
+    return errors
+
+
 def check_codex_dir(root):
     settings = load_settings(root)
     filesystem = settings.get("sandbox", {}).get("filesystem", {})
@@ -2232,6 +2293,7 @@ CHECKS = (
     ("playwright-mcp", check_playwright_mcp),
     ("connector-mcp", check_connector_mcp),
     ("obsidian-vault", check_obsidian_vault),
+    ("app-data", check_app_data),
     ("codex-dir", check_codex_dir),
     ("workbook-intake", check_workbook_intake),
     ("egm", check_egm),
