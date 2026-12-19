@@ -457,8 +457,8 @@ gstack の新しいバージョンがあるかを確認するだけなら、zsh 
 
 | ファイル                         | イベント                                           | 動作                                                                                                                                                                                                                                      |
 | -------------------------------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `hooks/validate-command.sh`      | PreToolUse（Bash）                                 | `rm -rf` と、本番環境（`prod` / `prd`）を含むコマンドをブロックする。`sf devops` の参照系コマンドと PR 作成は、単独のコマンドに限り許可する。`cc-safe-push` / `cc-safe-pr` / `cc-crit` は、前後にコマンドや引数を付けた実行をブロックする |
-| `hooks/protect-main-branch.sh`   | PreToolUse（Bash）                                 | `main`・`master`・`staging` ブランチへの `git commit` をブロックする                                                                                                                                                                      |
+| `hooks/validate-command.sh`      | PreToolUse（Bash・Monitor）                        | `rm -rf` と、本番環境（`prod` / `prd`）を含むコマンドをブロックする。`sf devops` の参照系コマンドと PR 作成は、単独のコマンドに限り許可する。`cc-safe-push` / `cc-safe-pr` / `cc-crit` は、前後にコマンドや引数を付けた実行をブロックする |
+| `hooks/protect-main-branch.sh`   | PreToolUse（Bash・Monitor）                        | `main`・`master`・`staging` ブランチへの `git commit` をブロックする                                                                                                                                                                      |
 | `hooks/ask-gh-pr-write.sh`       | PreToolUse（Bash・Monitor）                        | `gh` の PR 書き込みと、読み取り（GET）と判定できない `gh api` について、表記ゆれも含めて人間に許可を求め、許可の画面に送り先と操作を出す。`gh api` の判定は隣の `judge-gh-api.py` が行い、単純な形の GET（`cd … && gh api …` と jq などへのパイプ）だけが承認なしで動く（パイプの先のコマンドは、Claude Code の通常の権限の評価に任せる） |
 | `hooks/ask-shared-tree-git.sh`   | PreToolUse（Bash）                                 | ブランチの切り替えなど作業ツリーの状態を動かす git 操作の前に、同じ作業ツリーで別の Claude セッションが動いていれば人間に許可を求める。検査できないときは何もしない                                                                       |
 | `hooks/guard-additional-dirs.sh` | PreToolUse（Edit・Write・MultiEdit・NotebookEdit） | `~/.gstack/projects`（`additionalDirectories`）が symlink に差し替えられているあいだ、Edit・Write 系のツールをすべてブロックする                                                                                                          |
@@ -471,7 +471,27 @@ gstack の新しいバージョンがあるかを確認するだけなら、zsh 
 
 このほか、入力待ちや応答完了の通知、PR 作成時の URL 表示などのフックを `settings.json` に直接記述している。ステータスライン（`scripts/statusline.sh`）は、カレントディレクトリ・ブランチ・コンテキスト使用率・利用上限の使用率・モデル・effort を表示する。
 
-`validate-command.sh` と `protect-main-branch.sh` は、jq が動かないなどでコマンドを検査できないときもブロックする。この状態では Bash ツールがすべてブロックされるので、メッセージに従って Claude Code を再起動するか、人間が mise の設定の全体を確認してから `mise trust <ファイル>` を実行する。
+`validate-command.sh` と `protect-main-branch.sh` は、jq でフックの入力を読めないなど、検査の途中の失敗に自分で気付いたときは、終了コード 2 で終わり、呼び出しをブロックする。登録の項目に `onFailure: block` があるので、Claude Code は、フックを起動できないとき・フックが 0 と 2 以外の終了コードで終わったとき・フックがタイムアウト（`validate-command.sh` は 10 秒、`protect-main-branch.sh` は 30 秒）に達したときも、Bash と Monitor の呼び出しをブロックする。対処は、エラーの文で選ぶ。
+
+| エラーの文に含まれる句 | ブロックしたものと原因 | 対処 |
+| --- | --- | --- |
+| `Blocked: jq failed`、`BLOCKED: This hook failed` | フックが、自分の失敗に気付いてブロックした | エラーの文に従い、Claude Code を再起動するか、人間が mise の設定の全体を確認してから `mise trust <ファイル>` を実行する |
+| `timed out; blocking because onFailure is "block"` | Claude Code が、フックのタイムアウトでブロックした | 長いコマンドは、短いコマンドに分けて実行する。短いコマンドもブロックされるときは、人間が次の確認と復旧の手順に従う |
+| `failed; blocking because onFailure is "block"` | Claude Code が、フックを起動できなかったか、フックが 0 と 2 以外の終了コードで終わったので、ブロックした | 人間が、次の確認と復旧の手順に従う |
+| `syntax error` | フックのファイルに構文エラーがあり、bash が終了コード 2 で終わった | 人間が、次の確認と復旧の手順に従う（手順 3 で直す） |
+
+<a name="bash-guard-recovery"></a>
+
+2 つのフックの失敗で、すべての Bash の呼び出しがブロックされるときは、人間が通常のターミナルで次の順に確認する。
+
+1. 人間は、`~/.claude/hooks` のリンク先と、2 つのフックのファイルの有無と実行権を確認する（`readlink ~/.claude/hooks`、`ls -l ~/.claude/hooks/validate-command.sh ~/.claude/hooks/protect-main-branch.sh`）。
+2. リンクがないか、リンク先が `~/dotfiles/claude/hooks` でなければ、人間は、Claude Code のセッションをすべて閉じてから、このリンクだけを張り直す（`ln -snfv ~/dotfiles/claude/hooks ~/.claude/hooks`）。`~/.claude/hooks` がリンクではなくディレクトリなら、先に中身を確認し、別の場所に移す。`claude/setup.sh` は、プラグインのインストールなども行うので、この復旧には使わない。
+3. ファイルがない・実行権がない・中身が壊れているときは、人間は、main のチェックアウトのブランチと、未コミットの変更を確認する（`git -C ~/dotfiles branch --show-current`、`git -C ~/dotfiles status --short claude/hooks`、`git -C ~/dotfiles diff HEAD -- claude/hooks`）。
+   - ブランチが main でなければ、人間は、残す変更がないことを確認し、Claude Code のセッションをすべて閉じてから main に切り替え（`git -C ~/dotfiles switch main`）、手順 1 からやり直す。
+   - ブランチが main で、差分があり、残す変更がなければ、人間は、2 つのフックを HEAD の中身と実行権に戻す（`git -C ~/dotfiles restore --source=HEAD --staged --worktree claude/hooks/validate-command.sh claude/hooks/protect-main-branch.sh`）。`git restore` は、この 2 つのファイルの未コミットの変更を破棄する。
+   - ブランチが main で、差分がないのに壊れているときは、壊れた中身が main のコミットに入っている。人間は、そのコミットを revert するか、フックを直す PR を作ってマージし、Claude Code のセッションをすべて閉じてから、main のチェックアウトで pull する。
+4. 人間は、`~/dotfiles` で `mise run local:check` を実行し、出力に `OK link ~/.claude/hooks` の行があることを確認する。main のほかのブランチでは、`UNKNOWN checkout` の行だけが出て、リンクを照合しない。その後、新しいセッションで、Bash の呼び出しが動くことを確認する。
+5. 1〜4 でリンクとファイルが正常だと確認でき、2 つのフックの登録だけが原因で正常なコマンドがブロックされ続けるときは、人間は、KAD-96 の PR のマージのコミットを revert する PR を作ってマージし、Claude Code のセッションをすべて閉じてから、main のチェックアウトで pull する。revert は、フックを起動できないときとタイムアウトのときにコマンドを通す、KAD-96 の前の動作に戻す。リンク全体が切れたときは、`ask-gh-pr-write.sh` も起動できずにブロックし続ける。フックに構文エラーがあるときは、bash が終了コード 2 で終わるのでブロックし続ける。どちらも KAD-96 の revert では直らないので、手順 2 か 3 で直す。
 
 フックや `cc-safe-push` を変更したら、新しいシェルで回帰テストを実行する（`jq` が mise の shim に解決される PATH では、`HOME` を変えて実行するテストが失敗する）。
 

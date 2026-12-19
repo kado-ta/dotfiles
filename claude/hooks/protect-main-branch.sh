@@ -1,6 +1,6 @@
 #!/bin/bash
 # main / master / staging ブランチへの git commit を防ぐ。
-# Claude Code の Bash ツール用の PreToolUse フックとして使う。
+# Claude Code の Bash と Monitor のツール用の PreToolUse フックとして使う。
 # 終了コード 2 を返すとツールの実行がブロックされ、stderr の内容が Claude に表示される。
 
 block_unresolved() {
@@ -294,8 +294,8 @@ main() {
 }
 
 # 想定外の失敗（jq が壊れている、未定義の変数など）で終了コードが 0 と 2 以外になると、フックの失敗として
-# 扱われ、コマンドがそのまま通ってしまう。そこで本体をサブシェルで実行し、その終了コードを 2 に変えてブロックする
-# （fail closed）。
+# 扱われる。登録に onFailure: block がなければ、コマンドがそのまま通ってしまう。登録に頼らずにブロックし、対処を
+# 伝えるために、本体をサブシェルで実行し、その終了コードを 2 に変える（fail closed）。
 (main)
 code=$?
 if [ "$code" -eq 0 ] || [ "$code" -eq 2 ]; then

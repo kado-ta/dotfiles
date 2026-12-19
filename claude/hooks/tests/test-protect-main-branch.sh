@@ -39,6 +39,22 @@ check() {
   fi
 }
 
+# check_input <expected-exit> <hook-input-json> <description>
+# フックの入力の全体を渡す。Bash 以外のツール（Monitor）の入力に使う。
+check_input() {
+  local expected="$1" input="$2" desc="$3"
+  local actual
+  HOME="$T" "$BASH" "$HOOK" <<<"$input" >/dev/null 2>&1
+  actual=$?
+  if [ "$actual" = "$expected" ]; then
+    pass=$((pass + 1))
+    echo "PASS [$expected] $desc"
+  else
+    fail=$((fail + 1))
+    echo "FAIL [want $expected, got $actual] $desc"
+  fi
+}
+
 # Commit in the hook's cwd
 check 0 "$FEAT" 'git commit -m x' 'commit in cwd on feature branch'
 check 2 "$MAIN" 'git commit -m x' 'commit in cwd on main'
@@ -201,6 +217,12 @@ check 2 "$FEAT" "grep -q x <<<\"\$v\"; git -C $MAIN commit -m x" 'here-string is
 check 2 "$FEAT" "printf '%s\n' \"<<EOF\""$'\n'"git -C $MAIN commit -m x" '<< in a string'
 check 2 "$FEAT" "cat <<EOF ; git -C $MAIN commit -m x"$'\n'"text"$'\n'"EOF" 'commit on the heredoc start line'
 check 2 "$FEAT" "cat <<EOF"$'\n'"\$( git -C $MAIN commit -m x )"$'\n'"EOF" 'command substitution in an unquoted heredoc'
+
+# Monitor（matcher Bash|Monitor）: コマンドは Bash のコマンドと同じに判定する。WebSocket の監視（ws）にはシェルのコマンドがないので通す
+monitor_input() { jq -n --arg cwd "$1" --argjson args "$2" '{tool_name: "Monitor", tool_input: ($args + {description: "d", timeout_ms: 60000}), cwd: $cwd}'; }
+check_input 2 "$(monitor_input "$MAIN" '{"command":"git commit -m x"}')" 'Monitor: commit on main'
+check_input 0 "$(monitor_input "$FEAT" '{"command":"git commit -m x"}')" 'Monitor: commit on a feature branch'
+check_input 0 "$(monitor_input "$MAIN" '{"ws":{"url":"wss://example.com/s"}}')" 'Monitor: WebSocket watch'
 
 # Unresolvable repository is blocked (fail closed)
 check 2 "$FEAT" 'git -C "$REPO" commit -m x' 'variable in -C'
