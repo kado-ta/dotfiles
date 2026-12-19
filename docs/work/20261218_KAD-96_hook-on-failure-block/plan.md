@@ -32,7 +32,7 @@ created: 2026-12-18
 - 組: ユーザー設定の `hooks.PreToolUse` の配列の 1 つの要素。`matcher` と、`hooks` の配列を持つ。
 - 項目: 組の `hooks` の配列の 1 つの要素。`type`・`command`・`timeout`・`onFailure` などのキーを持つ。公式文書の「ハンドラ」は、この項目にあたる。
 - 2 つの登録: 2 つのフックを起動する 2 つの組と、その中の項目。今の組の matcher は `Bash` で、項目に `onFailure` と `timeout` がない。matcher は組に、`onFailure` と `timeout` は項目に置く。この作業では 2 つのフックを別の組に置く。検査が求める形は [D6](#d6) にある。
-- フックの失敗: 公式文書の hooks のページが `onFailure: block` の対象とする場合のうち、コマンドのフックに当たる次の 4 つ。Claude が 2026-12-18 に確認した。フックがシグナルで終了した場合と、ユーザーが中断した場合については、公式文書に記述がなかった。
+- フックの失敗: 公式文書の hooks のページが `onFailure: block` の対象とする場合のうち、コマンドのフックに該当する次の 4 つ。Claude が 2026-12-18 に確認した。フックがシグナルで終了した場合と、ユーザーが中断した場合については、公式文書に記述がなかった。
   - Claude Code がフックを起動できない（スクリプトがないなど）。
   - フックが 0 と 2 以外の終了コードで終わる。
   - フックが `timeout` の秒数に達する。
@@ -293,7 +293,7 @@ git commit -m "fix(claude): block commands when the command guard hooks fail"
 
 ### Task 3: 文書
 
-Task 2 のコミットの後に行う。文書が、まだ入っていない動作を先に書かないためである。
+Task 2 のコミットの後に行う。文書が、まだ実装していない動作を先に書かないためである。
 
 **ファイル（Files）:**
 - 変える（Modify）: `CLAUDE.md`、`claude/README.md`、`.claude/rules/CLAUDE_CONFIG.md`、`claude/skills/security-plan/PITFALLS.md`
@@ -345,11 +345,11 @@ git add docs/work/20261218_KAD-96_hook-on-failure-block/plan.md docs/work/202612
 git commit -m "docs(claude): record the KAD-96 plan and checks"
 ```
 
-- [ ] **Step 3: レビューする**
+- [x] **Step 3: レビューする**
 
 規模とリスクの区分は、規模が「通常」、リスクが「高リスク」（Claude Code のフックの設定）で、セキュリティの境界に触れる。Claude は、`/review --deep` を始める前に、`/codex-handoff` で Codex のレビューを人間に提案する。人間が同意したら、Codex のレビューを `/review --deep` と並行して動かす。その後、Claude は `/security-review` を行う。Claude は、レビューの指摘ごとに採否と理由を決めて人間に示し、採用した指摘を直した後に、test-report の「落とし穴の候補」に記録し、戻し先が PITFALLS.md の行を Task 3 の方法で戻す。
 
-- [ ] **Step 4: 直した後と main を取り込んだ後に、検査をやり直してコミットする**
+- [x] **Step 4: 直した後と main を取り込んだ後に、検査をやり直してコミットする**
 
 レビューの指摘を直したときと、main を取り込んだときは、Step 1 の検査をすべて動かし直し、test-report を更新して、直した変更と一緒にコミットする。未コミットの変更を残したまま、Step 5 に進まない。
 
@@ -367,7 +367,7 @@ Claude は、`/crit-review` でブランチの差分のレビューを開き、C
 
 pull の途中の `claude/settings.json` の読み込みは KAD-246 で未確認なので、人間は、pull の前に、この作業のセッションを含む Claude Code のセッション（ターミナル・IDE・バックグラウンドのものを含む）をすべて閉じる。Claude は、通常のターミナルで順に実行する `git -C ~/dotfiles branch --show-current` と `git -C ~/dotfiles pull --ff-only` を渡す。ブランチが `main` でなければ、人間は pull せずに、そのブランチの作業を終えてから `main` に切り替える。pull が失敗したら、人間はセッションを起動せずに、結果を次のセッションで Claude に伝える。
 
-- [ ] **Step 2: Claude が新しいセッションで、入ったことを確認する**
+- [ ] **Step 2: Claude が新しいセッションで、変更が反映されたことを確認する**
 
 人間は、`~/dotfiles` で新しいセッションを起動する。
 
@@ -458,9 +458,9 @@ Claude は、KAD-96 に Step 2・3 の結果をコメントする。KAD-62 に�
 ### 導入する順序と戻す順序
 
 - 導入: 人間が main のチェックアウトで pull すると、`claude/settings.json` だけが動作を変える。pull は `protect-main-branch.sh` も書き換えるが、変わるのはコメントだけなので、新しい登録と古いスクリプトの組み合わせでも、古い登録と新しいスクリプトの組み合わせでも、フックの判定は同じである。pull がこのファイルを書き換える瞬間は、フックを起動できないことがある。pull の途中の `claude/settings.json` の読み込みは KAD-246 で扱うので、人間は、どの Mac でも、pull の前に Claude Code のセッションをすべて閉じる（Task 5 の Step 1・5）。
-- コミットの順序: Task 1・2・3 をこの順に行う。検査と登録を同じコミット（Task 2 の Step 7）に入れるので、どのコミットでも `check-repo.py` が通る。文書は Task 2 の後にコミットし、まだ入っていない動作を先に書かない。
-- 戻す: [ロールバック](#rollback)のとおり。revert は、検査の定数と登録を一緒に戻すので、`check-repo.py` を通る。この作業は allow の規則を追加しないので、戻す前に消す規則はない。
-- 入ったことの確認: Task 5 の Step 2（リンクの先・ブランチ・祖先関係・設定の値・`/hooks`）と Step 3（実機の振る舞い）。ほかの Mac でも同じ確認をする（Task 5 の Step 5）。
+- コミットの順序: Task 1・2・3 をこの順に行う。検査と登録を同じコミット（Task 2 の Step 7）に入れるので、どのコミットでも `check-repo.py` が通る。文書は Task 2 の後にコミットし、まだ実装していない動作を先に書かない。
+- 戻す: [ロールバック](#rollback)のとおり。revert は、検査の定数と登録を一緒に戻すので、`check-repo.py` を通る。この作業は allow の規則を追加しないので、戻す前に削除する規則はない。
+- 変更が反映されたことの確認: Task 5 の Step 2（リンクの先・ブランチ・祖先関係・設定の値・`/hooks`）と Step 3（実機の振る舞い）。ほかの Mac でも同じ確認をする（Task 5 の Step 5）。
 
 <a name="security-premises"></a>
 
@@ -485,7 +485,7 @@ Claude は、KAD-96 に Step 2・3 の結果をコメントする。KAD-62 に�
 
 [落とし穴リスト](../../../claude/skills/security-plan/PITFALLS.md)のうち、この plan に該当する項目と、対応するタスク。
 
-- PITFALLS: 外部のコマンドがない・失敗する・タイムアウトするとき、守りの判定はブロックする側に倒す → Task 2
+- PITFALLS: 外部のコマンドがない・失敗する・タイムアウトするとき、防御の判定はブロックする側に倒す → Task 2
 - PITFALLS: Bash 以外の入口（Monitor）でも同じ防御が効くか → Task 1、Task 5 の Step 3
 - PITFALLS: 防御がフックに頼るなら、フックが呼ばれないときに何が通るか → [受容したリスク](#accepted-risks)
 - PITFALLS: 検査とその対象を同じ PR で導入するときは、どのコミットでも検査が通る順にする → Task 2 の Step 7
@@ -494,7 +494,7 @@ Claude は、KAD-96 に Step 2・3 の結果をコメントする。KAD-62 に�
 - PITFALLS: 全件を照合する検査のテストには、2 件目以降の項目の壊れ方も含める → Task 2 の、フックごとの `subTest` と `test_bash_guard_hook_loose_duplicate_fails`
 - PITFALLS: テストの土台を変えるなら、固定の位置に頼る既存のテストも確認する → Task 2 の Step 1（`[0]` と `[-1]`）
 - PITFALLS: リンクで配る設定は、pull の成功ではなく、リンクの先と実機の振る舞いで確認する。切り替えの前にセッションを閉じる → Task 5
-- PITFALLS: 変える識別子を grep し、触る文書を変えるファイルの表に載せる → [否定テストと変えるもの](#security-tests)
+- PITFALLS: 変える識別子を grep し、触る文書を変えるファイルの表に記載する → [否定テストと変えるもの](#security-tests)
 - PITFALLS: 前提の実測の行（Monitor と、matcher が `Bash` だけのフック） → [M1](#m1)、Task 3
 
 <a name="accepted-risks"></a>
@@ -502,7 +502,7 @@ Claude は、KAD-96 に Step 2・3 の結果をコメントする。KAD-62 に�
 ## 受容したリスク
 
 - KAD-244 で 2026-12-18 に人間が受容したリスクは、この作業の後も残る。詳細は Linear の KAD-244 にある。
-- 2 つのフックのファイルがない・実行権がない Mac では、Claude Code が Bash と Monitor の呼び出しをすべてブロックする。リンク全体が切れた場合は、`ask-gh-pr-write.sh` も起動できないので、この作業の前から同じである。片方のファイルだけの場合と、実行権だけがない場合は、この作業で新しくブロックされる。守りを失うより、呼び出しがブロックされて作業が中断するほうを選ぶ（KAD-96 の目的）。確認と復旧の手順は、Task 3 で `claude/README.md` に書く。
+- 2 つのフックのファイルがない・実行権がない Mac では、Claude Code が Bash と Monitor の呼び出しをすべてブロックする。リンク全体が切れた場合は、`ask-gh-pr-write.sh` も起動できないので、この作業の前から同じである。片方のファイルだけの場合と、実行権だけがない場合は、この作業で新しくブロックされる。防御を失うより、呼び出しがブロックされて作業が中断するほうを選ぶ（KAD-96 の目的）。確認と復旧の手順は、Task 3 で `claude/README.md` に書く。
 - 2 つのフックが 10 秒・30 秒を超えた呼び出しは、正常な検査の途中でも、Claude Code がブロックする。この作業の前は、600 秒まで待ってから通した。M2 の計測では、どちらも制限時間の 1/10 未満で終わった。
 - Monitor の WebSocket の監視も、2 つのフックにフックの失敗が起きると、Claude Code がブロックする。この作業の前は、2 つのフックは監視で動かなかった。
 - 引数に `command` も `ws` もないフックの入力では、2 つのフックは 0 で終わる（[D4](#d4)）。
