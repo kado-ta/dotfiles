@@ -112,7 +112,7 @@ design が実装者に任せたことと、plan を書くときと plan の chal
 | C5 | `prepare` は、置き換えの ref・graft のファイル・shallow・差分の見せ方を変えるファイルの確認を、GitHub への問い合わせより前と、計算の後の 2 回行う。2 回目は、`--uncommitted` になる分岐でも行う | 前の確認で、終了コード 2 で終わる場合にネットワークを使わずに済む。後の確認で、計算の途中に増えたファイルを見つける |
 | C6 | graft のファイルがあれば、`prepare` は終了コード 2 で終わる。履歴を固定した git にも `GIT_GRAFT_FILE=/dev/null` を付ける | design の D6。`/dev/null` は、確認と計算の間に増えた graft のファイルを、計算に使わないためである。2026-12-18 の計測で、`--no-replace-objects` は graft を無効にせず、`/dev/null` は無効にした。graft のファイルの場所は、`git rev-parse --git-common-dir` の下の `info/grafts` とする。`--git-path` は、環境変数 `GIT_GRAFT_FILE` があると、その値を返すためである |
 | C7 | 履歴を固定した git が commit-graph のファイルを使わないことは、偽の git で引数を記録するテストで確認する | 親や木の値を書き換えた commit-graph のファイルを、テストで作るのは難しい。`history_git` が `-c core.commitGraph=false` を付けることを確認する |
-| C8 | fetch に `--no-auto-maintenance`・`--no-write-fetch-head`・空の `--refmap=` を付ける。問い合わせの環境と取得の環境には、`GIT_TERMINAL_PROMPT=0` と空の `GIT_ASKPASS` を入れる。問い合わせの git は `/` で動かし、`GIT_DIR` と `GIT_COMMON_DIR` を渡さない。作業リポジトリで動かす git には、2 つとも今の値のまま渡す | fetch の後の自動の保守と、資格情報の対話で、制限時間を使わない。空の `--refmap=` がないと、設定によっては fetch が ref を書く。作業リポジトリで動かす git だけから `GIT_DIR` を除くと、1 回の `prepare` の中で、git ごとに別のリポジトリを読みうる。2026-12-18 の計測で、空の `GIT_ASKPASS` は `SSH_ASKPASS` と `core.askPass` を止め、`/` の git はリポジトリの設定を読まず、`GIT_DIR` があるとその先の設定を読んだ |
+| C8 | fetch に `--no-auto-maintenance`・`--no-write-fetch-head`・空の `--refmap=` を付ける。問い合わせの環境と取得の環境には、`GIT_TERMINAL_PROMPT=0` と空の `GIT_ASKPASS` を入れる。問い合わせの git は `/` で動かし、`GIT_DIR` と `GIT_COMMON_DIR` を渡さない。作業リポジトリで動かす git には、2 つとも今の値のまま渡す | fetch の後の自動の保守と、資格情報の対話で、制限時間を使わない。空の `--refmap=` がないと、設定によっては fetch が ref を書く。作業リポジトリで動かす git だけから `GIT_DIR` を除くと、1 回の `prepare` の中で、git ごとに別のリポジトリを読みうる。2026-12-18 の計測で、空の `GIT_ASKPASS` は `SSH_ASKPASS` と `core.askPass` を無効にし、`/` の git はリポジトリの設定を読まず、`GIT_DIR` があるとその先の設定を読んだ |
 | C9 | Task 0 の Codex の 2 回の実行は、使い捨てのリポジトリで行い、このブランチの Codex の回数に数えない。回数の上限は、1 つのブランチで 5 回である | このブランチの差分を読ませないので、レビューではなく計測である。人間が数えると決めたら、test-report に回数として記録する |
 | C10 | design の未決事項 Q1 を次のように決める。PR の宛先のリポジトリは、Claude が PR を見つけたリポジトリ（origin のリポジトリか、`gh` が返す親のリポジトリ）か、人間が示したリポジトリにする。origin が fork なら、Claude は両方で PR を探す。PR の宛先のリポジトリが origin のリポジトリと違えば、手動の手順の fetch は、そのリポジトリの HTTPS の URL から取得し、取得先を `refs/remotes/codex-base/<base>` にする。同じなら、origin から `refs/remotes/origin/<base>` に取得する。どちらでも PR が見つからなければ、Claude は、比べるリポジトリとブランチを人間に聞く | 親のリポジトリは GitHub の API が答えるので、sandbox の中で書き換えられない。別のリポジトリのブランチで、origin の remote-tracking ref を上書きしない |
 | C11 | Claude は、head のリポジトリの owner と名前が、origin の owner と repo と一致する PR だけを選ぶ。大文字と小文字は区別しない。件数の規則は、開いている PR にだけ適用する。一致する PR が 1 件ならそれを使う。2 件以上なら、人間に聞く。一致しない PR があれば、選ばずに、そのことを人間に伝える。一致する PR が 0 件で、一致しない PR があるときは、今の作業の PR かを人間に聞く。`gh` が返した件数が上限の 100 件なら、取りこぼしがありうるので、人間に聞く | T11 の絞り込みで、人間がほかの owner から出した PR を、黙って対象から外さない。同じ owner の別のリポジトリから出した PR を選ばない |
@@ -262,7 +262,7 @@ push は `cc-safe-push`、PR は `cc-safe-pr`、Crit は `cc-crit` で Claude �
 - PITFALLS: 照合は使う側と同じ解釈で、末尾の改行は fullmatch で → Task 3 の応答の照合と Task 6 の依頼文の照合
 - PITFALLS: 子のプロセスをグループごと終わらせる → Task 1
 - PITFALLS: 想定外の例外を決めた終了コードに変える。新しく追加する止まりうる処理を、回数の上限の判定より前に置かない → Task 1・5。`review_command` は、今と同じく、回数の上限の判定と `agents:` の行を作る調査の後に呼ぶ。Task 5 の `test_prepare_over_limit_does_not_query_github` で確認する。今の `main` 関数が `Refused` だけを変えることは、[失敗したとき](#security-failure) に書いた
-- PITFALLS: 片側の計算から外したものは、もう片側でも外すか、照合で見つかることを確かめる → Task 4・5 の確認と、Task 0 の Step 3。残るものは design の R4
+- PITFALLS: 片側の計算から外したものは、もう片側でも外すか、照合で見つかることを確認する → Task 4・5 の確認と、Task 0 の Step 3。残るものは design の R4
 - PITFALLS: 出力に新しい行を追加するときは、同じエスケープを通す → Task 3・5・6。エスケープで変わるコマンドは示さない（C14）
 - PITFALLS: 外部のプログラムが渡す入力の形は、本物のプログラムの出力を記録してから使う → Task 0 の Step 3・4 と Task 6 の fixture
 - PITFALLS: 完全一致の比較のテストに、前の余分と後ろの余分の両方を含める → Task 6
@@ -816,7 +816,7 @@ git commit -m "feat(codex-handoff): show the merge base Codex used in result"
   - 一致しない回があれば、Claude は、その回の Codex がレビューした範囲が人間の確認した範囲と違うことを、両方の SHA と一緒に、指摘と並べて人間に伝える。
   - `merge base: unknown` の回と、`prepare` の後の `run` の回があれば、Claude は、その回の範囲を照合できなかったことを人間に伝える。
   - `--uncommitted` で渡した回は、照合しない。
-  - 照合で確かめるのは、Codex が依頼文に書いた merge-base であることを書く（design 5.5）。
+  - 照合で確認するのは、Codex が依頼文に書いた merge-base であることを書く（design 5.5）。
 - 「`/review` と並行するとき」の最初の項目: 今の `gh pr view --json baseRefName` の手順を削除し、1 の節の判定を指す。
 - 「base が default branch でないとき」の節: 手動の手順の 4 つの場合のすべてを、この節で扱う。
   - fetch と `--base` は C10 のとおりにする。PR の宛先のリポジトリが origin のリポジトリと違えば、fetch は `git fetch --no-tags --no-recurse-submodules 'https://github.com/<宛先の owner>/<宛先の repo>.git' '+refs/heads/<base>:refs/remotes/codex-base/<base>'` で、`--base` は `'refs/remotes/codex-base/<base>'` である。同じなら、fetch は `git fetch --no-recurse-submodules origin '+refs/heads/<base>:refs/remotes/origin/<base>'` で、`--base` は `'refs/remotes/origin/<base>'` である。

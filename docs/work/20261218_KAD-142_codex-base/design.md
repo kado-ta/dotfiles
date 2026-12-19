@@ -288,7 +288,7 @@ KAD-38 で作った codex-handoff では、Claude が `prepare` で貼るコマ�
 | リポジトリの設定に `remote.origin.url` がない | origin の URL がリポジトリの設定にない |
 | origin の URL が 5.2 の 1 の形でない | origin が GitHub の形でない |
 | 5.2 の 2 の git が失敗するか、制限時間を超える | GitHub への問い合わせの失敗 |
-| 5.2 の 2 の応答に、ref の欄が `HEAD` の SHA の行がない。コミットのないリポジトリが、この場合に当たる | GitHub が default branch の先端を返さなかった |
+| 5.2 の 2 の応答に、ref の欄が `HEAD` の SHA の行がない。コミットのないリポジトリが、この場合に該当する | GitHub が default branch の先端を返さなかった |
 
 - 未確認の場合、`prepare` は、3.4 の 1 と 2 の手順で default branch と base を決める。ただし、3.4 の 1 では、`refs/remotes/origin/HEAD` の参照先を完全な名前で読み、`refs/remotes/origin/` で始まるときだけ、その後ろを名前とする。今のスクリプトは短い名前で読むので、参照先が `refs/remotes/origin/` の下にない場合と、短い名前が別の ref と紛らわしい場合に、結果が今と変わる。これは意図した違いである。
 - 貼るコマンドは、base を完全な ref 名（`refs/remotes/origin/<名前>` か `refs/heads/<名前>`）で `--base` に渡す。base が `refs/remotes/origin/<名前>` なら、今と同じく、貼るコマンドは先に fetch する。fetch の取得元も、完全な名前（`refs/heads/<名前>`）にする。
@@ -322,7 +322,7 @@ KAD-38 で作った codex-handoff では、Claude が `prepare` で貼るコマ�
 - `result` は、review の回ごとに、Codex の記録の依頼文から、Codex が使った merge-base の SHA を出す。Codex が使った merge-base は、Codex が依頼文を作るときに求めた値を指す。SHA は 40 桁か 64 桁である。
 - `result` は、Codex が作った review の依頼文からだけ読む。challenge の回の依頼文には、`prepare` が作業ツリーのファイルから埋め込んだ文が入るので、`result` は challenge の回からは読まない。
 - review の回の依頼文に merge-base の SHA がない場合、`result` は「不明」と出す。`--uncommitted` の回は、依頼文に merge-base の SHA が入らないので、`result` は対象外であることを出す。
-- `result` が確かめるのは、Codex が依頼文に書いた merge-base である。モデルが実際に実行したコマンドと、その成否は確かめない。
+- `result` が確認するのは、Codex が依頼文に書いた merge-base である。モデルが実際に実行したコマンドと、その成否は確認しない。
 
 <a name="design-skill"></a>
 
@@ -422,7 +422,7 @@ PR を revert する。この作業は、設定ファイル（`claude/settings.j
 | 人間（受け渡しのメッセージを読む） | `scope:` の行と変更の一覧 | GitHub の応答の値と、1.1 の攻撃者が決められる名前が入る | 今の `visible()` のエスケープを、新しい値にも使う |
 | `prepare`（sandbox の中） | origin の URL | 1.1 の攻撃者は、リポジトリの設定と、worktree の git ディレクトリの場所を決めるファイルを書けない（[3.2](#sandbox-facts)）。グローバルの設定は、`~` で起動したセッションからは書けうる（KAD-146） | リポジトリの設定だけを読む（5.1 の 2）。`scope:` の行に owner と repo を出す（5.2 の 7） |
 | `prepare` | GitHub の応答 | 5.2 の 2 の git は、作業リポジトリの外で動き、環境変数の設定だけを読む。1.1 の攻撃者は、環境変数の設定を書けない。環境変数の設定は、Claude Code と、sandbox から書けないセッションの環境のファイルが渡す（[3.2](#sandbox-facts)） | 決まった形でだけ受け付ける（5.2 の 2） |
-| `prepare` | 5.2 の 3 の fetch で取得するオブジェクト | fetch の取得元は、リポジトリの設定の include の先で変わりうる | 先端の SHA は 5.2 の 2 の応答から得て、取得したオブジェクトをその SHA で確かめる。オブジェクトの中身は R3 |
+| `prepare` | 5.2 の 3 の fetch で取得するオブジェクト | fetch の取得元は、リポジトリの設定の include の先で変わりうる | 先端の SHA は 5.2 の 2 の応答から得て、取得したオブジェクトをその SHA で確認する。オブジェクトの中身は R3 |
 | `result`（sandbox の中） | Codex の記録 | 1.1 の攻撃者は書けない（[3.2](#sandbox-facts)）。challenge の依頼文には、作業ツリーのファイルの中身が入る | review の回の、Codex が作った依頼文からだけ読む（5.5） |
 
 <a name="residual-risks"></a>
