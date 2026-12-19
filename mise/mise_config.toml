@@ -23,7 +23,7 @@ biome = { version = "latest", postinstall = 'bash "$(dirname "$(readlink -f "$HO
 go = "1.27.5"
 # JSON データの加工／整形コマンド。 sf:plugins タスクでも使用する。
 jq = "latest"
-node = "26.15.0"
+node = "26.15.1"
 pnpm = "latest"
 python = "3.15.3"
 ruby = "4.0.10"
