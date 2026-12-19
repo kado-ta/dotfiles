@@ -232,6 +232,37 @@ A1〜A5 は、どれも覆らなかった。Task 0 の Codex の 3 回の実行�
 
 `GIT_GRAFT_FILE` の値を `/dev/null/none` に変えるかは、人間に聞いている。返事が来るまで、Claude は plan で承認された `/dev/null` で実装する。
 
+<a name="implementation-checks"></a>
+
+## 実装の確認
+
+Claude は、2026-12-18 と 2026-12-19 に、Task 1〜7 を順に実装した。テストのファイルは `claude/hooks/tests/test-codex-handoff.py` で、Claude は sandbox の中で、`/usr/bin/python3` を使って実行した。Task ごとの実行では、テストを 6 つのプロセスに分けて並行に動かし、実行した件数がファイルの件数と同じことを確認した。
+
+| Task | 実装の前 | 実装の後 |
+| --- | --- | --- |
+| 1 | 追加した 6 件が、6 個のエラーで失敗した | 95 件がすべて成功した |
+| 2 | 追加した 8 件が、27 個のエラーで失敗した | 103 件がすべて成功した |
+| 3 | 追加したテストが、33 個のエラーで失敗した | 123 件がすべて成功した |
+| 4 | 追加した 9 件が、13 個の失敗と 5 個のエラーになった | 132 件がすべて成功した |
+| 5 | 追加か書き換えたテストが、期待した理由で失敗した。例外は、前からある防御を固定する `test_prepare_unconfirmed_refuses_a_bidi_default_branch` で、実装の前から成功した | 161 件が、3 回続けてすべて成功した |
+| 6 | `ResultTest` の 37 件が、16 個の失敗になった。`test_result_ignores_challenge_requests` は、plan のとおり実装の前から成功した | 172 件がすべて成功した |
+| 7 | 文書だけの変更なので、テストは追加していない | 172 件がすべて成功した |
+
+- Task 7 の後に、`/usr/bin/python3 -B claude/hooks/tests/test-codex-handoff.py` を、プロセスに分けずに 1 回実行した。172 件がすべて成功し、約 131 秒かかった。
+- 失敗とエラーの数には、1 つのテストの中の subTest も 1 つずつ数えた。
+- Task 3 の後に、`fetch_base` が fetch の終了コードを見ていないことが分かった。Claude は、失敗するテストを先に追加し、別のコミットで直した。
+- Task 5 の途中で、`GitRunnerTest` の 2 件が、分けて実行したときだけ失敗した。原因は、新しく書いた代役のスクリプトの 1 回目の起動が遅いことだった。Claude は、テストの代役を先に 1 回起動するように直し、制限時間は変えなかった。
+
+Claude は、Task 4・6・7・8 のコミットの前に、リポジトリの検査を実行した。どの回も、すべて成功した。
+
+| 検査 | 結果 |
+| --- | --- |
+| `python3 -B .github/scripts/check-repo.py` | 終了コード 0 |
+| `.github/scripts/test-check-repo.py` | 370 件がすべて成功した。8 つのプロセスに分けて並行に動かし、件数の一致を確認した |
+| `shellcheck -S warning` | 終了コード 0 |
+| `actionlint` | 終了コード 0 |
+| `zizmor --offline .` | 指摘なし |
+
 <a name="mutation"></a>
 
 ## 防御を削除したコピーでの確認
