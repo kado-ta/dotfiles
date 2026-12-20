@@ -31,6 +31,7 @@ Claude Code の設定を管理するディレクトリ。`setup.sh` で `~/.clau
   - [プラグインをアンインストールする](#workbook-intake-remove)
 - [cc-safe-push](#cc-safe-push)
   - [動作](#cc-safe-push-policy)
+  - [インストール元を取り出す](#wrapper-source)
   - [インストール](#cc-safe-push-install)
   - [許可リストの書き方](#cc-safe-push-allowlist)
   - [更新するとき](#cc-safe-push-update)
@@ -750,7 +751,7 @@ Notion のツールの一覧が変わったとき（Claude Code のツールの�
 
 - Claude Code が 2.1.324 以上であることを `claude --version` で確認する。SHA の `ref` を読めないバージョンで、この宣言がどう扱われるかは確認していない。
 - `~/Dev/workbook_intake` をほかの用途に使っていないことを確認する。使っていると、その中を Claude から読み書きできなくなる。
-- cc-crit をインストールしている Mac では、cc-crit を再インストールする。cc-crit は、`settings.json` の denyRead の全項目を自分の profile がカバーしていることを確認し、カバーしていない項目があると拒否する。先に [更新するとき](#cc-crit-update)のとおり開いたままのレビューを閉じ、[インストール](#cc-crit-install)の手順で `cmp` と profile のテストまで行う。受取用フォルダがない Mac では、profile のテストのうち、実際のフォルダを読む項目はスキップされる（偽の HOME でテストする項目は動く）。
+- cc-crit をインストールしている Mac では、cc-crit を再インストールする。cc-crit は、`settings.json` の denyRead の全項目を自分の profile がカバーしていることを確認し、カバーしていない項目があると拒否する。cc-safe-push の[更新するとき](#cc-safe-push-update)の手順で、profile のテストまで行う。受取用フォルダがない Mac では、profile のテストのうち、実際のフォルダを読む項目はスキップされる（偽の HOME でテストする項目は動く）。
 
 <a name="workbook-intake-install"></a>
 
@@ -899,6 +900,59 @@ push のレビューは `/crit-review`（[cc-crit](#cc-crit)）で開く。承�
 
 upstream は設定されないので、PR は `gh pr create --head <branch>` で作る。upstream が必要なときは、人間が自分のターミナルで、そのブランチに切り替えて引数なしの `git push` を実行する。`bin/.gitconfig` の `push.autoSetupRemote = true` により、送るコミットがなくても upstream が設定される（未 push のコミットがあれば、それも送られる）。`git push origin <branch>` のように送り先を指定すると設定されない。
 
+<a name="wrapper-source"></a>
+
+### インストール元を取り出す
+
+[cc-safe-push](#cc-safe-push-install)・[cc-safe-pr](#cc-safe-pr-install)・[cc-crit](#cc-crit-install)・[cc-tf-check](#cc-tf-check-install) をインストールするときと更新するときに、最初に行う手順。`claude/bin/` のラッパーと Seatbelt の profile は、sandbox の外で動くか、sandbox の外で動くプログラムを制限する。そのため、人間は、main のチェックアウト（`~/dotfiles`）や worktree のファイルではなく、GitHub の main から取り出したファイルをインストールする。
+
+1. 人間は、通常のターミナルの zsh で、次のブロックの全体を 1 回で貼る。ブロックは、`DARWIN_USER_TEMP_DIR`（macOS がアカウントごとに用意する一時ディレクトリ）の下に空のリポジトリを作り、GitHub の main の履歴を取得して、最新のコミットの `claude/bin/` を取り出す。sandbox の中のコマンドは、この場所に書けない。成功すると、シェルの変数 `src` が、取り出したリポジトリのパスを持つ。
+
+   ```sh
+   unset src
+   src=$(
+     set -eu
+     rev=FETCH_HEAD
+     tmp=$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)
+     [[ "$tmp" == /*/ ]]
+     d=$(/usr/bin/mktemp -d "${tmp}claude-wrappers.XXXXXX")
+     src_git() { /usr/bin/env -i HOME=/var/empty GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 /Library/Developer/CommandLineTools/usr/bin/git -C "$d" "$@"; }
+     src_git init --quiet --template= .
+     src_git fetch --quiet https://github.com/kado-ta/dotfiles.git refs/heads/main
+     src_git merge-base --is-ancestor "$rev" FETCH_HEAD
+     src_git checkout --quiet "$rev" -- claude/bin
+     src_git --no-pager log -1 --format='%H %s' "$rev" >&2
+     /bin/ls -l "$d/claude/bin" >&2
+     printf '%s\n' "$d"
+   )
+   ```
+
+   どれかのコマンドが失敗すると、コミットの SHA かファイルの一覧が出ず、`src` は空になる。`src` が空なら、後の手順の `src` を使う行は `src: parameter not set` のエラーで終わり、ラッパーをインストールしない。途中で失敗すると、`claude-wrappers.` で始まる一時ディレクトリが残ることがある。中身は公開しているファイルだけなので、残っていてもよい。
+
+2. 人間は、出力の 1 行目の SHA が、ブラウザで開いた GitHub の main の最新のコミットと同じことを確認する。違えば、インストールせずに、4 のコマンドで削除してから、1 をやり直す。2 回続けて違えば、削除して中断する。
+3. 人間は、1 と同じシェルで、各ラッパーのセクションの手順でインストールし、確認する。そのラッパーをその Mac に初めてインストールするなら、そのラッパーの「インストール」の手順を使う。インストール済みのラッパーを入れ直すなら、cc-safe-push・cc-safe-pr・cc-crit は cc-safe-push の[更新するとき](#cc-safe-push-update)、cc-tf-check は cc-tf-check の[更新するとき](#cc-tf-check-update)の手順を使う。1 回の取り出しで、複数のラッパーをインストールしてよい。続けてインストールするときは、各セクションの「先にインストール元を取り出す」を繰り返さない。
+4. 最後のインストールと確認が終わったか、途中で中断したら、人間は、取り出したリポジトリを削除する。
+
+   ```sh
+   /bin/rm -rf "${src:?}"; unset src
+   ```
+
+インストールのブロックは、途中の行で失敗すると、それより前の行で置き換えたファイルを元に戻さない。新しいファイルと古いファイルが混ざったまま中断したときは、人間は、Claude Code のセッションを閉じ、同じ一式のインストールと確認を最後まで終えるまで開かない。原因を直せないときは、人間は、前にインストールしていたバージョンのコミットを[決まったコミットを取り出す](#wrapper-source-pin)手順で取り出し、その一式をインストールする。
+
+<a name="wrapper-source-pin"></a>
+
+決まったコミットを取り出すときは、人間は、1 のブロックの `rev=FETCH_HEAD` の `FETCH_HEAD` の代わりに、40 桁の SHA を書く。前のバージョンに戻すときと、複数の Mac に同じバージョンをインストールするときに使う。ブロックの `merge-base` の行は、そのコミットが GitHub の main の履歴にあることを確認する。履歴になければ、ブロックは失敗し、`src` は空になる。このとき、人間は、その SHA をインストールに使わない。2 では、main の最新のコミットと比べる代わりに、出力の 1 行目の SHA が書いた SHA と同じことと、SHA の後ろに出るタイトルが、インストールするつもりのコミットのものであることを確認する。main の履歴にある別のコミットの SHA を書いても、取り出しは成功するためである。
+
+<a name="wrapper-mismatch"></a>
+
+インストールした後の手順には、インストールしたファイルを main のチェックアウトと比べるものがある。違いが出たら、人間は次の表を上から順に見て、最初に該当した行のとおりにする。`mise run local:check` が、`/usr/local/libexec/` の下のファイルに `install it again` と出したときも、先にこの表を見る。
+
+| 条件 | 人間がすること |
+| --- | --- |
+| main のチェックアウトが main ブランチでないか、HEAD が GitHub の main と違うか、未コミットの変更がある | main のチェックアウトを直し、比べるところからやり直す |
+| 前のバージョンに戻している間か、複数の Mac に同じ SHA のバージョンをインストールする作業の途中で、違いが出たファイルが、どれも、その SHA から取り出してインストールし、取り出したものと同じことを確認したファイルである | 違いは想定どおりなので、そのままにする。`mise run crit:profile-test` と `mise run tf:profile-test` は、どちらも main のチェックアウトのファイルを読んで試すので、この間は実行せず、テストは済んでいないものとして扱う。戻す必要がなくなるか、作業が終わったら、比べるところからやり直す。そのときは、この行には該当しない |
+| 上の 2 つのどちらにも該当しない | インストールしたファイルが GitHub の main と違う。cc-safe-push の[更新するとき](#cc-safe-push-update)か、cc-tf-check の[更新するとき](#cc-tf-check-update)の手順で再インストールする。2 回続けて違えば、中断する |
+
 <a name="cc-safe-push-install"></a>
 
 ### インストール
@@ -914,21 +968,30 @@ Claude Code のセッションでは `sudo` を実行できないので、通常
 - 許可するリポジトリの origin が `git@github.com:OWNER/REPO.git` の形になっている
 - 許可するリポジトリが shallow clone でない（push が失敗することがある）
 
-1. [許可リスト](#cc-safe-push-allowlist)を作る。
+インストール済みの Mac では、[更新するとき](#cc-safe-push-update)の手順を使う。下の手順は、今ある許可リストを、新しく書いたもので置き換える。
+
+先に、[インストール元を取り出す](#wrapper-source)。次の 1 と 2 は、取り出したときと同じシェルで行う。
+
+1. [許可リスト](#cc-safe-push-allowlist)を、`DARWIN_USER_TEMP_DIR` の下の一時ファイルに書く。
 
    ```sh
-   ${EDITOR:-vi} /tmp/allowlist.jsonc
+   unset allow
+   tmp=$(/usr/bin/getconf DARWIN_USER_TEMP_DIR) && [[ "$tmp" == /*/ ]] && allow=$(/usr/bin/mktemp "${tmp}allowlist.XXXXXX")
+   ${EDITOR:-vi} "${allow:?}"
    ```
 
-2. ラッパーと許可リストを root 所有で配置する。
+2. ラッパーと許可リストを root 所有で配置する。最初の行は、1 で許可リストを保存したことを確認する。前の行が成功したときだけ、次の行が動く。すべて成功すると、最後に `OK cc-safe-push` が出る。
 
    ```sh
-   cd ~/dotfiles
-   sudo install -d -o root -g wheel -m 0755 /usr/local/libexec/claude-push /usr/local/etc/claude-push
-   sudo install -o root -g wheel -m 0755 claude/bin/cc-safe-push /usr/local/libexec/claude-push/cc-safe-push
-   sudo install -o root -g wheel -m 0644 /tmp/allowlist.jsonc /usr/local/etc/claude-push/allowlist.jsonc
-   rm /tmp/allowlist.jsonc
+   [[ -s "${allow:?}" ]] &&
+   sudo install -d -o root -g wheel -m 0755 /usr/local/libexec/claude-push /usr/local/etc/claude-push &&
+   sudo install -o root -g wheel -m 0755 "${src:?}/claude/bin/cc-safe-push" /usr/local/libexec/claude-push/cc-safe-push &&
+   cmp "${src:?}/claude/bin/cc-safe-push" /usr/local/libexec/claude-push/cc-safe-push &&
+   sudo install -o root -g wheel -m 0644 "${allow:?}" /usr/local/etc/claude-push/allowlist.jsonc &&
+   /bin/rm "${allow:?}" && unset allow && echo "OK cc-safe-push"
    ```
+
+   `OK cc-safe-push` が出なければ、途中で失敗している。1 で書いた許可リストは一時ファイルに残るので、人間は、原因を直し、同じシェルで 2 のブロックをもう一度貼る。1 で何も保存しなかったときは、1 からやり直す。
 
 | 配置先                                        | 役割                         |
 | --------------------------------------------- | ---------------------------- |
@@ -987,11 +1050,24 @@ Claude は実行ユーザーの権限で動くので、root 所有にすると�
 
 ### 更新するとき
 
-- ラッパーを変更したら、再度インストールする。リポジトリのファイルを直しただけでは、動作は変わらない。`cc-safe-push`・`cc-safe-pr`・`cc-crit` は互いの関数を使うので、どれかを変えたら 3 つをそろえて再インストールする。
+- ラッパーを変更したら、再度インストールする。リポジトリのファイルを直しただけでは、動作は変わらない。`cc-safe-push`・`cc-safe-pr`・`cc-crit` は互いの関数を使うので、どれかを変えたら 3 つをそろえて再インストールする。この手順は、3 つともインストール済みの Mac で使う。インストールしていないものがあれば、先にその「インストール」を行う。先に、cc-crit の[更新するとき](#cc-crit-update)のとおりに、開いたままのレビューを閉じ、残った daemon を停止し、[インストール元を取り出す](#wrapper-source)。その後、取り出したときと同じシェルで、次の 4 つのファイルをインストールする。`cc-crit.sb` は `cc-crit` が使う profile で、`cc-crit` より先にインストールする。行を `&&` でつなぐのは、profile を配置できなかったときに、新しい `cc-crit` を配置しないためである。
 
   ```sh
-  sudo install -o root -g wheel -m 0755 claude/bin/cc-safe-push /usr/local/libexec/claude-push/cc-safe-push
+  sudo install -o root -g wheel -m 0755 "${src:?}/claude/bin/cc-safe-push" /usr/local/libexec/claude-push/cc-safe-push &&
+  sudo install -o root -g wheel -m 0755 "${src:?}/claude/bin/cc-safe-pr" /usr/local/libexec/claude-push/cc-safe-pr &&
+  sudo install -o root -g wheel -m 0644 "${src:?}/claude/bin/cc-crit.sb" /usr/local/libexec/claude-crit/cc-crit.sb &&
+  sudo install -o root -g wheel -m 0755 "${src:?}/claude/bin/cc-crit" /usr/local/libexec/claude-crit/cc-crit
   ```
+
+  続けて、インストールした 4 つのファイルが、取り出したものと同じことを確認する。`OK` の行が 4 行出る。4 行出なければ、上のブロックからやり直す。`src: parameter not set` が出たときは、取り出しからやり直す。2 回続けて 4 行出なければ、中断する。
+
+  ```sh
+  for f in claude-push/cc-safe-push claude-push/cc-safe-pr claude-crit/cc-crit.sb claude-crit/cc-crit; do
+    cmp "${src:?}/claude/bin/${f##*/}" "/usr/local/libexec/$f" && echo "OK $f"
+  done
+  ```
+
+  最後に、cc-crit の「インストール」の [profile のテスト](#cc-crit-profile-test)を行う。
 
 - 許可リストは `sudo` で編集する。
 
@@ -1054,16 +1130,18 @@ Claude Code から PR を作成・編集するためのラッパー。`cc-safe-p
 
 ### インストール
 
-通常のターミナルで行う。`cc-safe-push` がインストール済みであることが前提で、`gh auth login` の認証を使う。
+インストール済みの Mac では、cc-safe-push の[更新するとき](#cc-safe-push-update)の手順を使う。
+
+通常のターミナルで行う。`cc-safe-push` がインストール済みであることが前提で、`gh auth login` の認証を使う。先に[インストール元を取り出し](#wrapper-source)、同じシェルで次を実行する。インストールしたファイルが取り出したものと同じなら、`OK cc-safe-pr` が出る。
 
 ```sh
-cd ~/dotfiles
-sudo install -o root -g wheel -m 0755 claude/bin/cc-safe-pr /usr/local/libexec/claude-push/cc-safe-pr
+sudo install -o root -g wheel -m 0755 "${src:?}/claude/bin/cc-safe-pr" /usr/local/libexec/claude-push/cc-safe-pr &&
+cmp "${src:?}/claude/bin/cc-safe-pr" /usr/local/libexec/claude-push/cc-safe-pr && echo "OK cc-safe-pr"
 ```
 
 依頼ファイル（`.cc-pr-request.json`）は、どのリポジトリでも `config/git/ignore`（`config/link.sh` が `~/.config/git/ignore` にリンクする）で無視する。`config/link.sh` をまだ実行していなければ、先に実行する。
 
-ラッパーか `cc-safe-push` を変更したら、再度インストールして両方のテストを実行する。`cc-safe-pr` は同じディレクトリの `cc-safe-push` を読み込むので、片方だけ古いと動かないことがある。
+ラッパーか `cc-safe-push` を変更したら、cc-safe-push の[更新するとき](#cc-safe-push-update)の手順で再度インストールして、両方のテストを実行する。`cc-safe-pr` は同じディレクトリの `cc-safe-push` を読み込むので、片方だけ古いと動かないことがある。
 
 アンインストールは、`settings.json` の `cc-safe-pr` の行を削除して `sudo rm /usr/local/libexec/claude-push/cc-safe-pr` を実行する。`cc-safe-push` と許可リストには影響しない。
 
@@ -1106,25 +1184,28 @@ crit はレビュー中のファイルの全文を `~/.cc-crit` に出力する�
 
 ### インストール
 
-通常のターミナルで行う。crit（Homebrew）と Homebrew の git、Xcode Command Line Tools（ラッパーの python3。cc-safe-push と同じ）が前提。
+インストール済みの Mac では、cc-safe-push の[更新するとき](#cc-safe-push-update)の手順を使う。
+
+通常のターミナルで行う。crit（Homebrew）と Homebrew の git、Xcode Command Line Tools（ラッパーの python3。cc-safe-push と同じ）が前提。先に[インストール元を取り出し](#wrapper-source)、同じシェルで次を実行する。
 
 ```sh
-cd ~/dotfiles
-sudo install -d -o root -g wheel -m 0755 /usr/local/libexec/claude-crit
-sudo install -o root -g wheel -m 0644 claude/bin/cc-crit.sb /usr/local/libexec/claude-crit/cc-crit.sb
-sudo install -o root -g wheel -m 0755 claude/bin/cc-crit /usr/local/libexec/claude-crit/cc-crit
+sudo install -d -o root -g wheel -m 0755 /usr/local/libexec/claude-crit &&
+sudo install -o root -g wheel -m 0644 "${src:?}/claude/bin/cc-crit.sb" /usr/local/libexec/claude-crit/cc-crit.sb &&
+sudo install -o root -g wheel -m 0755 "${src:?}/claude/bin/cc-crit" /usr/local/libexec/claude-crit/cc-crit
 ```
 
-profile を先にインストールする。ラッパーを先にインストールして profile の入れ替えが失敗すると、新しいラッパーが denyRead の照合を通り、古い profile で crit を動かす。
+profile を先にインストールし、成功したときだけラッパーをインストールする。ラッパーを先にインストールして profile の入れ替えが失敗すると、新しいラッパーが denyRead の照合を通り、古い profile で crit を動かす。
 
 push のレビューは、[cc-safe-push](#cc-safe-push-install) と [cc-safe-pr](#cc-safe-pr-install) がインストールされている前提で動く。cc-crit・cc-safe-push・cc-safe-pr のどれかを変えたら、3 つとも再インストールする（承認の記録の読み書きは cc-safe-push にあり、cc-crit はそれを読み込む）。
 
 依頼ファイル（`.cc-crit-request.json`）は、cc-safe-pr の依頼ファイルと同じく `config/git/ignore` で無視する。`config/link.sh` をまだ実行していなければ、先に実行する。
 
-インストールしたら、sandbox の外で profile のテストを実行する。テストはリポジトリの profile をテストするので、先に `cmp` で、インストールした 2 つのファイルがリポジトリのものと同じであることを確認する（インストール忘れや、違うブランチからの再インストールに気づくため）。Claude Code の sandbox の中では `sandbox-exec` を入れ子にできないので、テストはスキップされる。
+<a name="cc-crit-profile-test"></a>
+
+インストールしたら、sandbox の外で profile のテストを実行する。テストは main のチェックアウトの profile をテストするので、先に `cmp` で、インストールした 2 つのファイルが main のチェックアウトのものと同じであることを確認する。違えば、テストは動かない。人間は[違いが出たときの表](#wrapper-mismatch)のとおりにする。Claude Code の sandbox の中では `sandbox-exec` を入れ子にできないので、テストはスキップされる。
 
 ```sh
-cmp claude/bin/cc-crit.sb /usr/local/libexec/claude-crit/cc-crit.sb && cmp claude/bin/cc-crit /usr/local/libexec/claude-crit/cc-crit && mise run crit:profile-test
+cd ~/dotfiles && cmp claude/bin/cc-crit.sb /usr/local/libexec/claude-crit/cc-crit.sb && cmp claude/bin/cc-crit /usr/local/libexec/claude-crit/cc-crit && mise run crit:profile-test
 ```
 
 <a name="cc-crit-deny-read-dirs"></a>
@@ -1173,7 +1254,7 @@ rm "$t"
 
 ### 更新するとき
 
-`cc-crit` か `cc-crit.sb` を変更したら、再度インストールする。再インストールする前に、開いたままの Crit のレビューを Finish Review で閉じ、`lsof -nP -iTCP:47810-47829 -sTCP:LISTEN` で何も出ないことを確認する。cc-crit の crit は、このポートの範囲で待ち受ける。`pgrep -x crit` は、Crit プラグインやターミナルの crit も数えるので、この確認には使わない。cc-crit は、同じレビューの daemon が動いていればそれに接続する。動いている daemon は、再インストールした後も古い profile のまま使われ続ける。crit、git、macOS を更新したら、profile のテストをやり直す（`mise run crit:profile-test`）。profile は crit と git の実行ファイルの場所と、動作に要る権限に依存する。
+`cc-crit` か `cc-crit.sb` を変更したら、cc-safe-push の[更新するとき](#cc-safe-push-update)の手順で再度インストールする。再インストールする前に、開いたままの Crit のレビューを Finish Review で閉じ、`lsof -nP -iTCP:47810-47829 -sTCP:LISTEN` で何も出ないことを確認する。cc-crit の crit は、このポートの範囲で待ち受ける。`pgrep -x crit` は、Crit プラグインやターミナルの crit も数えるので、この確認には使わない。cc-crit は、同じレビューの daemon が動いていればそれに接続する。動いている daemon は、再インストールした後も古い profile のまま使われ続ける。crit、git、macOS を更新したら、profile のテストをやり直す（`mise run crit:profile-test`）。profile は crit と git の実行ファイルの場所と、動作に要る権限に依存する。
 
 未解決のコメントが残ったレビューの daemon は、Finish Review の後も残る（次のラウンドで接続するため）。`lsof` で出た PID は、通常のターミナルで `kill <PID>` で停止してから再インストールする（Claude Code の sandbox の中の `lsof` には、ほかのプロセスの待ち受けが出ない）。`~/.cc-crit` は削除しない。コメントの履歴と push の承認の記録があり、停止したレビューも開き直せば続きから使える。
 
@@ -1304,25 +1385,30 @@ Claude は、次の順で Terraform の検査を実行する。
 
 ### インストール
 
-人間が、通常のターミナルで、次の順に行う。最初に、[検査用アカウント](#cc-tf-check-account)を作っておく。3 つのファイルは main のチェックアウトからインストールする。
+人間が、通常のターミナルで、次の順に行う。最初に、[検査用アカウント](#cc-tf-check-account)を作っておく。3 つのファイルは、GitHub の main から取り出したファイルからインストールする。
 
-1. 人間は、main のチェックアウトが main ブランチで、未コミットの変更がなく、HEAD が GitHub の main と一致することを確認する。`git branch --show-current` は `main` を出し、`git status --porcelain` は何も出さず、最後のコマンドは同じ SHA を 2 行出す。
+1. 人間は、[インストール元を取り出す](#wrapper-source)。
+2. 人間は、1 と同じシェルで、検査の profile・ランナー・ラッパーの順にインストールする。
 
    ```sh
-   cd ~/dotfiles
-   git branch --show-current
-   git status --porcelain
-   git fetch origin main
-   git rev-parse HEAD FETCH_HEAD
+   sudo install -d -o root -g wheel -m 0755 /usr/local/libexec/claude-tf &&
+   sudo install -o root -g wheel -m 0644 "${src:?}/claude/bin/cc-tf-check.sb" /usr/local/libexec/claude-tf/cc-tf-check.sb &&
+   sudo install -o root -g wheel -m 0755 "${src:?}/claude/bin/cc-tf-runner" /usr/local/libexec/claude-tf/cc-tf-runner &&
+   sudo install -o root -g wheel -m 0755 "${src:?}/claude/bin/cc-tf-check" /usr/local/libexec/claude-tf/cc-tf-check
    ```
 
-2. 人間は、検査の profile・ランナー・ラッパーの順にインストールする。
+   人間は、インストールした 3 つのファイルが、取り出したものと同じことを確認する。`cmp` は何も出さない。何か出たら、2 のはじめからやり直す。`src: parameter not set` が出たときは、1 からやり直す。2 回続けて何か出たら、中断する。
 
    ```sh
-   sudo install -d -o root -g wheel -m 0755 /usr/local/libexec/claude-tf
-   sudo install -o root -g wheel -m 0644 claude/bin/cc-tf-check.sb /usr/local/libexec/claude-tf/cc-tf-check.sb
-   sudo install -o root -g wheel -m 0755 claude/bin/cc-tf-runner /usr/local/libexec/claude-tf/cc-tf-runner
-   sudo install -o root -g wheel -m 0755 claude/bin/cc-tf-check /usr/local/libexec/claude-tf/cc-tf-check
+   cmp "${src:?}/claude/bin/cc-tf-check.sb" /usr/local/libexec/claude-tf/cc-tf-check.sb
+   cmp "${src:?}/claude/bin/cc-tf-runner" /usr/local/libexec/claude-tf/cc-tf-runner
+   cmp "${src:?}/claude/bin/cc-tf-check" /usr/local/libexec/claude-tf/cc-tf-check
+   ```
+
+   ほかのラッパーを続けてインストールしないなら、人間は、取り出したリポジトリを削除する。
+
+   ```sh
+   /bin/rm -rf "${src:?}"; unset src
    ```
 
 3. 人間は、terraform 本体を releases.hashicorp.com から取得し、HashiCorp の公式の手順で確認してから、インストールする。HashiCorp は zip に署名せず、zip の SHA-256 を書いた `SHA256SUMS` に PGP の鍵で署名している。macOS の実行ファイルには、Apple の Developer ID で code sign している。`v=` には、許可の設定ファイルの `terraform_version` に書くバージョンを書く。`arch` は、ラッパーと同じく `sysctl` の `hw.optional.arm64` で決める。Rosetta の下で動くシェルでは、Apple Silicon の Mac でも `uname -m` が `x86_64` を返すためである。鍵は、ふだんの鍵の束を変えないように、一時のディレクトリの `GNUPGHOME` に取り込む。gpg は `bin/.Brewfile` の `gnupg` のものを使う。
@@ -1366,12 +1452,19 @@ Claude は、次の順で Terraform の検査を実行する。
    ```
 
 4. 人間は、[許可の設定ファイル](#cc-tf-check-config)を書く。
-5. 人間は、インストールした 3 つのファイルが main のチェックアウトのものと同じことと、所有者・権限・ACL を確認する。`cmp` は何も出さない。`/bin/ls -lde` は、どの行も所有者が `root`、グループが `wheel` で、上の表の権限を出し、権限の後ろに `+`（ACL）を出さない。親のディレクトリ（`/usr/local`・`/usr/local/libexec`・`/usr/local/etc`）も、所有者が `root` で、グループとほかのアカウントが書けない。`mise run local:check` は、3 つのファイルを main のチェックアウトと比べる。
+5. 人間は、main のチェックアウトの状態を確認する。この後の `mise run local:check` と 6 のテストは、main のチェックアウトのファイルを sandbox の外で動かすためである。`git branch --show-current` は `main` を出し、`git status --porcelain` は何も出さず、最後のコマンドは同じ SHA を 2 行出す。違えば、この後に進まず、main のチェックアウトを直してからやり直す。
 
    ```sh
-   cmp claude/bin/cc-tf-check.sb /usr/local/libexec/claude-tf/cc-tf-check.sb
-   cmp claude/bin/cc-tf-runner /usr/local/libexec/claude-tf/cc-tf-runner
-   cmp claude/bin/cc-tf-check /usr/local/libexec/claude-tf/cc-tf-check
+   cd ~/dotfiles &&
+   git branch --show-current &&
+   git status --porcelain &&
+   git fetch origin main &&
+   git rev-parse HEAD FETCH_HEAD
+   ```
+
+   続けて、インストールしたファイルの所有者・権限・ACL を確認する。`/bin/ls -lde` は、どの行も所有者が `root`、グループが `wheel` で、上の表の権限を出し、権限の後ろに `+`（ACL）を出さない。親のディレクトリ（`/usr/local`・`/usr/local/libexec`・`/usr/local/etc`）も、所有者が `root` で、グループとほかのアカウントが書けない。`mise run local:check` は、3 つのファイルを main のチェックアウトと比べる。3 つのどれかに `DIFF` が出たら、人間は[違いが出たときの表](#wrapper-mismatch)のとおりにする。
+
+   ```sh
    /bin/ls -lde /usr/local /usr/local/libexec /usr/local/libexec/claude-tf /usr/local/libexec/claude-tf/* /usr/local/etc /usr/local/etc/claude-tf /usr/local/etc/claude-tf/config
    mise run local:check
    ```
@@ -1391,7 +1484,7 @@ Claude は、次の順で Terraform の検査を実行する。
 
 8. 人間は、開いている Claude Code のセッションを閉じ、開き直す。
 
-Terraform の検査を使わない Mac では、人間は 2 の 3 つのファイルだけをインストールしてよい。検査用アカウント・terraform 本体・許可の設定ファイル・sudoers の 1 行は用意しない。許可の設定ファイルがないので、ラッパーは終了コード 2 で中止し、何もしない。3 つのファイルもインストールしなければ、`mise run local:check` は、その 3 つの違いを出す。
+Terraform の検査を使わない Mac では、人間は、初めてのインストールでも更新でも、1 と 2 だけを行ってよい。検査用アカウント・terraform 本体・許可の設定ファイル・sudoers の 1 行は用意しない。許可の設定ファイルがないので、ラッパーは終了コード 2 で中止し、何もしない。3 つのファイルもインストールしなければ、`mise run local:check` は、その 3 つの違いを出す。
 
 <a name="cc-tf-check-config"></a>
 
