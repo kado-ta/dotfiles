@@ -373,7 +373,7 @@ Claude は、スクリプトのコピーから防御を 1 つずつ削除し、�
 | 11 | [Codex] SKILL.md の不足 5 件: 手動の手順での AGENTS のファイルの確認、表にない終了コード 2 の理由、`--uncommitted` になった場合の commit-staged-pr の動作、人間が示した宛先の優先、`refs/heads/` と比べるときの注意 | SKILL.md に書く |
 | 12 | commit-staged-pr の中で、PR の探し方が違う。フックが `gh` のコマンドを拒否したときの動作がない | 同じ探し方にそろえ、人間に聞くと書く |
 | 13 | design の前提の例外 3 件: 差分の見せ方を変えるファイルを書くツール、submodule、`_` を含む owner | design の X1・3.2・R5 に書く |
-| 14 | 環境変数がモデルのシェルに届くかの計測が、Codex 0.178.0 のものである | 0.179.0 で計測し直す。結果は、計測の後にこの記録に書く |
+| 14 | 環境変数がモデルのシェルに届くかの計測が、Codex 0.178.0 のものである | 0.179.0 で計測し直した（[結果](#remeasure-codex)） |
 | 15 | 簡素化の提案 2 件 | スクリプトの関数を 1 つ減らし、テストの補助の使っていない引数を削除する |
 
 採らない Codex の指摘と理由:
@@ -424,6 +424,28 @@ Claude は、スクリプトのコピーから防御を 1 つずつ削除し、�
 人間が 2026-12-20 に、通常のターミナルで main を取り込んだ。衝突はなかった。Claude は、マージのコミットで、テストとリポジトリの検査を実行した。テストは 185 件がすべて成功した。`.github/scripts/test-check-repo.py` は 399 件がすべて成功し、ほかの 4 つの検査は終了コード 0 で終わった。
 
 その後、Claude は、[落とし穴の候補](#pitfall-candidates) を `claude/skills/security-plan/PITFALLS.md` に戻した。項目の数が上限の 50 個だったので、新しい項目は作らず、既存の 7 つの項目と「前提の実測で確認すること」の冒頭の文に追記した。分類が F で「防げない」の 3 行は、ベンダーに報告する種類かを人間に聞いてから戻す。
+
+<a name="remeasure-codex"></a>
+
+## Codex 0.179.0 での計測し直し
+
+人間は 2026-12-20 に、通常のターミナルで `codex exec` を 1 回実行した。終了コードは 0 だった。Codex は 0.179.0 で、使い捨てのリポジトリは [Task 0 の Step 3](#task-0-codex) と同じ形である。Claude は、モデルのシェルで実行したコマンドの出力を、最終メッセージに書かせた。この回では、`GIT_GRAFT_FILE` の値を `/dev/null/none` にした。この実行は、plan の C9 のとおり、このブランチの Codex の回数に数えない。
+
+| 出力させたこと | 結果 |
+| --- | --- |
+| `GIT_NO_REPLACE_OBJECTS` | `1` |
+| `GIT_GRAFT_FILE` | `/dev/null/none` |
+| `git config --get core.commitgraph` | `false` |
+| `GIT_CONFIG_PARAMETERS` が期待する値と同じか | 同じ |
+| HEAD と main の merge-base | B |
+| `git log` の履歴 | D C B A R |
+| `git log` の警告の行数 | 0 |
+
+3 つの環境変数は、0.179.0 でも、`codex exec` のモデルのシェルに届いた。`codex review` では、0.179.0 の計測をしていない。Claude は、タグ `rust-v0.178.0` と `rust-v0.179.0` の次の 3 つのファイルを比べ、どれも同じ内容であることを確認した。
+
+- `codex-rs/core/src/tasks/review.rs`: review の子のセッションの作り方
+- `codex-rs/protocol/src/config_types.rs`: `ShellEnvironmentPolicy` の既定値
+- `codex-rs/prompts/src/review_request.rs`: review の依頼文
 
 <a name="pitfall-candidates"></a>
 
