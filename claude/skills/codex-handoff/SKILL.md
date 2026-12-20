@@ -67,7 +67,7 @@ Write ツールで、リポジトリのルートの `.gstack/tmp/codex-challenge
 
 ## 3. 準備する
 
-`prepare <パターン>` を、Bash ツールの `timeout` を 300000 にして実行する（GitHub への問い合わせと fetch の制限時間の合計が、既定の 2 分に近い）。実行する前に `git rev-parse HEAD` を控える（Codex に渡した後にコミットが増えたかを、後で確認するため）。
+`prepare <パターン>` を、Bash ツールの `timeout` を 300000 にして実行する（GitHub への問い合わせと fetch などの制限時間の合計が、既定の 2 分を超えうる）。実行する前に `git rev-parse HEAD` を控える（Codex に渡した後にコミットが増えたかを、後で確認するため）。
 
 - 終了コード 2: 理由（環境・リポジトリ・プロンプト・`git status` の失敗・最初のコミットの前）を読んで伝える。最初のコミットの前は、Codex の記録にブランチが入らず、結果も回数も追えないので使えない。review で比べる base を決められなかったときは、[下の表](#prepare-refused)のとおりに進める。
 - 終了コード 3: このブランチの Codex の実行回数が上限（5 回。challenge も数える）を超えるか、どの実行か分からない記録（解凍できない、先頭が壊れている）があって回数が確かでない。回数（と分からない記録の数）を伝えて、続けるかを確認する。承認されたら、`--over-limit` を付けて実行し直す（allow にないので、確認が出ることがある）。
@@ -88,7 +88,7 @@ Write ツールで、リポジトリのルートの `.gstack/tmp/codex-challenge
 | HEAD のコミットを読めない（`cannot resolve HEAD`）、base より先のコミットを数えられない（`cannot count the commits ahead of`）、merge-base か変更の一覧を出せない（`cannot list the changes`。共通の祖先がないなど）、merge-base と同じ名前のパスがあるかを確認できない（`cannot check for a path named like the merge base`）、default branch の名前に制御文字がある（`the default branch name contains`） | 理由を伝え、Codex を見送るかを聞く |
 | git を起動できない（`git could not be started`）か、表にない理由 | 理由を伝え、どうするかを聞く |
 
-人間に渡す fetch は、メッセージの末尾にある `git -C '<リポジトリ>' fetch ` で始まるコマンドだけにする。`<リポジトリ>` が今のリポジトリのルートと違えば、渡さない。コマンドがない（表示できない文字を含む）ときは、何を取得すればよいかを文で伝える。
+人間に渡す fetch は、メッセージの末尾にある `git -C '<リポジトリ>' fetch ` で始まるコマンドだけにする。`<リポジトリ>` が今のリポジトリのルートと違えば、渡さない。コマンドがない（表示できない文字を含む）ときは、何を取得すればよいかと、メッセージにある `--no-` で始まる引数をすべて付けることを、文で伝える。
 
 グローバルの規則の上限は 1 タスク（PR）あたり 5 回。スクリプトは、リポジトリの場所（worktree ならそのディレクトリ）とブランチ名が同じ `codex exec`・`codex review` の回を数える。ブランチの名前を変える前の回、別のチェックアウトで実行した回、同じ名前の前のブランチの回は、この数とずれるので、そのときはそれまでの回数をユーザーと確認する。
 
@@ -203,8 +203,9 @@ git -C '<repo>' rev-parse --abbrev-ref --symbolic-full-name '<ref>@{upstream}'
 ```
 
 - 次のどれかなら渡さず、[3 の表](#prepare-refused)の同じ理由の行のとおりに進める: 2 つ目が `true`（shallow）、3 つ目に出力がある（置き換えの ref）、4 つ目にファイルの行が出る（履歴の解釈か差分の見せ方を変えるファイル）、5 つ目が成功する（上流の設定）。shallow のときに人間に渡す fetch は `git -C '<repo>' fetch --unshallow --no-recurse-submodules --no-write-fetch-head` で、実行した後に、この確認からやり直す。
-- 5 つ目は、上流の設定がなければ失敗する（失敗が正常）。
-- `ls` の結果は、`No such file or directory` と `Not a directory` だけを「ない」とみなす。`Operation not permitted` などで読めないときと、1〜3 つ目が失敗したときは、確認できないので、表の `cannot check the repository for files …` の行のとおりに進める。
+- 5 つ目は、上流の設定がなければ失敗する（失敗が正常）。ただし「設定がない」とみなすのは、`fatal: no such branch: ` か `fatal: no upstream configured for branch ` で始まる行が出たときだけにする。終了コードでは見分けない（確認できなかったときも同じ 128 になる）。
+- `ls` の結果は、`No such file or directory` と `Not a directory` だけを「ない」とみなす。`Operation not permitted` などで読めないとき、1〜3 つ目が失敗したとき、5 つ目がほかの理由で失敗したときは、確認できないので、表の `cannot check the repository for files …` の行のとおりに進める。
+- この節のコマンドをフックが拒否したとき（`<base>` がフックのブロックする文字列を含むなど）は、失敗の結果として読まない。1 の 4 と同じく、書き方を変えて実行せずに、フックが拒否したことを伝えて人間に聞く。
 
 ローカルに `<ref>` がなければ、ユーザーに通常のターミナルで `git -C '<repo>' <fetch>` を実行してもらう。そのうえで、送る範囲を次の 3 つで確認する（3 と同じ観点）。`merge-base` と `diff` の前の環境変数は、履歴の解釈を変えるファイルを git に使わせないためのもので、review のコマンドにも同じものを付ける。`merge-base` には、Codex と同じく HEAD を先に渡す（merge-base が 2 つ以上あると、引数の順で結果が変わりうるため）。
 

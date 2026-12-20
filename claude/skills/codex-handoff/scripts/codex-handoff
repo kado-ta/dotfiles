@@ -249,7 +249,8 @@ def fetch_base(top, head, owner, repo, name, sha):
     if runnable(command):
         raise Refused(f"{failed}; run this in a normal terminal, then run prepare again: {command}")
     raise Refused(f"{failed}; the command has characters that cannot be shown, so fetch "
-                  f"{json.dumps(f'refs/heads/{name}')} from origin in a normal terminal, then run prepare again")
+                  f"{json.dumps(f'refs/heads/{name}')} from origin in a normal terminal with --no-tags {HANDED_FETCH}, "
+                  "then run prepare again")
 
 
 def breaks_lines(text):

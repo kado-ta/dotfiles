@@ -1700,6 +1700,16 @@ class GitHubTest(Base):
                          [["/dev/null/none", "1", "-C", self.top, "--no-replace-objects", "-c", "core.commitGraph=false",
                            "rev-list", "--quiet", tip, "--not", head, "--"]])
 
+    def test_fetch_base_fetches_when_the_history_check_times_out(self):
+        # 履歴がそろっているかを制限時間の中で確認できなければ、そろっていないとみなして取得し直す。
+        tip, parent = self.store_tip_only(self.github_origin())
+        self.env["PATH"] = self.git_stub('case " $* " in *" rev-list "*) sleep 30 ;; esac\n'
+                                         f'exec {shlex.quote(self.real_git)} "$@"\n')
+        started = time.monotonic()
+        self.assertIsNone(self.fetch(tip, LOCAL_TIMEOUT=3))
+        self.assertLess(time.monotonic() - started, 15)
+        self.assertEqual(self.object_type(parent), "commit")
+
     def test_fetch_base_refuses_when_the_history_stays_incomplete(self):
         bare = self.github_origin()
         tip, _ = self.store_tip_only(bare)
@@ -1829,8 +1839,8 @@ class GitHubTest(Base):
         name = f"a{chr(0x200B)}b"
         message = self.fetch(self.SHA, name)
         self.assertEqual(message, f"could not fetch {json.dumps(name)} from o/r; the command has characters that cannot be "
-                                  f"shown, so fetch {json.dumps(f'refs/heads/{name}')} from origin in a normal terminal, "
-                                  "then run prepare again")
+                                  f"shown, so fetch {json.dumps(f'refs/heads/{name}')} from origin in a normal terminal "
+                                  "with --no-tags --no-recurse-submodules --no-write-fetch-head, then run prepare again")
 
 
 class HistoryTest(Base):
