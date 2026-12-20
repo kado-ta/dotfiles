@@ -121,7 +121,8 @@ KAD-38 で作った codex-handoff では、Claude が `prepare` で貼るコマ�
 
 アンチゴール（技術的には動いても、失敗とみなす結果）:
 
-- X1: 今は review を渡せるリポジトリで、人間の操作でも直せないまま、review を渡せなくなる。5.4 の終了コード 2 のうち、fetch の失敗と shallow は、人間が通常のターミナルで fetch すれば直る。fetch では直らないのは次の場合で、どれも通常の作業では起きない状態である。
+- X1: 今は review を渡せるリポジトリで、人間の操作でも直せないまま、review を渡せなくなる。5.4 の終了コード 2 のうち、fetch の失敗と shallow は、人間が通常のターミナルで fetch すれば直る。fetch では直らないのは、次の場合である。差分の見せ方を変えるファイルの場合を除き、通常の作業では起きない状態である。
+  - 差分の見せ方を変えるファイルがあるリポジトリ。このファイルを、通常の作業の中で書くツールがある見込みである。Claude は、そのツールを動かした計測をしていない。それでも終了コード 2 で終わることは、人間が案 P の一部として選んだ（D18）。
   - 取得元のない shallow のリポジトリ。
   - 所有者が別のユーザーで、グローバルの設定の `safe.directory` で許可しているリポジトリ。5.2 の 3 の git は、グローバルの設定を読まないためである。
   - HEAD と、GitHub の default branch に、共通の祖先がないリポジトリ。比べる相手がないためである。
@@ -172,9 +173,16 @@ KAD-38 で作った codex-handoff では、Claude が `prepare` で貼るコマ�
 - 問い合わせの URL と同じ名前の remote が設定にあると、取得先の ref を書かない fetch も、その remote の設定に従って ref を書いた。空の `--refmap=` を付けると、書かなかった。
 - 普通の追跡の設定（`branch.main.remote` と `branch.main.merge`）があるリポジトリで、`refs/heads/main@{upstream}` と `refs/remotes/origin/main@{upstream}` は解決できなかった。
 
+次は、実装後のレビューの後に、2026-12-20 に、git 2.56.1 で使い捨てのリポジトリを使って確認した。
+
+- 部分クローンで、手元にないオブジェクトの種類を `git cat-file -t` で調べると、git は、そのオブジェクトを origin から自動で取得した。環境変数 `GIT_NO_LAZY_FETCH=1` を付けると、git は取得せずに失敗した。
+- merge-base が 2 つあり、その 2 つのコミットの日時が同じ秒のとき、`git merge-base` が出す値は、引数の順で変わった。
+- ref の名前に、U+00A0 を使えた。U+00A0 は、画面では空白に見える文字である。
+
 次は、文書による。
 
-- sandbox は、リポジトリの設定への書き込みをブロックする（[CLAUDE_CONFIG.md の git の rerere の節](../../../.claude/rules/CLAUDE_CONFIG.md#git-rerere)）。
+- sandbox は、リポジトリの設定への書き込みをブロックする（[CLAUDE_CONFIG.md の git の rerere の節](../../../.claude/rules/CLAUDE_CONFIG.md#git-rerere)）。作業リポジトリが submodule の場合は、ブロックしない（同じ節）。この場合の扱いは、R5 に書く。
+- `claude/hooks/gh-read-token.sh` は、`_` を含む owner を受け付けず、読み取りのトークンを渡さない。そのため、`_` を含む owner の非公開のリポジトリは、未確認になる見込みである。この見込みは、スクリプトを読んで得たもので、計測していない。
 - sandbox は、`.codex` という名前の場所への書き込みをブロックする（[CLAUDE_CONFIG.md の Codex の設定ディレクトリの節](../../../.claude/rules/CLAUDE_CONFIG.md#codex-dir)）。そのため、Codex の記録（`~/.codex/sessions` の下）は sandbox から書けない。
 - dotfiles で起動したセッションからは、グローバルの git の設定（`bin/.gitconfig` へのリンク）に書けない。プロジェクト設定の書き込みの禁止に `./bin` がある。`~` で起動したセッションの書き込みの範囲は、KAD-146 で扱う。
 
@@ -249,12 +257,14 @@ KAD-38 で作った codex-handoff では、Claude が `prepare` で貼るコマ�
    - 差分の見せ方を変えるファイルがある。
 2. `prepare` は、`remote.origin.url` を、リポジトリの設定だけから読む。グローバルとシステムの設定、環境変数の設定、include の先は読まない。値は、`url.<base>.insteadOf` で書き換える前の、設定に書かれたままの値を使う。キーがなければ、URL がないとする。リポジトリの設定を読めなければ、`prepare` は終了コード 2 で終わる（5.4）。
 3. 読んだ URL が 5.2 の 1 の形なら、`prepare` は 5.2 の手順で、確認済みかを決める。URL がないか、5.2 の 1 の形でなければ、`prepare` は未確認とし、5.3 の手順で base を決める。
-4. `prepare` は、HEAD を 1 回だけコミットの SHA に解決する。その SHA を使って、base より先のコミットの数、merge-base、merge-base から作業ツリーまでの変更の一覧を求める。この 3 つの git の計算では、`prepare` は履歴の解釈を変えるファイルを使わない。確認済みでも未確認でも同じである。
+4. `prepare` は、HEAD を 1 回だけコミットの SHA に解決する。その SHA を使って、base より先のコミットの数、merge-base、merge-base から作業ツリーまでの変更の一覧を求める。この 3 つの git の計算では、`prepare` は履歴の解釈を変えるファイルを使わない。確認済みでも未確認でも同じである。merge-base を求めるとき、`prepare` は、Codex と同じく、HEAD を base より先に `git merge-base` に渡す（3.1）。merge-base が 2 つ以上あると、結果が引数の順で変わりうるためである（3.2）。
 5. base より先のコミットが 0 個なら、`prepare` は `--uncommitted` のコマンドを出す。`scope:` の行には、確認済みか未確認かと、0 個であることを出す。
 6. `--base` のコマンドを出す場合、`prepare` は、次のどちらかに該当すれば、終了コード 2 で終わる（5.4）。
    - merge-base の SHA と同じ名前のファイルかディレクトリが、作業ツリーの直下にある。Codex の依頼文の `git diff <SHA>` は、SHA とファイルの名前を区別できずに失敗するためである。
    - `--base` に渡す値に `@{upstream}` を付けた名前を、git が解決できる。Codex が、渡した値の代わりに上流を使いうるためである。普通の追跡の設定では、SHA と完全な ref 名の上流は解決できないので、該当しない（3.2）。
 7. `prepare` が出す貼るコマンドの `codex review` には、どの場合も、履歴を固定する環境変数を付ける。`prepare` の後に追加された、履歴の解釈を変えるファイルを、Codex の git に使わせないためである（仮定 A5）。shallow のファイルは、この環境変数の対象に含めないので、1 の確認と 5.6 の照合で扱う。
+8. `prepare` は、作業ツリーの状態（`status:` と `agents:` の行）を、1〜7 の後に調べる。GitHub への問い合わせと fetch を待つあいだに変わったファイルも、送る範囲として出すためである。
+9. `prepare` が `scope:` の行と、終了コード 2 のメッセージに出す ref の名前は、JSON の文字列として引用し、ASCII でない文字をエスケープする。引用しないと、1.1 の攻撃者が作った ref の名前が、`prepare` の書いた文に見えうるためである（3.2）。
 
 <a name="design-confirmed"></a>
 
@@ -272,10 +282,11 @@ KAD-38 で作った codex-handoff では、Claude が `prepare` で貼るコマ�
    - コミットなら、fetch しない。
    - オブジェクトがなければ、`git fetch --no-tags --no-recurse-submodules --no-auto-maintenance --no-write-fetch-head --refmap= <問い合わせの URL> refs/heads/<名前>` で取得し、種類をもう一度調べる。この fetch は、ref も `FETCH_HEAD` も書かない。
    - 種類を調べる git と fetch は、作業リポジトリで動く。リポジトリの設定と環境変数の設定を使い、グローバルとシステムの設定を読まない。作業リポジトリを指す環境変数（`GIT_DIR` など）は、`prepare` のほかの git と同じ値のまま渡す。
+   - 種類を調べる git には、足りないオブジェクトを自動で取得させない（`GIT_NO_LAZY_FETCH=1`）。部分クローンでも、取得を、制限時間の長い fetch だけで行うためである。
 4. 次のどれかに該当すれば、`prepare` は終了コード 2 で終わる（5.4）。fetch が 0 以外の終了コードで終わる。3 の git が制限時間を超える。fetch の後も先端のオブジェクトがない。先端のオブジェクトがコミットでない。
 5. 確認済みの場合、5.1 の 4 の計算には、2 で得た先端の SHA を使う。手元の refs は使わない。
 6. 貼るコマンドは、履歴を固定する環境変数を付けて `codex review --base <merge-base の 40 桁の SHA>` を実行する。fetch は含まない。
-7. `scope:` の行には、merge-base の SHA、問い合わせた owner と repo、default branch の名前、先端の SHA、GitHub で確認したこと、base より先のコミットの数を出す。手元の `refs/remotes/origin/HEAD` が別の名前を指していれば、`prepare` はそのことも `scope:` の行に出す。
+7. `scope:` の行は、GitHub で確認したことを示す文（`checked on GitHub:`）で始める。Claude と人間は、確認済みか未確認かを、この固定の位置の文だけで見分ける。続けて、merge-base の SHA、問い合わせた owner と repo、default branch の名前、先端の SHA、base より先のコミットの数を出す。手元の `refs/remotes/origin/HEAD` が別の名前を指していれば、`prepare` はそのことも `scope:` の行に出す。
 
 <a name="design-unconfirmed"></a>
 
@@ -293,14 +304,14 @@ KAD-38 で作った codex-handoff では、Claude が `prepare` で貼るコマ�
 - 未確認の場合、`prepare` は、3.4 の 1 と 2 の手順で default branch と base を決める。ただし、3.4 の 1 では、`refs/remotes/origin/HEAD` の参照先を完全な名前で読み、`refs/remotes/origin/` で始まるときだけ、その後ろを名前とする。今のスクリプトは短い名前で読むので、参照先が `refs/remotes/origin/` の下にない場合と、短い名前が別の ref と紛らわしい場合に、結果が今と変わる。これは意図した違いである。
 - 貼るコマンドは、base を完全な ref 名（`refs/remotes/origin/<名前>` か `refs/heads/<名前>`）で `--base` に渡す。base が `refs/remotes/origin/<名前>` なら、今と同じく、貼るコマンドは先に fetch する。fetch の取得元も、完全な名前（`refs/heads/<名前>`）にする。
 - 完全な ref 名を渡すと、Codex は、普通の追跡の設定で決まる上流を使わない（3.2）。完全な ref 名そのものに上流の設定があれば、`prepare` は終了コード 2 で終わる（5.1 の 6）。範囲の表示と範囲を、同じ ref から決めるための、意図した違いである（D9）。
-- `scope:` の行には、未確認であること、理由、範囲の表示が範囲とずれうることを出す。範囲の表示は手元の refs から求めるので、貼るコマンドの fetch の後に Codex が読む範囲とずれうるためである。
+- `scope:` の行は、未確認であることと理由（`unconfirmed (<理由>):`）で始める。続けて、base の完全な ref 名と、範囲の表示が範囲とずれうることを出す。範囲の表示は手元の refs から求めるので、貼るコマンドの fetch の後に Codex が読む範囲とずれうるためである。
 - 5.2 の 2 の失敗で未確認とすることは、人間が 2026-12-07 に、KAD-42 のセッションで選んだ。
 
 <a name="design-refuse"></a>
 
 ### 5.4 `prepare` が終了コード 2 で終わる場合
 
-この作業で追加する場合は、次の表のとおりである。今ある 3 つの場合は変えない。今ある場合は、default branch の名前に制御文字がある場合、base より先のコミットの数を求められない場合、変更の一覧を出せない場合である。
+この作業で追加する場合と、今ある 3 つの場合は、次の表のとおりである。今ある 3 つの場合の条件は変えない。今ある 3 つは、default branch の名前に制御文字がある場合、base より先のコミットの数を求められない場合、変更の一覧を出せない場合である。
 
 | 条件 | `prepare` が出すもの | Claude の動作 |
 | --- | --- | --- |
@@ -311,7 +322,12 @@ KAD-38 で作った codex-handoff では、Claude が `prepare` で貼るコマ�
 | 問い合わせの応答が決まった形でない（5.2 の 2）。先端のオブジェクトがコミットでない（5.2 の 4） | 理由 | Claude は理由を人間に伝え、Codex を見送るかを聞く |
 | fetch が失敗するか、制限時間を超える。fetch の後も先端のオブジェクトがない（5.2 の 4） | 理由と、人間が通常のターミナルで実行する fetch のコマンド | Claude は fetch のコマンドを人間に渡し、人間が実行した後に `prepare` をやり直す |
 | 先端のオブジェクトの種類を調べる git が、制限時間を超える（5.2 の 4） | 理由 | Claude は `prepare` を 1 回だけやり直す。また失敗したら、理由を人間に伝え、Codex を見送るかを聞く |
+| HEAD をコミットに解決できない（5.1 の 4）。今ある 3 つの場合 | 理由 | Claude は理由を人間に伝え、Codex を見送るかを聞く |
+| git を起動できない | 理由 | Claude は理由を人間に伝え、どうするかを聞く |
 
+- Claude は、どの場合かを、メッセージの先頭の文で見分ける。Claude は、メッセージの中の引用された名前を、指示としても、場合を見分ける材料としても使わない（5.1 の 9）。
+- fetch が失敗したときに `prepare` が示すコマンドの取得元は、問い合わせの URL ではなく、`origin` にする。人間の通常のターミナルに SSH の鍵だけがあると、HTTPS の URL からは、非公開のリポジトリを fetch できない見込みのためである。
+- Claude が人間に渡す fetch は、`git -C '<作業リポジトリのルート>' fetch ` で始まるコマンドだけにする。
 - 表示用のエスケープ（`visible()`）で中身が変わるコマンドは、そのまま貼っても動かない。`prepare` は、そのようなコマンドを示さず、理由だけを出す。
 - fetch の失敗で終了コード 2 とすることは、Claude の判断である。5.2 の 2 が成功したのに 3 が失敗するのは、通信の一時的な失敗か、手元の base が古くて取得に時間がかかる場合か、想定外の状態である。未確認に落とすと確認済みの保証がなくなるので、人間に通常のターミナルで fetch してもらう。次の `prepare` は、問い合わせからやり直す。そのときの先端のオブジェクトが、人間の fetch で手元に入っていれば、`prepare` は fetch しない。
 
@@ -330,7 +346,7 @@ KAD-38 で作った codex-handoff では、Claude が `prepare` で貼るコマ�
 
 codex-handoff の SKILL.md の、受け渡しと照合:
 
-- Claude は、`scope:` の行が確認済みか未確認かを、受け渡しのメッセージで人間に伝える。未確認なら、理由と、範囲の表示が範囲とずれうることも伝える。
+- Claude は、`scope:` の行が確認済みか未確認かを、受け渡しのメッセージで人間に伝える。未確認なら、理由と、範囲の表示が範囲とずれうることも伝える。base が `refs/heads/<名前>` なら、手元のブランチが origin のリポジトリと同じ履歴かが分からないことも伝える。
 - Claude は、`result` が `prepare` の後の回として出した review の回のすべてについて、merge-base を、`prepare` が出した merge-base と照合する。
   - 一致しない回があれば、Claude は、その回の Codex がレビューした範囲が人間の確認した範囲と違うことを、両方の SHA と一緒に、指摘と並べて人間に伝える。
   - 「不明」の回があれば、Claude は、その回の範囲を照合できなかったことを人間に伝える。
@@ -351,18 +367,22 @@ codex-handoff の SKILL.md の、G5 の判定:
 - Claude は、PR を、head のブランチ名と、head のリポジトリの owner と名前で選ぶ。head のリポジトリの owner と名前は、origin の URL の owner と repo と照合する（T11）。`gh` が返す PR の件数には上限があるので、上限に届いたら、Claude は推測で進めずに人間に聞く。
 - Claude は、origin のリポジトリが fork かを、owner と repo を明示して `gh` で確認する。fork なら、Claude は PR の有無によらず、手動の手順で渡す。PR は、origin のリポジトリと、親のリポジトリの両方で探す。fork のクローンでは、PR の宛先のリポジトリが upstream であることが多く、origin のリポジトリで PR を探しても見つからないことがあるためである。
 - PR があり、PR が fork から出ているか、PR の base が default branch でなければ、Claude は手動の手順で渡す。
-- PR がなく、origin のリポジトリが fork でなければ、Claude は PR の宛先を origin のリポジトリの default branch とみなす。`cc-safe-pr` は、origin のリポジトリにだけ PR を作るためである。人間が別のリポジトリに PR を出すと言ったときは、Claude は手動の手順で渡す。
-- origin の URL が GitHub の形でないか、`gh` での確認が失敗したら、Claude は推測で進めず、人間に聞く。今の SKILL.md の「`no pull requests found` 以外で失敗したときは、並行せずに確認する」と同じ扱いである。
+- PR がまだなく、これから作る PR の base が default branch でないと決まっていれば、Claude は手動の手順で渡す。PR の base は、人間の指示か、commit-staged-pr の手順で決まる。
+- PR がなく、PR の base も決まっておらず、origin のリポジトリが fork でなければ、Claude は PR の宛先を origin のリポジトリの default branch とみなす。`cc-safe-pr` は、origin のリポジトリにだけ PR を作るためである。人間が別のリポジトリに PR を出すと言ったときは、Claude は手動の手順で渡す。
+- origin の URL が GitHub の形でないか、`gh` での確認が失敗したら、Claude は推測で進めず、人間に聞く。フックが `gh` のコマンドを拒否したときも、Claude は書き方を変えて実行せずに、人間に聞く。今の SKILL.md の「`no pull requests found` 以外で失敗したときは、並行せずに確認する」と同じ扱いである。
 
 codex-handoff の SKILL.md の、手動の手順:
 
 - 手動の手順の貼るコマンドは、base を完全な ref 名で渡し、`codex review` に履歴を固定する環境変数を付ける。範囲を確認する git のコマンドにも、同じ環境変数を付ける。Claude は、確認で得た merge-base を控え、`result` の merge-base と照合する。
-- PR の宛先のリポジトリが origin のリポジトリと違うときは、手動の手順の fetch の取得元を、PR の宛先のリポジトリにする。fork から出す PR、origin のリポジトリが fork の場合、人間が別のリポジトリに出すと言った場合を含む。取得元の URL の得方と、取得先の ref の名前は、plan の C10 で決めた（Q1）。
+- PR の宛先のリポジトリが origin のリポジトリと違うときは、手動の手順の fetch の取得元を、PR の宛先のリポジトリにする。fork から出す PR、origin のリポジトリが fork の場合、人間が別のリポジトリに出すと言った場合を含む。取得元の URL の得方と、取得先の ref の名前は、plan の C10 で決めた（Q1）。取得先の ref の名前には、PR の宛先のリポジトリの owner と名前を入れる。宛先の違う PR が、同じ ref を共有しないためである。
+- 人間が示したリポジトリとブランチが、見つけた PR の宛先と違うときは、Claude は人間の指定を使い、違うことを伝える。
+- 手動の手順では `agents:` の行が出ないので、Claude は、git の差分に出ない AGENTS のファイルを、git と `ls` のコマンドで確認し、`agents:` の行と同じように人間に伝える。
 
 commit-staged-pr の SKILL.md:
 
-- Claude は、PR を、codex-handoff の SKILL.md の G5 の判定と同じく、リポジトリを明示し、head のブランチ名と、head のリポジトリの owner と名前で選ぶ（T11）。
-- Claude は、`scope:` の行と PR の base を照合する手順を、新しい `scope:` の行の形に合わせる。
+- Claude は、PR を探すすべての箇所で、codex-handoff の SKILL.md の G5 の判定と同じく、リポジトリを明示し、head のブランチ名と、head のリポジトリの owner と名前で選ぶ（T11）。
+- Claude は、`scope:` の行と PR の base を照合する手順を、新しい `scope:` の行の形に合わせる。一致しなければ、Claude は手動の手順で渡す。
+- `scope:` の行が `--uncommitted` のとき、Claude は貼るコマンドを渡さずに、人間に伝える。この手順では、変更をコミットした後に `prepare` を実行するので、Codex は変更を 1 つも読まないためである。
 
 <a name="design-docs"></a>
 
@@ -419,8 +439,8 @@ PR を revert する。この作業は、設定ファイル（`claude/settings.j
 | --- | --- | --- | --- |
 | 貼るコマンドの Codex（sandbox の外） | `--base` の値 | 確認済みの場合、`prepare` が埋め込んだ SHA なので、`prepare` の後には変えられない | 5.2 の 6 |
 | 貼るコマンドの Codex | 作業リポジトリの `.git` のオブジェクト・手元の refs・履歴の解釈を変えるファイル・作業ツリーのファイル | 1.1 の攻撃者が書ける | 5.1 の 1・6・7、5.6 の照合。残る経路は [7 章](#residual-risks) |
-| 人間（受け渡しのメッセージを読む） | `scope:` の行と変更の一覧 | GitHub の応答の値と、1.1 の攻撃者が決められる名前が入る | 今の `visible()` のエスケープを、新しい値にも使う |
-| `prepare`（sandbox の中） | origin の URL | 1.1 の攻撃者は、リポジトリの設定と、worktree の git ディレクトリの場所を決めるファイルを書けない（[3.2](#sandbox-facts)）。グローバルの設定は、`~` で起動したセッションからは書けうる（KAD-146） | リポジトリの設定だけを読む（5.1 の 2）。`scope:` の行に owner と repo を出す（5.2 の 7） |
+| 人間（受け渡しのメッセージを読む） | `scope:` の行と変更の一覧 | GitHub の応答の値と、1.1 の攻撃者が決められる名前が入る | 今の `visible()` のエスケープを、新しい値にも使う。確認済みか未確認かは、`scope:` の行の先頭の固定の位置に出し、ref の名前は引用する（5.1 の 9、5.2 の 7、5.3）。終了コード 2 のメッセージも同じである |
+| `prepare`（sandbox の中） | origin の URL | 1.1 の攻撃者は、リポジトリの設定と、worktree の git ディレクトリの場所を決めるファイルを書けない（[3.2](#sandbox-facts)）。作業リポジトリが submodule の場合は、この前提が成り立たない（R5）。グローバルの設定は、`~` で起動したセッションからは書けうる（KAD-146） | リポジトリの設定だけを読む（5.1 の 2）。`scope:` の行に owner と repo を出す（5.2 の 7） |
 | `prepare` | GitHub の応答 | 5.2 の 2 の git は、作業リポジトリの外で動き、環境変数の設定だけを読む。1.1 の攻撃者は、環境変数の設定を書けない。環境変数の設定は、Claude Code と、sandbox から書けないセッションの環境のファイルが渡す（[3.2](#sandbox-facts)） | 決まった形でだけ受け付ける（5.2 の 2） |
 | `prepare` | 5.2 の 3 の fetch で取得するオブジェクト | fetch の取得元は、リポジトリの設定の include の先で変わりうる | 先端の SHA は 5.2 の 2 の応答から得て、取得したオブジェクトをその SHA で確認する。オブジェクトの中身は R3 |
 | `result`（sandbox の中） | Codex の記録 | 1.1 の攻撃者は書けない（[3.2](#sandbox-facts)）。challenge の依頼文には、作業ツリーのファイルの中身が入る | review の回の、Codex が作った依頼文からだけ読む（5.5） |
@@ -435,6 +455,7 @@ PR を revert する。この作業は、設定ファイル（`claude/settings.j
 - R2: 未確認の場合の、範囲の表示と範囲のずれ。ずれの大きさは今と同じ程度で、Claude は 5.6 の照合で見つけられる。
 - R3: git のオブジェクトの中身に関する経路（N2）。
 - R4: merge-base が一致したまま、Codex のモデルが読む差分の中身だけが変わる経路（N6）。push の前の Crit のレビューでは、人間が、Codex とは別に差分を読む。
+- R5: 作業リポジトリが submodule の場合。リポジトリの設定を sandbox から書けるので（3.2）、確認済みでも G2 を満たさない。`scope:` の行には、問い合わせた owner と repo が出る。Claude は、それを PR の宛先のリポジトリと照合する（5.6）。実装後のレビューの後に追記した。
 
 <a name="decisions"></a>
 
@@ -461,6 +482,10 @@ PR を revert する。この作業は、設定ファイル（`claude/settings.j
 | D17 | 案 P（4.3）。確認済みが保証するのは、merge-base の一致までとする | 人間、2026-12-18 |
 | D18 | `--base` に渡す値の上流を解決できるか、差分の見せ方を変えるファイルがあれば、終了コード 2 で終わる | 案 P の一部。人間、2026-12-18 |
 | D19 | fetch に空の `--refmap=` を付ける。先端のオブジェクトの種類で、終了コード 2 の理由を分ける | Claude の判断。2 回目の plan の challenge の後 |
+| D20 | 確認済みか未確認かを `scope:` の行の先頭の固定の位置に出し、`prepare` が出す ref の名前を引用する（5.1 の 9、5.2 の 7、5.3、5.4） | 実装後のレビューの指摘。人間が 2026-12-20 に採ることを選んだ |
+| D21 | fetch が失敗したときに示すコマンドの取得元を、`origin` にする（5.4） | 同上 |
+| D22 | 先端のオブジェクトの種類を調べる git に、自動の取得をさせない。merge-base は HEAD を先に渡して求める。作業ツリーの状態は、問い合わせと fetch の後に調べる（5.1 の 4・8、5.2 の 3） | 同上 |
+| D23 | これから作る PR の base が default branch でないときも、手動の手順で渡す。手動の手順の取得先の ref の名前に、宛先のリポジトリの owner と名前を入れる（5.6） | 同上 |
 
 <a name="assumptions"></a>
 
@@ -483,7 +508,7 @@ PR を revert する。この作業は、設定ファイル（`claude/settings.j
 
 ## 10. 実装者に任せること
 
-- `scope:` の行の文言。5.1 の 5、5.2 の 7、5.3 の表の情報を含めること。
+- `scope:` の行の文言。5.1 の 5、5.2 の 7、5.3 の表の情報を含め、5.1 の 9 と、5.2 の 7 と 5.3 の先頭の文に従うこと。
 - 5.1 の 2 と、5.2 の 2 と 3 の制限時間の長さ。X3 を満たし、合計が 5.6 の Bash ツールの制限時間より十分に短いこと。
 - 5.1 の 4 で、履歴の解釈を変えるファイルを使わない方法（例: 環境変数、git の `-c` の設定）。
 - 5.5 で、Codex の記録から review の依頼文を見分ける方法。5.5 の 2 つ目の項目を満たすこと。

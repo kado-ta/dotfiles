@@ -14,11 +14,12 @@ created: 2026-12-18
 
 **使うもの（Tech Stack）:** Python 3.9（`/usr/bin/python3 -I`）、git 2.56.1、unittest、zsh。
 
-**根拠（Spec）:** [design.md](design.md)。Crit で 2026-12-18 に承認された後、Claude が次の 3 回、design に追記した。追記した design は、この plan と一緒に、Crit で承認を取り直す。
+**根拠（Spec）:** [design.md](design.md)。Crit で 2026-12-18 に承認された後、Claude が次の 4 回、design に追記した。最初の 3 回の追記は、人間が 2026-12-18 に、この plan と一緒に Crit で承認した。4 回目の追記と、それに合わせて直したこの plan は、Crit のブランチの差分のレビューで確認してもらう。
 
 - plan を書くとき: shallow のファイルの扱い（C1）と、未決事項 Q1 の決定（C10）。
 - plan の challenge の後: 履歴を固定する環境変数（design の D14）と、design の D4・D6・D13・D15・D16 の追記。D14 は、人間が 2026-12-18 に選んだ案 1 である。
 - 2 回目の plan の challenge の後: design の 4.3・N6・R4・D17〜D19 と、5 章の手順の追記。D17 は、人間が 2026-12-18 に選んだ案 P である。
+- 実装後のレビューの後: design の D20〜D23・R5 と、2〜5 章の追記。人間は 2026-12-20 に、レビューの指摘を採ることを選んだ。この plan では、C10・C19〜C23 と、それに関わる Task の記述を変えた。
 
 <a name="related"></a>
 
@@ -31,7 +32,7 @@ created: 2026-12-18
 
 ## 用語
 
-design の[用語](design.md#terms)の語を、同じ意味で使う。とくに、スクリプト・`prepare`・`result`・貼るコマンド・受け渡しのメッセージ・state・`visible()`・手動の手順・`cc-safe-pr`・作業リポジトリ・リポジトリの設定・環境変数の設定・default branch・base・PR の base・PR の宛先のリポジトリ・先端・merge-base・範囲・範囲の表示・手元の refs・履歴の解釈を変えるファイル・差分の見せ方を変えるファイル・履歴を固定する環境変数・確認済み・未確認は、design の定義のとおりである。G・N・X・R・D・A・Q の番号は design の番号で、C・S・T の番号は design の用語の節が指す KAD-38 の指摘の番号である。この plan の C1〜C18 は、[決めたこと](#decisions) の番号で、KAD-38 の C の番号とは別である。
+design の[用語](design.md#terms)の語を、同じ意味で使う。とくに、スクリプト・`prepare`・`result`・貼るコマンド・受け渡しのメッセージ・state・`visible()`・手動の手順・`cc-safe-pr`・作業リポジトリ・リポジトリの設定・環境変数の設定・default branch・base・PR の base・PR の宛先のリポジトリ・先端・merge-base・範囲・範囲の表示・手元の refs・履歴の解釈を変えるファイル・差分の見せ方を変えるファイル・履歴を固定する環境変数・確認済み・未確認は、design の定義のとおりである。G・N・X・R・D・A・Q の番号は design の番号で、C・S・T の番号は design の用語の節が指す KAD-38 の指摘の番号である。この plan の C1〜C23 は、[決めたこと](#decisions) の番号で、KAD-38 の C の番号とは別である。
 
 この plan では、次の語も使う。
 
@@ -79,7 +80,7 @@ Claude Code と、このリポジトリの道具:
 - 貼るコマンドの `codex review` には、すべての場合に、履歴を固定する環境変数を付ける（design D10・D14）。
 - 確認済みで base より先のコミットがあるとき、貼るコマンドは fetch を含まず、`--base` に merge-base の SHA を渡す（design 5.2 の 6）。
 - `prepare` の出力の `scope:` の行と変更の一覧に入る新しい値は、すべて `visible()` を通す。終了コード 2 のメッセージに入れるコマンドは、実行できる形のときだけ入れる（C14）。
-- スクリプトは、git の標準エラーを出力に混ぜない。終了コード 2 のメッセージに入れる入力は、owner・repo・ブランチの名前・merge-base の SHA と、Task 3・Task 4 が示すコマンド（作業ツリーのパスを含む）だけにする。
+- スクリプトは、git の標準エラーを出力に混ぜない。終了コード 2 のメッセージに入れる入力は、owner・repo・ブランチの名前・merge-base の SHA と、Task 3・Task 4 が示すコマンド（作業ツリーのパスを含む）だけにする。ブランチの名前と ref の名前は、引用する（C20）。
 - 1 コミット = 1 つの Task。コミットのメッセージは Conventional Commits で、タイトルは英語、本文は日本語にする。
 - Task 1〜7 の確認のコマンドは、`/usr/bin/python3 -B claude/hooks/tests/test-codex-handoff.py` である。Markdown を変える Task（0・4・6・7・8）では、コミットの前に、ルートの CLAUDE.md の規約の 5 つの検査も実行する。5 つは `python3 -B .github/scripts/check-repo.py`、`python3 -B .github/scripts/test-check-repo.py`、`git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' | xargs -0 shellcheck -S warning`、`actionlint`、`zizmor --offline .` である。
 - 公開リポジトリなので、直していない経路の詳細（再現の手順、狙える設定やパス）は、この plan・test-report・コミットに書かない（design の 7 章と Linear の KAD-142）。
@@ -114,7 +115,7 @@ design が実装者に任せたことと、plan を書くときと plan の chal
 | C7 | 履歴を固定した git が commit-graph のファイルを使わないことは、偽の git で引数を記録するテストで確認する | 親や木の値を書き換えた commit-graph のファイルを、テストで作るのは難しい。`history_git` が `-c core.commitGraph=false` を付けることを確認する |
 | C8 | fetch に `--no-auto-maintenance`・`--no-write-fetch-head`・空の `--refmap=` を付ける。問い合わせの環境と取得の環境には、`GIT_TERMINAL_PROMPT=0` と空の `GIT_ASKPASS` を入れる。問い合わせの git は `/` で動かし、`GIT_DIR` と `GIT_COMMON_DIR` を渡さない。作業リポジトリで動かす git には、2 つとも今の値のまま渡す | fetch の後の自動の保守と、資格情報の対話で、制限時間を使わない。空の `--refmap=` がないと、設定によっては fetch が ref を書く。作業リポジトリで動かす git だけから `GIT_DIR` を除くと、1 回の `prepare` の中で、git ごとに別のリポジトリを読みうる。2026-12-18 の計測で、空の `GIT_ASKPASS` は `SSH_ASKPASS` と `core.askPass` を無効にし、`/` の git はリポジトリの設定を読まず、`GIT_DIR` があるとその先の設定を読んだ |
 | C9 | Task 0 の Codex の 2 回の実行は、使い捨てのリポジトリで行い、このブランチの Codex の回数に数えない。回数の上限は、1 つのブランチで 5 回である | このブランチの差分を読ませないので、レビューではなく計測である。人間が数えると決めたら、test-report に回数として記録する |
-| C10 | design の未決事項 Q1 を次のように決める。PR の宛先のリポジトリは、Claude が PR を見つけたリポジトリ（origin のリポジトリか、`gh` が返す親のリポジトリ）か、人間が示したリポジトリにする。origin が fork なら、Claude は両方で PR を探す。PR の宛先のリポジトリが origin のリポジトリと違えば、手動の手順の fetch は、そのリポジトリの HTTPS の URL から取得し、取得先を `refs/remotes/codex-base/<base>` にする。同じなら、origin から `refs/remotes/origin/<base>` に取得する。どちらでも PR が見つからなければ、Claude は、比べるリポジトリとブランチを人間に聞く | 親のリポジトリは GitHub の API が答えるので、sandbox の中で書き換えられない。別のリポジトリのブランチで、origin の remote-tracking ref を上書きしない |
+| C10 | design の未決事項 Q1 を次のように決める。PR の宛先のリポジトリは、Claude が PR を見つけたリポジトリ（origin のリポジトリか、`gh` が返す親のリポジトリ）か、人間が示したリポジトリにする。origin が fork なら、Claude は両方で PR を探す。PR の宛先のリポジトリが origin のリポジトリと違えば、手動の手順の fetch は、そのリポジトリの HTTPS の URL から取得し、取得先を `refs/remotes/codex-base/<宛先の owner>/<宛先の repo>/<base>` にする。同じなら、origin から `refs/remotes/origin/<base>` に取得する。どちらでも PR が見つからなければ、Claude は、比べるリポジトリとブランチを人間に聞く | 親のリポジトリは GitHub の API が答えるので、sandbox の中で書き換えられない。別のリポジトリのブランチで、origin の remote-tracking ref を上書きしない。取得先の ref の名前に宛先の owner と repo を入れるのは、宛先の違う PR が、同じ ref を共有しないためである |
 | C11 | Claude は、head のリポジトリの owner と名前が、origin の owner と repo と一致する PR だけを選ぶ。大文字と小文字は区別しない。件数の規則は、開いている PR にだけ適用する。一致する PR が 1 件ならそれを使う。2 件以上なら、人間に聞く。一致しない PR があれば、選ばずに、そのことを人間に伝える。一致する PR が 0 件で、一致しない PR があるときは、今の作業の PR かを人間に聞く。`gh` が返した件数が上限の 100 件なら、取りこぼしがありうるので、人間に聞く | T11 の絞り込みで、人間がほかの owner から出した PR を、黙って対象から外さない。同じ owner の別のリポジトリから出した PR を選ばない |
 | C12 | 未確認で `--base` を渡すときも、`scope:` の行に、`prepare` が求めた merge-base の SHA を出す | design 5.6 の照合と、design の R2 のずれの検出に要る。未確認の場合の範囲の表示は、この merge-base から求めている |
 | C13 | `prepare` は、HEAD を 1 回だけコミットの SHA に解決し、先のコミットの数と merge-base の計算に、その SHA を使う | design の D16。計算の途中で HEAD が動いても、数と merge-base が別のコミットから求められない |
@@ -123,6 +124,11 @@ design が実装者に任せたことと、plan を書くときと plan の chal
 | C16 | `--base` に渡す値の上流の確認は、Codex と同じ `git rev-parse --abbrev-ref --symbolic-full-name <値>@{upstream}` で行い、解決できたら終了コード 2 で終わる。上流が先に進んでいるかは調べない | design の D18。普通の追跡の設定では、SHA と完全な ref 名の上流は解決できなかったので、ブロックしすぎない。2026-12-18 に計測した |
 | C17 | 確認済みの場合の、手元の `refs/remotes/origin/HEAD` の読み取りの失敗は、注記を省くだけにする | 注記は説明のためだけにあり、手元の ref の状態で、確認済みの結果を変えない |
 | C18 | 差分の見せ方を変えるファイルの場所は、この plan に書かず、Linear の KAD-142 の「2 回目」のコメントから読む。テストの具体的な入力も、実装の PR のテストに書く | 残る経路（design の R4）の詳細を、公開の文書に書かない |
+| C19 | `scope:` の行は、`checked on GitHub:` か `unconfirmed (<理由>):` で始める | design の D20。手元の ref の名前は、1.1 の攻撃者が決められる。区分を行の途中の文で示すと、ref の名前で、未確認の行を確認済みの行に見せかけられる |
+| C20 | `scope:` の行と終了コード 2 のメッセージに出すブランチの名前と ref の名前は、`json.dumps` で引用する。ASCII でない文字は `\uXXXX` になる | design の D20。`visible()` は U+00A0 などの空白に見える文字を変えない。日本語のブランチの名前もエスケープされるので、Claude は `gh` の値と照合できずに人間に聞く。見分けのつかない名前を通すよりよいと判断した |
+| C21 | fetch が失敗したときに示すコマンドの取得元を、`origin` にする | design の D21。SSH の鍵だけがあるターミナルでは、HTTPS の URL から非公開のリポジトリを fetch できない見込みである |
+| C22 | `object_type` の git に `GIT_NO_LAZY_FETCH=1` を付ける。`merge-base` の引数は HEAD を先にする。`rev-list` の引数の最後に `--` を付ける。`git status` と `agents:` の行を作る調査は、`review_command` の後に行う | design の D22。`--` がないと、範囲と同じ名前のパスがあるときに `rev-list` が失敗する |
+| C23 | 手動の手順では、AGENTS のファイルを `git ls-files -v`・`git status --ignored`・`ls -ld` で確認する | design の 5.6。`prepare` の `agents:` の行が出ないためである |
 
 <a name="file-structure"></a>
 
@@ -166,7 +172,7 @@ push は `cc-safe-push`、PR は `cc-safe-pr`、Crit は `cc-crit` で Claude �
 | --- | --- | --- | --- | --- | --- |
 | `git config --local -z`（origin の URL） | git がなければ、今の `context()` が先に Python のエラーで終わる | 終了コード 1 → URL がない → 未確認。ほかの終了コード → 終了コード 2 | 10 秒を超えたら、グループごと終わらせ、終了コード 2 | 読むだけ | 値が 2 つ以上なら C2 |
 | `git ls-remote --symref`（問い合わせ） | 通信できない → 終了コード 0 以外 → 未確認 | 終了コード 0 以外 → 未確認。0 で `HEAD` の行の形が違う → 終了コード 2。`HEAD` の SHA の行がない → 未確認 | 20 秒を超えたら、グループごと終わらせる → 未確認 | 読むだけ。やり直すのは、`prepare` の再実行 | ref の欄が `HEAD` でない行は読まない |
-| `git cat-file -t`（先端の種類） | — | 失敗（オブジェクトがない）→ fetch の前なら fetch する。fetch の後なら終了コード 2 と fetch のコマンド。`commit` でない種類 → 終了コード 2 で、コマンドは示さない | 10 秒を超えたら、グループごと終わらせ、終了コード 2 | 読むだけ | 1 行だけを読む |
+| `git cat-file -t`（先端の種類） | — | 失敗（オブジェクトがない）→ fetch の前なら fetch する。fetch の後なら終了コード 2 と fetch のコマンド。`commit` でない種類 → 終了コード 2 で、コマンドは示さない。部分クローンでも、足りないオブジェクトを自動で取得しない（C22） | 10 秒を超えたら、グループごと終わらせ、終了コード 2 | 読むだけ | 1 行だけを読む |
 | `git fetch`（先端の取得） | 問い合わせの後なので、通信の一時的な失敗 → 終了コード 2 と fetch のコマンド | 同左 | 60 秒を超えたら、グループごと終わらせる → 終了コード 2 と fetch のコマンド。途中の pack は git の一時ファイルに残り、次の fetch か gc が片付ける | ref も `FETCH_HEAD` も書かない。人間が fetch した後の `prepare` は、問い合わせからやり直し、そのときの先端が手元にあれば fetch しない | 手元の履歴が古いと長くかかる → 制限時間を超える |
 | 履歴を固定した git（HEAD・数・merge-base・一覧） | — | 今と同じく終了コード 2 | 制限時間なし（ローカル）。部分クローンでは足りないオブジェクトを取得しうるが、今と同じである | 読むだけ | 今と同じ |
 | `result` の依頼文の照合 | 記録がなければ、今と同じ | 形が違う → 「不明」 | — | — | 正規表現は、依頼文の長さに比例する時間で終わる形にする |
@@ -178,7 +184,7 @@ push は `cc-safe-push`、PR は `cc-safe-pr`、Crit は `cc-crit` で Claude �
 ### 導入する順序と戻す順序
 
 - スキルは `~/.claude/skills` のリンクで配る。この Mac では、main にマージした後の `prepare` から、新しいスクリプトが動く。ほかの Mac では、pull した後の `prepare` から動く。
-- SKILL.md は、スキルを起動したときに読まれる。マージの前から開いていたセッションでは、古い SKILL.md と新しいスクリプトが組み合わさりうる。その組み合わせでも、新しい `scope:` の行は古い SKILL.md の「`scope: --base ...` のとき」に当てはまる形で、終了コード 2 のメッセージは理由を含み、人間が実行するコマンドがあれば、それも含む。merge-base の照合と G5 の判定は、新しい SKILL.md を読んだセッションから効く。
+- SKILL.md は、スキルを起動したときに読まれる。マージの前から開いていたセッションでは、古い SKILL.md と新しいスクリプトが組み合わさりうる。その組み合わせでは、新しい `scope:` の行の先頭が、古い SKILL.md の「`scope: --base ...` のとき」と違う。`--base` と `--uncommitted` の語と、`default branch not found` の文は、新しい行の中にもある。終了コード 2 のメッセージは理由を含み、人間が実行するコマンドがあれば、それも含む。merge-base の照合と G5 の判定は、新しい SKILL.md を読んだセッションから効く。
 - 古い commit-staged-pr の SKILL.md を読んだセッションは、新しい `scope:` の行を PR の base と一致しないとみなし、手動の手順に進む。review は渡せるので、そのままでよい。
 - revert の後も、セッションが読んだ新しい SKILL.md の指示は残る。古いスクリプトの出力には照合に使う行がないので、Claude は照合できないことを人間に伝える。新しいセッションを始めれば、古い SKILL.md に戻る。
 - 途中のコミットは配られない。Task 5 から Task 7 までのコミットでは、スクリプトと SKILL.md の記述がずれる。
@@ -206,6 +212,7 @@ push は `cc-safe-push`、PR は `cc-safe-pr`、Crit は `cc-crit` で Claude �
 - 普通の追跡の設定があるリポジトリで、`refs/heads/main@{upstream}`・`refs/remotes/origin/main@{upstream}`・SHA の `@{upstream}` は解決できなかった。
 - `git cat-file -t` は、タグのオブジェクトで `tag` を出し、オブジェクトがなければ終了コード 128 で終わった。
 - `git check-ref-format refs/heads/-release` は終了コード 0 で終わった。
+- 実装後のレビューの後に 2026-12-20 に計測した 3 つ（部分クローンの自動の取得、merge-base の引数の順、ref の名前の U+00A0）は、design の [3.2](design.md#sandbox-facts) にある。
 
 残りは Task 0 で計測する。結果が前提を覆したら、実装者は中断する（[全体の制約](#global-constraints) の最後の項目）。
 
@@ -223,9 +230,12 @@ push は `cc-safe-push`、PR は `cc-safe-pr`、Crit は `cc-crit` で Claude �
 | `test_fetch_base_refuses_a_tip_that_is_not_a_commit` | 先端がタグのオブジェクト | `Refused`、コマンドなし | 3 |
 | `test_fetch_base_ignores_a_remote_named_like_the_url` | 設定による ref の書き込み | 先端を取得し、ref を書かない | 3 |
 | `test_fetch_base_hides_a_command_it_cannot_show` | 実行できる形でないコマンド | 終了コード 2 のメッセージにコマンドがない | 3 |
+| `test_object_type_does_not_fetch_a_missing_object` | 部分クローンの自動の取得 | 取得せずに `None` を返す | 3 |
+| `test_fetch_base_quotes_the_name_in_the_command` | シェルの特別な文字を含むブランチの名前 | 示すコマンドで、名前が単一引用符に入る | 3 |
 | `test_prepare_refuses_replace_refs` | 置き換えの ref（確認済みと未確認） | 終了コード 2、貼るコマンドなし | 4 |
 | `test_prepare_refuses_grafts` | graft のファイル（確認済みと未確認） | 終了コード 2、貼るコマンドなし | 4 |
 | `test_prepare_refuses_shallow_repository` | shallow | 終了コード 2、`fetch --unshallow` のコマンド | 4 |
+| `test_prepare_refuses_a_shallow_head` | shallow のファイルに HEAD がある | 終了コード 2、`fetch --unshallow` のコマンド | 4 |
 | `test_prepare_refuses_files_that_change_diffs` | 差分の見せ方を変えるファイル（確認済みと未確認） | 終了コード 2、貼るコマンドなし | 4 |
 | `test_history_git_disables_commit_graph` | commit-graph のファイル | 計算の git のすべての引数に `-c core.commitGraph=false` と `--no-replace-objects` があり、環境に `GIT_GRAFT_FILE=/dev/null` がある | 4 |
 | `test_prepare_confirmed_ignores_local_remote_refs` | 手元の refs の書き換え | merge-base と先端が bare の代役の値になる | 5 |
@@ -235,9 +245,15 @@ push は `cc-safe-push`、PR は `cc-safe-pr`、Crit は `cc-crit` で Claude �
 | `test_prepare_rechecks_history_after_computing` | 計算の途中に増える置き換えの ref（`--base` と `--uncommitted` の両方の分岐） | 終了コード 2、貼るコマンドなし | 5 |
 | `test_prepare_refuses_an_upstream_of_the_base` | `--base` に渡す値の上流の設定（確認済みと未確認） | 終了コード 2、貼るコマンドなし | 5 |
 | `test_prepare_refuses_a_path_named_like_the_merge_base` | merge-base の SHA と同じ名前のパス | 終了コード 2、貼るコマンドなし | 5 |
+| `test_prepare_scope_is_not_changed_by_ref_names` | `prepare` の文に見える手元の ref の名前 | `scope:` の行の先頭の区分が変わらず、名前が引用される | 5 |
+| `test_prepare_refusals_quote_ref_names` | `prepare` の文に見える ref の名前（終了コード 2） | 名前が引用される | 5 |
+| `test_prepare_uses_the_same_merge_base_as_codex` | merge-base が 2 つあり、日時が同じ履歴 | `git merge-base <HEAD> <base>` と同じ値を出す | 5 |
+| `test_prepare_reads_the_work_tree_after_the_query` | 問い合わせの間に増えるファイル | `status:` に、そのファイルが出る | 5 |
+| `test_prepare_keeps_the_state_when_the_base_is_refused` | 終了コード 2 のときの state | state が変わらない | 5 |
 | `test_handed_command_runs_in_zsh` | 履歴を固定する環境変数 | 偽の Codex に 3 つの値が渡る | 5 |
 | `test_result_reads_only_the_exact_request` | 依頼文の前後の余分・別の文の中の同じ句・2 つの違う SHA | 「不明」 | 6 |
 | `test_result_ignores_challenge_requests` | challenge の回の同じ句 | merge-base を出さない | 6 |
+| `test_result_reads_a_request_only_in_an_event` | 依頼文が `event_msg` の行にだけある | merge-base を読む | 6 |
 
 効きすぎの確認（ブロックしてはいけない入力）:
 
@@ -249,6 +265,7 @@ push は `cc-safe-push`、PR は `cc-safe-pr`、Crit は `cc-crit` で Claude �
 - 手元の `refs/remotes/origin/HEAD` を読めない（Task 5 の `test_prepare_confirmed_without_a_readable_origin_head`）。
 - default branch の名前が、手元の remote-tracking ref と衝突する（Task 3 の `test_fetch_base_with_a_conflicting_ref_name`）。
 - 環境変数の設定の資格情報ヘルパーとプロキシ: グローバルの設定を読まない git でも使われる（Task 0・Task 1）。
+- 先のコミットの範囲（`<SHA>..<SHA>`）と同じ名前のパスがある（Task 5 の `test_prepare_accepts_a_path_named_like_the_commit_range`）。
 - 置き換えの ref も graft のファイルも shallow もない、普通のリポジトリでの今の動作（Task 5 で、書き換えた既存のテストが通る）。
 
 実装の前の確認: Task 1〜6 の Step 2 で、追加したテストが失敗することを、テストごとの理由（関数がない、期待した文がない、終了コードが違う）で確認する。今のコードでも通る見込みのテストは、その Task の Step 2 の期待する結果に書き、Task 4 と Task 6 の Step 5 で、防御を 1 つずつ削除したコピーで失敗することを確認する。
@@ -261,7 +278,7 @@ push は `cc-safe-push`、PR は `cc-safe-pr`、Crit は `cc-crit` で Claude �
 
 - PITFALLS: 照合は使う側と同じ解釈で、末尾の改行は fullmatch で → Task 3 の応答の照合と Task 6 の依頼文の照合
 - PITFALLS: 子のプロセスをグループごと終わらせる → Task 1
-- PITFALLS: 想定外の例外を決めた終了コードに変える。新しく追加する止まりうる処理を、回数の上限の判定より前に置かない → Task 1・5。`review_command` は、今と同じく、回数の上限の判定と `agents:` の行を作る調査の後に呼ぶ。Task 5 の `test_prepare_over_limit_does_not_query_github` で確認する。今の `main` 関数が `Refused` だけを変えることは、[失敗したとき](#security-failure) に書いた
+- PITFALLS: 想定外の例外を決めた終了コードに変える。新しく追加する止まりうる処理を、回数の上限の判定より前に置かない → Task 1・5。`review_command` は、回数の上限の判定の後、`git status` と `agents:` の行を作る調査の前に呼ぶ（C22）。Task 5 の `test_prepare_over_limit_does_not_query_github` で確認する。今の `main` 関数が `Refused` だけを変えることは、[失敗したとき](#security-failure) に書いた
 - PITFALLS: 片側の計算から外したものは、もう片側でも外すか、照合で見つかることを確認する → Task 4・5 の確認と、Task 0 の Step 3。残るものは design の R4
 - PITFALLS: 出力に新しい行を追加するときは、同じエスケープを通す → Task 3・5・6。エスケープで変わるコマンドは示さない（C14）
 - PITFALLS: 外部のプログラムが渡す入力の形は、本物のプログラムの出力を記録してから使う → Task 0 の Step 3・4 と Task 6 の fixture
@@ -489,14 +506,14 @@ git commit -m "feat(codex-handoff): read the origin URL as a GitHub repository"
 - 渡すもの（Produces）:
   - `runnable(command)` → `visible(command) == command`。
   - `query_default_branch(owner, repo)` → `(name, sha, reason)`。確認できたら `reason` は `None`。確認できなければ、`name` と `sha` は `None` で、`reason` は `"the GitHub query failed"` か `"GitHub returned no default branch tip"` である。`run_git("/", ["ls-remote", "--symref", "https://github.com/<owner>/<repo>.git", "HEAD"], QUERY_TIMEOUT, query_env())` で問い合わせる。git の終了コードが 0 でないか、制限時間を超えたら、`reason` は `"the GitHub query failed"` である。終了コード 0 で応答が下の形でなければ、`Refused(f"unexpected reply from GitHub for {owner}/{repo}")` を出す。
-  - `object_type(top, sha)` → 種類の文字列か `None`。`run_git(top, ["--no-replace-objects", "cat-file", "-t", sha], LOCAL_TIMEOUT, fetch_env())` が終了コード 0 なら、出力から末尾の改行を除いた文字列を返し、0 以外なら `None` を返す。制限時間を超えたら、`Refused(f"could not check the object {sha} in time; run prepare again")` を出す。
+  - `object_type(top, sha)` → 種類の文字列か `None`。`run_git(top, ["--no-replace-objects", "cat-file", "-t", sha], LOCAL_TIMEOUT, …)` が終了コード 0 なら、出力から末尾の改行を除いた文字列を返し、0 以外なら `None` を返す。環境は、`fetch_env()` に `GIT_NO_LAZY_FETCH=1` を加えたものである（C22）。制限時間を超えたら、`Refused(f"could not check the object {sha} in time; run prepare again")` を出す。
   - `fetch_base(top, owner, repo, name, sha)` → `None`。`object_type(top, sha)` が `None` なら、fetch してから `object_type` をもう一度呼ぶ。
     - 種類が `commit` なら、正常に終わる。
-    - 種類が `commit` でも `None` でもなければ、`Refused(f"the tip of {name} on {owner}/{repo} is not a commit")` を出す。
-    - fetch が失敗したか、制限時間を超えたか、fetch の後も `None` なら、`Refused` を出す。メッセージは、`could not fetch {name} from {owner}/{repo}` に、次のどちらかを続ける（C14）。
+    - 種類が `commit` でも `None` でもなければ、`Refused(f"the tip of {json.dumps(name)} on {owner}/{repo} is not a commit")` を出す。
+    - fetch が失敗したか、制限時間を超えたか、fetch の後も `None` なら、`Refused` を出す。メッセージは、`could not fetch {json.dumps(name)} from {owner}/{repo}` に、次のどちらかを続ける（C14）。
       - 下の復旧のコマンドが実行できる形なら: `; run this in a normal terminal, then run prepare again: <復旧のコマンド>`
-      - 実行できる形でなければ: `; the command has characters that cannot be shown, so fetch refs/heads/{name} from https://github.com/{owner}/{repo}.git in a normal terminal, then run prepare again`
-  - 復旧のコマンド: `git -C <top> fetch --no-tags --no-recurse-submodules https://github.com/<owner>/<repo>.git refs/heads/<name>`。`<top>` と `refs/heads/<name>` は `sh_quote` で包む。
+      - 実行できる形でなければ: `; the command has characters that cannot be shown, so fetch {json.dumps(f"refs/heads/{name}")} from origin in a normal terminal, then run prepare again`
+  - 復旧のコマンド: `git -C <top> fetch --no-tags --no-recurse-submodules origin refs/heads/<name>`（C21）。`<top>` と `refs/heads/<name>` は `sh_quote` で包む。
   - テストの土台: `Base.github_origin(owner="o", repo="r", form="git@github.com:{}/{}.git", ahead=False)`。bare の代役を作り、origin の URL を設定し、`add_env_config` で `url.<bare>.insteadOf=https://github.com/<owner>/<repo>.git` を追加し、bare の代役のパスを返す。`ahead=True` なら、bare の代役の main に、作業リポジトリにないコミットを 1 つ追加する。design 5.7 の例は `https://github.com/` を書き換えるが、テストごとに 1 つのリポジトリだけを差し替えるため、URL 全体を書き換える。
 
 応答の形: 標準出力のバイト列が空でなければ `b"\n"` で終わる。`b"\n"` で分けた各行は、最後のタブで「左の欄」と「ref の欄」に分かれる。末尾の改行がないか、タブのない行があれば、形が違う。ref の欄がちょうど `b"HEAD"` の行だけを、順に並べて UTF-8 として読む。読めなければ、形が違う。ほかの行の中身は読まない。
@@ -632,22 +649,22 @@ git commit -m "feat(codex-handoff): refuse or ignore files that change how histo
 4. GitHub の形なら、`query_default_branch` を呼ぶ。`reason` があれば、未確認で、理由はその `reason` である。
 5. 確認済みなら、`fetch_base` を呼び、計算の基点を先端の SHA にする。`git("-C", top, "symbolic-ref", "-q", "refs/remotes/origin/HEAD")` が `refs/remotes/origin/<手元の名前>` を返し、`<手元の名前>` が GitHub の名前と違えば、注記を作る。ほかの場合は、`git()` が UTF-8 として読めずに `Refused` を出した場合も含めて、注記を作らない（C17）。
 6. 未確認なら、design 5.3 の手順で名前と base を決める。`git("-C", top, "symbolic-ref", "-q", "refs/remotes/origin/HEAD")` が `refs/remotes/origin/` で始まればその後ろを名前とし、ほかの場合は `main` とする。今のスクリプトは `--short` で読むので、design 5.3 に書いた場合に結果が変わる（意図した違い）。名前は、今と同じく `breaks_lines` で確認する。`refs/remotes/origin/<名前>`、`refs/heads/<名前>` の順に探し、見つけた ref の完全な名前を基点にする。どちらもなければ、`--uncommitted` にする。
-7. `history_git` で、基点から HEAD までの先のコミットの数を求め、0 個なら `--uncommitted` にする。0 個でなければ、基点と HEAD の merge-base と、merge-base から作業ツリーまでの一覧を求める。
+7. `history_git` で、基点から HEAD までの先のコミットの数を求め、0 個なら `--uncommitted` にする。0 個でなければ、`merge-base <HEAD> <基点>` の順の引数で merge-base を求め（C22）、merge-base から作業ツリーまでの一覧を求める。
 8. `os.path.lexists(os.path.join(top, <merge-base>))` が真なら、`Refused(f"a path named like the merge base {<merge-base>} is at the top of the work tree; Codex could not run git diff on it")` を出す。
-9. `--base` に渡す値（確認済みなら `<merge-base>`、未確認なら完全な ref 名）を `<値>` として、`git("-C", top, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "<値>@{upstream}")` が `None` でなければ、`Refused(f"an upstream is configured for {<値>}; Codex could compare with it instead")` を出す（C16）。
+9. `--base` に渡す値（確認済みなら `<merge-base>`、未確認なら完全な ref 名）を `<値>` として、`git("-C", top, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "<値>@{upstream}")` が `None` でなければ、`Refused(f"an upstream is configured for {json.dumps(<値>)}; Codex could compare with it instead")` を出す（C16）。
 10. `refuse_rewrites(top)` をもう一度呼ぶ（C5 の 2 回目）。6 と 7 で `--uncommitted` になった場合も、戻り値を返す前に呼ぶ。
 
-`scope` の形（`<M>` は merge-base の SHA、`<T>` は先端の 40 桁、`<ref>` は完全な ref 名、`<n>` は先のコミットの数、`<reason>` は上の 4 つの理由のどれか）:
+`scope` の形は、次の表のとおりである（C19・C20）。記号の意味（`<M>` は merge-base の SHA、`<T>` は先端の 40 桁、`<name>` は引用した default branch の名前、`<ref>` は引用した完全な ref 名、`<n>` は先のコミットの数、`<reason>` は上の 4 つの理由のどれか）:
 
 | 場合 | `scope` |
 | --- | --- |
-| 確認済み・先にコミットがある | `--base <M> (merge base with <owner>/<repo> <name> at <T>, checked on GitHub; <n> commits ahead)` |
-| 確認済み・先にコミットがない | `--uncommitted (no commits ahead of <owner>/<repo> <name> at <T>, checked on GitHub)` |
-| 未確認・先にコミットがある | `--base <ref> (unconfirmed: <reason>; merge base <M> at prepare; the listed changes may differ from what Codex reads; <n> commits ahead)` |
-| 未確認・先にコミットがない | `--uncommitted (unconfirmed: <reason>; no commits ahead of <ref>)` |
-| 未確認・base がない | `--uncommitted (unconfirmed: <reason>; default branch not found; committed changes are not reviewed)` |
+| 確認済み・先にコミットがある | `checked on GitHub: --base <M> (merge base with <owner>/<repo> <name> at <T>; <n> commits ahead)` |
+| 確認済み・先にコミットがない | `checked on GitHub: --uncommitted (no commits ahead of <owner>/<repo> <name> at <T>)` |
+| 未確認・先にコミットがある | `unconfirmed (<reason>): --base <ref> (merge base <M> at prepare; the listed changes may differ from what Codex reads; <n> commits ahead)` |
+| 未確認・先にコミットがない | `unconfirmed (<reason>): --uncommitted (no commits ahead of <ref>)` |
+| 未確認・base がない | `unconfirmed (<reason>): --uncommitted (default branch not found; committed changes are not reviewed)` |
 
-注記があれば、確認済みの 2 つの形の閉じ括弧の前に `; local origin/HEAD points to <手元の名前>` を加える。
+注記があれば、確認済みの 2 つの形の閉じ括弧の前に `; local origin/HEAD points to <引用した手元の名前>` を加える。
 
 `review` の形（`ENV` は `CODEX_GIT_ENV`、`RO` は今の定数）:
 
@@ -665,7 +682,7 @@ git commit -m "feat(codex-handoff): refuse or ignore files that change how histo
 追加するテスト:
 - `test_prepare_confirmed_command`: `github_origin()` と 1 コミット。`command:` の review の部分が確認済み・`--base` の形で、`git fetch` を含まない。`scope:` が表の形で、`<M>` が bare の代役の main と HEAD の merge-base。`changes against the merge base:` に `A\twork.txt`。
 - `test_prepare_confirmed_https_form`: `form="https://github.com/{}/{}"` で、同じく確認済み。
-- `test_prepare_confirmed_keeps_owner_case`: `github_origin(owner="Kado-Ta", repo="Dotfiles")`。`scope:` の行に `Kado-Ta/Dotfiles` と出る。
+- `test_prepare_confirmed_keeps_owner_case`: `github_origin(owner="Kado-Ta", repo="Dotfiles")`。`scope:` の行に `Kado-Ta/Dotfiles` と出る（owner と repo は引用しない）。
 - `test_prepare_confirmed_uncommitted_when_not_ahead`: 先のコミットがない。確認済み・`--uncommitted` の形。
 - `test_prepare_confirmed_fetches_a_missing_tip`: `github_origin(ahead=True)` と 1 コミット。`scope:` の `<T>` が bare の代役の新しい先端で、確認済みになる。
 - 否定テストの表の Task 5 のテスト。`test_prepare_ignores_global_config` は、`GIT_CONFIG_GLOBAL` を、別の bare のリポジトリへの `insteadOf` を書いた一時のファイルにし、`add_env_config` の差し替えは置かない。`test_prepare_rechecks_history_after_computing` は、`merge-base` の呼び出しで、本物の git を呼んだ後に置き換えの ref を作る偽の git を使う。`--uncommitted` の分岐は、`rev-list` の呼び出しで同じことをする偽の git を使い、先のコミットがない状態で確認する。`test_prepare_refuses_a_path_named_like_the_merge_base` は、`github_origin()` と 1 コミットの後、作業ツリーの直下に merge-base の SHA の名前のファイルを置く。`test_prepare_refuses_an_upstream_of_the_base` は、確認済みの merge-base の SHA と、未確認の `refs/heads/main` のそれぞれについて、その文字列をブランチ名とする追跡の設定を書く。
@@ -684,7 +701,7 @@ git commit -m "feat(codex-handoff): refuse or ignore files that change how histo
 
 書き換える既存のテスト（期待値を新しい形にする）:
 - `review_piece`: 先頭に `CODEX_GIT_ENV` と空白を付ける。
-- `test_prepare_review_uncommitted_command`: このテストのリポジトリには origin がなく、main と作業ブランチが同じコミットにある。期待値は `scope: --uncommitted (unconfirmed: no origin URL in the repository config; no commits ahead of refs/heads/main)`。
+- `test_prepare_review_uncommitted_command`: このテストのリポジトリには origin がなく、main と作業ブランチが同じコミットにある。期待値は `scope: unconfirmed (no origin URL in the repository config): --uncommitted (no commits ahead of "refs/heads/main")`。
 - `test_prepare_review_base_when_ahead`・`test_prepare_review_follows_origin_head`: ファイルのパスの origin は GitHub の形でないので、未確認・`refs/remotes/origin/<名前>` の形。
 - `test_prepare_review_local_base_without_origin`: `--base 'refs/heads/main'`。
 - `test_prepare_quotes_words_starting_with_equals`: `refs/remotes/origin/=x` はなく、ローカルのブランチ `=x` だけがあるので、`--base 'refs/heads/=x'`。fetch を含まない。
@@ -722,7 +739,7 @@ git commit -m "feat(codex-handoff): pass the merge base checked on GitHub to cod
 - 受け取るもの（Consumes）: Task 0 の Step 4 の記録の形。
 - 渡すもの（Produces）:
   - 定数 `REVIEW_REQUEST`（下の正規表現）と `UNCOMMITTED_REQUEST`。`UNCOMMITTED_REQUEST` は、Codex 0.178.0 の `prompts/src/review_request.rs` の `UNCOMMITTED_PROMPT` と同じ文字列 `Review the current code changes (staged, unstaged, and untracked files) and provide prioritized findings.` である。Task 0 は `--uncommitted` の回を計測しないので、この文字列はソースから取る。
-  - `parse_review_request(text)` → `("base", sha)`・`("uncommitted",)`・`None`。
+  - `parse_review_request(text)` → merge-base の SHA の文字列・`"uncommitted"`・`None`。
   - `read_record` が返す辞書に `"requests"` を追加する。値は、その記録の内容の項目の文字列の `parse_review_request` の結果のうち、`None` でないもののリスト。
   - `load_runs` は、同じ id の記録のコピー（`.jsonl` と `.jsonl.zst`）の `requests` を合わせる。今の `children` は親の id ごとに子を 1 つだけ持つので、親の id ごとに子のリストを持つ形に変える。最終メッセージは、今と同じく、並べた順で最後の子のものを使う。
   - `load_runs` の review の回の辞書に `"merge_base"` を追加する。値は SHA の文字列・`"unknown"`・`"uncommitted"`。
@@ -801,11 +818,11 @@ git commit -m "feat(codex-handoff): show the merge base Codex used in result"
   2. Claude は、`gh repo view github.com/<owner>/<repo> --json nameWithOwner,isFork,parent,defaultBranchRef` で、今の名前、fork か、親のリポジトリ、default branch を確認する。`nameWithOwner` が `<owner>/<repo>` と違えば、名前を変えたか移したリポジトリなので、人間に聞く。大文字と小文字は区別しない。
   3. PR を探すリポジトリは、origin が fork なら、origin と親のリポジトリの両方、そうでなければ origin のリポジトリにする（C10）。Claude は、リポジトリごとに `gh pr list --repo github.com/<探すリポジトリ> --head <branch> --state open --limit 100 --json number,baseRefName,headRepository,headRepositoryOwner,isCrossRepository` で PR を探し、結果を合わせて C11 のとおりに選ぶ。
   4. `gh` が失敗したら、Claude は推測で進めずに人間に聞く。
-  5. 手動の手順で渡すのは、origin が fork のとき、選んだ PR が fork から出ている（`isCrossRepository` が真）とき、選んだ PR の base が default branch でないとき、人間が別のリポジトリに出すと言ったときの 4 つである。前の 3 つは G5 の 3 つで、最後の 1 つは design 5.6 の G5 の判定の項目にある。
+  5. 手動の手順で渡すのは、origin が fork のとき、選んだ PR が fork から出ている（`isCrossRepository` が真）とき、選んだ PR の base が default branch でないとき、これから作る PR の base が default branch でないとき、人間が別のリポジトリに出すと言ったときの 5 つである。前の 3 つは G5 の 3 つで、後の 2 つは design 5.6 の G5 の判定の項目にある。
 - 3 の節:
   - `prepare` は、Bash ツールの `timeout` を 300000 にして実行すると書く（C3）。
-  - 終了コード 2 の項目に、design 5.4 の表の 7 つの行と、それぞれの Claude の動作を追記する。
-  - `scope:` の項目は、確認済み（`checked on GitHub`）と未確認（`unconfirmed:`）の伝え方にする。未確認なら、Claude は理由と、範囲の表示が範囲とずれうることを伝える。
+  - 終了コード 2 の項目に、design 5.4 の表の行と、それぞれの Claude の動作を追記する。どの場合かは、メッセージの先頭の文で見分けると書く。
+  - `scope:` の項目は、確認済み（`checked on GitHub:` で始まる）と未確認（`unconfirmed (` で始まる）の伝え方にする。未確認なら、Claude は理由と、範囲の表示が範囲とずれうることを伝える。
   - Claude は、`scope:` の行の merge-base を控える。確認済みなら `--base` の後ろの SHA、未確認なら `merge base <M> at prepare` の SHA である。`--uncommitted` のときは控えない。
   - Claude は、`scope:` の行を、1 の節の判定で `gh` から得た値と照合する。PR があれば、PR の base とも照合する。違うか、照合できなければ、Claude はコマンドを渡さずに人間に聞く（design 5.6）。
     - 確認済みなら、`<owner>/<repo> <name>` を照合する。
@@ -818,16 +835,17 @@ git commit -m "feat(codex-handoff): show the merge base Codex used in result"
   - `--uncommitted` で渡した回は、照合しない。
   - 照合で確認するのは、Codex が依頼文に書いた merge-base であることを書く（design 5.5）。
 - 「`/review` と並行するとき」の最初の項目: 今の `gh pr view --json baseRefName` の手順を削除し、1 の節の判定を指す。
-- 「base が default branch でないとき」の節: 手動の手順の 4 つの場合のすべてを、この節で扱う。
-  - fetch と `--base` は C10 のとおりにする。PR の宛先のリポジトリが origin のリポジトリと違えば、fetch は `git fetch --no-tags --no-recurse-submodules 'https://github.com/<宛先の owner>/<宛先の repo>.git' '+refs/heads/<base>:refs/remotes/codex-base/<base>'` で、`--base` は `'refs/remotes/codex-base/<base>'` である。同じなら、fetch は `git fetch --no-recurse-submodules origin '+refs/heads/<base>:refs/remotes/origin/<base>'` で、`--base` は `'refs/remotes/origin/<base>'` である。
-  - 範囲を確認する 3 つのコマンド（`git status --short --untracked-files=all`・`git merge-base <ref> HEAD`・`git diff --no-relative --name-status <merge-base> --`）の `<ref>` も、同じ完全な ref 名にする。`git merge-base` と `git diff` の前に、履歴を固定する環境変数を付ける。Claude は、出た merge-base を控え、6 の節の照合に使う。
+- 「base が default branch でないとき」の節: 手動の手順の 5 つの場合のすべてを、この節で扱う。
+  - fetch と `--base` は C10 のとおりにする。PR の宛先のリポジトリが origin のリポジトリと違えば、fetch は `git fetch --no-tags --no-recurse-submodules 'https://github.com/<宛先の owner>/<宛先の repo>.git' '+refs/heads/<base>:refs/remotes/codex-base/<宛先の owner>/<宛先の repo>/<base>'` で、`--base` は、その取得先の ref である。同じなら、fetch は `git fetch --no-recurse-submodules origin '+refs/heads/<base>:refs/remotes/origin/<base>'` で、`--base` は `'refs/remotes/origin/<base>'` である。
+  - 範囲を確認する 3 つのコマンド（`git status --short --untracked-files=all`・`git merge-base HEAD <ref>`・`git diff --no-relative --name-status <merge-base> --`）の `<ref>` も、同じ完全な ref 名にする。`git merge-base` と `git diff` の前に、履歴を固定する環境変数を付ける。Claude は、出た merge-base を控え、6 の節の照合に使う。AGENTS のファイルを確認するコマンドも書く（C23）。
   - review のコマンドの `codex review` の前に、履歴を固定する環境変数を付ける。
-- 「失敗したとき」の節: 終了コード 2 の 7 つの場合の行き先を、3 の節を指して 1 行ずつ書く。
+- 「失敗したとき」の節: 終了コード 2 の場合の行き先として、3 の節を指す。
 
 `claude/skills/commit-staged-pr/SKILL.md` で変えること:
 
 - 手順 3 の `gh pr list --head <branch> --state all --json number,state,url` を、codex-handoff の SKILL.md の 1 の節の判定の手順 1〜3 と同じく、探すリポジトリを `--repo` で明示し、`--limit 100` を付け、`headRepository` と `headRepositoryOwner` で絞り込む形にする（T11・C10）。絞り込んだ後は、今の表のとおりに状態で判定する。C11 の件数の規則は、開いている PR にだけ適用する。`--state all` と、`state`・`url` の項目は変えない。閉じた PR とマージした PR も、ブランチを決める表の判定に使うためである。
-- 手順 5 の Codex の項目: 「渡すコマンドは、default branch を取り直してから `--base` で読ませる形になる」と、「`prepare` の `scope:` が `--base origin/<PR の base>` でないとき」の 2 か所を書き直す。新しい形では、Claude は、`scope:` の行が確認済みで、`<owner>/<repo> <name>` が PR の宛先のリポジトリと PR の base に一致するかを照合する。
+- 手順 5 の Codex の項目: 「渡すコマンドは、default branch を取り直してから `--base` で読ませる形になる」と、「`prepare` の `scope:` が `--base origin/<PR の base>` でないとき」の 2 か所を書き直す。新しい形では、Claude は、`scope:` の行が確認済みで、`<owner>/<repo> <name>` が PR の宛先のリポジトリと PR の base に一致するかを照合する。一致しなければ手動の手順で渡し、`--uncommitted` ならコマンドを渡さずに人間に伝える。
+- フェーズ 2 の手順 2 と「要確認（3）」の行の PR の探し方も、手順 3 と同じ方法にする。
 
 `.claude/rules/CLAUDE_CONFIG.md` の codex-handoff の節で変えること:
 
@@ -876,4 +894,4 @@ git commit -m "docs(KAD-142): record the implementation checks"
 
 ## 受容するリスク
 
-design の [7 章](design.md#residual-risks) の R1〜R4 のとおり。詳細は Linear の KAD-142 のコメントにある。この plan で新しく受容するリスクは加えない。plan の challenge で見つかった経路は、この plan の Task で直すか、design に意図した違いとして書いた。
+design の [7 章](design.md#residual-risks) の R1〜R5 のとおり。詳細は Linear の KAD-142 のコメントにある。この plan で新しく受容するリスクは加えない。plan の challenge で見つかった経路は、この plan の Task で直すか、design に意図した違いとして書いた。
