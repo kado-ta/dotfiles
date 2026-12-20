@@ -469,7 +469,7 @@ gstack の新しいバージョンがあるかを確認するだけなら、zsh 
 | `hooks/gh-read-token.sh`         | SessionStart                                       | sandbox 内の Bash に、作業中のリポジトリの owner 用の読み取り専用トークンを `GH_TOKEN` として渡す。git の資格情報ヘルパー（`gh-read-credential.sh`）も設定する                                                                                                                                      |
 | `hooks/compact-language.sh`      | PreCompact・SessionStart（compact）                | 圧縮の要約を日本語で書かせ（PreCompact）、圧縮の後に返答の言語の要点を再度追加する（SessionStart）。決まった文だけを出し、入力と git を使わない。登録は `\|\| true` で、失敗しても圧縮をブロックしない。PreCompact の文の項目は `CLAUDE.md` の Compaction policy のコピーで、`check-repo.py` の `compaction-policy` が照合する。main を取り込んだら、新しいセッションで確認する（動いているセッションにも効きうる） |
 
-このほか、入力待ちや応答完了の通知、PR 作成時の URL 表示などのフックを `settings.json` に直接記述している。ステータスライン（`scripts/statusline.sh`）は、カレントディレクトリ・ブランチ・コンテキスト使用率・利用上限の使用率・モデル・effort を表示する。
+このほか、入力待ちや応答完了の通知、PR 作成時の URL 表示などのフックを `settings.json` に直接記述している。ステータスライン（`scripts/statusline.sh`）は、カレントディレクトリ・ブランチ・コンテキスト使用率・利用上限の使用率（90% 以上ではリセット日時も）・セッションの推定費用・モデル・effort を表示する。推定費用は Claude Code が定価で計算した値で、請求額でも usage credits の残高でもない。残高は、Claude Code がステータスラインに渡さないので表示できない。`/usage-credits` で開く claude.ai の画面で確認する。
 
 `validate-command.sh` と `protect-main-branch.sh` は、jq が動かないなどでコマンドを検査できないときもブロックする。この状態では Bash ツールがすべてブロックされるので、メッセージに従って Claude Code を再起動するか、人間が mise の設定の全体を確認してから `mise trust <ファイル>` を実行する。
 

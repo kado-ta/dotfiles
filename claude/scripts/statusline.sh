@@ -1,8 +1,10 @@
 #!/bin/bash
-# Status line displaying: cwd ⎇ branch | ctx% | 5h% | 7d% | model | effort
+# Status line displaying: cwd ⎇ branch | ctx% | 5h% | 7d% | cost | model | effort
 # Percent segments (ctx / 5h / 7d) use threshold colors;
 # cwd / branch / model / effort use fixed colors.
 # Branch is shown only when the current directory is inside a git repository.
+# 5h / 7d also show their reset time at 90% or more.
+# Cost is Claude Code's list-price estimate for the session, not the amount billed.
 
 input=$(cat)
 
@@ -15,12 +17,15 @@ MAGENTA=$'\033[35m'
 BLUE=$'\033[34m'
 RESET=$'\033[0m'
 
-IFS=$'\x1f' read -r DIR CTX FIVE_H WEEK MODEL EFFORT < <(
+IFS=$'\x1f' read -r DIR CTX FIVE_H FIVE_H_RESET WEEK WEEK_RESET COST MODEL EFFORT < <(
     printf '%s' "$input" | jq -r '[
         (.workspace.current_dir // ""),
         (.context_window.used_percentage // "" | tostring | split(".")[0]),
         (.rate_limits.five_hour.used_percentage // "" | tostring | split(".")[0]),
+        (.rate_limits.five_hour.resets_at // "" | tostring | split(".")[0]),
         (.rate_limits.seven_day.used_percentage // "" | tostring | split(".")[0]),
+        (.rate_limits.seven_day.resets_at // "" | tostring | split(".")[0]),
+        (.cost.total_cost_usd // "" | tostring),
         (.model.display_name // ""),
         (.effort.level // "")
     ] | join("\u001f")'
@@ -45,6 +50,13 @@ pick_color() {
     else printf '%s' "$GREEN"; fi
 }
 
+reset_suffix() {
+    local pct="$1" resets_at="$2"
+    if [[ "$pct" =~ ^[0-9]+$ && "$resets_at" =~ ^[0-9]+$ ]] && [ "$pct" -ge 90 ]; then
+        /bin/date -r "$resets_at" '+ (%m/%d %H:%M)'
+    fi
+}
+
 SEP=" │ "
 if [ -n "$GIT_BRANCH" ]; then
     parts=("${CYAN}${SHORT_DIR} ⎇ ${GIT_BRANCH}${RESET}")
@@ -59,11 +71,15 @@ else
 fi
 
 if [ -n "$FIVE_H" ]; then
-    parts+=("5h $(pick_color "$FIVE_H")${FIVE_H}%${RESET}")
+    parts+=("5h $(pick_color "$FIVE_H")${FIVE_H}%${RESET}$(reset_suffix "$FIVE_H" "$FIVE_H_RESET")")
 fi
 
 if [ -n "$WEEK" ]; then
-    parts+=("7d $(pick_color "$WEEK")${WEEK}%${RESET}")
+    parts+=("7d $(pick_color "$WEEK")${WEEK}%${RESET}$(reset_suffix "$WEEK" "$WEEK_RESET")")
+fi
+
+if [ -n "$COST" ]; then
+    parts+=("$(printf '$%.2f' "$COST")")
 fi
 
 if [ -n "$MODEL" ]; then
