@@ -407,6 +407,9 @@ def verify_not_default_branch(d: Decision, control: Path) -> None:
     大文字・小文字だけが違う名前も同じブランチとみなす（PROTECTED と同じ）。
     """
     try:
+        # control を空のリポジトリにしてから問い合わせる。リポジトリでない場所で動かすと、git は上の階層の
+        # リポジトリを探し、その設定（URL の書き換えなど）を読む。ほかの呼び出しも、自分で作った空のリポジトリで動く。
+        git(control, "init", "--quiet", "--bare", "--template=", ".")
         cp = run(control, "ls-remote", "--symref", "--", remote_url(d.slug), "HEAD",
                  timeout=PUSH_TIMEOUT, control=control)
     except (OSError, ValueError, subprocess.TimeoutExpired):

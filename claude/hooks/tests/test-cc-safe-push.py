@@ -777,6 +777,16 @@ class DefaultBranchTests(RemoteCheckBase):
         self.assert_not_pushed(self.approve_and_execute(self.init), before, policy.EXIT_DENIED,
                                "DENIED: protected destination branch: Develop (the default branch on GitHub)")
 
+    def test_default_branch_match_ignores_case_on_the_remote_side(self):
+        # 上と逆向き。GitHub から読んだ名前の casefold() も効くことを確かめる。Develop は dest だけに作る。
+        self.publish(self.init, "refs/heads/Develop")
+        self.set_default("refs/heads/Develop")
+        local_git(self.repo, "switch", "-q", "-c", "develop")
+        self.commit("feature")
+        before = self.dest_refs()
+        self.assert_not_pushed(self.approve_and_execute(self.init), before, policy.EXIT_DENIED,
+                               "DENIED: protected destination branch: develop (the default branch on GitHub)")
+
     def test_undetermined_default_branch_is_denied(self):
         self.publish(self.init)
         self.commit("feature")
@@ -787,6 +797,20 @@ class DefaultBranchTests(RemoteCheckBase):
                 before = self.dest_refs()
                 self.assert_not_pushed(self.approve_and_execute(self.init), before, policy.EXIT_DENIED,
                                        "DENIED: " + self.UNDETERMINED)
+
+    def test_retry_after_undetermined_default_branch_needs_no_new_review(self):
+        # crit-review のスキルは、GitHub の設定が直れば、レビューを開き直さずに再実行できると案内する。
+        # 拒否のときに承認の記録が消えないことを確かめる。
+        self.publish(self.init)
+        head = self.commit("feature")
+        local_git(self.dest, "update-ref", "--no-deref", "HEAD", self.init)
+        before = self.dest_refs()
+        self.assert_not_pushed(self.approve_and_execute(self.init), before, policy.EXIT_DENIED,
+                               "DENIED: " + self.UNDETERMINED)
+        self.set_default("refs/heads/main")
+        rc, output = self.execute_here()
+        self.assertEqual(rc, 0, output)
+        self.assertEqual(local_git(self.dest, "rev-parse", "refs/heads/feature/demo"), head)
 
     def test_only_one_symref_line_for_head_is_accepted(self):
         sha = self.SHA
@@ -876,6 +900,20 @@ class DefaultBranchTests(RemoteCheckBase):
         rc, output = self.approve_and_execute(self.init)
         self.assertEqual(rc, 0, output)
         self.assertEqual(local_git(self.dest, "rev-parse", "refs/heads/feature/demo"), head)
+
+    def test_default_branch_query_ignores_a_repository_above_it(self):
+        # 一時ディレクトリの上の階層にリポジトリがあっても、その設定（URL の書き換え）で問い合わせ先を変えさせない。
+        # 書き換え先の other の既定のブランチは main なので、設定を読むと、既定のブランチへの push が通ってしまう。
+        self.publish(self.init, "refs/heads/feature/demo")
+        self.set_default("refs/heads/feature/demo")
+        local_git(self.repo, "push", "-q", str(self.other), f"{self.init}:refs/heads/main")
+        local_git(self.other, "symbolic-ref", "HEAD", "refs/heads/main")
+        subprocess.run(["git", "init", "-q", str(self.caches)], check=True)
+        local_git(self.caches, "config", f"url.{self.other}.insteadOf", str(self.dest))
+        self.commit("feature")
+        before = self.dest_refs()
+        self.assert_not_pushed(self.approve_and_execute(self.init), before, policy.EXIT_DENIED,
+                               "DENIED: protected destination branch: feature/demo (the default branch on GitHub)")
 
     def test_similar_names_are_pushed(self):
         self.publish(self.init, "refs/heads/x/HEAD")
