@@ -60,7 +60,7 @@ disable-model-invocation: true
    S<番号>: <名前>（epic: <epic.md のパス>）
    - 目的:
    - 範囲 / 範囲外:
-   - 前提にする契約と決定:（epic の節・ADR・spec）
+   - 前提にする契約と決定:（epic のセクション・ADR・spec）
    - 前のスライスからの変化:（なければ「なし」）
    - このスライスで決めること:（なければ「なし」）
    - 規模とリスク:（SKILL_ROUTING での判定。epic の見込みと違えば理由）

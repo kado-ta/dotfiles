@@ -7,7 +7,7 @@
 
 - 「自動」は Claude が自分で起動するスキル。「明示」はユーザーが入力したときだけ動くスキル（pstack など）で、Claude は場面が合えば提案する。
 - 高リスクは、認証認可、DB スキーマ・既存データ、公開 API・OpenAPI、インフラ・Terraform、Claude Code の sandbox・フック・権限の設定、共通基盤、本番のデータ、元に戻せない操作。1 行の変更でも該当する。
-- 今のブランチの変更では、Codex のレビューを、表の行に Codex がなくても、グローバルの CLAUDE.md の Cross-model review (Codex) の条件で提案する。今のブランチ以外の PR には使わない（CLAUDE.md の Tools 節）。
+- 今のブランチの変更では、Codex のレビューを、表の行に Codex がなくても、グローバルの CLAUDE.md の Cross-model review (Codex) の条件で提案する。今のブランチ以外の PR には使わない（CLAUDE.md の Tools セクション）。
 - スキル・エージェント・コマンドの名前はコード書式で書く。提供元（superpowers、gstack、pstack など）の名前は書式を付けない。
 
 <a name="toc"></a>
@@ -49,7 +49,7 @@
 | 今のブランチ以外の PR のレビュー | `/code-review medium <PR の URL>`（チェックアウトしない）     | 全体が要るときは人間が読む（`ultra` は Claude のアカウントに GitHub を接続するので使わない）                                    | 作者を問わない。ローカルに取り込まず、指摘だけで直さない           | `--comment`・`--fix`。今のブランチを見る `/review`・`/security-review`・Codex・`interrogate`            |
 | E2E・ブラウザ QA                 | Playwright MCP（Claude が操作して調べる）                     | `@playwright/test`（繰り返す確認。人間か CI が実行する）                                                                        | 動く環境がある（サーバーはユーザーが起動する）                     | `/qa`（無効）                                                                                           |
 | 技術選定・PoC                    | Claude の調査（WebFetch）。公式ドキュメントを 2 件以上か長い文書で読むときは `docs-researcher` | `anthropic-skills:deep-research`、`/pstack:arena`（明示）                                                                       | 候補が複数ある                                                     | 答えが公式ドキュメントで決まる                                                                          |
-| PR 作成・リリース                | CLAUDE.md の Git 節、`/commit-staged-pr`                      | `/crit-review`（push の前に必須）                                                                                               | —                                                                  | `/gstack-ship`（無効）、`finishing-a-development-branch` の push                                        |
+| PR 作成・リリース                | CLAUDE.md の Git / GitHub セクション、`/commit-staged-pr`     | `/crit-review`（push の前に必須）                                                                                               | —                                                                  | `/gstack-ship`（無効）、`finishing-a-development-branch` の push                                        |
 | クローズアウト（dotfiles）       | `close-out`                                                   | `/crit-review`（push の前に必須）                                                                                               | 機能の PR がすべてマージされた後                                   | マージの前（`finishing-a-development-branch`）、ステージした変更の PR（`/commit-staged-pr`）            |
 | ドキュメント作成                 | 通常の編集（DOCUMENTS.md に従う）                             | `ja-doc-writing`（日本語で書くとき。自動）                                                                                      | —                                                                  | —                                                                                                       |
 | Claude Code の設定改善           | `/claude-code-setup:claude-automation-recommender`            | `superpowers:writing-skills`、`/update-config`                                                                                  | 何を自動化するか知りたい                                           | 設定 1 行の変更                                                                                         |
