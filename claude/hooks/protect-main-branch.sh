@@ -122,6 +122,25 @@ main() {
   INPUT=$(cat)
   COMMAND=$(echo "$INPUT" | jq -r '.tool_input.command // empty')
 
+  check_command
+
+  # word は引用符が対の commit、value は -c・-C の値、call は書き換える git commit の呼び出し。行末の `\\` は継続ではない
+  local word="(commit|\"commit\"|'commit')"
+  local value="([^[:space:]\"';&|]|\"[^\"]*\"|'[^']*')+"
+  local options="([[:space:]]+(-[Cc][[:space:]]+$value|-[^[:space:];&|]+))*[[:space:]]+"
+  local call="(^|[[:space:];&|(\`])([^[:space:]\"'=;&|()]*/)?\\\\?git($options)$word([[:space:]]|\$)"
+  local original="$COMMAND"
+  COMMAND=$(echo "$INPUT" | jq -r '.tool_input.command // empty | split("\\\\") | map(split("\\\n") | join("")) | join("\\\\")' |
+    sed -E -e "s/([[:space:]]$word)([;&|)\`<>])/\\1 \\3/g" -e "s#$call#\\1git\\3commit\\8#g" -e 's/&git/\& git/g')
+  if [ "$COMMAND" = "$original" ] || ! matches "$call"; then
+    exit 0
+  fi
+  check_command
+}
+
+# COMMAND が保護するブランチへのコミットならブロックする。main は、元のコマンドと、`\git`・パスで指定した git・
+# 引用符で囲んだ commit などをふつうの git commit に書き換えたコマンドの 2 回、これを呼ぶ。
+check_command() {
   # git commit コマンドだけを検査する（`git -C <path> commit` の形も含む）
   # commit の文字列がなくても、エイリアス経由のコミットがありうるので、git を含むコマンドは下で解析する。
   COMMIT_TEXT=1
@@ -129,7 +148,7 @@ main() {
   if ! matches '(^|\s|&&|\||\;|\(|`)git(\s+\S+)*\s+commit(\s|$|[;&|)`])'; then
     COMMIT_TEXT=0
     if ! matches '(^|\s|&&|\||\;|\(|`)git\s'; then
-      exit 0
+      return 0
     fi
   fi
 
@@ -141,7 +160,7 @@ main() {
   CWD="${CWD:-${CLAUDE_PROJECT_DIR:-}}"
 
   if [ -z "$CWD" ]; then
-    exit 0
+    return 0
   fi
 
   # すべての git commit の呼び出しについて、それより前の `cd <dir>` コマンドと、その呼び出しの
@@ -267,7 +286,7 @@ main() {
 
   # commit の文字列もエイリアス経由のコミットもなければ、検査しない
   if [ "$COMMIT_TEXT" -eq 0 ] && [ ${#TARGETS[@]} -eq 0 ]; then
-    exit 0
+    return 0
   fi
 
   # 解決した対象に加えて、フックの cwd も常に検査する。これにより、コマンドを誤って解析しても
@@ -290,7 +309,7 @@ main() {
     fi
   done
 
-  exit 0
+  return 0
 }
 
 # 想定外の失敗（jq が壊れている、未定義の変数など）で終了コードが 0 と 2 以外になると、フックの失敗として
