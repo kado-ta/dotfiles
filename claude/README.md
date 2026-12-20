@@ -63,9 +63,9 @@ Claude Code の設定を管理するディレクトリ。`setup.sh` で `~/.clau
 
 最初にインストールするときは `setup.sh` を使い、インストールした後に gstack・プラグイン・crit の CLI を更新するときは `update-skills.sh` を使う。`setup.sh` はインストール済みのプラグインと gstack をスキップするので、更新には使えない。
 
-人間は、場面ごとに、次の表の節を左から順に行う。
+人間は、場面ごとに、次の表のセクションを左から順に行う。
 
-| 場面 | 行う節 |
+| 場面 | 行うセクション |
 | --- | --- |
 | 新しい Mac にインストールする | [前提: Claude Code のバージョン](#setup-version) → [新規セットアップ](#setup-new) → [インストールされたコミットの確認方法](#marketplace-pins-verify) → `op`（`bin/.Brewfile` の `1password-cli`）をインストールした後に [Claude Code を更新した後の確認](#setup-claude-code-update) |
 | `~/dotfiles` で `git pull` する | [前提: Claude Code のバージョン](#setup-version) |
@@ -91,9 +91,9 @@ Claude Code の設定を管理するディレクトリ。`setup.sh` で `~/.clau
 
 ### Claude Code を更新した後の確認
 
-人間は、新しい Mac で `op`（1Password の CLI）をインストールした後と、Claude Code を新しいバージョンに更新したときに、Mac ごとに、`~/dotfiles` で新しいセッションを始め、Claude にこの節の確認を頼む。この確認で、Claude は、`op` を起動せずに、`op` が 1Password のアプリに接続するときに探す名前を、sandbox の中から探せないことを確認する。確認の結果は、確認したセッションを動かす Claude Code にだけ当てはまる。VS Code の拡張機能とデスクトップアプリの Claude は、ターミナルの `claude` とは別の Claude Code を持ち、バージョンも更新の経路も別である。そのため、それらで Claude Code を使う場合、人間は、それぞれのセッションでもこの確認を頼む。理由は [.claude/rules/CLAUDE_CONFIG.md](../.claude/rules/CLAUDE_CONFIG.md#op-cli) にある。
+人間は、新しい Mac で `op`（1Password の CLI）をインストールした後と、Claude Code を新しいバージョンに更新したときに、Mac ごとに、`~/dotfiles` で新しいセッションを始め、Claude にこのセクションの確認を頼む。この確認で、Claude は、`op` を起動せずに、`op` が 1Password のアプリに接続するときに探す名前を、sandbox の中から探せないことを確認する。確認の結果は、確認したセッションを動かす Claude Code にだけ当てはまる。VS Code の拡張機能とデスクトップアプリの Claude は、ターミナルの `claude` とは別の Claude Code を持ち、バージョンも更新の経路も別である。そのため、それらで Claude Code を使う場合、人間は、それぞれのセッションでもこの確認を頼む。理由は [.claude/rules/CLAUDE_CONFIG.md](../.claude/rules/CLAUDE_CONFIG.md#op-cli) にある。
 
-この節で使う語:
+このセクションで使う語:
 
 - Mach のサービス: macOS のプロセスが、名前で探して接続するプロセス間通信の相手。`op` は、1Password のアプリが立てる Mach のサービス `2BUA8C4S2C.com.1password.browser-helper` を探して、アプリに接続する。
 - 退行: Claude Code の新しいバージョンの sandbox が、この Mach のサービスを探すことを許すようになった状態。
@@ -154,7 +154,7 @@ Claude は、次の表を上の行から順に照合し、最初に該当した�
 
 `ruby-lsp` プラグインは、LSP サーバーを含まない。人間は、`ruby-lsp` gem を別途インストールし、PATH に追加する。
 
-`setup.sh` は、サードパーティのマーケットプレイスのプラグイン（`crit`・`understand-anything`・`pstack`・egm）をインストールしない。egm は試行中である（[KAD-6 の plan](../docs/work/20261207_KAD-6_egm-review/plan.md)）。`settings.json` は、これらのマーケットプレイスをコミットの SHA に固定して宣言し、`enabledPlugins` で有効にしている。そのため、セッションが始まった後に、Claude Code が clone してインストールする見込みである。この見込みは公式ドキュメントの記載によるもので、新しい Mac では確認していない。人間は、`setup.sh` の後に、[インストールされたコミットの確認方法](#marketplace-pins-verify)で確認する。確認が終わるまでの扱いは、その節の手順 5 の後にある。
+`setup.sh` は、サードパーティのマーケットプレイスのプラグイン（`crit`・`understand-anything`・`pstack`・egm）をインストールしない。egm は試行中である（[KAD-6 の plan](../docs/work/20261207_KAD-6_egm-review/plan.md)）。`settings.json` は、これらのマーケットプレイスをコミットの SHA に固定して宣言し、`enabledPlugins` で有効にしている。そのため、セッションが始まった後に、Claude Code が clone してインストールする見込みである。この見込みは公式ドキュメントの記載によるもので、新しい Mac では確認していない。人間は、`setup.sh` の後に、[インストールされたコミットの確認方法](#marketplace-pins-verify)で確認する。確認が終わるまでの扱いは、そのセクションの手順 5 の後にある。
 
 <a name="setup-new-existing"></a>
 
@@ -195,7 +195,7 @@ mise run claude:update
 
 gstack の新しいバージョンがあるかを確認するだけなら、zsh の `gstack-upgrade --check` を使う。
 
-`ref` を変えた PR がマージされた後は、人間は、[インストールされたコミットの確認方法](#marketplace-pins-verify) を終えるまで、`update-skills.sh` を実行しない。理由は、その節の手順 5 の後にある。
+`ref` を変えた PR がマージされた後は、人間は、[インストールされたコミットの確認方法](#marketplace-pins-verify) を終えるまで、`update-skills.sh` を実行しない。理由は、そのセクションの手順 5 の後にある。
 
 <a name="setup-update-skipped"></a>
 
@@ -575,7 +575,7 @@ git diff --no-index -- claude/hooks/vault/check_note.py "$new"
 
 ### Playwright MCP
 
-[Playwright MCP](https://github.com/microsoft/playwright-mcp) を `playwright` で登録する。使い分けは `CLAUDE.md` の Tools 節にある。経緯と受容したリスクは [plan](../docs/work/20261118_playwright-mcp/plan.md#decisions) にある。
+[Playwright MCP](https://github.com/microsoft/playwright-mcp) を `playwright` で登録する。使い分けは `CLAUDE.md` の Tools セクションにある。経緯と受容したリスクは [plan](../docs/work/20261118_playwright-mcp/plan.md#decisions) にある。
 
 | 項目                      | 値                                                                                | 理由                                                                                                                                        |
 | ------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -589,7 +589,7 @@ git diff --no-index -- claude/hooks/vault/check_note.py "$new"
 | `PLAYWRIGHT_MCP_HEADLESS` | 既定は `true`                                                                     | ウィンドウを出さない。`--headless` 引数は環境変数より優先されて切り替えられなくなるので使わない                                             |
 | `env.PATH`                | mise のグローバル設定の Node.js                                                   | 上の `${NODE_BIN}` の理由                                                                                                                   |
 
-MCP サーバーは sandbox の外で、ユーザーの権限で動く。sandbox の denyWrite・denyRead、Edit・Write の規則、ネットワークのプロキシは効かない。そのため、次をブロックしている。定義（`mcp/playwright.json`）があるあいだは、`check-repo.py` の `playwright-mcp` が、これらがあることを確認する。
+MCP サーバーは sandbox の外で、ユーザーの権限で動く。sandbox の denyWrite・denyRead、Edit・Write のルール、ネットワークのプロキシは効かない。そのため、次をブロックしている。定義（`mcp/playwright.json`）があるあいだは、`check-repo.py` の `playwright-mcp` が、これらがあることを確認する。
 
 - `settings.json` の `permissions.deny`: `mcp__playwright__browser_run_code_unsafe`（Node のプロセスで任意のコードが動く。オプションでは無効にできない）と `mcp__playwright__browser_file_upload`（プロジェクトのファイルをページに送れる）。
 - フック `hooks/guard-playwright-mcp.sh`: `filename` 引数（相対パスはプロジェクトのルートから解決され、プロジェクトの中のどこにでも書ける）と、`paths` 引数（`browser_drop` などがローカルのファイルをページに渡す）。`browser_drop` は `data`（テキスト）なら使える。`url` が Crit のポートを指す呼び出しもブロックする（ブラウザは localhost に届くので、開けば人間の承認を偽造できる）。`url` が `file:` で始まる呼び出しもブロックする（Playwright MCP の `file:` の拒否は、Node が解析できる URL にしか効かない）。
@@ -646,14 +646,14 @@ headless のブラウザをブロックするサイトもある（login.salesfor
 Linear と Notion は、claude.ai のコネクタ（Claude Code ではツール名 `mcp__claude_ai_Linear__*`・`mcp__claude_ai_Notion__*`）だけで接続する。`claude mcp add`・`.mcp.json`・プラグインでは追加しない。同じ URL のサーバーはコネクタより先に使われてツール名が変わり、deny が効かなくなるため。公式のマーケットプレイスの `linear` と `notion` のプラグイン、`notion-workspace-plugin` はインストールしない。ほかのプロジェクトの `.mcp.json` に Linear や Notion のサーバーがあっても承認しない。名前が `claude.ai` か `claude_ai` で始まるサーバー（コネクタに似た名前）の承認を求められたときも、承認しない。設計の理由は [.claude/rules/CLAUDE_CONFIG.md](../.claude/rules/CLAUDE_CONFIG.md#connector-mcp)、経緯は [KAD-25 の plan](../docs/work/20261202_KAD-25_linear-mcp-guard/plan.md) と [KAD-20 の design](../docs/work/20261208_KAD-20_notion-mcp/design.md) にある。
 
 - フック `hooks/guard-connector-mcp.sh`: コネクタごとの表に従い、読み取りの 39 個（Linear）と 27 個（Notion）だけは何も返さずに Claude Code の通常の判定に渡し、拒否の名前と、表示できない・確認できない入力はブロックし、それ以外については人間に許可を求める。区分は [research-linear-tools.md](../docs/work/20261202_KAD-25_linear-mcp-guard/research-linear-tools.md#classification) と [research-notion-tools.md](../docs/work/20261208_KAD-20_notion-mcp/research-notion-tools.md#classification) にある。`claude -p` など確認に答える人がいないセッションでは、読み取りは下の allow で動き、書き込みは拒否される見込み（確認していない）。
-- `settings.json` の `permissions.allow` の 66 個: フックの読み取りの表と同じ名前を、コネクタの完全な名前（`mcp__claude_ai_Linear__get_issue` など）で 1 つずつ置く。フックが何も返さない読み取りを、この規則が承認する。default モードでも確認が出ず、auto mode でも判定に回らない。ユーザー設定なので、その Mac のすべてのプロジェクトで効き、読み取りの引数（検索の語・ID・URL）には、そのプロジェクトの内容が入りうる（送り先は claude.ai で接続したワークスペース）。サーバー全体（`mcp__claude_ai_Notion`）やワイルドカードにしないのは、フックの登録が削除されたときに、書き込みまで確認なしで動かないため。名前は大文字・小文字を区別して照合され、allow があってもフックの確認は残る（2026-12-12、Claude Code 2.1.339 のターミナルの対話のセッションで確認した）。`claude -p`・サブエージェント・IDE・Remote Control でも同じ規則が効く見込みだが、確認していない。
+- `settings.json` の `permissions.allow` の 66 個: フックの読み取りの表と同じ名前を、コネクタの完全な名前（`mcp__claude_ai_Linear__get_issue` など）で 1 つずつ置く。フックが何も返さない読み取りを、このルールが承認する。default モードでも確認が出ず、auto mode でも判定に回らない。ユーザー設定なので、その Mac のすべてのプロジェクトで効き、読み取りの引数（検索の語・ID・URL）には、そのプロジェクトの内容が入りうる（送り先は claude.ai で接続したワークスペース）。サーバー全体（`mcp__claude_ai_Notion`）やワイルドカードにしないのは、フックの登録が削除されたときに、書き込みまで確認なしで動かないため。名前は大文字・小文字を区別して照合され、allow があってもフックの確認は残る（2026-12-12、Claude Code 2.1.339 のターミナルの対話のセッションで確認した）。`claude -p`・サブエージェント・IDE・Remote Control でも同じルールが効く見込みだが、確認していない。
 - `settings.json` の `permissions.deny` の 5 つ: Linear の `mcp__claude_ai_Linear__merge_diff`・`submit_diff_review`・`update_diff`（GitHub の PR のマージ・承認・文面の変更とクローズに該当する）と、Notion の `mcp__claude_ai_Notion__notion-spawn-session`・`notion-send-message-to-session`（Notion AI のエージェントの起動と指示。起動したエージェントのその後の書き込みは、このフックを通らない）。フックも、どのサーバーの同じ名前でもブロックする。
-- `check-repo.py` の `connector-mcp`: フックの登録と deny、Linear と Notion のツールにマッチするほかの PreToolUse のフックと PermissionRequest のフックがないこと（ほかのフックの matcher は、完全一致の一覧か、サーバー名に `linear` も `notion` も含まない `mcp__<サーバー>__.*` だけを許可する）、dotfiles の定義（`mcp/*.json` の中身とファイル名、リポジトリのルートの `.mcp.json`、`settings.json` の `enabledPlugins`）に `linear`・`notion` という文字列がないことを確認する。`permissions.deny` の 5 つがフックの拒否の一覧（`LINEAR_DENY`・`NOTION_DENY`）と一致することも確認する。`permissions.allow` の各項目が、フックの読み取りの表（`LINEAR_READ`・`NOTION_READ`）の名前にコネクタの接頭辞を付けたもの（集合として完全一致）か、組み込みのツールの規則の形（`mcp` で始まらない英数字のツール名だけか、それに続けて空でない括弧の中身。`Read`・`Bash(gh *)` など）であることも確認する。ほかのサーバーの MCP の規則、ワイルドカード、サーバー全体、表記違い（大文字・小文字、空白、見えない文字、全角）、プラグインの接頭辞は失敗する。組み込みのツールの規則は形だけを見て、名前や広さは見ない。表の名前が単一のツール名の形（`[a-z][a-z0-9_-]*`）であること、読み取りの表の名前が同じ製品の確認・拒否の表にないこと、設定の型も確認する。失敗の文の「has」の規則は削除すれば直る。「lacks」の規則は、allow に追加する前に、その名前を読み取りに区分してよいかをフックの表と research で確認する（表に書き込みが紛れたときも、追加せよという文が出る）。スキルの frontmatter（`claude/skills/*/SKILL.md` と `.claude/skills/*/SKILL.md`）に `hooks` を書くと失敗する（スキルのフックも Linear・Notion のツールで動きうるため。フックは `settings.json` に登録する）。この判定は行の形で見るので、YAML のすべての書き方は検出しない。ほかのプロジェクトの `.mcp.json` と `~/.claude.json` の登録は見ない。
+- `check-repo.py` の `connector-mcp`: フックの登録と deny、Linear と Notion のツールにマッチするほかの PreToolUse のフックと PermissionRequest のフックがないこと（ほかのフックの matcher は、完全一致の一覧か、サーバー名に `linear` も `notion` も含まない `mcp__<サーバー>__.*` だけを許可する）、dotfiles の定義（`mcp/*.json` の中身とファイル名、リポジトリのルートの `.mcp.json`、`settings.json` の `enabledPlugins`）に `linear`・`notion` という文字列がないことを確認する。`permissions.deny` の 5 つがフックの拒否の一覧（`LINEAR_DENY`・`NOTION_DENY`）と一致することも確認する。`permissions.allow` の各項目が、フックの読み取りの表（`LINEAR_READ`・`NOTION_READ`）の名前にコネクタの接頭辞を付けたもの（集合として完全一致）か、組み込みのツールのルールの形（`mcp` で始まらない英数字のツール名だけか、それに続けて空でない括弧の中身。`Read`・`Bash(gh *)` など）であることも確認する。ほかのサーバーの MCP のルール、ワイルドカード、サーバー全体、表記違い（大文字・小文字、空白、見えない文字、全角）、プラグインの接頭辞は失敗する。組み込みのツールのルールは形だけを見て、名前や広さは見ない。表の名前が単一のツール名の形（`[a-z][a-z0-9_-]*`）であること、読み取りの表の名前が同じ製品の確認・拒否の表にないこと、設定の型も確認する。失敗の文の「has」のルールは削除すれば直る。「lacks」のルールは、allow に追加する前に、その名前を読み取りに区分してよいかをフックの表と research で確認する（表に書き込みが紛れたときも、追加せよという文が出る）。スキルの frontmatter（`claude/skills/*/SKILL.md` と `.claude/skills/*/SKILL.md`）に `hooks` を書くと失敗する（スキルのフックも Linear・Notion のツールで動きうるため。フックは `settings.json` に登録する）。この判定は行の形で見るので、YAML のすべての書き方は検出しない。ほかのプロジェクトの `.mcp.json` と `~/.claude.json` の登録は見ない。
 
 許可の画面の見方:
 
 - 許可の画面は、フックの欄を約 10 行まで出し、残りを `… (+N more lines)` で省く。80 列のターミナルでは、Claude Code の 1 行目（`Hook PreToolUse:<ツール名> requires confirmation for this tool:`。2 行になる。長いツール名では 3 行以上になり、その分、前段に使える行が減る）を含めて 10 行で、広いターミナルでは、もう少し出る。Ctrl+O でも広がらない（Ctrl+O が広げるのはツールの説明）。そのため、理由の文を 2 段にしている。
-- フックの欄（「Linear MCP の」か「Notion MCP の」で始まる理由の文）が出ないときは、No を選ぶ。ツールの設定（`requiresUserInteraction`）や ask の規則がマッチすると、理由の文が出なくなるという報告がある（GitHub の anthropics/claude-code の 104728 番）。
+- フックの欄（「Linear MCP の」か「Notion MCP の」で始まる理由の文）が出ないときは、No を選ぶ。ツールの設定（`requiresUserInteraction`）や ask ルールがマッチすると、理由の文が出なくなるという報告がある（GitHub の anthropics/claude-code の 104728 番）。
 - 前段: 「Linear MCP の<区分>: <ツール名>。」（Notion は「Notion MCP の<区分>: …」）の行と、「引数（JSON、制御文字などは \uXXXX）:」から始まる行。短い値（宛先など）を先に、長い文字列ごとの全文字数と SHA-256（64 桁、1 行に収める）を後に出す。フックが 70 桁（ASCII と半角カナは 1、ほかは 2 に数える）の行に折り返し、80 列のターミナルで 10 行に収まらない呼び出しはブロックするので、前段は画面で切れない。区分は「書き込み・変更」「外から取ってくる読み取り」「一覧にないツール」「コネクタ以外のサーバー」に、Notion の「削除・巻き戻し」「外から取ってくる書き込み」「ローカルのファイルを送る準備」「参加者に通知しうる変更」を追加したもの。コネクタ以外のサーバーは、サーバー名に含む製品名が書き出しに入る。
 - パスの読み方: 120 文字を超える配列・オブジェクトは、ブロックせずに、葉の値ごとに前段へ出る。キーは JSON の文字列の表記で引用符に入れ、添字は `[0]` で書き、連結する（例: `"pages"[0]."content"`）。長い文字列の葉は、トップレベルの長い文字列と同じく、前段に文字数と SHA-256、後段に中身が出る。中ほどの値も、葉ごとに前段に出るか、SHA-256 で確認できる。Linear の `save_issue` の `patch` も、前段に収まれば許可を求める対象になり、葉ごとに出る（収まらなければブロックされる）。
 - 後段: 次の行からの「長い文字列の中身（…）」で、長い文字列の先頭・`…（中略）…`・末尾（400 文字までは全文。書き換えた後の文字数）。画面で切れてよい。パスも前段と同じ表記（乗る文字のない結合文字を書き換えたもの）で出る。
@@ -665,7 +665,7 @@ Linear と Notion は、claude.ai のコネクタ（Claude Code ではツール�
 - 孤立サロゲートを含む長い文字列は、`\uXXXX` で出るので、同じ内容のファイルを作って SHA-256 を照合できない。確認できないので、No を選ぶ。
 - `prepare_file_upload`・`prepare_attachment_upload`（Linear）と `notion-create-file-upload`（Notion）は、承認の前に、何を送るための準備かをチャットで確認する。
 - Linear と Notion の確認には、理由の文が出るターミナルの画面で答える（VS Code の拡張や Remote Control の画面に理由の文が出るかは、確認していない）。
-- 「Yes, and don't ask again」は選ばない。選んでもフックの確認は無効にならない（allow の規則があってもフックの確認が出ることを、2026-12-12 に 2.1.339 でも確認した）が、保存された allow の規則が、フックを削除した後に効く。
+- 「Yes, and don't ask again」は選ばない。選んでもフックの確認は無効にならない（allow ルールがあってもフックの確認が出ることを、2026-12-12 に 2.1.339 でも確認した）が、保存された allow ルールが、フックを削除した後に効く。
 
 ツールの一覧が変わったとき（Claude Code のツールの一覧で、`mcp__claude_ai_Linear__` で始まる名前が、[research-linear-tools.md の区分](../docs/work/20261202_KAD-25_linear-mcp-guard/research-linear-tools.md#classification) の読み取り・確認の名前の 73 個と変わった、説明や引数が変わった）は、区分を見直し、フック・`settings.json` の allow・回帰テスト・research を同じ PR で直す（読み取りの表を変えたら、allow も同じ名前にする）。拒否の 3 つは一覧に出ないので、73 個に含めない（2026-12-09 に確認した）。一覧にない新しいツールは、見直すまで許可を求める対象になる。見直すときは、`/mcp` のツールの一覧の注記（`read-only`・`destructive`・`open-world`）とも照合する。注記はサーバーの申告で、フックには渡らないので、決め手にはしない（2026-12-02 には、確認なしで許可する 39 個のうち `whoami` 以外が `read-only` で、許可を求めるものとブロックするものに `read-only` はなかった。`extract_images` は `read-only · open-world` で、取得する先を Claude が決められるので許可を求める）。
 
@@ -687,7 +687,7 @@ Notion のツールの一覧が変わったとき（Claude Code のツールの�
 戻し方:
 
 - 急ぐとき（読み取りの表に書き込みが紛れていた、読み取りの呼び出しで困ることが起きた、フックが読み取りまでブロックするなど）は、ほかのどの手順よりも先に、claude.ai の設定でコネクタを無効にする（Notion だけなら Notion、Linear も無効にするなら Linear も）。全 Mac とクラウドのセッションに一度に効く。再接続するのは、すべての Mac で、直したバージョンか revert を pull したことを確認してからにする（古い allow や表が残った Mac で、読み取りが確認なしで動くため。Claude Code を閉じただけの Mac も、次に起動すると古い設定を読む）。下の手順 3 の確認は、再接続した後に行う。
-- 保存された allow を削除する（下のどの手順でも先に行う）: IDE の拡張・Remote Control・バックグラウンドのものも含め、すべてのセッションを閉じる。プロジェクト・local の設定に Linear・Notion の allow の規則（`mcp__claude_ai_Linear__…`・`mcp__claude_ai_Notion__…`。サーバー単位の `mcp__claude_ai_Linear` なども）が保存されていれば削除する。ユーザー設定（`~/.claude/settings.json` は main のチェックアウトの `claude/settings.json` へのリンク）に保存されたものは、main のチェックアウトで `git status` と `git diff` を見て確認し、コミットしていない変更がないようにする。この PR の 66 個は revert で消えるので、それ以外のもの（「Yes, and don't ask again」で保存されたものなど）が対象。フックがあるあいだは保存された allow があっても確認が出るが、フックを削除した後に残っていると、確認も auto mode の判定もなしに通る。
+- 保存された allow を削除する（下のどの手順でも先に行う）: IDE の拡張・Remote Control・バックグラウンドのものも含め、すべてのセッションを閉じる。プロジェクト・local の設定に Linear・Notion の allow ルール（`mcp__claude_ai_Linear__…`・`mcp__claude_ai_Notion__…`。サーバー単位の `mcp__claude_ai_Linear` なども）が保存されていれば削除する。ユーザー設定（`~/.claude/settings.json` は main のチェックアウトの `claude/settings.json` へのリンク）に保存されたものは、main のチェックアウトで `git status` と `git diff` を見て確認し、コミットしていない変更がないようにする。この PR の 66 個は revert で消えるので、それ以外のもの（「Yes, and don't ask again」で保存されたものなど）が対象。フックがあるあいだは保存された allow があっても確認が出るが、フックを削除した後に残っていると、確認も auto mode の判定もなしに通る。
 
 `permissions.allow` の 66 個を戻す（KAD-188。読み取りに default モードで確認が出る運用に戻す）:
 
@@ -739,8 +739,8 @@ Notion のツールの一覧が変わったとき（Claude Code のツールの�
 上の設定がブロックするのは、Claude の sandbox の中の Bash と、Read・Edit・Write ツールだけ。次はブロックしない。
 
 - MCP サーバー。sandbox の外で、ユーザーの権限で動くので、上の拒否は効かない。プラグインを有効にしていないプロジェクトの xlide は、ユーザー設定のダミーを root にするので受取用フォルダを指さない。ただし、ほかの方法でファイルを読むサーバーはブロックできない。プラグインを使うプロジェクトでは、そのプロジェクトの `.mcp.json` の xlide にも本物のフォルダが渡るので、[手順 4](#workbook-intake-install) で無効にする。プラグインを使わないプロジェクトの `env` に、本物のフォルダを書かない（そのプロジェクトの xlide が、フックの防御（入力の確認と検査）を通らずに読める）。
-- `~` や `~/Dev` で起動したセッション。sandbox から書ける範囲が広がる。Claude Code 2.1.332 では、`denyRead` のフォルダの名前の変更（`denyWrite` がなくても）、その親の名前の変更、中のファイルを外へ移すこと、中のファイルのハードリンクの作成は、どれも拒否された（[workbook-intake の試験](https://github.com/kado-ta/workbook-intake/blob/667cf6bcad5442fe681e63e506e32220afe9cbfe/docs/work/20261128_dotfiles-pr161-followup/research-path-escape.md)の 1 回目と 2 回目）。テストしたのは、`--settings` で `allowUnsandboxedCommands: false` を渡した（sandbox が admin-required になる）セッションで、作者のユーザー設定と合わせてテストした。出力は `claude -p` のモデルがコピーしたもので、どちらの回も、片付けの前にフォルダが元のままであることを確認した。ユーザー設定だけの構成で同じかは確認していない（拒否は Seatbelt で決まるので、同じ見込み）。この振る舞いはドキュメントに書かれていないので、バージョンで変わりうる。uv のキャッシュ（xlide のコード）と uv がインストールする Python は、上の設定で書かせない。uvx と、xlide の仮想環境が使う mise の Python（どちらも `~/.local/share/mise` の下）は保護しない（Playwright MCP の node と同じ）。リポジトリのルートで再起動する規則を主な防御とする。
-- `~/Dev` か受取用フォルダ自身が symlink の Mac。そうした Mac では使わない。`~/Dev` が symlink のとき、symlink 越しに書いた Claude Code の規則は、Bash（sandbox）にも Read ツールにも、実体の場所で効いた（同じ試験の 1 回目の問い 1。[permissions](https://code.claude.com/docs/en/permissions) の Symlinks と [sandboxing](https://code.claude.com/docs/en/sandboxing) の記述のとおり）。しかし cc-crit の profile（`claude/bin/cc-crit.sb`）は、ホームの実体のパスに `/Dev/workbook_intake` を文字どおりに連結して書いているので、`~/Dev` が symlink だと実体の場所に適用されない見込み（テストしていない）。受取用フォルダ自身が symlink のときはテストしていない。プラグインのフックは、フォルダ自身が symlink だと `intake_dir_invalid` で拒否する。
+- `~` や `~/Dev` で起動したセッション。sandbox から書ける範囲が広がる。Claude Code 2.1.332 では、`denyRead` のフォルダの名前の変更（`denyWrite` がなくても）、その親の名前の変更、中のファイルを外へ移すこと、中のファイルのハードリンクの作成は、どれも拒否された（[workbook-intake のテスト](https://github.com/kado-ta/workbook-intake/blob/667cf6bcad5442fe681e63e506e32220afe9cbfe/docs/work/20261128_dotfiles-pr161-followup/research-path-escape.md)の 1 回目と 2 回目）。テストしたのは、`--settings` で `allowUnsandboxedCommands: false` を渡した（sandbox が admin-required になる）セッションで、作者のユーザー設定と合わせてテストした。出力は `claude -p` のモデルがコピーしたもので、どちらの回も、片付けの前にフォルダが元のままであることを確認した。ユーザー設定だけの構成で同じかは確認していない（拒否は Seatbelt で決まるので、同じ見込み）。この振る舞いはドキュメントに書かれていないので、バージョンで変わりうる。uv のキャッシュ（xlide のコード）と uv がインストールする Python は、上の設定で書かせない。uvx と、xlide の仮想環境が使う mise の Python（どちらも `~/.local/share/mise` の下）は保護しない（Playwright MCP の node と同じ）。リポジトリのルートで再起動する規則を主な防御とする。
+- `~/Dev` か受取用フォルダ自身が symlink の Mac。そうした Mac では使わない。`~/Dev` が symlink のとき、symlink 越しに書いた Claude Code のルールは、Bash（sandbox）にも Read ツールにも、実体の場所で効いた（同じテストの 1 回目の問い 1。[permissions](https://code.claude.com/docs/en/permissions) の Symlinks と [sandboxing](https://code.claude.com/docs/en/sandboxing) の記述のとおり）。しかし cc-crit の profile（`claude/bin/cc-crit.sb`）は、ホームの実体のパスに `/Dev/workbook_intake` を文字どおりに連結して書いているので、`~/Dev` が symlink だと実体の場所に適用されない見込み（テストしていない）。受取用フォルダ自身が symlink のときはテストしていない。プラグインのフックは、フォルダ自身が symlink だと `intake_dir_invalid` で拒否する。
 - 上位の設定やプロジェクトの設定で、sandbox を無効にしたり読み取りを許し直したりすると、Bash の拒否が無効になる。ユーザー設定の `allowUnsandboxedCommands: false` では sandbox は admin-required にならないので、プロジェクトの sandbox の設定も効く（[sandboxing](https://code.claude.com/docs/en/sandboxing)）。使うプロジェクトでは、[手順 5](#workbook-intake-install) のスキルの最初の確認（`doctor.sh` の `ok intake_dir_protected`）で確認する。`sandbox.excludedCommands` で sandbox の外に出したコマンドは、この確認では見つからない（プラグインの README の[制限](https://github.com/kado-ta/workbook-intake/blob/main/README.ja.md#limitations)）。
 
 <a name="workbook-intake-all-macs"></a>
@@ -803,7 +803,7 @@ Notion のツールの一覧が変わったとき（Claude Code のツールの�
 
 ### プラグインのバージョンを更新する
 
-`ref` を変えると、settings の宣言と登録の記録（`~/.claude/plugins/known_marketplaces.json`）が食い違う。Claude Code が取り直すまでのあいだ、マーケットプレイスは `claude plugin marketplace list` から消え、`claude plugin marketplace update workbook-intake` も `claude plugin update` も `not found` で失敗する（Claude Code 2.1.332。[workbook-intake の試験](https://github.com/kado-ta/workbook-intake/blob/667cf6bcad5442fe681e63e506e32220afe9cbfe/docs/work/20261128_dotfiles-pr161-followup/research-plugin-update.md)）。dotfiles では、各 Mac で `git pull` した時点で食い違いが始まる。プラグインをインストールしていない Mac でも、マーケットプレイスは宣言してあるので同じになり、ふだんのセッションの裏の処理で取り直される見込み（確認していない）。`marketplace list` が新しい SHA を示すまでは、どの Mac でも `update-skills.sh`（`mise run claude:update`）を実行しない。スクリプトは名前を付けずに `claude plugin marketplace update` を実行するが、食い違いのあいだにそれがどう動くか（失敗するか、飛ばすか）は確認していない。
+`ref` を変えると、settings の宣言と登録の記録（`~/.claude/plugins/known_marketplaces.json`）が食い違う。Claude Code が取り直すまでのあいだ、マーケットプレイスは `claude plugin marketplace list` から消え、`claude plugin marketplace update workbook-intake` も `claude plugin update` も `not found` で失敗する（Claude Code 2.1.332。[workbook-intake のテスト](https://github.com/kado-ta/workbook-intake/blob/667cf6bcad5442fe681e63e506e32220afe9cbfe/docs/work/20261128_dotfiles-pr161-followup/research-plugin-update.md)）。dotfiles では、各 Mac で `git pull` した時点で食い違いが始まる。プラグインをインストールしていない Mac でも、マーケットプレイスは宣言してあるので同じになり、ふだんのセッションの裏の処理で取り直される見込み（確認していない）。`marketplace list` が新しい SHA を示すまでは、どの Mac でも `update-skills.sh`（`mise run claude:update`）を実行しない。スクリプトは名前を付けずに `claude plugin marketplace update` を実行するが、食い違いのあいだにそれがどう動くか（失敗するか、飛ばすか）は確認していない。
 
 1. バージョン（`.claude-plugin/plugin.json` の `version`）を更新したリリースを選び、そのタグ（`v<版>`）が指すコミットの SHA を、次のコマンドで引く。GitHub の Release の本文の `Commit:` と同じであることも確認する（本文は公開した後も書き換えられるが、タグは変えられない）。今の SHA からそのコミットまでの差分を読む。更新は `version` で判断されるので、バージョンが同じコミットに `ref` を動かしても入れ替わらない（[plugins/host-marketplace](https://code.claude.com/docs/en/plugins/host-marketplace)）。
 
@@ -827,7 +827,7 @@ Notion のツールの一覧が変わったとき（Claude Code のツールの�
    jq '.plugins["workbook-intake@workbook-intake"]' ~/.claude/plugins/installed_plugins.json
    ```
 
-   `projectPath` が worktree を指す local スコープの記録は、手順 4 で更新されないことがある。この節では、ここから後、`git worktree list` の 1 行目に出る作業ツリーを、本体の作業ツリーと書く。次の「観察したこと」の箇条は、2026-12-18 に、作者の Mac の Claude Code 2.1.351 で観察したことである。出典は [workbook-intake の PR #13](https://github.com/kado-ta/workbook-intake/pull/13) にある。
+   `projectPath` が worktree を指す local スコープの記録は、手順 4 で更新されないことがある。このセクションでは、ここから後、`git worktree list` の 1 行目に出る作業ツリーを、本体の作業ツリーと書く。次の「観察したこと」の箇条書きは、2026-12-18 に、作者の Mac の Claude Code 2.1.351 で観察したことである。出典は [workbook-intake の PR #13](https://github.com/kado-ta/workbook-intake/pull/13) にある。
 
    観察したこと:
 
@@ -835,7 +835,7 @@ Notion のツールの一覧が変わったとき（Claude Code のツールの�
    - その worktree で手順 4 のコマンドを実行すると、Claude Code は「✔ workbook-intake is already at the latest version (0.1.2).」と表示し、その worktree を指す記録を変えなかった。
    - その worktree で新しいセッションを起動すると、0.1.2 のキャッシュの `.in_use` フォルダに印が 1 つ増え、0.1.1 のキャッシュの `.in_use` フォルダは空のままだった。印を付けたプロセスがそのセッションだという点は、起動の時刻からの推測である。sandbox の中のコマンドからは、そのプロセスのカレントディレクトリを見られなかった。
 
-   次の「worktree を指す記録の扱い」の箇条と同じ扱いは、workbook-intake の [README.ja.md](https://github.com/kado-ta/workbook-intake/blob/6eaa7a74f20a48c6c99b0d096b4f02c1c72d14c8/README.ja.md#pin-update) の手順 5 にも書かれている。
+   次の「worktree を指す記録の扱い」の箇条書きと同じ扱いは、workbook-intake の [README.ja.md](https://github.com/kado-ta/workbook-intake/blob/6eaa7a74f20a48c6c99b0d096b4f02c1c72d14c8/README.ja.md#pin-update) の手順 5 にも書かれている。
 
    worktree を指す記録の扱い:
 
@@ -1176,7 +1176,7 @@ Claude は個人スキル `/crit-review`（`claude/skills/crit-review/SKILL.md`�
 
 終了コードは、0 が成功、1 が失敗、2 が拒否。依頼ファイルは実行のたびに消える。
 
-review の依頼に `{"push": {"since": "<SHA>", "pr": {…}}}` を書くと、push のレビューになる（形式と進め方は `/crit-review` の 6 節）。cc-crit は、作業リポジトリの bundle から、ハッシュを検証したコピーを `~/.cc-crit/tmp` に作り、範囲の上に「公開されるもの一覧」（`.cc-crit-push/PUSH.md`。外から入る値はコードスパンか囲みの中に置き、描画しても隠せないようにする）だけを追加した表示用のコミットを置いて、crit を range モードで開く（`--no-ignore` を付け、crit の既定の除外の `.crit/` も画面に出す）。crit を更新したら、cc-crit の `CRIT_HIDDEN_EXTENSIONS` が crit の拡張子の除外の一覧と合っているかと、range モードのファイルの一覧の作り方（`git diff --name-status -z -M`。一覧に書く画面の件数を合わせるため）が変わっていないかを確認する。レビューを始めるときに、そのブランチの前の承認の記録を削除する。crit の起動（または接続した）の行の後に、判定の行が `approved: true` の 1 つだけ出て、終了コードが 0 のときだけ、承認の記録を `~/.cc-crit/approvals/` に書き、`APPROVED FOR PUSH:` の行を出す。リポジトリ・ブランチ・HEAD は cc-safe-push と同じ判定を使うので、cc-crit は `/usr/local/libexec/claude-push/` の cc-safe-pr と cc-safe-push を読み込む。
+review の依頼に `{"push": {"since": "<SHA>", "pr": {…}}}` を書くと、push のレビューになる（形式と進め方は `/crit-review` のセクション 6）。cc-crit は、作業リポジトリの bundle から、ハッシュを検証したコピーを `~/.cc-crit/tmp` に作り、範囲の上に「公開されるもの一覧」（`.cc-crit-push/PUSH.md`。外から入る値はコードスパンか囲みの中に置き、描画しても隠せないようにする）だけを追加した表示用のコミットを置いて、crit を range モードで開く（`--no-ignore` を付け、crit の既定の除外の `.crit/` も画面に出す）。crit を更新したら、cc-crit の `CRIT_HIDDEN_EXTENSIONS` が crit の拡張子の除外の一覧と合っているかと、range モードのファイルの一覧の作り方（`git diff --name-status -z -M`。一覧に書く画面の件数を合わせるため）が変わっていないかを確認する。レビューを始めるときに、そのブランチの前の承認の記録を削除する。crit の起動（または接続した）の行の後に、判定の行が `approved: true` の 1 つだけ出て、終了コードが 0 のときだけ、承認の記録を `~/.cc-crit/approvals/` に書き、`APPROVED FOR PUSH:` の行を出す。リポジトリ・ブランチ・HEAD は cc-safe-push と同じ判定を使うので、cc-crit は `/usr/local/libexec/claude-push/` の cc-safe-pr と cc-safe-push を読み込む。
 
 crit はレビュー中のファイルの全文を `~/.cc-crit` に出力するので、`settings.json` で Claude の sandbox から `~/.cc-crit` を読ませない（`sandbox.filesystem.denyRead` と `permissions.deny` の `Read(~/.cc-crit/**)`）。結果は `cc-crit` の出力で Claude に届く。
 
@@ -1268,7 +1268,7 @@ rm "$t"
 
 Claude Code から Terraform の検査を実行するためのラッパー。Terraform の検査は、`terraform version`・`init`・`validate`・`test` の 4 つの段を順に実行することである。terraform は provider と Unix ソケットで通信するので、Claude Code の sandbox の中では動かない。sandbox の外で人間のアカウントのまま実行すると、Claude が書きうる構成・テスト・provider のコードが、人間のファイルにアクセスできる。そのため、ラッパーは、検査を専用の macOS のアカウントで、Seatbelt の profile の中で実行する。設計は [docs/work/20261217_KAD-233_tf-check-wrapper/design.md](../docs/work/20261217_KAD-233_tf-check-wrapper/design.md) と [plan.md](../docs/work/20261217_KAD-233_tf-check-wrapper/plan.md)、設計の理由は [.claude/rules/CLAUDE_CONFIG.md](../.claude/rules/CLAUDE_CONFIG.md#cc-tf-check) にある。
 
-この節で使う語は次のとおり。ほかの語は design の[用語](../docs/work/20261217_KAD-233_tf-check-wrapper/design.md#terms)にある。
+このセクションで使う語は次のとおり。ほかの語は design の[用語](../docs/work/20261217_KAD-233_tf-check-wrapper/design.md#terms)にある。
 
 | 語 | 意味 |
 | --- | --- |
@@ -1299,7 +1299,7 @@ Claude Code から Terraform の検査を実行するためのラッパー。Ter
 Claude は、次の順で Terraform の検査を実行する。
 
 1. Claude は、作業ツリーの構成のディレクトリで `terraform init -backend=false -input=false` を済ませる。backend を初期化しないのは、検査に state が要らず、backend の資格情報を使わないためである。CLI 設定と環境変数で、plugin cache（`plugin_cache_dir`・`TF_PLUGIN_CACHE_DIR`）と filesystem mirror（`provider_installation` の `filesystem_mirror`）を使わない。init が provider の置き場所（`.terraform/providers` の下）を symlink で作ると、ラッパーが中止するためである。init は、provider を Terraform の registry（`registry.terraform.io`）と、provider ごとの取得先から取得する。HashiCorp の provider の取得先は `releases.hashicorp.com` である。そのため、Claude は、sandbox の中のこの init の呼び出しにだけ、その通信先への通信の許可を求める。auto mode では、Claude は、Bash ツールの `allowed_domains` に通信先を書く。Claude は、`sandbox.network.allowedDomains` に通信先を追加しない。追加すると、ほかの Bash の呼び出しも、その通信先に通信できるためである。
-2. Claude は、検査する変更をコミットする。ラッパーが検査するのは HEAD のコミットの構成のディレクトリで、作業ツリーの未コミットの変更は検査しない。provider だけは、作業ツリーの provider の置き場所から読む。構成のディレクトリの `.terraform.lock.hcl` もコミットする。ロックファイルの各 provider の節には、`h1:` で始まるハッシュが 1 つ以上要る。
+2. Claude は、検査する変更をコミットする。ラッパーが検査するのは HEAD のコミットの構成のディレクトリで、作業ツリーの未コミットの変更は検査しない。provider だけは、作業ツリーの provider の置き場所から読む。構成のディレクトリの `.terraform.lock.hcl` もコミットする。ロックファイルの各 provider のブロックには、`h1:` で始まるハッシュが 1 つ以上要る。
 3. Claude は、作業ツリーの最上位をカレントディレクトリにして、Bash ツールで次のコマンドを実行する。ほかのコマンドと連結せず、コマンドライン引数を付けず、`run_in_background: true` を付ける。ラッパーの時間の上限は 580 秒で、Bash ツールの既定の時間の上限（120 秒）を超えうるためである。
 
    ```sh
