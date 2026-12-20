@@ -98,7 +98,7 @@ Plan Mode の plan のレビューは、Crit プラグインの hook が ExitPla
 
 - 終了コード 2（`DENIED`）: 理由を読んで伝える。依頼ファイルの形式、リポジトリの外のファイル、範囲内のポートを crit 以外が使っている、`denyRead` を `cc-crit.sb` がカバーしていない、`cc-crit` がインストールされていない、などがある。再実行するときは依頼ファイルを書き直す。
 - 終了コード 1（`FAILED`）で `run cc-crit alone` と出た: 連結や前置きがあって sandbox の中で動いた。単独で実行し直す。
-- `cc-crit` がない: インストールは dotfiles の `claude/README.md` の cc-crit の節にあり、人間が `sudo` で行う。
+- `cc-crit` がない: インストールは dotfiles の `claude/README.md` の cc-crit のセクションにあり、人間が `sudo` で行う。
 - 1 ラウンド目の待機を途中で中断した（バックグラウンドのタスクの停止など）: crit が daemon も停止する。付いたコメントはレビューのファイルに残るので、1 から実行し直せば開き直せる。2 ラウンド目以降に中断したときは、daemon は残る。push のレビューは毎回新しいコピーで開くので、中断したレビューのコメントは引き継がれない。
 - push のレビューで、`APPROVED FOR PUSH:` が出ずに `this was a push review. Do not reply` が出た（終了コードは 0 のことが多い）: コメントが残ったか、承認と判定できなかった。4 の返信は使わず、直して新しい push のレビューを開く。
 - push のレビューの拒否（2）:
