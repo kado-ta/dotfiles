@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-21
 ---
 
@@ -221,6 +221,23 @@ git switch feature/x \⏎  && git commit -m x                            2 2
 | shellcheck、`actionlint`、`zizmor --offline .` | 指摘なし |
 | テストのスクリプトを、変えた後のこのフックに対して実行 | `pass=244 fail=0` |
 | 同じスクリプトを、今のフックに対して実行 | `pass=166 fail=78`。失敗は、すべて 2 を期待して 0 が返ったもの |
+
+<a name="post-merge"></a>
+
+## マージの後の確認
+
+PR 338 は、2026-12-21 にマージされた。マージのコミットは `500cb19` である。同じ日に、plan の「人間が sandbox の外で行う手順」のセクションと[導入する順序と戻す順序](plan.md#security-rollout)にある、マージの後の手順を、この Mac で行った。Claude Code のバージョンは 2.1.353 である。人間が pull した後の `~/dotfiles` は、main ブランチの `4ec27ff` だった。`4ec27ff` は PR 338 のマージを含む。
+
+| 手順 | 主体 | 結果 |
+| --- | --- | --- |
+| 1. 通常のターミナルで、`~/dotfiles` の main を pull する | 人間 | 人間の答えは「済み・エラーなし」 |
+| 2. `~/.claude/hooks` のリンク先を確認する | Claude | `~/dotfiles/claude/hooks` だった |
+| 3. main の `4ec27ff` のこのフックと、`~/.claude/hooks/protect-main-branch.sh` を `cmp` で比べる | Claude | 差はなかった |
+| 4. テストのスクリプトを、`~/.claude/hooks/protect-main-branch.sh` に対して実行する | Claude | `pass=244 fail=0` |
+
+Claude は、3 と 4 を、先に `~/dotfiles` が `500cb19` のときに行い、同じ結果を得た。その後、`~/dotfiles` に KAD-142 のクローズアウトのマージ `4ec27ff` が入ったので、Claude は 3 と 4 をやり直した。`500cb19` から `4ec27ff` までのコミットは、`claude/hooks` を変えていない。
+
+ほかの Mac の手順（pull と `mise run local:check`）は、人間の判断で後続の Issue にせず、KAD-241 のコメントの残りの作業に書いた。
 
 <a name="pitfall-candidates"></a>
 
