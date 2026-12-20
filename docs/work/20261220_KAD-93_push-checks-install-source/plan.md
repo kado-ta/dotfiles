@@ -14,7 +14,7 @@ created: 2026-12-20
 2. cc-safe-push は、push のたびに GitHub から既定のブランチを読み、送り先がそのブランチなら push をブロックする。既定のブランチを決められないときも、push しない。
 3. push のレビューの一覧は、範囲の base と HEAD の差分で変わる GitHub Actions のファイルを、一覧の先頭に出す。
 
-**方針（Architecture）:** 1 は `claude/README.md` の手順だけを変え、スクリプトを追加しない。2 は cc-safe-push の `execute()` に、push の前の確認を 1 つ追加する。3 は cc-crit の `listing_text()` に節を 1 つ追加し、今の説明の文に見出しを付ける。1 を PR 1、2 と 3 を PR 2 にする。
+**方針（Architecture）:** 1 は `claude/README.md` の手順だけを変え、スクリプトを追加しない。2 は cc-safe-push の `execute()` に、push の前の確認を 1 つ追加する。3 は cc-crit の `listing_text()` にセクションを 1 つ追加し、今の説明の文に見出しを付ける。1 を PR 1、2 と 3 を PR 2 にする。
 
 **使うもの（Tech Stack）:** Xcode Command Line Tools（CLT）の `git` 2.54.0 と `python3` 3.9 の標準ライブラリ。依存は追加しない。
 
@@ -58,14 +58,14 @@ D1 と D2 は、2026-12-20 に人間が決めた。D3 以降は Claude の案で
 | ID | 内容 |
 | --- | --- |
 | D1 | 実装の PR を 2 つに分ける。PR 1 はインストール元（CVSS 7.5）、PR 2 は既定のブランチへの push のブロックと一覧の表示（どちらも CVSS 5.1）。plan は 1 つにする。このほかに close-out の PR を 1 つ作る |
-| D2 | GitHub Actions のファイルの変更は、ブロックせずに、一覧の先頭の節で目立たせる |
+| D2 | GitHub Actions のファイルの変更は、ブロックせずに、一覧の先頭のセクションで目立たせる |
 | D3 | 人間は、通常のターミナルで、`DARWIN_USER_TEMP_DIR` の下の新しい空のリポジトリに、GitHub の HTTPS の URL から main を直接取得する。`DARWIN_USER_TEMP_DIR` は、macOS がアカウントごとに用意する一時ディレクトリで、sandbox から書けない。main のチェックアウトと worktree の ref・オブジェクト・作業ツリーは使わない |
-| D4 | 取り出す手順はスクリプトにせず、README の 1 つの節に書き、各ラッパーの手順からその節を参照する。リポジトリのスクリプトを sandbox の外で実行する手順を増やさないため。コマンドは 1 つのブロックにし、どれかが失敗したら `src` が空になる形にする。`src` が空なら、後の `sudo install` は失敗する |
+| D4 | 取り出す手順はスクリプトにせず、README の 1 つのセクションに書き、各ラッパーの手順からそのセクションを参照する。リポジトリのスクリプトを sandbox の外で実行する手順を増やさないため。コマンドは 1 つのブロックにし、どれかが失敗したら `src` が空になる形にする。`src` が空なら、後の `sudo install` は失敗する |
 | D5 | 人間は、取り出したコミットの SHA を、ブラウザで開いた GitHub の main の最新のコミットと照合してからインストールする。違えば、取り出しからやり直す。コミットの SHA を指定して取り出すときは、そのコミットが GitHub の main の履歴にあることを、取り出しのブロックが git で確認する。人間は、出力の SHA とタイトルを、指定した SHA と、インストールするつもりのコミットのタイトルと照合する。PR のマージの後の確認とインストールでは、2 台の Mac で同じマージコミットの SHA を指定する。作業の間に main が進んでも、比べる対象を変えないため |
 | D6 | cc-safe-push は、push のたびに、push と同じ URL から既定のブランチを読む。SSH の接続は、今ある base の確認と push が使い回す接続を使う。この接続は、30 秒使わないと閉じる。push するコミットのコピーに時間がかかったときは、今と同じく、1Password の許可がもう 1 回出ることがある。送り先のブランチと既定のブランチの名前を、どちらも `casefold()` した値で比べ、等しければブロックする。固定の `main`・`master`・`staging` と、`protectedBranches` のブロックは残す |
 | D7 | cc-safe-push は、`git ls-remote` の出力を LF で行に分ける。`ref: ` で始まり、タブと `HEAD` で終わる行がちょうど 1 行あり、その行が `ref: refs/heads/<名前>` と `HEAD` の 2 列だけでできていて、名前が空でなく UTF-8 として読めるときだけ、既定のブランチが決まる。名前の文字は ASCII に限らない。決まらなければブロックする（終了コード 2）。`git ls-remote` が 0 以外で終了したとき・タイムアウトしたとき・起動できないときは失敗にする（終了コード 1）。どちらでも push しない |
-| D8 | 一覧の先頭に出す GitHub Actions のファイルは、リポジトリのルートの `.github/workflows/` と `.github/actions/` の下のすべての階層のファイルと、場所を問わず名前が `action.yml` か `action.yaml` のファイル。大文字・小文字は区別しない。一覧の「変わるファイル」に出る変更の種類（追加・変更・削除・名前の変更）を、すべて対象にする。名前の変更では、変更の前か後のどちらかが該当すれば、1 件として出す。判定には、範囲の base と HEAD の差分だけを使う。途中のコミットで変えて HEAD で元に戻した変更は、今ある節「累積の差分に出ない変更」に出る。`push` で起動するワークフローは push した先端のコミットで動くと、GitHub の公式文書が書いているため |
-| D9 | 該当する変更がないときも、節を「0 件」として出す。節がないことと、該当がないことを区別できるようにするため。見出しの件数が 1 件以上であることを、人間への合図にする |
+| D8 | 一覧の先頭に出す GitHub Actions のファイルは、リポジトリのルートの `.github/workflows/` と `.github/actions/` の下のすべての階層のファイルと、場所を問わず名前が `action.yml` か `action.yaml` のファイル。大文字・小文字は区別しない。一覧の「変わるファイル」に出る変更の種類（追加・変更・削除・名前の変更）を、すべて対象にする。名前の変更では、変更の前か後のどちらかが該当すれば、1 件として出す。判定には、範囲の base と HEAD の差分だけを使う。途中のコミットで変えて HEAD で元に戻した変更は、今あるセクション「累積の差分に出ない変更」に出る。`push` で起動するワークフローは push した先端のコミットで動くと、GitHub の公式ドキュメントが書いているため |
+| D9 | 該当する変更がないときも、セクションを「0 件」として出す。セクションがないことと、該当がないことを区別できるようにするため。見出しの件数が 1 件以上であることを、人間への合図にする |
 | D10 | cc-crit は、push のレビューを開くときには既定のブランチを確認しない。その時点の確認には、SSH の接続と 1Password の許可がもう 1 回要るため。既定のブランチでレビューを開いた場合は、人間が Crit で承認した後に、cc-safe-push がブロックする |
 | D11 | 承認の記録の形式と `APPROVAL_VERSION` は変えない。記録の項目も、記録が指すもの（HEAD・範囲・PR の文面）も変わらないため |
 | D12 | plan・test-report・落とし穴リストの変更は、PR 2 でコミットする。PR 1 をマージした時点では 2 と 3 が終わっておらず、この文書を先に公開しないため。PR 2 までは、この plan を未追跡のまま worktree に置く |
@@ -85,6 +85,8 @@ D1 と D2 は、2026-12-20 に人間が決めた。D3 以降は Claude の案で
 
 ほかの指摘による変更は、Task 1 の Step 1〜3 に反映した。指摘ごとの採否は [test-report](test-report.md#review) に書く。
 
+2026-12-21 に、Claude は、main に入った KAD-258 の表記の規則と、グローバルの CLAUDE.md の「実測」「計測」の使い分けに合わせて、この plan と test-report の表記を変えた。「節」は「セクション」、「試験」は「テスト」、権限の「規則」は「ルール」、「公式文書」は「公式ドキュメント」にした。文の内容は変えていない。cc-crit が一覧に出す文の案は、今の cc-crit の一覧の文に合わせて「節」のままにした。
+
 <a name="constraints"></a>
 
 ## 全体の制約（Global Constraints）
@@ -103,8 +105,8 @@ D1 と D2 は、2026-12-20 に人間が決めた。D3 以降は Claude の案で
 
 1. GitHub に `x/HEAD` という名前のブランチがある。`git ls-remote … HEAD` はこのブランチの行も出す。cc-safe-push は、この行を既定のブランチと読まずに push する。テストは Task 3。
 2. 既定のブランチが `develop` で、送り先のブランチが `feature/develop` や `develop-2` である。cc-safe-push は、名前の一部が同じだけではブロックしない。テストは Task 3。
-3. ワークフローのファイルを `.github/workflows/` の外へ移すか、外から中へ移す。一覧は、どちらも先頭の節に 1 件で出す。テストは Task 4。
-4. `.github/scripts/` の下のスクリプトだけが変わる。一覧の先頭の節は 0 件のままで、ほかの場所のスクリプトは節に出ないことを文で伝える。テストは Task 4。
+3. ワークフローのファイルを `.github/workflows/` の外へ移すか、外から中へ移す。一覧は、どちらも先頭のセクションに 1 件で出す。テストは Task 4。
+4. `.github/scripts/` の下のスクリプトだけが変わる。一覧の先頭のセクションは 0 件のままで、ほかの場所のスクリプトはセクションに出ないことを文で伝える。テストは Task 4。
 5. 取り出しのどれかのコマンドが失敗したか、人間が取り出さずに `sudo install` の行だけを貼る。`src` が空なので、`sudo install` の行はシェルのエラーで終わり、インストール済みのラッパーは変わらない。前に取り出したときの `src` は、その手順の最後の `unset src` か、ブロックの最初の `unset src` でなくなる。`src` が空になることは、Task 1 の Step 3 で確認する。
 
 <a name="files"></a>
@@ -113,14 +115,14 @@ D1 と D2 は、2026-12-20 に人間が決めた。D3 以降は Claude の案で
 
 | PR | ファイル | 変更 |
 | --- | --- | --- |
-| 1 | `claude/README.md` | 節「インストール元を取り出す」を追加する。cc-safe-push・cc-safe-pr・cc-crit・cc-tf-check の 4 つの節の手順を、その節を使う形に変える。cc-safe-push の「更新するとき」に、4 つのファイルをまとめて更新する手順を書く。push の許可リストを作る手順の、一時のファイルの場所を変える |
+| 1 | `claude/README.md` | セクション「インストール元を取り出す」を追加する。cc-safe-push・cc-safe-pr・cc-crit・cc-tf-check の 4 つのセクションの手順を、そのセクションを使う形に変える。cc-safe-push の「更新するとき」に、4 つのファイルをまとめて更新する手順を書く。push の許可リストを作る手順の、一時のファイルの場所を変える |
 | 2 | `claude/bin/cc-safe-push` | `parse_default_branch()` と `verify_not_default_branch()` を追加し、`execute()` から呼ぶ |
 | 2 | `claude/hooks/tests/test-cc-safe-push.py` | 既定のブランチのテストを追加し、テスト用のリモートの HEAD を固定する |
-| 2 | `claude/bin/cc-crit` | `is_actions_file()` を追加し、`listing_text()` に節を追加する |
-| 2 | `claude/hooks/tests/test-cc-crit.py` | 一覧の節のテストを追加する |
+| 2 | `claude/bin/cc-crit` | `is_actions_file()` を追加し、`listing_text()` にセクションを追加する |
+| 2 | `claude/hooks/tests/test-cc-crit.py` | 一覧のセクションのテストを追加する |
 | 2 | `claude/README.md` | cc-safe-push の「動作」の表と、cc-crit の「使い方」に追記する |
-| 2 | `.claude/rules/CLAUDE_CONFIG.md` | cc-crit の節に、一覧の先頭の節の説明を追記する |
-| 2 | `claude/skills/crit-review/SKILL.md` | 「6. push のレビュー」と「失敗したとき」の 2 つの節に追記する |
+| 2 | `.claude/rules/CLAUDE_CONFIG.md` | cc-crit のセクションに、一覧の先頭のセクションの説明を追記する |
+| 2 | `claude/skills/crit-review/SKILL.md` | 「6. push のレビュー」と「失敗したとき」の 2 つのセクションに追記する |
 | 2 | `claude/skills/security-plan/PITFALLS.md` | Task 5 で戻すと決めた指摘を追記する |
 | 2 | `docs/work/20261220_KAD-93_push-checks-install-source/` | `plan.md` と `test-report.md` |
 
@@ -138,15 +140,15 @@ D1 と D2 は、2026-12-20 に人間が決めた。D3 以降は Claude の案で
 
 **ファイル（Files）:**
 
-- 変える（Modify）: `claude/README.md` の cc-safe-push の「インストール」と「更新するとき」、cc-safe-pr の「インストール」、cc-crit の「インストール」と「更新するとき」、cc-tf-check の「インストール」と「更新するとき」。cc-safe-pr に「更新するとき」の節はない
+- 変える（Modify）: `claude/README.md` の cc-safe-push の「インストール」と「更新するとき」、cc-safe-pr の「インストール」、cc-crit の「インストール」と「更新するとき」、cc-tf-check の「インストール」と「更新するとき」。cc-safe-pr に「更新するとき」のセクションはない
 
 **受け渡し（Interfaces）:**
 
-- 渡すもの（Produces）: アンカー `wrapper-source` の節と、シェルの変数 `src`。ほかの手順は、ファイルを `"${src:?}/claude/bin/<名前>"` で指す。
+- 渡すもの（Produces）: アンカー `wrapper-source` のセクションと、シェルの変数 `src`。ほかの手順は、ファイルを `"${src:?}/claude/bin/<名前>"` で指す。
 
-- [ ] **Step 1: 節「インストール元を取り出す」を追加する**
+- [ ] **Step 1: セクション「インストール元を取り出す」を追加する**
 
-  cc-safe-push の「インストール」のアンカー `cc-safe-push-install` の直前に、`### インストール元を取り出す` をアンカー `wrapper-source` で置く。README の先頭の目次の、cc-safe-push の「インストール」の前に 1 行を追加する。節には次のブロックをこのまま書く。
+  cc-safe-push の「インストール」のアンカー `cc-safe-push-install` の直前に、`### インストール元を取り出す` をアンカー `wrapper-source` で置く。README の先頭の目次の、cc-safe-push の「インストール」の前に 1 行を追加する。セクションには次のブロックをこのまま書く。
 
   ```sh
   unset src
@@ -167,7 +169,7 @@ D1 と D2 は、2026-12-20 に人間が決めた。D3 以降は Claude の案で
   )
   ```
 
-  節の文には、次の 8 つを書く。
+  セクションの文には、次の 8 つを書く。
 
   - ラッパーは sandbox の外で動くか、sandbox の外で動くプログラムを制限するので、人間は、main のチェックアウトや worktree ではなく、GitHub の main から取り出したファイルをインストールする。
   - 人間は、通常のターミナルの zsh で、ブロックの全体を 1 回で貼る。取り出しからインストールまでを、同じシェルで続けて行う。どれかのコマンドが失敗すると、SHA かファイルの一覧が出ず、`src` は空になる。途中で失敗すると一時ディレクトリが残ることがあるが、中身は公開しているファイルだけなので、残っていてもよい。
@@ -180,7 +182,7 @@ D1 と D2 は、2026-12-20 に人間が決めた。D3 以降は Claude の案で
 
 - [ ] **Step 2: 各ラッパーの手順を、取り出したファイルを使う形に変える**
 
-  「取り出しに変える」は、次の 3 つを行うことを指す。`sudo install` の前の `cd ~/dotfiles` を削除する。先に「インストール元を取り出す」の節（リンク先は `#wrapper-source`）を行うと書く。`sudo install` の `claude/bin/<名前>` を `"${src:?}/claude/bin/<名前>"` にする。1 つのブロックに `sudo install` が 2 行以上あるときは、行を `&&` でつなぎ、前の行が失敗したら後の行を動かさない。
+  「取り出しに変える」は、次の 3 つを行うことを指す。`sudo install` の前の `cd ~/dotfiles` を削除する。先に「インストール元を取り出す」のセクション（リンク先は `#wrapper-source`）を行うと書く。`sudo install` の `claude/bin/<名前>` を `"${src:?}/claude/bin/<名前>"` にする。1 つのブロックに `sudo install` が 2 行以上あるときは、行を `&&` でつなぎ、前の行が失敗したら後の行を動かさない。
 
   | 場所 | 変更 |
   | --- | --- |
@@ -238,7 +240,7 @@ D1 と D2 は、2026-12-20 に人間が決めた。D3 以降は Claude の案で
   実行（Run）: `git grep -nE '(install|cmp) .*[ "]claude/bin/|/tmp/allowlist' -- claude/README.md`
   期待する結果（Expected）: cc-crit の profile のテストの前の `cmp` の行だけが出る。
 
-  Claude は、README の 4 つの節を最初から読み、初回のインストール・ラッパーの更新・terraform だけの更新・Terraform の検査を使わない Mac のそれぞれで、`src` を使う行の前に取り出しがあることを確認する。
+  Claude は、README の 4 つのセクションを最初から読み、初回のインストール・ラッパーの更新・terraform だけの更新・Terraform の検査を使わない Mac のそれぞれで、`src` を使う行の前に取り出しがあることを確認する。
 
 - [ ] **Step 4: リポジトリの検査を実行する**
 
@@ -383,7 +385,7 @@ git commit -m "docs(work): plan the push destination checks"
 
 **ファイル（Files）:**
 
-- 変える（Modify）: `claude/bin/cc-crit`（`listing_text()` と、その前の関数）、`claude/README.md`（cc-crit の「使い方」）、`.claude/rules/CLAUDE_CONFIG.md`（cc-crit の節）、`claude/skills/crit-review/SKILL.md`（「6. push のレビュー」と「失敗したとき」）
+- 変える（Modify）: `claude/bin/cc-crit`（`listing_text()` と、その前の関数）、`claude/README.md`（cc-crit の「使い方」）、`.claude/rules/CLAUDE_CONFIG.md`（cc-crit のセクション）、`claude/skills/crit-review/SKILL.md`（「6. push のレビュー」と「失敗したとき」）
 - テスト（Test）: `claude/hooks/tests/test-cc-crit.py`（一覧のテストのクラス `ListingTests`）
 
 **今あるコードの名前:**
@@ -396,28 +398,28 @@ git commit -m "docs(work): plan the push destination checks"
 - 渡すもの（Produces）:
   - `is_actions_file(path: str) -> bool`。D8 のパスの判定。`path.casefold()` で比べる。
   - `listing_text()` の署名は変えない。一覧の並びは、`# 公開されるもの一覧（push のレビュー）` → `## GitHub Actions のファイルの変更（N 件）` → `## この一覧の読み方` → `## 送り先` → 以下は今のまま。`## この一覧の読み方` は新しい見出しで、今はタイトルの直後にある 2 つの段落（`このファイルは、…` と `書き方: …`）を、文を変えずにその下に置く。
-- 節の行は、`## 変わるファイル` と同じ形（`- 追加: …`、`- 名前の変更: … -> …`）にし、同じ `inline()` を通す。元のデータも同じ `screen_changes()` の結果を使う。
-- 節の文は、次のとおりにする。
+- セクションの行は、`## 変わるファイル` と同じ形（`- 追加: …`、`- 名前の変更: … -> …`）にし、同じ `inline()` を通す。元のデータも同じ `screen_changes()` の結果を使う。
+- セクションの文は、次のとおりにする。
   - 1 件以上: `パスと名前から、GitHub Actions のワークフローかアクションとみなしたファイル。承認すると、push か PR の作成のときに、変更した内容が GitHub Actions で動きうる。使う権限とシークレットを確認してから承認する。`
   - 0 件: `なし。`
-  - 件数によらず、節の最後: `ワークフローやアクションが使う、ほかのファイル（スクリプトや Dockerfile など）の変更は、この節に出ない。途中のコミットだけにある変更は、「累積の差分に出ない変更」の節に出る。`
+  - 件数によらず、セクションの最後: `ワークフローやアクションが使う、ほかのファイル（スクリプトや Dockerfile など）の変更は、この節に出ない。途中のコミットだけにある変更は、「累積の差分に出ない変更」の節に出る。`
 
 - [ ] **Step 1: 失敗するテストを書き、失敗を確認する**
 
-  先頭の節の確認では、一覧から、その見出しから次の `## ` の前までを切り出し、行の全体を比べる。同じパスは「変わるファイル」の節にも出るので、一覧の全体を検索すると、節がなくても通るため。名前を変えるファイルは、ファイルごとに違う 20 行以上の中身にし、中身を変えずに移動する。
+  先頭のセクションの確認では、一覧から、その見出しから次の `## ` の前までを切り出し、行の全体を比べる。同じパスは「変わるファイル」のセクションにも出るので、一覧の全体を検索すると、セクションがなくても通るため。名前を変えるファイルは、ファイルごとに違う 20 行以上の中身にし、中身を変えずに移動する。
 
   | テスト | 入力 | 期待する結果 |
   | --- | --- | --- |
-  | `test_actions_files_come_first` | `.github/workflows/ci.yaml`・`.github/actions/x/run.sh`・`tools/action.yaml`・`action.yml` を追加 | 一覧の最初の `## ` の行が `## GitHub Actions のファイルの変更（4 件）`。節に 4 つの `- 追加:` の行と、確認を求める文がある |
+  | `test_actions_files_come_first` | `.github/workflows/ci.yaml`・`.github/actions/x/run.sh`・`tools/action.yaml`・`action.yml` を追加 | 一覧の最初の `## ` の行が `## GitHub Actions のファイルの変更（4 件）`。セクションに 4 つの `- 追加:` の行と、確認を求める文がある |
   | `test_changed_deleted_and_moved_actions_files_are_listed` | base に、`.github/workflows/` の 5 つのファイルと `docs/` の 1 つのファイルを置く。範囲で、`.github/workflows/` の 1 つを変更、1 つを削除、1 つを symlink に変更、1 つを `docs/` へ移動、1 つを `.github/workflows/` の中で名前を変更し、`docs/` の 1 つを `.github/workflows/` へ移動 | 6 件。`- 変更:` が 2 行、`- 削除:` が 1 行、`- 名前の変更: <前> -> <後>` が 3 行 |
   | `test_actions_paths_ignore_case` | `.GitHub/Workflows/X.yml` と `tools/ACTION.YML` | 2 件 |
-  | `test_other_files_are_not_actions_files` | `.github/scripts/x.py`・`.github/workflows.md`・`.github/actions.md`・`docs/action.yml.md`・`tools/not-action.yml`・`docs/.github/workflows/x.yml` | `（0 件）` と `なし。`。節の最後の文がある |
-  | `test_reverted_actions_change_is_not_counted` | 途中のコミットで `.github/workflows/ci.yaml` を変え、HEAD で元に戻す | 先頭の節は `（0 件）`。「累積の差分に出ない変更」の節に、そのパスが出る |
-  | `test_actions_paths_are_escaped` | `.github/workflows/a<U+200B>b.yml` という名前のワークフローと、名前にバッククォートを含むワークフロー | 1 つ目の行は、テストに書いた文字列 `- 追加: ` + `` `.github/workflows/a\u200Bb.yml` `` と等しい。2 つ目の行は `inline(<パス>)` の値と等しい。節に見えない文字が残らない |
+  | `test_other_files_are_not_actions_files` | `.github/scripts/x.py`・`.github/workflows.md`・`.github/actions.md`・`docs/action.yml.md`・`tools/not-action.yml`・`docs/.github/workflows/x.yml` | `（0 件）` と `なし。`。セクションの最後の文がある |
+  | `test_reverted_actions_change_is_not_counted` | 途中のコミットで `.github/workflows/ci.yaml` を変え、HEAD で元に戻す | 先頭のセクションは `（0 件）`。「累積の差分に出ない変更」のセクションに、そのパスが出る |
+  | `test_actions_paths_are_escaped` | `.github/workflows/a<U+200B>b.yml` という名前のワークフローと、名前にバッククォートを含むワークフロー | 1 つ目の行は、テストに書いた文字列 `- 追加: ` + `` `.github/workflows/a\u200Bb.yml` `` と等しい。2 つ目の行は `inline(<パス>)` の値と等しい。セクションに見えない文字が残らない |
   | `test_push_review_accepts_actions_changes` | `PushReviewTests` の形で、ワークフローを変える範囲のレビューを開き、承認で終える | 終了コード 0、`APPROVED FOR PUSH:` が出る、承認の記録ができる |
 
   実行（Run）: `/usr/bin/python3 -B claude/hooks/tests/test-cc-crit.py`
-  期待する結果（Expected）: 最後の 1 件は通る。ほかの 6 件は、節がないことを理由に失敗する。
+  期待する結果（Expected）: 最後の 1 件は通る。ほかの 6 件は、セクションがないことを理由に失敗する。
 
 - [ ] **Step 2: 実装し、テストが通ることを確認する**
 
@@ -428,12 +430,12 @@ git commit -m "docs(work): plan the push destination checks"
 
 - [ ] **Step 3: 判定を弱めたコピーで、テストが失敗することを確認する**
 
-  Task 3 の Step 4 と同じ方法で、次を 1 つずつ変える。`casefold()` の削除、`.github/workflows/`・`.github/actions/`・`action.yml`・`action.yaml` の条件を 1 つずつ削除、名前の変更の前のパスの確認の削除、後のパスの確認の削除、変更の種類を追加・変更・削除・名前の変更の 4 つの記号だけに限る（symlink への変更を落とす）、名前の変更の前と後を逆に表示、節を一覧の末尾に移動、`inline()` の削除。
+  Task 3 の Step 4 と同じ方法で、次を 1 つずつ変える。`casefold()` の削除、`.github/workflows/`・`.github/actions/`・`action.yml`・`action.yaml` の条件を 1 つずつ削除、名前の変更の前のパスの確認の削除、後のパスの確認の削除、変更の種類を追加・変更・削除・名前の変更の 4 つの記号だけに限る（symlink への変更を落とす）、名前の変更の前と後を逆に表示、セクションを一覧の末尾に移動、`inline()` の削除。
 
 - [ ] **Step 4: 文書を直す**
 
   - `claude/README.md` の cc-crit の「使い方」: 一覧の説明に、「一覧の先頭には、範囲で変わる GitHub Actions のファイルを出す」と追記する。
-  - `.claude/rules/CLAUDE_CONFIG.md` の cc-crit の節: 一覧の説明に、先頭の節を置く理由と、この plan へのリンクを追記する。理由は、承認すると GitHub Actions で動きうる変更を、人間が見落とさないようにするため。ブロックしないことも書く。
+  - `.claude/rules/CLAUDE_CONFIG.md` の cc-crit のセクション: 一覧の説明に、先頭のセクションを置く理由と、この plan へのリンクを追記する。理由は、承認すると GitHub Actions で動きうる変更を、人間が見落とさないようにするため。ブロックしないことも書く。
   - `claude/skills/crit-review/SKILL.md` の「6. push のレビュー」: push のレビューの範囲の base と HEAD の差分に GitHub Actions のファイルの変更があれば、Claude は、push のレビューを開くコマンドを実行する前に、そのファイルの名前をチャットで伝えると書く。追加の push では、PR の全体ではなく、今回の範囲で調べる。
   - 同じ SKILL.md の「失敗したとき」に、次の 2 行を追加する。どちらも、別の方法で push しない。
     - `the default branch on GitHub`: 送り先が既定のブランチなので、レビューを開き直しても push できない。Claude は、理由を伝え、別のブランチで作業し直すかを人間に聞く。
@@ -452,7 +454,7 @@ git commit -m "docs(work): plan the push destination checks"
 ### Task 5: PR 2 のレビュー
 
 - [ ] **Step 1:** Task 2 の Step 1 と同じレビューを行う。
-- [ ] **Step 2:** 採用した指摘（PR 1 と plan の challenge のものを含む）を、`test-report.md` の「落とし穴の候補」の表に書く。スキル `security-plan` の 6 章に従い、plan の時点で防げたか一部防げたと判断したものと、この時点までの実測で分かった挙動を、落とし穴リストに戻す。Task 6 で分かった挙動は、close-out の PR で戻す。
+- [ ] **Step 2:** 採用した指摘（PR 1 と plan の challenge のものを含む）を、`test-report.md` の「落とし穴の候補」の表に書く。スキル `security-plan` のセクション 6 に従い、plan の時点で防げたか一部防げたと判断したものと、この時点までの実測で分かった挙動を、落とし穴リストに戻す。Task 6 で分かった挙動は、close-out の PR で戻す。
 - [ ] **Step 3:** Task 4 の Step 5 の検査をやり直し、記録をコミットする。
 
   ```bash
@@ -460,7 +462,7 @@ git commit -m "docs(work): plan the push destination checks"
   git commit -m "docs(security-plan): add the lessons from KAD-93"
   ```
 
-- [ ] **Step 4:** Task 2 の Step 2 と同じ順で PR を作る。この時点でインストールされているのは変更の前のラッパーなので、PR 2 の push のレビューの一覧には、まだ新しい節が出ない。
+- [ ] **Step 4:** Task 2 の Step 2 と同じ順で PR を作る。この時点でインストールされているのは変更の前のラッパーなので、PR 2 の push のレビューの一覧には、まだ新しいセクションが出ない。
 
 <a name="human-install"></a>
 
@@ -477,7 +479,7 @@ Step 1〜7 は、人間が 2 台の Mac で 1 台ずつ、通常のターミナ�
   - `mise run crit:profile-test`: 最後の行が `OK` で始まる。Crit の profile が、読み書きをブロックすべき場所をブロックすることのテスト。スキップがあれば、理由が、その Mac にないファイルだけであることを確認する。
   - `mise run local:check`: `cc-crit`・`cc-crit.sb`・`cc-safe-push`・`cc-safe-pr` の 4 行が `OK` になる。Terraform のラッパーをインストールしていない Mac では、`claude-tf` の 3 行が `DIFF`（`not installed`）になり、終了コードは 1 になる。Step 2 で控えた違いのほかに、新しい `DIFF` か `UNKNOWN` があれば、Claude に伝える。
 - [ ] **Step 7:** main のチェックアウトで `/usr/local/libexec/claude-push/cc-safe-push` を引数なしで実行し、`DENIED: protected destination branch: main` が出て、終了コードが 2 になることを確認する。このブロックは固定の名前によるもので、push の許可リストを読めることの確認になる。既定のブランチの確認には届かない。push の許可リストに dotfiles がない Mac では、`is not on the allowlist` が出る。
-- [ ] **Step 8:** Claude は、close-out の PR に Step 7 までの結果を書き、push のレビューを開く。一覧の先頭に新しい節が出ることと、`cc-safe-push` が成功することを確認する。push の成功は、この Mac で、GitHub から SSH で既定のブランチを読めたことの確認になる。push した後に分かる結果なので、Linear の KAD-93 に書く。もう 1 台の Mac では、次にその Mac で push したときに確認し、同じ場所に書く。
+- [ ] **Step 8:** Claude は、close-out の PR に Step 7 までの結果を書き、push のレビューを開く。一覧の先頭に新しいセクションが出ることと、`cc-safe-push` が成功することを確認する。push の成功は、この Mac で、GitHub から SSH で既定のブランチを読めたことの確認になる。push した後に分かる結果なので、Linear の KAD-93 に書く。もう 1 台の Mac では、次にその Mac で push したときに確認し、同じ場所に書く。
 - [ ] **Step 9:** Claude は、`docs/runbooks/cvss-scoring.md` に従って KAD-93 の CVSS を付け直す。Task 2 の Step 3 と、この Task の Step 8 の close-out の PR の push までが終わっていることを条件にする。
 
 既定のブランチへの push のブロックそのものは、実機では確認しない。dotfiles の既定のブランチは `main` で、固定の名前のブロックに先に該当し、新しい確認に届かないため。このブロックの根拠は、Task 3 のテストになる。
@@ -518,8 +520,8 @@ Step 1〜7 は、人間が 2 台の Mac で 1 台ずつ、通常のターミナ�
 
 | 入口 | 呼ぶ主体 | 起動の場所・設定 | 防御が効くか | 確認の方法 |
 | --- | --- | --- | --- | --- |
-| `cc-safe-push` | Claude | push の許可リストにあるリポジトリ。権限の規則は、引数のないコマンドだけを許す | 既定のブランチへの push をブロックする | Task 3 |
-| `cc-crit review`（push のレビュー） | Claude | 同じ | 一覧の先頭の節が出る。既定のブランチは確認しない（D10） | Task 4 |
+| `cc-safe-push` | Claude | push の許可リストにあるリポジトリ。権限のルールは、引数のないコマンドだけを許す | 既定のブランチへの push をブロックする | Task 3 |
+| `cc-crit review`（push のレビュー） | Claude | 同じ | 一覧の先頭のセクションが出る。既定のブランチは確認しない（D10） | Task 4 |
 | `cc-safe-pr` | Claude | 同じ | ブランチに送らないので、対象外 | 変更なし |
 | 通常のターミナルの `git push` | 人間 | 制限なし | 対象外。人間が判断する | なし |
 | 通常のターミナルの `sudo install` | 人間 | README の手順 | 手順で守る。機械的には強制しない（[R3](#risks)） | Task 1・Task 2・Task 6 |
@@ -531,7 +533,7 @@ Step 1〜7 は、人間が 2 台の Mac で 1 台ずつ、通常のターミナ�
 | 人間の `sudo install` | インストール元のファイル | Bash からは、sandbox がブロックする（[前提の実測](#premises)）。Edit・Write ツールからは、`permissions.blockWritesOutsideWorkingDirectories` がブロックする | D3・D4 |
 | 取り出しの `git` | GitHub の応答、git の設定 | 設定は `env -i`・`HOME=/var/empty`・空のテンプレートで読まない | Task 1 の Step 1 |
 | `cc-safe-push` の `ls-remote` | GitHub の応答 | 応答は、GitHub のリポジトリの設定を変えられる者が決める | 形を限って読む（D7）。応答の値をエラーの文に入れない |
-| 一覧を読む人間 | 範囲のパス | Claude がファイルの名前を決める | `inline()` で書き換える。節を先頭に置き、件数を見出しに出す |
+| 一覧を読む人間 | 範囲のパス | Claude がファイルの名前を決める | `inline()` で書き換える。セクションを先頭に置き、件数を見出しに出す |
 
 ### 失敗したとき
 
@@ -549,7 +551,7 @@ PR 1 の手順を先にマージし、PR 2 のラッパーをその手順でイ�
 
 ### 前提の実測
 
-2026-12-20 に、Claude が、2 台の Mac のうちこの plan を書いた 1 台で計測した。環境は、macOS（Darwin 25.6.0）、CLT の git 2.54.0（Apple Git-157）、Claude Code の sandbox の中。
+2026-12-20 に、Claude が、2 台の Mac のうちこの plan を書いた 1 台で実測した。環境は、macOS（Darwin 25.6.0）、CLT の git 2.54.0（Apple Git-157）、Claude Code の sandbox の中。
 
 | 前提 | 結果 |
 | --- | --- |
@@ -561,9 +563,9 @@ PR 1 の手順を先にマージし、PR 2 のラッパーをその手順でイ�
 | 既定のブランチの先がないとき・HEAD が SHA を直接指すとき | どちらも `ref:` の行が出ず、終了コードは 0 だった |
 | この Mac にインストール済みの 7 つのラッパーは、GitHub の main と同じである | 7 つとも一致した。もう 1 台は、Task 2 の Step 3 で確認する |
 
-Task 1 のブロックの計測では、sandbox の中なので 2 か所を変えた。`getconf` の代わりにセッションの scratchpad のパスを使い、`env -i` に sandbox のプロキシに要る変数を追加した。
+Task 1 のブロックの実測では、sandbox の中なので 2 か所を変えた。`getconf` の代わりにセッションの scratchpad のパスを使い、`env -i` に sandbox のプロキシに要る変数を追加した。
 
-計測していないものは 2 つある。変えないブロックの、通常のターミナルでの取り出しは、人間が Task 2 の Step 3 で初めて実行する。GitHub への SSH での `ls-remote` は、Task 6 の Step 8 で確認する。どちらも、失敗したときは、人間がインストールしないか、cc-safe-push が push しない。
+実測していないものは 2 つある。変えないブロックの、通常のターミナルでの取り出しは、人間が Task 2 の Step 3 で初めて実行する。GitHub への SSH での `ls-remote` は、Task 6 の Step 8 で確認する。どちらも、失敗したときは、人間がインストールしないか、cc-safe-push が push しない。
 
 ### 否定テストと変えるもの
 
@@ -592,8 +594,8 @@ Claude の案。人間がこの plan を Crit で承認した時点で、受容�
 
 | ID | 内容 |
 | --- | --- |
-| R1 | 一覧の先頭の節は、人間の確認に頼る。人間が見落として承認すれば、変更した GitHub Actions のファイルが push される（D2）。見え方は、Task 4 の Step 2 で `test-report.md` に貼る例と、次に GitHub Actions のファイルを変える push のレビューで確認する |
-| R2 | ワークフローやアクションが使う、D8 の範囲の外のファイルの変更は、先頭の節に出ない。dotfiles では、CI が動かす `.github/scripts/` と `claude/hooks/tests/` のファイルが該当する。`.github/actions/` の外にあるアクションのスクリプトと Dockerfile も該当する。base と HEAD の差分の変更は、一覧の「変わるファイル」と画面に出る。途中のコミットだけにある変更は、「累積の差分に出ない変更」に出る |
+| R1 | 一覧の先頭のセクションは、人間の確認に頼る。人間が見落として承認すれば、変更した GitHub Actions のファイルが push される（D2）。見え方は、Task 4 の Step 2 で `test-report.md` に貼る例と、次に GitHub Actions のファイルを変える push のレビューで確認する |
+| R2 | ワークフローやアクションが使う、D8 の範囲の外のファイルの変更は、先頭のセクションに出ない。dotfiles では、CI が動かす `.github/scripts/` と `claude/hooks/tests/` のファイルが該当する。`.github/actions/` の外にあるアクションのスクリプトと Dockerfile も該当する。base と HEAD の差分の変更は、一覧の「変わるファイル」と画面に出る。途中のコミットだけにある変更は、「累積の差分に出ない変更」に出る |
 | R3 | README の手順を守ることは、機械的には強制しない。GitHub の main と人間のシェルは信頼する。この作業の後に残る弱点は、Linear の KAD-93 に書く |
 | R4 | KAD-34 でリポジトリを非公開にすると、資格情報を使わない HTTPS の取得は失敗する。失敗するだけで、別のファイルをインストールすることはない。それまでは、GitHub に接続できない間も、新しいインストールと前のバージョンへの戻しができない。手順の変更は KAD-34 で、非公開にする前に行う |
 | R5 | `cc-safe-push` が既定のブランチを読んでから push するまでの間に、GitHub で既定のブランチが変わると、ブロックできない。間には、base の確認の取得と、push するコミットのコピーが入る。既定のブランチを変えられるのは、GitHub のリポジトリの設定を変えられる者だけである。dotfiles では、GitHub のルールセット `protect-main` が main を別に保護している。ほかのリポジトリの GitHub 側の保護は確認していない |
