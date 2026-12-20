@@ -71,7 +71,7 @@
 - API は OpenAPI を正とする spec-first。エンドポイント変更時は spec を先に更新し、`redocly lint` で検証する。spec と実装が既に食い違っている箇所は、spec を正とみなさず着手前に確認する。
 - API の手動確認用に Bruno コレクションがあれば、変更に合わせて更新する。
 - ローカル実行は Docker Compose 定義があればそれを使う。
-- 文書（仕様書・ADR・runbook・plan / design などの作業文書）の置き場所・命名・運用は、後述の「Documents」節に従う。
+- 文書（仕様書・ADR・runbook・plan / design などの作業文書）の置き場所・命名・運用は、後述の「Documents」セクションに従う。
 
 ## Markdown
 
@@ -98,7 +98,7 @@ Markdown ファイルを作成・編集するときに適用する。
 | 仕様書                                      | 機能が存在する間 | 振る舞いを変える PR で一緒に更新し、常に最新に保つ                                         | `docs/specs/`                     |
 | ADR                                         | 恒久             | 本文は原則変えない。覆すときは新しい ADR を作り、旧 ADR を `superseded by ADR-NNNN` にする | `docs/decisions/`                 |
 | runbook                                     | 運用が続く間     | 随時更新する                                                                               | `docs/runbooks/`                  |
-| 作業文書（plan / design / 調査 / 試験記録） | 作業完了まで     | 完了後は変更しない（履歴として残す）                                                       | `docs/work/YYYYMMDD_<ID>_<slug>/` |
+| 作業文書（plan / design / 調査 / テスト記録） | 作業完了まで     | 完了後は変更しない（履歴として残す）                                                       | `docs/work/YYYYMMDD_<ID>_<slug>/` |
 
 ```text
 docs/
@@ -132,7 +132,7 @@ docs/
 - メタ情報は YAML ヘッダーに書いてよい。キーと値は英語にする。
   - 作業文書: `status` と `created`（`YYYY-MM-DD`）。`status` の値は `draft` / `in-review` / `in-progress` / `done`。
   - ADR: MADR の項目（`status` / `date` / `decision-makers` など）。`status` の値は `proposed` / `accepted` / `rejected` / `deprecated` / `superseded by ADR-NNNN`。
-- 関連リンク（Issue・ADR・仕様書・前の作業）は YAML ヘッダーではなく、本文の「関連」欄に書く。
+- 関連リンク（Issue・ADR・仕様書・前の作業）は YAML ヘッダーではなく、本文の「関連」セクションに書く。
 
 ### Workflow
 

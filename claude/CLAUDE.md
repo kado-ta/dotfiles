@@ -23,6 +23,7 @@
 - PR 本文: 社内/個人リポジトリは日本語。OSS はそのリポジトリの慣習に従う。
 - Ghostty などのターミナル（ターミナルエミュレータ）は「端末」ではなく「ターミナル」と書く（例: 通常のターミナルで実行する）。機器を指す「端末」（端末間同期など）は対象外。
 - ソフトウェア・パッケージ・プラグイン・ファイルの version は「版」ではなく「バージョン」と書く（例: Claude Code のバージョン、古いバージョン）。出版物の版（第 8 版、初版など）は対象外。
+- 文書の見出しの区画は、「節」「章」ではなく「セクション」と書く（例: セクション 6、Tools セクション）。書籍と法令の「章」「節」は対象外。Claude Code の権限の設定は、「deny の規則」ではなく「deny ルール」と書く（allow と ask も同じ）。
 
 ## About me
 
@@ -60,14 +61,14 @@ https://x.com/ai_database/status/2114184481951330365?s=12
 - 明示的な指示なしに実行しない: `git push --force`、main / master / staging への直接 push、`terraform apply` / `destroy`、本番環境（DB・AWS）への書き込み、DB の drop/reset、広範囲の `rm -rf`。
 - 未コミットの変更を `git checkout` / `reset --hard` / `stash` 等で破棄しない。
 - シークレット（`.env`、認証情報、`*.tfstate`）の内容を出力・ハードコード・コミットしない。
-- Edit・Write ツールは、作業ディレクトリの外と Claude Code の設定ファイルに書けない（`blockWritesOutsideWorkingDirectories`）。外に書く必要があるときは、書き込み先の最小のディレクトリを人間に `/add-dir` で追加してもらい、この設定を無効にすることは提案しない。`/add-dir` はそのディレクトリの `.claude/skills`・`commands`・`agents` も読み込むので、信頼していないリポジトリと、sandbox から書ける場所（`$TMPDIR` など）は頼まない。
+- Edit・Write ツールは、作業ディレクトリの外と Claude Code の設定ファイルに書けない（`blockWritesOutsideWorkingDirectories`）。ただし、dotfiles の worktree の `claude/settings.json` は、承認があれば Claude が Edit ツールで編集できる。外に書く必要があるときは、書き込み先の最小のディレクトリを人間に `/add-dir` で追加してもらい、この設定を無効にすることは提案しない。`/add-dir` はそのディレクトリの `.claude/skills`・`commands`・`agents` も読み込むので、信頼していないリポジトリと、sandbox から書ける場所（`$TMPDIR` など）は頼まない。
 - worktree は人間に `claude -w <name>` で作ってもらう。EnterWorktree は使えず、sandbox の中の `git worktree add` は途中で失敗する。サブエージェントに `isolation: "worktree"` を使わない（作業ディレクトリの外になり、編集が拒否される）。バックグラウンドのセッションが要るときは、人間に `claude --bg -w <name>` で始めてもらう。
 - mise が、設定を信頼していないという警告やエラーを出したら、自分で `mise trust` を実行しない（sandbox からは信頼の記録に書けない）。人間に、そのファイルの全体と、それが読み込む env ファイルを確認してから、`mise trust <ファイル>` でファイルごとに信頼するよう頼む。作業ディレクトリの中を PATH に追加する設定（`_.path` など）があれば、そこに sandbox から書けることも伝える。
 - sandbox の中の git が `unable to unlink` や `Operation not permitted` で途中で失敗したら（sandbox が書き込みをブロックする `.env*`・`.codex/`・lock ファイル・`.claude/settings.json` などを書き換えるとき。`git switch` などは終了コードが 0 でも途中で失敗していることがある）、続けずに `git status` を確認して報告する。その状態の作業ツリーをコミットしない。続きは人間に通常のターミナルで実行することを依頼する（`!` はセッションによっては sandbox の中で動き、同じところで失敗する）。依頼前に `git diff --name-only HEAD <対象>` で変わるファイルを確認し、sandbox の外で自動で読み込まれたり動いたりするファイル（`.env*`・`.claude/`・`.codex/`・`AGENTS.md`・`.mcp.json`・mise の設定など）が含まれていれば伝える。依頼するコマンドは、`git -C <リポジトリの絶対パス>` か `cd <リポジトリの絶対パス> &&` で始める（worktree ならそのパス）。
 - 起動したディレクトリが `~` や `~/Dev` のように複数のリポジトリを含むときは、作業ディレクトリの外への書き込みをブロックする設定が効かず、sandbox の書き込み範囲も広がる。作業の前に、リポジトリのルートで再起動するよう人間に頼む。
 - 多段の作業（Plan を出すものと、途中でセッションを再作成しうるもの）では、着手前に、sandbox・フック・権限がブロックする手順を、リポジトリの CLAUDE.md と既知の制限から挙げる。推測では挙げない。
   - 作業の場所を変える操作（worktree の作成と起動ディレクトリの変更はセッションの再作成、`/add-dir` はディレクトリの追加）は、作業を始める前に頼む。
-  - 人間が sandbox の外で実行する手順は、実行する時点（スキルの編集後、マージ後など）の順に Plan の節として書き、その時点が来たらコマンドを渡す。
+  - 人間が sandbox の外で実行する手順は、実行する時点（スキルの編集後、マージ後など）の順に Plan のセクションとして書き、その時点が来たらコマンドを渡す。
   - push（`cc-safe-push`）と Crit（`cc-crit`）は専用の経路で Claude が実行するので、人間の手順に含めない。
 
 ## Verification
@@ -81,7 +82,7 @@ https://x.com/ai_database/status/2114184481951330365?s=12
 - main / master / staging に直接コミットしない。コミット前に現在のブランチを確認し、必要なら作業ブランチを切る。`git switch -c` と `git commit` は別の Bash 呼び出しにする（protect-main-branch フックは実行前のブランチで判定するため）。
 - push は、対象リポジトリに移動してから `/usr/local/libexec/claude-push/cc-safe-push` を引数なし・単独で実行する（現在のブランチを origin に送る）。`git push` は deny ルールで実行できない。`cc-safe-push` は、`/crit-review` の push のレビューで承認された HEAD だけを送る。
 - `cc-safe-push` が `open the push review` を含む理由で拒否したら、push のレビューを開き直す。それ以外の拒否（終了コード 2）や失敗（1）を返したら、理由と、実行すべき `git push` のコマンドをユーザーに伝え、別の方法で push しない。
-- PR の作成・編集は、カレントディレクトリに `.cc-pr-request.json` を書き、そのディレクトリで `/usr/local/libexec/claude-push/cc-safe-pr create`（または `edit`）を単独で実行する。形式は `claude/README.md` の cc-safe-pr の節を参照する。タイトル・本文・base・draft は、push のレビューで承認したものと同じにする。
+- PR の作成・編集は、カレントディレクトリに `.cc-pr-request.json` を書き、そのディレクトリで `/usr/local/libexec/claude-push/cc-safe-pr create`（または `edit`）を単独で実行する。形式は `claude/README.md` の cc-safe-pr のセクションを参照する。タイトル・本文・base・draft は、push のレビューで承認したものと同じにする。
 - `cc-safe-pr` が拒否（2）や失敗（1）を返したら、理由を伝える。依頼ファイルは実行のたびに消えるので、再実行するときは書き直す。許可リストにないリポジトリでは、`gh pr create --head <branch>` のコマンドを示して、人間に自分のターミナルで実行してもらう（upstream は設定されないので `--head` が必要）。
 - sandbox 内の `gh` は読み取り専用トークンで動く。PR の作成・編集・マージ、Issue の作成などの書き込みは 403 になるので実行しない。許可リストのリポジトリの PR は `cc-safe-pr` を使い、それ以外は人間に依頼する。
 - `cc-safe-pr` が要確認（3）を返したら再実行せず、`create` は `gh pr list`、`edit` は `gh pr view <番号>` で状態を確認して伝える。PR のマージとクローズはしない。
@@ -120,7 +121,7 @@ https://x.com/ai_database/status/2114184481951330365?s=12
 - 今のブランチ以外の PR のレビュー依頼には、作者を問わず、チェックアウトせずに `/code-review medium <PR の URL>` を使う（番号だけなら `gh pr view` で URL にする。URL なら、読めないときにほかの差分をレビューせずに中断する）。`--comment`・`--fix` は付けない。高リスクでも、今のブランチを見るレビュー（`/security-review`・Codex・`interrogate`）は重ねない。`/review <番号>` で今のブランチ以外の PR を頼まれたら、始める前に中断してこちらを提案する。レビューのために PR をローカルに取り込まない（PR の hooks などが sandbox の外で動きうる）。`ultra` は、Claude のアカウントに GitHub を接続する必要があるので提案しない。
 - Crit での人間のレビューは `/crit-review` で開く。
   - 作業文書の design / plan を書き終えて承認を求めるときは、チャットで頼む代わりに `/crit-review <file>` で開く。`approved: true` が返ったら承認とみなす。
-  - push のたびに（PR を作るときと、PR の後の追加の push も）、`/crit-review` の push のレビュー（6 節）を開き、`APPROVED FOR PUSH:` が出るまで push も PR の作成・編集もしない。中身のやり取りは、先にブランチの差分のレビューで行ってよい。AI のレビュー（`/review`・Codex など）をするときは、その指摘の採否を決め、採用したものを直した後に開く。
+  - push のたびに（PR を作るときと、PR の後の追加の push も）、`/crit-review` の push のレビュー（セクション 6）を開き、`APPROVED FOR PUSH:` が出るまで push も PR の作成・編集もしない。中身のやり取りは、先にブランチの差分のレビューで行ってよい。AI のレビュー（`/review`・Codex など）をするときは、その指摘の採否を決め、採用したものを直した後に開く。
 
 <!--
 gstack の CLAUDE.md へのルーティング規則の追記案内は routing_declined で無効にしている。
@@ -129,7 +130,7 @@ gstack の CLAUDE.md へのルーティング規則の追記案内は routing_de
 
 ## Hand-offs
 
-- 人間に会話の外へ貼ってもらう文（通常のターミナルや `!` で実行するコマンド、ほかのセッションへの依頼文、人間が手で編集する設定ファイルに貼る文）は、コピー用のコードブロックで示し、ターンの最後のメッセージ（最後のツールの呼び出しより後）に置く。サブエージェントとしての報告には、この節を適用しない。
+- 人間に会話の外へ貼ってもらう文（通常のターミナルや `!` で実行するコマンド、ほかのセッションへの依頼文、人間が手で編集する設定ファイルに貼る文）は、コピー用のコードブロックで示し、ターンの最後のメッセージ（最後のツールの呼び出しより後）に置く。サブエージェントとしての報告には、このセクションを適用しない。
 - コピー用のブロックの直前の行に `▶ /copy → ブロック <k> ─ <貼る先>・<行数> 行` を、直後の行に `◀ ここまで` を、地の文で置く。2 つの行はコードブロックにも引用にも入れない（`/copy` のピッカーは引用も項目にする）。ブロックの中には貼る文だけを書き、説明は 2 つの行の外に書く。
   - `<k>` は、ターンの最後のメッセージの中のコードブロックと引用を、上から 1 から数えた番号。ピッカーは、先頭の Full response の次に、この順で並べ、ツールの呼び出しより前の文のブロックは並べない（Claude Code 2.1.351 で確認した）。
   - `<貼る先>` は「通常のターミナル（zsh）」「<名前> のセッション」「新しいセッションの最初のメッセージ」「<ファイルのパス>」など。`<行数>` はブロックの中身の行数で、ターミナルでの折り返しは数えない。

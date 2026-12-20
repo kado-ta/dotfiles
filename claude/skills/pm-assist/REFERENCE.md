@@ -1,6 +1,6 @@
 # pm-assist の参照
 
-[SKILL.md](SKILL.md) から、要る節だけを読む。
+[SKILL.md](SKILL.md) から、要るセクションだけを読む。
 
 <a name="coverage"></a>
 
