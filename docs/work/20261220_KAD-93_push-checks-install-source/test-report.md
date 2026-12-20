@@ -65,7 +65,7 @@ created: 2026-12-20
 
 人間のシェルに `g`・`ls`・`env`・`rm`・`sudo` の別名がある状態でも、取り出しのブロックは別名を使わずに成功した。
 
-確認できていないことが 1 つある。通常のターミナルで、取り出しのブロックがキー入力を待たずに終わることである。sandbox の中では擬似端末を作れないためで、Task 2 の Step 3 で確認する。人間は、2026-12-21 に、1 台目の Mac の通常のターミナルで、ブロックがキー入力を待たずに終わることを確認した（[PR 1 のマージの後の確認](#post-merge-checks)）。
+確認できていないことが 1 つある。通常のターミナルで、取り出しのブロックがキー入力を待たずに終わることである。sandbox の中では擬似端末を作れないためで、Task 2 の Step 3 で確認する。人間は、2026-12-21 に、1 台目の Mac の通常のターミナルで、ブロックがキー入力を待たずに終わることを確認した（[PR 1 のマージの後の確認](#post-merge-checks)）。2 台目の Mac でも、同じ日に同じことを確認した。
 
 README に残った、main のチェックアウトのファイルを使う行は、cc-crit の profile のテストの前の `cmp` だけだった。
 
@@ -88,7 +88,46 @@ plan の Task 2 の Step 3 の結果。人間は、通常のターミナルの z
 | Mac | 取り出し | 比べた結果 | 確認した日 |
 | --- | --- | --- | --- |
 | 1 台目 | 出力の 1 行目は `147b000` と PR 336 のマージコミットのタイトルだった。キーを押さずにプロンプトに戻った | `OK` が 7 行 | 2026-12-21 |
-| 2 台目 | まだ確認していない | まだ確認していない | |
+| 2 台目 | 出力の 1 行目は `147b000` と PR 336 のマージコミットのタイトルだった。キーを押さずにプロンプトに戻った | `OK` が 4 行。cc-tf-check の 3 つのファイルは `No such file or directory` だった。この Mac には Terraform の検査をインストールしていない | 2026-12-21 |
+
+2 台とも確認を終えたので、PR 2 をマージする前の条件の 1 つ（2 台の確認）がそろった。
+
+<a name="pr-2-checks"></a>
+
+## PR 2 の確認
+
+<a name="task-3-checks"></a>
+
+### Task 3: 既定のブランチへの push の拒否
+
+Claude は、2026-12-21 に、Claude Code の sandbox の中で、`/usr/bin/python3 -B` でテストを実行した。
+
+| 段階 | 結果 |
+| --- | --- |
+| 変更の前 | `test-cc-safe-push.py` は 87 件 OK |
+| Step 1: テストの土台を直した後 | 87 件 OK。件数は変わらない |
+| Step 2: テストを追加した後、実装の前 | plan の表の「失敗」の 6 件だけが失敗した。`parse_default_branch` がないこと、または push が成功して終了コード 0 になることが理由だった。「通る」の 4 件は通った |
+| Step 3: 実装の後 | `test-cc-safe-push.py` は 97 件 OK、`test-cc-safe-pr.py` は 88 件 OK。`test-cc-crit.py` は 240 件のうち 1 件が失敗した。下の段落に理由を書く |
+
+`test-cc-crit.py` の `test_sigterm_stops_crit_and_does_not_open_the_browser` は、この Mac の環境が理由で失敗した。テストは、root 所有の `/usr/local/etc/claude-crit/deny-read-dirs`（cc-crit が読む設定ファイル）を実際に読む。この Mac では、その設定ファイルに書かれたディレクトリの 1 つがなく、cc-crit は待ち受けの前に終了コード 2 で終わった。Claude は、`git archive` で main の `claude/bin` と `claude/hooks/tests` を一時の場所に取り出し、同じテストが同じ理由で失敗することを確認した。この PR は `cc-crit` とそのテストを変えていない。
+
+Step 4 では、Claude は、`cc-safe-push` とテストを scratchpad にコピーし、判定を 1 か所ずつ弱めて、テストを実行した。先に、コピーした `cc-safe-push` の先頭近くに終了する行を入れ、テストのコピーがそれを読み込むことを確認した。plan の 10 通りのうち「`PolicyError` の代わりに許可」は、既定のブランチが決まらないときと、送り先が既定のブランチのときの 2 通りに分けたので、11 通りになった。
+
+| 弱めた判定 | 失敗したテスト |
+| --- | --- |
+| `casefold()` の削除 | `test_default_branch_match_ignores_case` |
+| 送り先のブランチの名前が、既定のブランチの名前で終わるときに拒否する | `test_similar_names_are_pushed` |
+| 既定のブランチの名前が、送り先のブランチの名前で終わるときに拒否する | `test_similar_names_are_pushed`。最初の実行では失敗するテストがなかったので、既定のブランチが `feature/develop` で送り先が `develop` の組をこのテストに追加した |
+| `ref:` の行の数の確認の削除（最初の行を使う） | `test_only_one_symref_line_for_head_is_accepted` |
+| `HEAD` との一致の確認の削除 | `test_only_one_symref_line_for_head_is_accepted` |
+| 既定のブランチを常に `main` とみなす | `test_default_branch_match_ignores_case`・`test_default_branch_on_the_remote_is_denied`・`test_undetermined_default_branch_is_denied` |
+| 既定のブランチが決まらないときに許可する | `test_undetermined_default_branch_is_denied` |
+| 送り先が既定のブランチのときに許可する | `test_default_branch_match_ignores_case`・`test_default_branch_on_the_remote_is_denied` |
+| `RemoteError` の代わりに許可する | `test_default_branch_read_failure_stops_the_push` |
+| `execute()` からの呼び出しの削除 | `test_default_branch_is_read_before_the_base`・`test_default_branch_match_ignores_case`・`test_default_branch_on_the_remote_is_denied`・`test_default_branch_read_failure_stops_the_push`・`test_undetermined_default_branch_is_denied` |
+| 呼び出しを base の確認の後に移動 | `test_default_branch_is_read_before_the_base` |
+
+テストを追加した後、11 通りのすべてで、少なくとも 1 つのテストが失敗した。元の `cc-safe-push` では、`test-cc-safe-push.py` は 97 件 OK だった。
 
 <a name="review"></a>
 
