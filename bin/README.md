@@ -10,7 +10,7 @@
 | `init.sh`                       | Xcode Command Line Tools と Homebrew をインストールする（`init.command` から実行）          |
 | `link.sh`                       | このディレクトリの dotfile を `~` にリンクする（`setup.command` から実行）                  |
 | `setup_brew.sh`                 | `~/.Brewfile` のパッケージをインストールする（`brew bundle install --global --no-upgrade`） |
-| `check-local.py`                | 手元の状態を main のチェックアウトと比べる（`mise run local:check` から実行）               |
+| `check-local.py`                | ローカルの状態を main のチェックアウトと比べる（`mise run local:check` から実行）           |
 | `test-check-local.py`           | `check-local.py` の単体テスト                                                               |
 
 > [!WARNING]

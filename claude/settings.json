@@ -30,6 +30,7 @@
       "Bash(/usr/local/libexec/claude-push/cc-safe-pr create)",
       "Bash(/usr/local/libexec/claude-push/cc-safe-pr edit)",
       "Bash(/usr/local/libexec/claude-crit/cc-crit review)",
+      "Bash(/usr/local/libexec/claude-tf/cc-tf-check)",
       "Bash(/usr/local/libexec/claude-crit/cc-crit reply)",
       "Bash(~/.claude/skills/codex-handoff/scripts/codex-handoff prepare review)",
       "Bash(~/.claude/skills/codex-handoff/scripts/codex-handoff prepare full)",
@@ -213,6 +214,7 @@
       "Bash(terraform apply *)",
       "Bash(terraform destroy *)",
       "Bash(mise *linear:archive*)",
+      "Bash(op *)",
       "Edit(~/.config/linear/**)",
       "Edit(~/dotfiles/config/linear/**)",
       "Bash(npx *modern-web-guidance*)",
@@ -251,6 +253,9 @@
       "Edit(**/.git/**/hooks/**)",
       "Edit(~/Library/Logs/cc-safe-pr/**)",
       "Read(~/Library/Keychains/**)",
+      "Read(~/Library/Containers/**)",
+      "Read(~/Library/Group Containers/**)",
+      "Read(~/Library/Application Support/1Password/**)",
       "Read(~/.cc-crit/**)",
       "Read(~/.crit/**)",
       "Edit(~/.config/cc-gh-read/**)",
@@ -343,6 +348,7 @@
     ]
   },
   "model": "opus[1m]",
+  "tui": "fullscreen",
   "disabledMcpjsonServers": [
     "playwright"
   ],
@@ -362,20 +368,24 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash",
+        "matcher": "Bash|Monitor",
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/hooks/validate-command.sh"
+            "command": "~/.claude/hooks/validate-command.sh",
+            "timeout": 10,
+            "onFailure": "block"
           }
         ]
       },
       {
-        "matcher": "Bash",
+        "matcher": "Bash|Monitor",
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/hooks/protect-main-branch.sh"
+            "command": "~/.claude/hooks/protect-main-branch.sh",
+            "timeout": 30,
+            "onFailure": "block"
           }
         ]
       },
@@ -625,6 +635,9 @@
         "~/.ssh/id_*",
         "~/.ssh/config",
         "~/Library/Keychains",
+        "~/Library/Containers",
+        "~/Library/Group Containers",
+        "~/Library/Application Support/1Password",
         "~/.cc-crit",
         "~/.crit",
         "~/.colima/_lima/_config",
@@ -656,6 +669,7 @@
       "/usr/local/libexec/claude-push/cc-safe-pr create",
       "/usr/local/libexec/claude-push/cc-safe-pr edit",
       "/usr/local/libexec/claude-crit/cc-crit review",
+      "/usr/local/libexec/claude-tf/cc-tf-check",
       "/usr/local/libexec/claude-crit/cc-crit reply"
     ]
   },

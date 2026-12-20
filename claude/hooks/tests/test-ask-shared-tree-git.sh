@@ -33,15 +33,18 @@ mkdir -p "$T/repo/.git" "$T/repo/sub" "$T/repo/.claude/worktrees/wt" "$T/other/.
 echo 'gitdir: elsewhere' >"$T/repo/.claude/worktrees/wt/.git"
 ln -s "$T/repo" "$T/link"
 
-# Fake kill: "-0 <pid>" succeeds while $T/alive/<pid> exists.
+# Fake kill: "-0 <pid>" succeeds while $T/alive/<pid> exists. Each call adds a line to $T/calls.
 cat >"$T/bin/kill" <<EOF
 #!/bin/sh
+echo kill >>"$T/calls"
 [ "\$1" = -0 ] && [ -e "$T/alive/\$2" ]
 EOF
 # Fake ps: "-o lstart= -p <pid>" prints the registered start time in the caller's TZ,
 # "-o ppid= -p <pid>" prints the registered parent ($T/ppid/default, then 1, when none is registered).
+# Each call adds a line to $T/calls.
 cat >"$T/bin/ps" <<EOF
 #!/bin/sh
+echo ps >>"$T/calls"
 [ "\$1" = -o ] && [ "\$3" = -p ] || exit 2
 case "\$2" in
   lstart=)
@@ -346,19 +349,39 @@ else
   ng "a quote in the path keeps the output valid JSON: $OUT"
 fi
 
-# Many records: dead sessions left behind do not slow the hook down
+# Many records: dead sessions left behind do not slow the hook down. The kill, ps, jq and grep processes the hook
+# starts are counted, not timed, so a slow CI runner does not fail the check (KAD-84). Each dead record may start
+# one of them (kill -0). Slowdowns from other commands, subshells or loops in bash are not counted.
+# The hook takes jq and grep from PATH: these wrappers add a line to $T/calls, as the fake kill and ps do.
+mkdir -p "$T/count-bin"
+for cmd in jq grep; do
+  printf '#!/bin/sh\necho %s >>"%s/calls"\nexec "%s" "$@"\n' "$cmd" "$T" "$(command -v "$cmd")" >"$T/count-bin/$cmd"
+  chmod +x "$T/count-bin/$cmd"
+done
+
+# count_calls <description>: checks that 'git switch main' asks, and sets CALLS to the processes the hook started
+count_calls() {
+  rm -f "$T/calls"
+  HOOK_PATH="$T/count-bin:$PATH" check ask 'git switch main' '' "$1"
+  CALLS=0
+  if [ -f "$T/calls" ]; then
+    while IFS= read -r _; do CALLS=$((CALLS + 1)); done <"$T/calls"
+  fi
+}
+
 reset
-for pid in $(seq 6000 6059); do record "$pid" "$T/repo"; done
 record 5001 "$T/repo"
 alive 5001
-# time measures the check in this shell to the millisecond; SECONDS has 1 s steps and could read 2 s for 1.01 s
-TIMEFORMAT=%R
-{ time check ask 'git switch main' '' 'many records'; } 2>"$T/many-records.time"
-elapsed=$(<"$T/many-records.time")
-if awk -v e="$elapsed" 'BEGIN { exit !(e < 2) }'; then
-  ok "many records took ${elapsed}s"
+count_calls 'many records: none dead'
+none_dead=$CALLS
+for pid in $(seq 6000 6059); do record "$pid" "$T/repo"; done
+count_calls 'many records: 60 dead'
+added=$((CALLS - none_dead))
+# A count of 0 with no dead records would mean that nothing was counted
+if [ "$none_dead" -gt 0 ] && [ "$added" -le 60 ]; then
+  ok "60 dead records started $added more processes"
 else
-  ng "many records took ${elapsed}s"
+  ng "60 dead records started $added more processes than none ($none_dead), want at most 60"
 fi
 
 # Real ps and kill, with the hook itself (ps is not permitted inside the Claude Code sandbox)

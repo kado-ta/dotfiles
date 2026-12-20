@@ -179,7 +179,7 @@ Obsidian の本文と Mermaid 図を Typora 風（ライトは GitHub テーマ�
 
 | ファイル                            | 内容・扱い                                                                                                                                                                          |
 | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `plugins/`                          | コミュニティプラグイン本体と各プラグインの設定（`data.json`）。Remotely Save の `data.json` には R2 の認証情報が含まれるため、dotfiles に入れない。端末ごとにインストール・設定する |
+| `plugins/`                          | コミュニティプラグイン本体と各プラグインの設定（`data.json`）。Remotely Save の `data.json` には R2 の認証情報が含まれるため、dotfiles に含めない。端末ごとにインストール・設定する |
 | `workspace.json`                    | 開いているタブ・ペインの配置など、端末ごとに変わる状態                                                                                                                              |
 | `themes/`                           | コミュニティテーマ。CSS スニペットは Default テーマを前提とするため使わない                                                                                                         |
 | 上記以外（`daily-notes.json` など） | UI で設定すると Vault 側に作られる。端末間で揃えたい場合は [設定ファイルを管理対象に加える](#add-managed-file)                                                                      |
@@ -227,7 +227,7 @@ git -C ~/dotfiles diff -- obsidian/
 1. **対象 Vault のパスは固定。** `setup.sh` の `OBSIDIAN_DIR`（`~/Obsidian/main/.obsidian`）に直書きしている。
 2. **プラグインのバージョンと設定は端末間で自動的に揃わない。** プラグイン本体と `data.json` を管理しないため、端末ごとに更新・設定する。
 3. **自動テストはない。** 変更後は Obsidian で表示と設定画面を確認する。
-4. **Claude Code からは、Vault の `.obsidian` に書けず、`.obsidian/plugins` を読めない。** プラグインのコードは sandbox の外で動き、その設定には認証情報があるため、`claude/settings.json` で止めている。Vault の `.gitignore` も、Bash からは書けず、Edit ツールでは承認を求める。プラグインの設定は、Obsidian の設定画面で変える。`setup.sh`、他の Vault への設定の反映、[新しい端末のセットアップ手順](SYNC_BACKUP.md#new-device) は、`.obsidian` や `.gitignore` に書くので、通常のターミナルで実行する。理由は [CLAUDE_CONFIG.md](../.claude/rules/CLAUDE_CONFIG.md#obsidian-vault) を参照する。
+4. **Claude Code からは、Vault の `.obsidian` に書けず、`.obsidian/plugins` を読めない。** プラグインのコードは sandbox の外で動き、その設定には認証情報があるため、`claude/settings.json` でブロックしている。Vault の `.gitignore` も、Bash からは書けず、Edit ツールでは承認を求める。プラグインの設定は、Obsidian の設定画面で変える。`setup.sh`、他の Vault への設定の反映、[新しい端末のセットアップ手順](SYNC_BACKUP.md#new-device) は、`.obsidian` や `.gitignore` に書くので、通常のターミナルで実行する。理由は [CLAUDE_CONFIG.md](../.claude/rules/CLAUDE_CONFIG.md#obsidian-vault) を参照する。
 
 <a name="related-docs"></a>
 

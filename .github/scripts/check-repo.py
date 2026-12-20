@@ -70,6 +70,14 @@ WRAPPER_COMMANDS = (
     "/usr/local/libexec/claude-push/cc-safe-pr edit",
     "/usr/local/libexec/claude-crit/cc-crit review",
     "/usr/local/libexec/claude-crit/cc-crit reply",
+    "/usr/local/libexec/claude-tf/cc-tf-check",
+)
+# sudoers の 1 行で、人間の uid はパスワードなしで、検査用アカウントとしてランナーを起動できる。この経路を
+# cc-tf-check だけに保つため、sudo を deny にし、ランナーを起動する sudo に当たる allow の規則を認めない。
+SUDO_DENY = "Bash(sudo *)"
+TF_RUNNER_COMMANDS = (
+    "sudo -n -u _tfcheck /usr/local/libexec/claude-tf/cc-tf-runner",
+    "/usr/bin/sudo -n -u _tfcheck /usr/local/libexec/claude-tf/cc-tf-runner",
 )
 # ラッパーを置くディレクトリ。permissions.allow のうち、ここを指す規則はすべて WRAPPER_COMMANDS と一致させる。
 WRAPPER_RULE_PREFIX = "Bash(/usr/local/libexec/claude-"
@@ -106,8 +114,9 @@ CRIT_DENY_WRITE = ("~/.cc-crit",)
 # Colima（Lima）の VM に SSH で入る鍵。Colima は $HOME を書き込み可能でマウントするので、VM に入れると sandbox を抜けられる。
 LIMA_DENY = ("Read(~/.colima/_lima/_config/**)", "Read(~/.lima/_config/**)")
 LIMA_DENY_READ = ("~/.colima/_lima/_config", "~/.lima/_config")
-# Docker（Colima）のソケットや localhost の全ポートに、sandbox の中のすべてのコマンドから届くようにする設定。
-FORBIDDEN_NETWORK = ("allowUnixSockets", "allowAllUnixSockets", "allowLocalBinding")
+# Docker（Colima）のソケットや localhost の全ポート、sandbox の外の Mach のサービス（1Password のアプリなど）に、
+# sandbox の中のすべてのコマンドから届くようにする設定。
+FORBIDDEN_NETWORK = ("allowUnixSockets", "allowAllUnixSockets", "allowLocalBinding", "allowMachLookup")
 DENY_PUSH = ("Bash(git push)", "Bash(git push *)", "Bash(git -C * push *)", "Bash(git -c * push *)")
 # Edit・Write ツールは sandbox の外で動く。消すと、作業ディレクトリの外（ほかのリポジトリの .git/hooks、
 # ~/Library/LaunchAgents など）にも、auto mode の判定だけで書ける。
@@ -334,6 +343,18 @@ GH_WRITE_MIN_TIMEOUT = 20
 # 守りのフックに許すキー。async・asyncRewake は判断を返す前にツールを動かし、if は対象の呼び出しのときにフックを
 # 動かさないことがある。
 STRICT_HOOK_KEYS = {"type", "command", "timeout", "onFailure"}
+# コマンドを検査する 2 つのフック。項目に onFailure がないと、Claude Code は、フックを起動できないとき・フックが 0 と 2
+# 以外で終わったとき・timeout（既定は 600 秒）に達したときに、コマンドをそのまま動かす。onFailure: block では、終了コード 2
+# と同じくブロックする。2 つのフックは、検査の途中の失敗に自分で気付いたときは 2 を返すが、起動できないとき（pull が
+# ファイルを書き換える途中など）とタイムアウトは、フックの外で決まる。timeout は 10 秒と 30 秒にし、下限を 10 秒にする。
+# matcher は Bash|Monitor。公式文書では、Bash だけの matcher のフックも Monitor のコマンドで動く（2.1.351 で、終了コード
+# 2 がコマンドをブロックした）。ただし、2.1.332 では ask-gh-pr-write.sh の ask が Monitor のコマンドに効かなかったので、
+# 暗黙の適用に頼らず Monitor を明示する。
+# 同じ command の項目が、条件を満たさない形でほかにもあれば失敗にする。同じハンドラは 1 回だけ動くが、どちらの項目の
+# onFailure と timeout が使われるかは、公式文書に書かれていない。
+BASH_GUARD_MATCHER = "Bash|Monitor"
+BASH_GUARD_COMMANDS = ("~/.claude/hooks/validate-command.sh", "~/.claude/hooks/protect-main-branch.sh")
+BASH_GUARD_MIN_TIMEOUT = 10
 # Linear と Notion の MCP（claude.ai のコネクタ、ツール名 mcp__claude_ai_Linear__*・mcp__claude_ai_Notion__*）。
 # hooks/guard-connector-mcp.sh が、コネクタごとの表（フックの LINEAR_READ などの 6 つの定数）に従って、読み取りの
 # 名前（Linear 39 個・Notion 27 個）だけを何も返さずに通常の判定に渡し、拒否の 5 つを止め、それ以外を人間の確認に回す。
@@ -414,6 +435,10 @@ OBSIDIAN_DENY_WRITE = ("/**/.obsidian", "~/Obsidian/*/.gitignore")
 OBSIDIAN_DENY_READ = ("/**/.obsidian/plugins",)
 OBSIDIAN_DENY = ("Edit(//**/.obsidian/**)", "Read(//**/.obsidian/plugins/**)")
 OBSIDIAN_ASK = ("Edit(~/Obsidian/*/.gitignore)",)
+# macOS のアプリのコンテナと、1Password のアプリのデータ（KAD-243）。空白はそのまま書く。
+APP_DATA_DENY_READ = ("~/Library/Containers", "~/Library/Group Containers", "~/Library/Application Support/1Password")
+APP_DATA_DENY = ("Read(~/Library/Containers/**)", "Read(~/Library/Group Containers/**)",
+                 "Read(~/Library/Application Support/1Password/**)")
 # Codex は trusted なリポジトリの .codex/ と ~/.codex/ を sandbox の外で読み、設定・フック・MCP のサーバーを動かす。
 # 場所を問わず .codex という名前で書かせない（大文字・小文字の違いも拒否されることを 2026-12-07 に実測）。denyWrite は
 # Bash しか止めないので、Edit・Write ツールは deny で止める。allowWrite に入れても denyWrite が勝つが、二重の守りとして
@@ -484,6 +509,9 @@ LINEAR_ARCHIVE_TASK_RUN = '/bin/bash -p "$HOME/.config/linear/linear-archive-run
 LINEAR_API_HOST = "api.linear.app"
 # sandbox の通信先から外すドメイン。拒否は、auto mode のコマンドごとの許可と、設定の許可よりも先に効く。
 LINEAR_ARCHIVE_DENIED_DOMAINS = (LINEAR_API_HOST,)
+# Bash のツールで op（1Password の CLI）から書き始めるコマンドの deny の規則（KAD-242）。Claude がふだん書く形を
+# 実行の前に拒否する予防策で、守りの境界ではない（境界は sandbox）。理由は .claude/rules/CLAUDE_CONFIG.md の op-cli の節。
+OP_CLI_DENY = ("Bash(op *)",)
 # security-plan の落とし穴リスト。根拠は作業ディレクトリの名前で書き、項目と根拠は読める数に抑える（SKILL.md の 6 章）。
 # 各項目の「（根拠:」より後ろだけを見る。そこにある数字で始まるコードスパンを作業ディレクトリの名前とみなし、形と、
 # docs/work の名前との一致（大小を区別する。APFS でも CI と揃える）を確かめる。集計の根拠も数に入れる。
@@ -874,8 +902,13 @@ def check_push_permissions(root):
     if excluded != sorted(WRAPPER_COMMANDS):
         errors.append(f"{SETTINGS}: sandbox.excludedCommands is {excluded}, expected {sorted(WRAPPER_COMMANDS)}")
     deny = set(permissions.get("deny", []))
-    errors += [f"{SETTINGS}: permissions.deny lacks {rule}" for rule in DENY_PUSH + CRIT_DENY + LIMA_DENY
-               if rule not in deny]
+    errors += [f"{SETTINGS}: permissions.deny lacks {rule}"
+               for rule in DENY_PUSH + CRIT_DENY + LIMA_DENY + (SUDO_DENY,) if rule not in deny]
+    for rule in permissions.get("allow", []):
+        hit = next((c for c in TF_RUNNER_COMMANDS if isinstance(rule, str) and bash_rule_matches(rule, c)), None)
+        if hit:
+            errors.append(f"{SETTINGS}: permissions.allow has {rule}, which matches `{hit}` "
+                          f"(only cc-tf-check may start the Terraform check runner)")
     deny_read = settings.get("sandbox", {}).get("filesystem", {}).get("denyRead", [])
     errors += [f"{SETTINGS}: sandbox.filesystem.denyRead lacks {path}" for path in CRIT_DENY_READ + LIMA_DENY_READ
                if path not in deny_read]
@@ -939,6 +972,21 @@ def check_gh_write_hook(root):
         errors.append(f"{SETTINGS}: hooks.PreToolUse lacks {GH_WRITE_HOOK} for {GH_WRITE_MATCHER} with onFailure block "
                       f"(command {GH_WRITE_COMMAND}, timeout >= {GH_WRITE_MIN_TIMEOUT}, "
                       f"keys {', '.join(sorted(STRICT_HOOK_KEYS))} only)")
+    return errors
+
+
+def check_bash_guard_hooks(root):
+    groups = load_settings(root).get("hooks", {}).get("PreToolUse", [])
+    errors = []
+    for command in BASH_GUARD_COMMANDS:
+        # command が同じ項目を、組ごとすべて調べる。1 つでも条件を満たさなければ失敗にする。
+        valid = [group.get("matcher") == BASH_GUARD_MATCHER and strict_command_hook(hook, command, BASH_GUARD_MIN_TIMEOUT)
+                 for group in groups for hook in group.get("hooks", []) if hook.get("command") == command]
+        if any(valid) and all(valid):
+            continue
+        problem = f"has another {command} entry that is not" if any(valid) else f"lacks {command}"
+        errors.append(f"{SETTINGS}: hooks.PreToolUse {problem} for {BASH_GUARD_MATCHER} with onFailure block "
+                      f"(timeout >= {BASH_GUARD_MIN_TIMEOUT}, keys {', '.join(sorted(STRICT_HOOK_KEYS))} only)")
     return errors
 
 
@@ -1031,6 +1079,7 @@ def check_edit_permissions(root):
     # どれも、一つの設定で denyWrite を効かなくする。filesystem.disabled はネットワークの隔離だけを残す。
     # allowUnsandboxedCommands の既定は true で、allow の規則に当たるコマンドは確認なしで sandbox の外でもう一度動く。
     # failIfUnavailable の既定は false で、sandbox を起動できないとき、コマンドが sandbox なしで動く。
+    # allowAppleEvents を有効にすると、sandbox の中のコマンドが、確認なしに sandbox の外でアプリを起動できる。
     sandbox = settings.get("sandbox", {})
     if sandbox.get("enabled") is not True:
         errors.append(f"{SETTINGS}: sandbox.enabled must be true")
@@ -1040,6 +1089,8 @@ def check_edit_permissions(root):
         errors.append(f"{SETTINGS}: sandbox.allowUnsandboxedCommands must be false")
     if sandbox.get("failIfUnavailable") is not True:
         errors.append(f"{SETTINGS}: sandbox.failIfUnavailable must be true")
+    if sandbox.get("allowAppleEvents", False) is not False:
+        errors.append(f"{SETTINGS}: sandbox.allowAppleEvents must be false or absent")
     if not guard_hook_registered(settings):
         errors.append(f"{SETTINGS}: hooks.PreToolUse lacks {GUARD_HOOK} for {'|'.join(GUARD_TOOLS)} with onFailure block")
     errors += [f"{SETTINGS}: sandbox.filesystem.{key} has an unprefixed path {path}"
@@ -1311,6 +1362,63 @@ def check_obsidian_vault(root):
     return errors
 
 
+def app_data_reopened(path):
+    """allowRead の項目が、~/Library の下を読ませ直しうる形か。glob は解釈せず、形で判定する。"""
+    if any(c in path for c in "*?[]{}\\"):
+        return True
+    if path.startswith("~/"):
+        # normpath は「~/..」を打ち消して ~ を消すので、~/ の後だけを正規化する。ホームの外に出る形も失敗にする。
+        # ~// のように斜線が重なると先頭の要素が空になるので、先頭の斜線を除いてから正規化する。
+        parts = posixpath.normpath(path[2:].lstrip("/")).split("/")
+        return parts[0] == ".." or (len(parts) >= 2 and parts[0].casefold() == "library")
+    if path.startswith("/"):
+        return any(part.casefold() == "library" for part in posixpath.normpath(path).split("/"))
+    return False
+
+
+def check_app_data(root):
+    """アプリのコンテナと 1Password のアプリのデータを、sandbox と Read ツールから読ませない設定があるか。
+    失敗の行には、項目の値ではなく添字を出す（値がユーザー名を含むと、公開の CI のログに出る）。"""
+    settings = load_settings(root)
+    errors = []
+
+    def child(parent, key, name):
+        if parent is None:
+            return None
+        value = parent.get(key, {})
+        if not isinstance(value, dict):
+            errors.append(f"{SETTINGS}: {name} is not an object")
+            return None
+        return value
+
+    def strings(parent, key, name):
+        """文字列の配列を返す。キーがなければ空の配列。型が違えば行を足して None を返し、照合しない。"""
+        if parent is None:
+            return None
+        value = parent.get(key, [])
+        if not isinstance(value, list):
+            errors.append(f"{SETTINGS}: {name} is not a list")
+            return None
+        bad = [f"{SETTINGS}: {name}[{i}] is not a string" for i, item in enumerate(value) if not isinstance(item, str)]
+        errors.extend(bad)
+        return None if bad else value
+
+    filesystem = child(child(settings, "sandbox", "sandbox"), "filesystem", "sandbox.filesystem")
+    permissions = child(settings, "permissions", "permissions")
+    deny_read = strings(filesystem, "denyRead", "sandbox.filesystem.denyRead")
+    deny = strings(permissions, "deny", "permissions.deny")
+    allow_read = strings(filesystem, "allowRead", "sandbox.filesystem.allowRead")
+    if deny_read is not None:
+        errors += [f"{SETTINGS}: sandbox.filesystem.denyRead lacks {path}"
+                   for path in APP_DATA_DENY_READ if path not in deny_read]
+    if deny is not None:
+        errors += [f"{SETTINGS}: permissions.deny lacks {rule}" for rule in APP_DATA_DENY if rule not in deny]
+    if allow_read is not None:
+        errors += [f"{SETTINGS}: sandbox.filesystem.allowRead[{i}] may reopen app data under ~/Library"
+                   for i, path in enumerate(allow_read) if app_data_reopened(path)]
+    return errors
+
+
 def check_codex_dir(root):
     settings = load_settings(root)
     filesystem = settings.get("sandbox", {}).get("filesystem", {})
@@ -1515,6 +1623,17 @@ def check_linear_archive(root):
         if domain is not None and reaches_linear(domain):
             errors.append(f"{SETTINGS}: permissions.allow has {rule} {required}")
     return errors
+
+
+def check_op_cli(root):
+    permissions = load_settings(root).get("permissions", {})
+    if not isinstance(permissions, dict):
+        return [f"{SETTINGS}: permissions must be an object (it is {json_type(permissions)})"]
+    deny = permissions.get("deny", [])
+    # 文字列では in が部分文字列を、オブジェクトではキーを含むと判定するので、先に文字列の配列であることを確認する。
+    if not (isinstance(deny, list) and all(isinstance(rule, str) for rule in deny)):
+        return [f"{SETTINGS}: permissions.deny must be a list of strings"]
+    return [f"{SETTINGS}: permissions.deny lacks {rule}" for rule in OP_CLI_DENY if rule not in deny]
 
 
 def check_security_plan(root):
@@ -2195,18 +2314,21 @@ CHECKS = (
     ("hook-scripts", check_hook_scripts),
     ("push-permissions", check_push_permissions),
     ("gh-write-hook", check_gh_write_hook),
+    ("bash-guard-hooks", check_bash_guard_hooks),
     ("codex-handoff", check_codex_handoff),
     ("edit-permissions", check_edit_permissions),
     ("credentials-preset", check_credentials_preset),
     ("playwright-mcp", check_playwright_mcp),
     ("connector-mcp", check_connector_mcp),
     ("obsidian-vault", check_obsidian_vault),
+    ("app-data", check_app_data),
     ("codex-dir", check_codex_dir),
     ("workbook-intake", check_workbook_intake),
     ("egm", check_egm),
     ("marketplace-pins", check_marketplace_pins),
     ("modern-web-guidance", check_modern_web_guidance),
     ("linear-archive", check_linear_archive),
+    ("op-cli", check_op_cli),
     ("security-plan", check_security_plan),
     ("compaction-policy", check_compaction_policy),
     ("agent-definitions", check_agent_definitions),

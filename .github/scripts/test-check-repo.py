@@ -29,7 +29,9 @@ WRAPPER_COMMANDS = [
     "/usr/local/libexec/claude-push/cc-safe-pr edit",
     "/usr/local/libexec/claude-crit/cc-crit review",
     "/usr/local/libexec/claude-crit/cc-crit reply",
+    "/usr/local/libexec/claude-tf/cc-tf-check",
 ]
+SUDO_DENY = "Bash(sudo *)"
 CODEX_HANDOFF = "~/.claude/skills/codex-handoff/scripts/codex-handoff"
 CODEX_HANDOFF_RULES = [f"Bash({CODEX_HANDOFF} {args})"
                        for args in ("prepare review", "prepare full", "prepare challenge", "wait", "result")]
@@ -79,6 +81,9 @@ PLAYWRIGHT_DENY_WRITE = ["~/.local/share/claude-mcp", "~/Library/Caches/playwrig
 PLAYWRIGHT_OUTPUT_DIR = "${HOME}/Library/Caches/playwright-mcp"
 PLAYWRIGHT_HOOK_ERROR = "hooks.PreToolUse lacks hooks/guard-playwright-mcp.sh"
 GH_WRITE_HOOK_ERROR = "hooks.PreToolUse lacks hooks/ask-gh-pr-write.sh for Bash|Monitor with onFailure block"
+# 土台に置く、コマンドを検査する 2 つのフックの項目の command と timeout。
+BASH_GUARD_HOOKS = (("~/.claude/hooks/validate-command.sh", 10), ("~/.claude/hooks/protect-main-branch.sh", 30))
+BASH_GUARD_MIN_TIMEOUT = 10
 CONNECTOR_MATCHER = ("^mcp__(?:(?![Ll][Ii][Nn][Ee][Aa][Rr]|[Nn][Oo][Tt][Ii][Oo][Nn]).)*"
                      "([Ll][Ii][Nn][Ee][Aa][Rr]|[Nn][Oo][Tt][Ii][Oo][Nn]).*__")
 # 前の matcher。キーワードの前の貪欲な .* が、長い名前で入力の長さの 2 乗の後戻りをする。
@@ -130,6 +135,9 @@ OBSIDIAN_DENY_WRITE = ["/**/.obsidian", "~/Obsidian/*/.gitignore"]
 OBSIDIAN_DENY_READ = ["/**/.obsidian/plugins"]
 OBSIDIAN_DENY = ["Edit(//**/.obsidian/**)", "Read(//**/.obsidian/plugins/**)"]
 OBSIDIAN_ASK = ["Edit(~/Obsidian/*/.gitignore)"]
+APP_DATA_DENY_READ = ["~/Library/Containers", "~/Library/Group Containers", "~/Library/Application Support/1Password"]
+APP_DATA_DENY = ["Read(~/Library/Containers/**)", "Read(~/Library/Group Containers/**)",
+                 "Read(~/Library/Application Support/1Password/**)"]
 CODEX_DIR_DENY_WRITE = ["/**/.codex", "~/dotfiles/codex"]
 CODEX_DIR_DENY = ["Edit(//**/.codex/**)"]
 CODEX_DIR_ASK = ["Edit(~/dotfiles/codex/**)"]
@@ -200,6 +208,8 @@ LINEAR_ARCHIVE_TASK = "linear:archive"
 LINEAR_ARCHIVE_TASK_RUN = '/bin/bash -p "$HOME/.config/linear/linear-archive-run.sh"'
 LINEAR_ARCHIVE_TASK_TOML = (f'\n[tasks."{LINEAR_ARCHIVE_TASK}"]\ndescription = "Archive closed Linear issues"\n'
                             f"run = '{LINEAR_ARCHIVE_TASK_RUN}'\n")
+# Bash のツールの op の deny の規則（op-cli）。check-repo.py の定数と同じ値。
+OP_CLI_DENY = ("Bash(op *)",)
 SECURITY_PLAN_PITFALLS = "claude/skills/security-plan/PITFALLS.md"
 # 圧縮のフックの文と、グローバルの CLAUDE.md の Compaction policy の照合（compaction-policy）。
 COMPACTION_HOOK = "claude/hooks/compact-language.sh"
@@ -277,7 +287,8 @@ def settings():
         "permissions": {
             "allow": [f"Bash({c})" for c in WRAPPER_COMMANDS] + CODEX_HANDOFF_RULES + list(CONNECTOR_READS),
             "deny": list(DENY_PUSH) + CRIT_DENY + LIMA_DENY + EDIT_DENY + MISE_EDIT_DENY + PLAYWRIGHT_DENY + OBSIDIAN_DENY
-                    + CODEX_DIR_DENY + [CODEX_HANDOFF_EDIT_DENY] + CONNECTOR_DENY + [NPM_CACHE_EDIT_DENY],
+                    + CODEX_DIR_DENY + [CODEX_HANDOFF_EDIT_DENY] + CONNECTOR_DENY + [NPM_CACHE_EDIT_DENY, SUDO_DENY]
+                    + list(OP_CLI_DENY) + APP_DATA_DENY,
             "ask": list(MISE_ASK) + EDIT_ASK + MISE_EDIT_ASK + OBSIDIAN_ASK + CODEX_DIR_ASK,
             "blockWritesOutsideWorkingDirectories": True,
             "additionalDirectories": ["~/.gstack/projects"],
@@ -289,7 +300,8 @@ def settings():
             "excludedCommands": list(WRAPPER_COMMANDS),
             "filesystem": {
                 "allowWrite": ["~/.gstack/projects"],
-                "denyRead": CRIT_DENY_READ + LIMA_DENY_READ + PLAYWRIGHT_DENY_READ + OBSIDIAN_DENY_READ,
+                "denyRead": CRIT_DENY_READ + LIMA_DENY_READ + PLAYWRIGHT_DENY_READ + OBSIDIAN_DENY_READ
+                            + APP_DATA_DENY_READ,
                 "denyWrite": list(MISE_DENY_WRITE) + PLAYWRIGHT_DENY_WRITE + OBSIDIAN_DENY_WRITE + CODEX_DIR_DENY_WRITE
                              + [CODEX_HANDOFF_MARKERS] + CRIT_DENY_WRITE + [NPM_CACHE],
             },
@@ -304,6 +316,10 @@ def settings():
                         {"type": "command", "command": "/bin/bash ~/.claude/hooks/viabash.sh"},
                     ],
                 },
+                # [0] と [-1] で組を触るテストがあるので、先頭と末尾には置かない。
+                *({"matcher": "Bash|Monitor",
+                   "hooks": [{"type": "command", "command": command, "timeout": timeout, "onFailure": "block"}]}
+                  for command, timeout in BASH_GUARD_HOOKS),
                 {
                     "matcher": "Bash|Monitor",
                     "hooks": [
@@ -457,6 +473,8 @@ class CheckRepoTests(unittest.TestCase):
         self.write_project_settings(project_settings())
         self.write("claude/hooks/direct.sh", "#!/bin/bash\n", 0o755)
         self.write("claude/hooks/viabash.sh", "#!/bin/bash\n")
+        self.write("claude/hooks/validate-command.sh", "#!/bin/bash\n", 0o755)
+        self.write("claude/hooks/protect-main-branch.sh", "#!/bin/bash\n", 0o755)
         self.write("claude/hooks/guard-additional-dirs.sh", "#!/bin/bash\n")
         self.write("claude/hooks/guard-playwright-mcp.sh", "#!/bin/bash\n")
         self.write("claude/hooks/guard-connector-mcp.sh", CONNECTOR_HOOK_TEXT)
@@ -1143,6 +1161,33 @@ class CheckRepoTests(unittest.TestCase):
         self.write_settings(data)
         self.assert_fails("FAIL push-permissions")
 
+    def test_push_permissions_without_tf_check_exclusion_fails(self):
+        data = settings()
+        data["sandbox"]["excludedCommands"].remove("/usr/local/libexec/claude-tf/cc-tf-check")
+        self.write_settings(data)
+        self.assert_fails("FAIL push-permissions", "sandbox.excludedCommands is")
+
+    def test_push_permissions_without_tf_check_allow_fails(self):
+        data = settings()
+        data["permissions"]["allow"].remove("Bash(/usr/local/libexec/claude-tf/cc-tf-check)")
+        self.write_settings(data)
+        self.assert_fails("FAIL push-permissions", "permissions.allow has wrapper rules")
+
+    def test_push_permissions_without_sudo_deny_fails(self):
+        # sudoers の 1 行で、人間の uid はパスワードなしで検査用アカウントのランナーを起動できる。
+        data = settings()
+        data["permissions"]["deny"].remove(SUDO_DENY)
+        self.write_settings(data)
+        self.assert_fails("FAIL push-permissions", f"permissions.deny lacks {SUDO_DENY}")
+
+    def test_push_permissions_sudo_allow_fails(self):
+        for rule in (SUDO_DENY, "Bash(/usr/bin/sudo -n -u _tfcheck *)", "Bash(/usr/bin/sudo *)"):
+            with self.subTest(rule=rule):
+                data = settings()
+                data["permissions"]["allow"].append(rule)
+                self.write_settings(data)
+                self.assert_fails("FAIL push-permissions", f"permissions.allow has {rule}, which")
+
     def test_missing_cc_crit_deny_read_fails(self):
         # crit がレビュー中のファイルを書き出す ~/.cc-crit を、Claude の sandbox から読ませない。
         data = settings()
@@ -1187,9 +1232,18 @@ class CheckRepoTests(unittest.TestCase):
                 self.write_settings(data)
                 self.assert_fails("FAIL push-permissions", key)
 
+    def test_rejects_mach_lookup(self):
+        # sandbox の中のすべてのコマンドが、並べた sandbox の外のサービス（"*" ならすべて）に届くようになる。
+        for value in (["*"], ["2BUA8C4S2C.*"], ["com.apple.CoreSimulator.*"]):
+            with self.subTest(value=value):
+                data = settings()
+                data["sandbox"].setdefault("network", {})["allowMachLookup"] = value
+                self.write_settings(data)
+                self.assert_fails("FAIL push-permissions", "sandbox.network.allowMachLookup must not be set")
+
     def test_disabled_local_binding_passes(self):
         data = settings()
-        data["sandbox"]["network"] = {"allowLocalBinding": False, "allowUnixSockets": []}
+        data["sandbox"]["network"] = {"allowLocalBinding": False, "allowUnixSockets": [], "allowMachLookup": []}
         self.write_settings(data)
         self.assert_passes()
 
@@ -1332,6 +1386,22 @@ class CheckRepoTests(unittest.TestCase):
                 self.write_settings(data)
                 self.assert_fails("FAIL edit-permissions", "sandbox.failIfUnavailable must be true")
 
+    def test_apple_events_allowed_fails(self):
+        # 既定は false。有効にすると、sandbox の中のコマンドが、確認なしに sandbox の外でアプリを起動できる。
+        # 0 は、False と == で等しくなる値。is で判定していることを確認する。
+        for value in (True, "true", 1, None, 0):
+            with self.subTest(value=value):
+                data = settings()
+                data["sandbox"]["allowAppleEvents"] = value
+                self.write_settings(data)
+                self.assert_fails("FAIL edit-permissions", "sandbox.allowAppleEvents must be false or absent")
+
+    def test_apple_events_explicitly_disabled_passes(self):
+        data = settings()
+        data["sandbox"]["allowAppleEvents"] = False
+        self.write_settings(data)
+        self.assert_passes()
+
     def test_credentials_preset_not_standard_fails(self):
         # 既定は "standard" だが、既定に頼らず明示する。"none" は一つの設定で、明示の拒否で止めていない資格情報を
         # sandbox の中から読ませる。
@@ -1458,6 +1528,136 @@ class CheckRepoTests(unittest.TestCase):
                 data["permissions"]["ask"].remove(rule)
                 self.write_settings(data)
                 self.assert_fails("FAIL obsidian-vault", f"permissions.ask lacks {rule}")
+
+    # KAD-243: アプリのコンテナと 1Password のアプリのデータ。節の行の集合を比べる（断片の一致では、ほかの項目の行にも
+    # 一致するため）。
+    def app_data_lines(self):
+        """check-repo.py を動かし、app-data の節が FAIL であることを確かめて、その節の行（字下げを除く）の集合を返す。"""
+        code, out = self.check()
+        self.assertEqual(code, 1, out)
+        section = check_section(out, "app-data")
+        self.assertTrue(section.startswith("FAIL app-data\n"), out)
+        return {line.removeprefix("  ").removesuffix("\n") for line in section.splitlines(keepends=True)[1:]}
+
+    def test_missing_app_data_deny_read_fails(self):
+        for path in APP_DATA_DENY_READ:
+            with self.subTest(path=path):
+                data = settings()
+                data["sandbox"]["filesystem"]["denyRead"].remove(path)
+                self.write_settings(data)
+                self.assertEqual(self.app_data_lines(),
+                                 {f"claude/settings.json: sandbox.filesystem.denyRead lacks {path}"})
+
+    def test_missing_app_data_deny_fails(self):
+        # denyRead は Read ツールの呼び出しを拒否しないので、Read の deny の規則も要る。
+        for rule in APP_DATA_DENY:
+            with self.subTest(rule=rule):
+                data = settings()
+                data["permissions"]["deny"].remove(rule)
+                self.write_settings(data)
+                self.assertEqual(self.app_data_lines(), {f"claude/settings.json: permissions.deny lacks {rule}"})
+
+    def test_app_data_trailing_slash_fails(self):
+        # 項目は完全一致で照らす。末尾の / を付けた項目は、項目がないとみなす。
+        for path in APP_DATA_DENY_READ:
+            with self.subTest(path=path):
+                data = settings()
+                deny_read = data["sandbox"]["filesystem"]["denyRead"]
+                deny_read[deny_read.index(path)] = path + "/"
+                self.write_settings(data)
+                self.assertEqual(self.app_data_lines(),
+                                 {f"claude/settings.json: sandbox.filesystem.denyRead lacks {path}"})
+
+    def test_app_data_missing_keys_fail(self):
+        # キーがなければ空の配列とみなすので、3 項目か 3 規則がないことになる。
+        read_lines = {f"claude/settings.json: sandbox.filesystem.denyRead lacks {path}" for path in APP_DATA_DENY_READ}
+        deny_lines = {f"claude/settings.json: permissions.deny lacks {rule}" for rule in APP_DATA_DENY}
+        cases = (("sandbox.filesystem.denyRead", lambda data: data["sandbox"]["filesystem"].pop("denyRead"), read_lines),
+                 ("sandbox.filesystem", lambda data: data["sandbox"].pop("filesystem"), read_lines),
+                 ("sandbox", lambda data: data.pop("sandbox"), read_lines),
+                 ("permissions.deny", lambda data: data["permissions"].pop("deny"), deny_lines))
+        for key, remove, expected in cases:
+            with self.subTest(key=key):
+                data = settings()
+                remove(data)
+                self.write_settings(data)
+                self.assertEqual(self.app_data_lines(), expected)
+
+    def test_app_data_allow_read_fails(self):
+        # allowRead は、denyRead がブロックする場所の中の読み取りを許可し直す。glob は解釈せず、形で失敗にする。
+        for path in ("~/Library/Containers", "~/Library/Group Containers/x", "~/Library/Application Support/1Password/x",
+                     "~/library/group containers", "~/Library/./Containers/x", "~/Library/Caches/../Containers",
+                     "~/Library/Caches/x", "~/**", "~/*/Containers", "/**/Group Containers",
+                     "/Users/example/Library/Containers/x", "~/../example/Library/Containers",
+                     "~//Library/Containers/x", "~///Library/Group Containers/x", "~//../example/Library/Containers",
+                     "~/{Library,x}/Containers", "~/Library{,}/Containers", "~/Li\\brary/Containers",
+                     "~/Library]/Containers"):
+            with self.subTest(path=path):
+                data = settings()
+                data["sandbox"]["filesystem"]["allowRead"] = [path]
+                self.write_settings(data)
+                self.assertEqual(self.app_data_lines(),
+                                 {"claude/settings.json: sandbox.filesystem.allowRead[0] may reopen app data under ~/Library"})
+
+    def test_app_data_wrong_types_fail(self):
+        # 型の誤りがあるキーは照らさない（オブジェクトを反復すると、キーだけが見えて照合が通る）。
+        def set_sandbox(data):
+            data["sandbox"] = "x"
+
+        def set_filesystem(data):
+            data["sandbox"]["filesystem"] = "x"
+
+        def set_permissions(data):
+            data["permissions"] = "x"
+
+        def set_key(*keys):
+            def change(data):
+                *parents, last = keys
+                parent = data
+                for key in parents:
+                    parent = parent[key]
+                parent[last] = {}
+            return change
+
+        def append_number(*keys):
+            def change(data):
+                value = data
+                for key in keys:
+                    value = value.setdefault(key, [])
+                value.append(1)
+                return len(value) - 1
+            return change
+
+        cases = [
+            (set_sandbox, "claude/settings.json: sandbox is not an object"),
+            (set_filesystem, "claude/settings.json: sandbox.filesystem is not an object"),
+            (set_permissions, "claude/settings.json: permissions is not an object"),
+            (set_key("sandbox", "filesystem", "denyRead"), "claude/settings.json: sandbox.filesystem.denyRead is not a list"),
+            (set_key("permissions", "deny"), "claude/settings.json: permissions.deny is not a list"),
+            (set_key("sandbox", "filesystem", "allowRead"), "claude/settings.json: sandbox.filesystem.allowRead is not a list"),
+        ]
+        for change, line in cases:
+            with self.subTest(line=line):
+                data = settings()
+                change(data)
+                self.write_settings(data)
+                self.assertEqual(self.app_data_lines(), {line})
+        for keys, name in ((("sandbox", "filesystem", "denyRead"), "sandbox.filesystem.denyRead"),
+                           (("permissions", "deny"), "permissions.deny"),
+                           (("sandbox", "filesystem", "allowRead"), "sandbox.filesystem.allowRead")):
+            with self.subTest(name=name):
+                data = settings()
+                index = append_number(*keys)(data)
+                self.write_settings(data)
+                self.assertEqual(self.app_data_lines(), {f"claude/settings.json: {name}[{index}] is not a string"})
+
+    def test_unrelated_allow_read_passes(self):
+        # ~/Library そのもの、~/Library の外、ホームの外のパスは通す。
+        data = settings()
+        data["sandbox"]["filesystem"]["allowRead"] = ["~/Library", "~/.config/x", "/opt/homebrew"]
+        self.write_settings(data)
+        code, out = self.check()
+        self.assertEqual(check_section(out, "app-data"), "PASS app-data\n", out)
 
     def test_missing_codex_dir_deny_write_fails(self):
         # Codex は trusted なリポジトリの .codex/ と ~/.codex/ を sandbox の外で読み、設定・フック・MCP のサーバーを動かす。
@@ -1915,6 +2115,166 @@ class CheckRepoTests(unittest.TestCase):
                 data["disableAllHooks"] = value
                 self.write_settings(data)
                 self.assert_fails("FAIL gh-write-hook", "disableAllHooks must not be set")
+
+    def bash_guard_group(self, data, command):
+        return next(g for g in data["hooks"]["PreToolUse"] if any(h.get("command") == command for h in g["hooks"]))
+
+    def bash_guard_hook(self, data, command):
+        return next(h for h in self.bash_guard_group(data, command)["hooks"] if h.get("command") == command)
+
+    def assert_bash_guard_fails(self, *broken, problem="lacks {command}"):
+        """bash-guard-hooks の節が、失敗の見出しと、broken のフックの失敗の行 1 行ずつだけであること。"""
+        code, out = self.check()
+        self.assertEqual(code, 1, out)
+        expected = ["FAIL bash-guard-hooks"]
+        for command, _ in BASH_GUARD_HOOKS:
+            if command in broken:
+                expected.append(f"  claude/settings.json: hooks.PreToolUse {problem.format(command=command)} for Bash|Monitor "
+                                f"with onFailure block (timeout >= {BASH_GUARD_MIN_TIMEOUT}, "
+                                "keys command, onFailure, timeout, type only)")
+        self.assertEqual(check_section(out, "bash-guard-hooks").splitlines(), expected, out)
+
+    def assert_bash_guard_passes(self):
+        out = self.assert_passes()
+        self.assertIn("PASS bash-guard-hooks\n", out)
+
+    def test_missing_bash_guard_hook_fails(self):
+        # onFailure がない登録では、フックを起動できない・タイムアウトしたときに、コマンドがそのまま動く。
+        for command, _ in BASH_GUARD_HOOKS:
+            with self.subTest(command=command):
+                data = settings()
+                data["hooks"]["PreToolUse"].remove(self.bash_guard_group(data, command))
+                self.write_settings(data)
+                self.assert_bash_guard_fails(command)
+        data = settings()
+        for command, _ in BASH_GUARD_HOOKS:
+            data["hooks"]["PreToolUse"].remove(self.bash_guard_group(data, command))
+        self.write_settings(data)
+        self.assert_bash_guard_fails(*(command for command, _ in BASH_GUARD_HOOKS))
+
+    def test_bash_guard_hook_in_other_event_fails(self):
+        # PostToolUse のフックは、コマンドが動いた後に呼ばれる。
+        for command, _ in BASH_GUARD_HOOKS:
+            with self.subTest(command=command):
+                data = settings()
+                group = self.bash_guard_group(data, command)
+                data["hooks"]["PreToolUse"].remove(group)
+                data["hooks"].setdefault("PostToolUse", []).append(group)
+                self.write_settings(data)
+                self.assert_bash_guard_fails(command)
+
+    def test_bash_guard_hook_other_matcher_fails(self):
+        # matcher は文字列の完全一致で比べる。None は、matcher のキーがない組（すべてのツールにマッチする）。
+        for command, _ in BASH_GUARD_HOOKS:
+            for matcher in ("Bash", "Monitor", "Edit", "Monitor|Bash", "Bash|Monitor|Edit", " Bash|Monitor", "Bash|Monitor ",
+                            "Bash | Monitor", None):
+                with self.subTest(command=command, matcher=matcher):
+                    data = settings()
+                    group = self.bash_guard_group(data, command)
+                    if matcher is None:
+                        del group["matcher"]
+                    else:
+                        group["matcher"] = matcher
+                    self.write_settings(data)
+                    self.assert_bash_guard_fails(command)
+
+    def test_bash_guard_hook_without_block_fails(self):
+        for command, _ in BASH_GUARD_HOOKS:
+            for value in (None, "continue", "Block", "", True):
+                with self.subTest(command=command, value=value):
+                    data = settings()
+                    hook = self.bash_guard_hook(data, command)
+                    if value is None:
+                        del hook["onFailure"]
+                    else:
+                        hook["onFailure"] = value
+                    self.write_settings(data)
+                    self.assert_bash_guard_fails(command)
+
+    def test_bash_guard_hook_short_or_missing_timeout_fails(self):
+        # timeout がないと既定の 600 秒まで待つ。真偽値・文字列・小数は整数の秒数として扱わない。
+        for command, _ in BASH_GUARD_HOOKS:
+            for timeout in (9, 0, True, "30", 10.0, 10.5, None):
+                with self.subTest(command=command, timeout=timeout):
+                    data = settings()
+                    hook = self.bash_guard_hook(data, command)
+                    if timeout is None:
+                        del hook["timeout"]
+                    else:
+                        hook["timeout"] = timeout
+                    self.write_settings(data)
+                    self.assert_bash_guard_fails(command)
+
+    def test_bash_guard_hook_minimum_or_longer_timeout_passes(self):
+        # 検査は下限だけを見る。今の値（10 秒と 30 秒）より長くしても通る。
+        for timeout in (BASH_GUARD_MIN_TIMEOUT, 11, 45):
+            with self.subTest(timeout=timeout):
+                data = settings()
+                for command, _ in BASH_GUARD_HOOKS:
+                    self.bash_guard_hook(data, command)["timeout"] = timeout
+                self.write_settings(data)
+                self.assert_bash_guard_passes()
+
+    def test_bash_guard_hook_other_command_fails(self):
+        # 末尾や先頭だけを比べると、フックが動かない書き方（exit 0; …、… || true）でも通ってしまう。
+        for command, _ in BASH_GUARD_HOOKS:
+            for other in (f"exit 0; {command}", f"{command} || true", f"/bin/bash {command}", f" {command}", f"{command} ",
+                          "~/.claude/hooks/viabash.sh"):
+                with self.subTest(command=command, other=other):
+                    data = settings()
+                    self.bash_guard_hook(data, command)["command"] = other
+                    self.write_settings(data)
+                    self.assert_bash_guard_fails(command)
+
+    def test_bash_guard_hook_extra_keys_or_other_type_fail(self):
+        # async・asyncRewake のフックは、判断を返す前にツールが動く。if では、フックが動かない呼び出しがある。once は、
+        # 公式文書では設定ファイルのフックで無視される。害のないキー（statusMessage）も、許すキーの一覧にないので拒む。
+        for command, _ in BASH_GUARD_HOOKS:
+            for key, value in (("async", True), ("asyncRewake", True), ("if", "Bash(git *)"), ("once", True),
+                               ("statusMessage", "checking"), ("type", "http"), ("type", None)):
+                with self.subTest(command=command, key=key, value=value):
+                    data = settings()
+                    hook = self.bash_guard_hook(data, command)
+                    if value is None:
+                        del hook[key]
+                    else:
+                        hook[key] = value
+                    self.write_settings(data)
+                    self.assert_bash_guard_fails(command)
+
+    def bash_guard_with_duplicate(self, command, place, matcher="Bash|Monitor", **changes):
+        """正しい登録を残したまま、matcher か項目のキーを変えた複製を、先頭・末尾・同じ組に追加した設定を返す。値が None のキーは外す。"""
+        data = settings()
+        groups = data["hooks"]["PreToolUse"]
+        group = self.bash_guard_group(data, command)
+        hook = {**self.bash_guard_hook(data, command), **changes}
+        hook = {key: value for key, value in hook.items() if value is not None}
+        if place == "same-group":
+            group["hooks"].append(hook)
+        else:
+            groups.insert(0 if place == "start" else len(groups), {"matcher": matcher, "hooks": [hook]})
+        return data
+
+    def test_bash_guard_hook_loose_duplicate_fails(self):
+        # 同じハンドラを 1 回だけ動かすとき、どちらの項目の onFailure と timeout が使われるかは、公式文書に書かれていない。
+        # 条件を 1 つだけ崩した複製を使い、条件ごとに見ていることを確認する。正しい登録は残っているので、lacks とは出さない。
+        for command, _ in BASH_GUARD_HOOKS:
+            for place in ("start", "end", "same-group"):
+                for changes in ({"matcher": "Bash"}, {"timeout": 9}, {"async": True}, {"onFailure": "continue"},
+                                {"onFailure": None, "timeout": None}):
+                    if place == "same-group" and "matcher" in changes:
+                        continue
+                    with self.subTest(command=command, place=place, changes=changes):
+                        self.write_settings(self.bash_guard_with_duplicate(command, place, **changes))
+                        self.assert_bash_guard_fails(command, problem="has another {command} entry that is not")
+
+    def test_bash_guard_hook_strict_duplicate_passes(self):
+        # 条件を満たす複製は、どちらの項目が使われても同じ動作になる。
+        for command, _ in BASH_GUARD_HOOKS:
+            for place in ("start", "end", "same-group"):
+                with self.subTest(command=command, place=place):
+                    self.write_settings(self.bash_guard_with_duplicate(command, place))
+                    self.assert_bash_guard_passes()
 
     def test_missing_playwright_deny_fails(self):
         # Playwright MCP は sandbox の外で動く。run_code_unsafe は任意のコード、file_upload はプロジェクトのファイルを渡せる。
@@ -3645,6 +4005,57 @@ class CheckRepoTests(unittest.TestCase):
                                          "WebFetch", "WebFetch(https://linear.app/docs)"]
         self.write_settings(data)
         self.assertIn("PASS linear-archive", self.assert_passes())
+
+    def op_cli_lines(self):
+        """check-repo.py の出力のうち、op-cli の節の行。"""
+        _, out = self.check()
+        return check_section(out, "op-cli").splitlines()
+
+    def test_op_cli_without_deny_fails(self):
+        data = settings()
+        data["permissions"]["deny"].remove("Bash(op *)")
+        self.write_settings(data)
+        self.assertEqual(self.op_cli_lines(),
+                         ["FAIL op-cli", "  claude/settings.json: permissions.deny lacks Bash(op *)"])
+
+    def test_op_cli_other_spellings_fail(self):
+        # Claude Code が同じ意味に読みうる書き方も、完全一致でなければ失敗にする（解釈をコピーしない）。
+        # 前か後ろに空白を付けた形は、規則を部分文字列に含む。部分一致・前方一致・後方一致で判定していないことを確認する。
+        for spelling in ("Bash(op:*)", "Bash(op*)", "bash(op *)", "Bash(op *) ", " Bash(op *)"):
+            with self.subTest(spelling=spelling):
+                data = settings()
+                deny = data["permissions"]["deny"]
+                deny[deny.index("Bash(op *)")] = spelling
+                self.write_settings(data)
+                self.assertEqual(self.op_cli_lines(),
+                                 ["FAIL op-cli", "  claude/settings.json: permissions.deny lacks Bash(op *)"])
+
+    def test_op_cli_deny_not_list_fails(self):
+        # 文字列では in が部分文字列を、オブジェクトではキーを含むと判定する。
+        for deny in ("Bash(op *)", {"Bash(op *)": True}):
+            with self.subTest(deny=deny):
+                data = settings()
+                data["permissions"]["deny"] = deny
+                self.write_settings(data)
+                self.assertEqual(self.op_cli_lines(),
+                                 ["FAIL op-cli", "  claude/settings.json: permissions.deny must be a list of strings"])
+
+    def test_op_cli_wrong_shapes_fail(self):
+        # 照合する入れ物のすべて（permissions と deny の要素）で、型の取り違えを失敗にする。
+        for name, mutate, error in (
+                ("permissions is an array", lambda data: data.__setitem__("permissions", [data["permissions"]]),
+                 "permissions must be an object (it is an array)"),
+                ("deny has a non-string item", lambda data: data["permissions"]["deny"].append(1),
+                 "permissions.deny must be a list of strings")):
+            with self.subTest(name=name):
+                data = settings()
+                mutate(data)
+                self.write_settings(data)
+                self.assertEqual(self.op_cli_lines(), ["FAIL op-cli", f"  claude/settings.json: {error}"])
+
+    def test_op_cli_with_deny_passes(self):
+        # 失敗の文が示す規則のとおりに書いた土台の設定で、すべての検査が通る。
+        self.assertEqual(check_section(self.assert_passes(), "op-cli"), "PASS op-cli\n")
 
     def test_security_plan_pitfalls_with_existing_evidence_passes(self):
         # 根拠はちょうど上限の 3 つ。本文の数字で始まるコードスパン（`2>&1`）は根拠とみなさない。
