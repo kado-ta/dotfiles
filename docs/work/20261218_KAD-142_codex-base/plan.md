@@ -14,7 +14,7 @@ created: 2026-12-18
 
 **使うもの（Tech Stack）:** Python 3.9（`/usr/bin/python3 -I`）、git 2.56.1、unittest、zsh。
 
-**根拠（Spec）:** [design.md](design.md)。Crit で 2026-12-18 に承認された後、Claude が次の 7 回、design に追記した。最初の 3 回の追記は、人間が 2026-12-18 に、この plan と一緒に Crit で承認した。4 回目以降の追記と、それに合わせて直したこの plan は、Crit のブランチの差分のレビューで確認してもらう。
+**根拠（Spec）:** [design.md](design.md)。Crit で 2026-12-18 に承認された後、Claude が次の 8 回、design に追記した。最初の 3 回の追記は、人間が 2026-12-18 に、この plan と一緒に Crit で承認した。4 回目以降の追記と、それに合わせて直したこの plan は、Crit のブランチの差分のレビューで確認してもらう。
 
 - plan を書くとき: shallow のファイルの扱い（C1）と、未決事項 Q1 の決定（C10）。
 - plan の challenge の後: 履歴を固定する環境変数（design の D14）と、design の D4・D6・D13・D15・D16 の追記。D14 は、人間が 2026-12-18 に選んだ案 1 である。
@@ -23,6 +23,7 @@ created: 2026-12-18
 - 2 回目の実装後のレビューの後: design の D25〜D28・R6 と、5 章の追記。人間は 2026-12-20 に、レビューの指摘を採ることを選んだ。この plan では、C1・C10 と、それに関わる Task の記述を変えた。
 - 3 回目の実装後のレビューの後: design の X1・D4・5 章の追記。人間は 2026-12-21 に、レビューの指摘を採ることを選んだ。この plan では、C3 と、それに関わる Task の記述を変えた。
 - 4 回目の実装後のレビューの後: design の D29・D30 と、5 章の追記。人間は 2026-12-21 に、レビューの指摘を採ることを選んだ。この plan では、C1 と、それに関わる Task の記述を変えた。
+- 実装後の Codex のレビュー（5 回目）の後: design の D31・D32・R7 と、5 章の追記。人間は 2026-12-21 に、指摘のうち 2 件を直し、1 件を受容することを選んだ。この plan では、手順書で変えることと、受容するリスクの記述を変えた。
 
 <a name="related"></a>
 
@@ -864,7 +865,7 @@ git commit -m "feat(codex-handoff): show the merge base Codex used in result"
   - 範囲を確認する前に、`prepare` が終了コード 2 で終わる状態でないかを、読むだけのコマンドで確認する。コマンドを渡す直前の時刻を控え、その後の回だけを 6 の節の照合に使う（design の D28）。
   - 上流の設定がないとみなすのは、`git rev-parse` が `fatal: no such branch: ` か `fatal: no upstream configured for branch ` で始まる行を出したときだけにする。ほかの理由で失敗したときは、確認できない場合として扱う。
   - この節のコマンドをフックが拒否したときは、確認の結果として読まず、書き方を変えて実行せずに、人間に聞く。
-  - 範囲を確認する 3 つのコマンド（`git status --short --untracked-files=all`・`git merge-base HEAD <ref>`・`git diff --no-relative --name-status <merge-base> --`）の `<ref>` も、同じ完全な ref 名にする。`git merge-base` と `git diff` の前に、履歴を固定する環境変数を付ける。Claude は、出た merge-base を控え、6 の節の照合に使う。AGENTS のファイルを確認するコマンドも書く（C23）。
+  - 範囲を確認する 3 つのコマンド（`git status --short --untracked-files=all`・`git merge-base HEAD <ref>`・`git diff --no-relative --name-status <merge-base> --`）の `<ref>` も、同じ完全な ref 名にする。`git merge-base` と `git diff` の前に、履歴を固定する環境変数を付ける。Claude は、出た merge-base を控え、6 の節の照合に使う。AGENTS のファイルを確認するコマンドも書く（C23）。`ls` がファイルを見つけたのに git のコマンドに出ないときも伝える（design の D32）。
   - review のコマンドの `codex review` の前に、履歴を固定する環境変数を付ける。
 - 「失敗したとき」の節: 終了コード 2 の場合の行き先として、3 の節を指す。
 
@@ -873,7 +874,7 @@ git commit -m "feat(codex-handoff): show the merge base Codex used in result"
 - 手順 3 の表の最初の 2 行は、PR を探す前に判定する（design の D30）。最初の 2 行は、detached HEAD と、default branch・main・master・staging である。
 - 手順 3 の `gh pr list --head <branch> --state all --json number,state,url` を、codex-handoff の SKILL.md の 1 の節の判定の手順 1〜3 と同じく、探すリポジトリを `--repo` で明示し、`--limit 100` を付け、`headRepository` と `headRepositoryOwner` で絞り込む形にする（T11・C10）。絞り込んだ後は、今の表のとおりに状態で判定する。C11 の件数の規則は、開いている PR にだけ適用する。`--state all` と、`state`・`url` の項目は変えない。閉じた PR とマージした PR も、ブランチを決める表の判定に使うためである。
 - 手順 5 の Codex の項目: 「渡すコマンドは、default branch を取り直してから `--base` で読ませる形になる」と、「`prepare` の `scope:` が `--base origin/<PR の base>` でないとき」の 2 か所を書き直す。新しい形では、Claude は、`scope:` の行が確認済みで、`<owner>/<repo> <name>` が PR の宛先のリポジトリと PR の base に一致するかを照合する。一致しなければ手動の手順で渡し、`--uncommitted` ならコマンドを渡さずに人間に伝える。
-- フェーズ 2 の手順 2 と「要確認（3）」の行の PR の探し方も、手順 3 と同じ方法にする。
+- 「要確認（3）」の行の PR の探し方も、手順 3 と同じ方法にする。フェーズ 2 の手順 2 は、PR を作る前の重複の確認なので、origin のリポジトリで、head と base が同じ open な PR だけを探す（design の D31）。
 
 `.claude/rules/CLAUDE_CONFIG.md` の codex-handoff の節で変えること:
 
@@ -922,4 +923,4 @@ git commit -m "docs(KAD-142): record the implementation checks"
 
 ## 受容するリスク
 
-design の [7 章](design.md#residual-risks) の R1〜R6 のとおり。詳細は Linear の KAD-142 のコメントにある。この plan で新しく受容するリスクは加えない。plan の challenge で見つかった経路は、この plan の Task で直すか、design に意図した違いとして書いた。
+design の [7 章](design.md#residual-risks) の R1〜R7 のとおり。詳細は Linear の KAD-142 のコメントにある。この plan で新しく受容するリスクは加えない。plan の challenge で見つかった経路は、この plan の Task で直すか、design に意図した違いとして書いた。
