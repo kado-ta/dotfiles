@@ -20,7 +20,7 @@ created: 2026-12-20
 
 - Linear: KAD-241（この作業）、KAD-253（この作業で扱わない書き方と、git の側で判定する方式の検討）
 - 前の作業: [KAD-239 の plan](../20261218_KAD-239_protect-main-commit-net/plan.md) と [test-report](../20261218_KAD-239_protect-main-commit-net/test-report.md)。このフックの誤ったブロックを減らす作業で、フックの変更を取り下げた
-- 試験とレビューの記録: [test-report.md](test-report.md)
+- テストとレビューの記録: [test-report.md](test-report.md)
 
 <a name="terms"></a>
 
@@ -223,7 +223,7 @@ created: 2026-12-20
 | --- | --- |
 | `claude/hooks/protect-main-branch.sh` | 検査を関数 `check_command` に分け、書き換えと 2 回目の検査を関数 `main` に追加する |
 | `claude/hooks/tests/test-protect-main-branch.sh` | Monitor のテストと、`# Unresolvable repository is blocked (fail closed)` の行のあいだに、110 件のテストを追加する |
-| `docs/work/20261220_KAD-241_protect-main-commit-forms/plan.md`・`test-report.md` | この plan と、試験とレビューの記録 |
+| `docs/work/20261220_KAD-241_protect-main-commit-forms/plan.md`・`test-report.md` | この plan と、テストとレビューの記録 |
 | `claude/skills/security-plan/PITFALLS.md` | レビューの指摘を直し、その教訓がほかの作業にも当てはまると Claude が判断したときだけ変える。該当する項目があれば根拠を追加し、なければ項目を追加する |
 
 ## 人間が sandbox の外で行う手順
@@ -336,7 +336,7 @@ Claude は、変えた後のこのフックから、次の改変版を 1 つず�
 
 - [x] **Step 5: ほかのテストと、リポジトリの検査を実行する**
 
-ルートの `CLAUDE.md` の「規約」の節が、フックを変えたときに求めるテスト 11 個と、設定ファイル・シェルスクリプト・Markdown を変えたときに求める検査（`check-repo.py`、`test-check-repo.py`、shellcheck、`actionlint`、`zizmor --offline .`）を、sandbox の中で実行する。互いに依存しないものは並行に実行する。
+ルートの `CLAUDE.md` の「規約」のセクションが、フックを変えたときに求めるテスト 11 個と、設定ファイル・シェルスクリプト・Markdown を変えたときに求める検査（`check-repo.py`、`test-check-repo.py`、shellcheck、`actionlint`、`zizmor --offline .`）を、sandbox の中で実行する。互いに依存しないものは並行に実行する。
 
 期待する結果（Expected）: すべて成功する。
 
@@ -351,7 +351,7 @@ Claude は、変えた後のこのフックから、次の改変版を 1 つず�
 **受け渡し（Interfaces）:**
 
 - 受け取るもの（Consumes）: Task 1 の後のこのフックと、今のフックのコピー。
-- 渡すもの（Produces）: `test-report.md` の結果の節。レビューの記録は、この文書に追加する。
+- 渡すもの（Produces）: `test-report.md` の結果のセクション。レビューの記録は、この文書に追加する。
 
 - [x] **Step 1: 同じ入力で、前後の終了コードを比べる**
 
