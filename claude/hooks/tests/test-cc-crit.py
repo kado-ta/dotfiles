@@ -1510,6 +1510,122 @@ class ListingTests(CopyBase):
         self.assertNotEqual(missing.returncode, 0)
 
 
+class ActionsListingTests(CopyBase):
+    """一覧の先頭の、GitHub Actions のファイルの変更のセクション（KAD-93 の plan の D8）。"""
+
+    # ListingTests を継ぐと、そのテストがもう一度動くので、補助だけを借りる。
+    listing = ListingTests.listing
+    section = ListingTests.section
+
+    def setUp(self):
+        super().setUp()
+        self.decision = SimpleNamespace(slug="Example/Safe", branch="feature/demo")
+
+    ACTIONS = "## GitHub Actions のファイルの変更"
+    ASK = ("パスと名前から、GitHub Actions のワークフローかアクションとみなしたファイル。承認すると、push か PR の作成のときに、"
+           "変更した内容が GitHub Actions で動きうる。使う権限とシークレットを確認してから承認する。")
+    LAST = ("ワークフローやアクションが使う、ほかのファイル（スクリプトや Dockerfile など）の変更は、この節に出ない。"
+            "途中のコミットだけにある変更は、「累積の差分に出ない変更」の節に出る。")
+
+    def actions_section(self, text):
+        """先頭のセクションの、見出しから次の ## の前までの行。ほかのセクションの同じパスと取り違えないように切り出す。"""
+        lines = text.splitlines()
+        [start] = [i for i, line in enumerate(lines) if line.startswith(self.ACTIONS)]
+        end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+        return lines[start:end]
+
+    def content(self, name):
+        # 名前の変更を正しく組ませるため、ファイルごとに違う 20 行以上の中身にする。
+        return "".join(f"{name} line {i}\n" for i in range(24))
+
+    def write(self, name, content=None):
+        path = self.repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(self.content(name) if content is None else content, encoding="utf-8")
+        self.git("--literal-pathspecs", "add", "--", name)
+
+    def commit_all(self, message):
+        self.git("commit", "-q", "-m", message)
+        return self.git("rev-parse", "HEAD")
+
+    def assert_items(self, section, count, items):
+        self.assertEqual(section[0], f"{self.ACTIONS}（{count} 件）")
+        self.assertEqual(section[1:4], ["", self.ASK, ""])
+        self.assertEqual(section[-3:], ["", self.LAST, ""])
+        self.assertEqual(sorted(section[4:-3]), sorted(items))
+
+    def test_actions_files_come_first(self):
+        names = [".github/workflows/ci.yaml", ".github/actions/x/run.sh", "tools/action.yaml", "action.yml"]
+        for name in names:
+            self.write(name)
+        _, text = self.listing(head=self.commit_all("add actions"))
+        headings = [line for line in text.splitlines() if line.startswith("#")][:4]
+        self.assertEqual(headings, ["# 公開されるもの一覧（push のレビュー）", f"{self.ACTIONS}（4 件）",
+                                    "## この一覧の読み方", "## 送り先"])
+        self.assertIn("このファイルは、画面に出ないものを見せるために cc-crit が作った。push されない。",
+                      self.section(text, "この一覧の読み方"))
+        self.assert_items(self.actions_section(text), 4, [f"- 追加: {wrapper.inline(n)}" for n in names])
+
+    def test_changed_deleted_and_moved_actions_files_are_listed(self):
+        w = ".github/workflows/"
+        for name in ("mod.yml", "del.yml", "link.yml", "out.yml", "old.yml"):
+            self.write(w + name)
+        self.write("docs/in.yml")
+        base = self.commit_all("base actions")
+        self.write(w + "mod.yml", self.content(w + "mod.yml") + "changed\n")
+        self.git("rm", "-q", w + "del.yml", w + "link.yml")
+        os.symlink("mod.yml", self.repo / w / "link.yml")
+        self.git("add", w + "link.yml")
+        self.git("mv", w + "out.yml", "docs/out.yml")
+        self.git("mv", w + "old.yml", w + "new.yml")
+        self.git("mv", "docs/in.yml", w + "in.yml")
+        _, text = self.listing(head=self.commit_all("change actions"), base=base)
+        i = wrapper.inline
+        self.assert_items(self.actions_section(text), 6, [
+            f"- 変更: {i(w + 'mod.yml')}", f"- 変更: {i(w + 'link.yml')}", f"- 削除: {i(w + 'del.yml')}",
+            f"- 名前の変更: {i(w + 'out.yml')} -> {i('docs/out.yml')}",
+            f"- 名前の変更: {i(w + 'old.yml')} -> {i(w + 'new.yml')}",
+            f"- 名前の変更: {i('docs/in.yml')} -> {i(w + 'in.yml')}"])
+
+    def test_actions_paths_ignore_case(self):
+        names = [".GitHub/Workflows/X.yml", "tools/ACTION.YML"]
+        for name in names:
+            self.write(name)
+        _, text = self.listing(head=self.commit_all("upper case"))
+        self.assert_items(self.actions_section(text), 2, [f"- 追加: {wrapper.inline(n)}" for n in names])
+
+    def test_other_files_are_not_actions_files(self):
+        for name in (".github/scripts/x.py", ".github/workflows.md", ".github/actions.md", "docs/action.yml.md",
+                     "tools/not-action.yml", "docs/.github/workflows/x.yml"):
+            self.write(name)
+        _, text = self.listing(head=self.commit_all("other files"))
+        self.assertEqual(self.actions_section(text), [f"{self.ACTIONS}（0 件）", "", "なし。", "", self.LAST, ""])
+
+    def test_reverted_actions_change_is_not_counted(self):
+        path = ".github/workflows/ci.yaml"
+        self.write(path)
+        base = self.commit_all("base workflow")
+        self.write(path, "changed in the middle\n")
+        self.commit_all("change workflow")
+        self.write(path)
+        _, text = self.listing(head=self.commit_all("revert workflow"), base=base)
+        self.assertEqual(self.actions_section(text), [f"{self.ACTIONS}（0 件）", "", "なし。", "", self.LAST, ""])
+        self.assertIn(wrapper.inline(path), self.section(text, "累積の差分に出ない変更"))
+
+    def test_actions_paths_are_escaped(self):
+        invisible = ".github/workflows/a" + chr(0x200B) + "b.yml"
+        backtick = ".github/workflows/x`y.yml"
+        self.write(invisible)
+        self.write(backtick)
+        _, text = self.listing(head=self.commit_all("odd names"))
+        section = self.actions_section(text)
+        items = section[4:-3]
+        self.assertIn("- 追加: ` .github/workflows/a" + chr(92) + "u200bb.yml `", items)
+        self.assertIn(f"- 追加: {wrapper.inline(backtick)}", items)
+        self.assertEqual(len(items), 2)
+        self.assertEqual(wrapper.invisible_chars("\n".join(section)), [])
+
+
 class ApprovedTests(unittest.TestCase):
     def test_only_the_exact_approval_line_counts(self):
         started = "Started crit daemon at http://localhost:47810 (session abcdefabcdef, PID 1)\n"
@@ -1573,6 +1689,19 @@ class PushReviewTests(CopyBase):
         self.assertEqual(record["git_common_dir"], str((self.repo / ".git").resolve()))
         self.assertIn("approved_at", record)
         self.assertIn(f"APPROVED FOR PUSH: Example/Safe feature/demo {self.head[:12]}", self.stdout)
+
+    def test_push_review_accepts_actions_changes(self):
+        # GitHub Actions のファイルの変更は、一覧の先頭に出すだけで、拒否しない（KAD-93 の plan の D2）。
+        workflow = self.repo / ".github/workflows/ci.yaml"
+        workflow.parent.mkdir(parents=True)
+        workflow.write_text("on: push\njobs: {}\n", encoding="utf-8")
+        self.git("add", ".github/workflows/ci.yaml")
+        self.git("commit", "-q", "-m", "add workflow")
+        self.head = self.git("rev-parse", "HEAD")
+        self.assertEqual(self.push_review({"pr": self.pr}), 0, self.stderr)
+        self.assertIn(f"APPROVED FOR PUSH: Example/Safe feature/demo {self.head[:12]}", self.stdout)
+        [record] = self.records()
+        self.assertEqual(record["head"], self.head)
 
     def test_unresolved_review_writes_nothing(self):
         self.assertEqual(self.push_review({"pr": self.pr}, mode="push-unresolved"), 0, self.stderr)
