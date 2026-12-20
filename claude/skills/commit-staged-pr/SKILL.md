@@ -79,7 +79,7 @@ description: Use when the user asks to commit only the currently staged git chan
 1. リモートのブランチが `HEAD` と一致することを確認する。一致しなければ、その旨を伝えて中断する。
    - `cc-safe-push` で push した場合は、`PUSHED:` の行の SHA が `git rev-parse --short=12 HEAD` と一致すること
    - ユーザーが push した場合は、`gh api 'repos/{owner}/{repo}/git/ref/heads/<branch>' --jq .object.sha` が `git rev-parse HEAD` と一致すること（`git ls-remote` は sandbox の中で SSH が失敗する）
-2. 同じ head の open な PR があれば、その URL を伝えて終了する。[フェーズ 1](#phase-1) の手順 3 の `gh pr list` と同じ方法（`--repo` の指定と、head のリポジトリの絞り込み）で探す。`gh` が失敗して確認できなければ、作成に進まずに確認する。
+2. PR を作るリポジトリ（origin のリポジトリ。`cc-safe-pr` はここにだけ作る）に、head と base が同じ open な PR があれば、その URL を伝えて終了する。`gh pr list --repo github.com/<origin の owner>/<origin の repo> --head '<branch>' --base '<base>' --state open --limit 100 --json number,url,headRepository,headRepositoryOwner` で探し、[フェーズ 1](#phase-1) の手順 3 と同じく、head のリポジトリの owner と名前が origin と一致する PR だけを選ぶ。origin が fork でも、親のリポジトリの PR は、作るリポジトリが違うので重複とみなさない。`<base>` は push のレビューで承認した base で、フェーズ 2 から始めて base が決まっていなければ、先に PR の base を確認する。`gh` が失敗して確認できなければ、作成に進まずに確認する。
 3. PR を作る。push のレビューの承認（`APPROVED FOR PUSH:` の行の SHA）が `git rev-parse --short=12 HEAD` と一致しないとき（フェーズ 2 から始めた場合を含む）は、先に[フェーズ 1](#phase-1) の手順 5 の Codex の項目と Crit の項目を行う（確認スキルは提案しない。フェーズ 2 から始めた場合は、Codex の項目の前に PR の base を確認し、文面の案を示してから push のレビューを開く）。コミットを追加したときは、承認の後に手順 6 に進む。PR の文面は、push のレビューで承認したものを 1 文字も変えずに使う（違うと `cc-safe-pr` が拒否する）。カレントディレクトリに `.cc-pr-request.json` を書き、そのディレクトリで次のコマンドを単独で実行する（ほかのコマンドと連結すると sandbox の中で失敗する）。
 
    ```json
