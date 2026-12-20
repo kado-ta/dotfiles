@@ -611,6 +611,20 @@ Claude は 2026-12-21 に、main との差分の全体を `/security-review` で
 
 直した後、2026-12-21 に、リポジトリの 5 つの検査がすべて成功した。`.github/scripts/test-check-repo.py` は 399 件である。スクリプトは変えていないが、`claude/hooks/tests/test-codex-handoff.py` の 197 件もすべて成功した。
 
+<a name="merge-main-4"></a>
+
+## main の取り込みの後の確認（4 回目）
+
+人間が 2026-12-21 に、通常のターミナルで main のコミット `2b2603c` を取り込んだ。このコミットまでの KAD-258 は、リポジトリの文書の「節」「章」「試験」「公式文書」「権限の規則」などの語を、用語集の新しい語に言い換えた。`claude/skills/codex-handoff/SKILL.md`・`claude/skills/commit-staged-pr/SKILL.md`・`claude/skills/security-plan/PITFALLS.md` が衝突した。Claude は、衝突を次の規則で解消し、マージのコミットを作った。
+
+- このブランチが変えた行は、このブランチの文に、main が同じ行で行った言い換えを当てた。
+- このブランチが変えていない行は、main の文にした。
+- codex-handoff の SKILL.md で、このブランチが衝突の外に追加した行の「この節」も、「このセクション」にした。
+
+落とし穴リストの項目の数は 50 個のままである。Claude は、マージのコミットを作る前に、リポジトリの 5 つの検査がすべて成功することを 2026-12-21 に確認した。`.github/scripts/test-check-repo.py` の 399 件と、`claude/hooks/tests/test-codex-handoff.py` の 197 件も、すべて成功した。Claude が衝突の解消の後に確認したとき、手元の `origin/main` は、その後のコミット `2833a50` を指していた。`2833a50` は KAD-258 の作業文書だけを変え、このブランチと同じファイルを変えないので、Claude は取り込んでいない。
+
+マージの後、Claude は、この test-report・design・plan の「節」「章」を「セクション」に、「試験」を「テスト」に合わせた。KAD-258 は作業文書を言い換えの範囲から除いたが、この 3 つの文書は作業中なので、1 回目の取り込みの後と同じく合わせた。引用の中の語は変えていない。スクリプトとテストのコメントは、KAD-258 と同じく範囲の外とし、変えていない。
+
 <a name="pitfall-candidates"></a>
 
 ## 落とし穴の候補
