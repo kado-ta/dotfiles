@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-21
 ---
 
@@ -125,3 +125,34 @@ Claude は、4 件を変えた後に、plan の [Task 4](plan.md#task-4) の Ste
 | `python3 -B .github/scripts/check-repo.py` | 終了コード 0 |
 | `python3 -B .github/scripts/test-check-repo.py` | 終了コード 0。399 件が OK |
 | `/usr/bin/python3 -B claude/scripts/skills-check.py check` | 終了コード 0、`RESULT: no differences` |
+
+<a name="ci"></a>
+
+## CI
+
+この作業の PR は PR 342 で、2026-12-21 にマージされた。マージのコミットは `5d7ab3e` である。PR 342 の HEAD（`0780c80`）の CI の 3 つのジョブの結果は、`gh pr checks 342` で、次のとおりだった。
+
+| ジョブ | 結果 | 所要時間 |
+| --- | --- | --- |
+| Detect hook test changes | 成功 | 6 秒 |
+| Repository checks | 成功 | 4 分 48 秒 |
+| Hook regression tests | スキップ | — |
+
+Hook regression tests のジョブは、Detect hook test changes のジョブがフックのテストに関係するファイルの変更を見つけなかったので、スキップされた。ローカルで実行しなかった shellcheck・actionlint・zizmor は、Repository checks のジョブのステップとして実行され、3 つとも成功した。マージの後の main（`5d7ab3e`）の CI も成功した。
+
+<a name="after-merge"></a>
+
+## マージの後
+
+2026-12-21 に、Claude が Claude Code 2.1.353 で、plan の[人間が sandbox の外で行う手順](plan.md#sandbox-steps)と、[この作業の後に残るもの](plan.md#remaining)が Claude に求める確認を行った。
+
+| 手順か確認 | 行った主体 | 結果 |
+| --- | --- | --- |
+| 手順 1: 衝突が見つかったときだけ、通常のターミナルで main を取り込む | 人間と Claude | PR 342 を作る前に行った。経緯と結果は [main の取り込み](#main-merge)にある |
+| 手順 2: この Mac の `~/dotfiles` で pull を実行する | 人間 | 人間は「git -C ~/dotfiles pull を実行した」と答えた。Claude が `git worktree list --porcelain` で確認すると、`~/dotfiles` のブランチは `main` で、HEAD は `5d7ab3e` だった |
+| 手順 2: ほかの Mac の `~/dotfiles` で pull を実行する | 人間 | このセクションでは確認していない。pull だけで効き、`setup.sh` の実行は要らない |
+| pull の後のリンク先のファイルが新しい表記になっているかを確認する | Claude | なっていた。`~/.claude/CLAUDE.md` の 27 行に、「実測」と「計測」の使い分けの項目がある |
+| main の文書に古い表記が残っていないかを確認する | Claude | 残っていない。Claude は、main（`5d7ab3e`）の中身を一時ディレクトリに展開し、点検スクリプトを実行した。最後の行は `total old=0 実測=62 計測=18 files=52` で、PR 342 の HEAD と同じだった |
+| PR 337 が開いていれば、そのブランチを点検スクリプトで調べる | — | 行っていない。PR 337 は PR 342 より先にマージされ、その変更は [main の取り込み](#main-merge)でこの作業のブランチに入った |
+
+PR 342 の HEAD を作った後に、PR 340 と PR 341 が main に入った。2 つの PR が変えたファイルのうち、範囲の文書は `zsh/README.md` だけで、上の点検で古い表記の候補は見つからなかった。
