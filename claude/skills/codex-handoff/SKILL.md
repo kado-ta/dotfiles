@@ -191,8 +191,8 @@ Claude が自分から使い、そのあとで Claude が `/review` を始める
 
 ```sh
 git -C '<repo>' status --short --untracked-files=all
-GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null GIT_CONFIG_PARAMETERS="'core.commitgraph'='false'" git -C '<repo>' merge-base HEAD '<ref>'
-GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null GIT_CONFIG_PARAMETERS="'core.commitgraph'='false'" git -C '<repo>' diff --no-relative --name-status '<上の merge-base>' --
+GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null/none GIT_CONFIG_PARAMETERS="'core.commitgraph'='false'" git -C '<repo>' merge-base HEAD '<ref>'
+GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null/none GIT_CONFIG_PARAMETERS="'core.commitgraph'='false'" git -C '<repo>' diff --no-relative --name-status '<上の merge-base>' --
 ```
 
 merge-base が出なければ（共通の祖先がない、浅いクローンなど）、範囲を確認できないので渡さずに伝える。出た merge-base は控え、6 のとおりに `result` の `merge base:` の行と照合する。範囲は手元の ref から求めるので、review のコマンドの fetch で ref が進むと、Codex の読む範囲とずれうる。そのことも伝える。
@@ -210,7 +210,7 @@ ls -ld '<repo>/AGENTS.override.md' '<repo>/AGENTS.md'
 review のコマンド:
 
 ```sh
-cd '<repo>' && git <fetch> && GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null GIT_CONFIG_PARAMETERS="'core.commitgraph'='false'" codex review --base '<ref>' -c 'sandbox_mode="read-only"' -c skills.include_instructions=false
+cd '<repo>' && git <fetch> && GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null/none GIT_CONFIG_PARAMETERS="'core.commitgraph'='false'" codex review --base '<ref>' -c 'sandbox_mode="read-only"' -c skills.include_instructions=false
 ```
 
 - git のブランチ名には `$(…)` や `` ` `` も入りうるので、`<repo>` と `<base>` は上のとおり単一引用符の中に埋める。どちらかに `'` が入っていたら、コマンドを渡さずにそのことを伝える。

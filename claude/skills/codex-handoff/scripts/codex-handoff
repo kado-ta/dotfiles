@@ -64,8 +64,9 @@ EARLIEST = datetime.min.replace(tzinfo=timezone.utc)
 # GitHub のリポジトリとして受け付ける origin の URL。ほかの形は、問い合わせ先を決められないものとして扱う。
 GITHUB_URL = re.compile(r"(?:git@github\.com:|ssh://git@github\.com/|https://github\.com/)"
                         r"([A-Za-z0-9][A-Za-z0-9_-]{0,38})/([A-Za-z0-9._-]+)")
-# graft のファイルを使わせないための GIT_GRAFT_FILE の値。
-NO_GRAFT_FILE = "/dev/null"
+# graft のファイルを使わせないための GIT_GRAFT_FILE の値。存在しえないパスにする。/dev/null は空のファイルとして開けるので、
+# git が graft の非推奨の警告を毎回出す。
+NO_GRAFT_FILE = "/dev/null/none"
 # 渡すコマンドの codex review に付ける環境変数。prepare の後に履歴の解釈を変えるファイル（置き換えの ref・graft のファイル・
 # commit-graph のファイル）が増えても、Codex の git に使わせない。
 CODEX_GIT_ENV = (f"GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE={NO_GRAFT_FILE} "

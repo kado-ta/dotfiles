@@ -34,7 +34,7 @@ NO_URL = "no origin URL in the repository config"
 NOT_GITHUB = "origin is not a GitHub URL"
 RO = "-c 'sandbox_mode=\"read-only\"' -c skills.include_instructions=false"
 # 貼るコマンドの codex review に付ける、履歴を固定する環境変数。
-CODEX_GIT_ENV = ("GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null "
+CODEX_GIT_ENV = ("GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null/none "
                  "GIT_CONFIG_PARAMETERS=\"'core.commitgraph'='false'\"")
 PROMPT = Path(".gstack") / "tmp" / "codex-challenge.md"
 # シェルにとって特別な文字と、複数行・日本語を含むプロンプト。
@@ -1042,7 +1042,7 @@ class PrepareTest(Base):
         self.assertTrue(cmd.startswith(" { command mkdir -p -m 700 "), cmd[:40])
         self.assertEqual(self.marker_path("review", nonce).read_text(encoding="utf-8"), "exit=0\n")
         # 履歴を固定する環境変数は、codex review にだけ渡る。
-        self.assertEqual(log, [f"cwd={self.top}", "env=1|/dev/null|'core.commitgraph'='false'", "arg=review",
+        self.assertEqual(log, [f"cwd={self.top}", "env=1|/dev/null/none|'core.commitgraph'='false'", "arg=review",
                                "arg=--uncommitted", "arg=-c", 'arg=sandbox_mode="read-only"', "arg=-c",
                                "arg=skills.include_instructions=false"])
         cmd, log, stdin = self.run_handed("full", review_exit=0, exec_exit=1)
@@ -1868,8 +1868,23 @@ class HistoryTest(Base):
                 found = [call for call in calls if command in call]
                 self.assertNotEqual(found, [])
                 for call in found:
-                    self.assertEqual(call[:6], ["/dev/null", "-C", self.top, "--no-replace-objects",
+                    self.assertEqual(call[:6], ["/dev/null/none", "-C", self.top, "--no-replace-objects",
                                                 "-c", "core.commitGraph=false"])
+
+    def test_handed_environment_hides_history_files_without_warnings(self):
+        # /dev/null は空の graft のファイルとして開けるので、git が非推奨の警告を出す。存在しえないパスなら出ない。
+        self.commit("a.txt")
+        self.commit("b.txt")
+        history = self.git("log", "--format=%H %P")
+        out = self.run_script("prepare", "review")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        handed = review_part(out.stdout).partition(" codex review ")[0]
+        self.graft_head()
+        self.replace_head_tree()
+        self.assertNotEqual(self.git("log", "--format=%H %P"), history)
+        out = subprocess.run(["/bin/sh", "-c", f"{handed} git log --format='%H %P'"], cwd=self.top, env=self.env,
+                             capture_output=True, text=True, check=False)
+        self.assertEqual((out.returncode, out.stdout, out.stderr), (0, history, ""))
 
 
 class ReviewBaseTest(Base):
