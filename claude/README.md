@@ -124,7 +124,7 @@ Claude は、次の表を上の行から順に照合し、最初に該当した�
 
 | # | 条件 | 判定 |
 | --- | --- | --- |
-| 1 | 2 つ目のコマンドの終了コードが 0 でないか、2 つ目の標準出力が 3 行でないか、1 行目が `com.apple.SecurityServer 0` でない | 未判定。測り方が壊れている |
+| 1 | 2 つ目のコマンドの終了コードが 0 でないか、2 つ目の標準出力が 3 行でないか、1 行目が `com.apple.SecurityServer 0` でない | 未判定。実測の方法が壊れている |
 | 2 | 2 つ目の標準出力の 3 行目が `2BUA8C4S2C.com.1password.browser-helper 1100` でない | 退行 |
 | 3 | 2 つ目の標準出力の 2 行目が `com.example.kad242.nonexistent 1100` でない | 未判定。sandbox が Mach のサービスを探すことの扱いが変わった可能性がある |
 | 4 | 1 つ目のコマンドの終了コードが 0 でないか、1 つ目の標準出力が、1 以上の整数の 1 行でない | 未判定。`op` がインストールされていないか、`op` の接続の方法が変わった可能性がある |
@@ -1267,7 +1267,7 @@ rm "$t"
 
 ## cc-tf-check
 
-Claude Code から Terraform の検査を実行するためのラッパー。Terraform の検査は、`terraform version`・`init`・`validate`・`test` の 4 つの段を順に実行することである。terraform は provider と Unix ソケットで通信するので、Claude Code の sandbox の中では動かない。sandbox の外で人間のアカウントのまま実行すると、Claude が書きうる構成・テスト・provider のコードが、人間のファイルにアクセスできる。そのため、ラッパーは、検査を専用の macOS のアカウントで、Seatbelt の profile の中で実行する。設計は [docs/work/20261217_KAD-233_tf-check-wrapper/design.md](../docs/work/20261217_KAD-233_tf-check-wrapper/design.md) と [plan.md](../docs/work/20261217_KAD-233_tf-check-wrapper/plan.md)、設計の理由は [.claude/rules/CLAUDE_CONFIG.md](../.claude/rules/CLAUDE_CONFIG.md#cc-tf-check) にある。
+Claude Code から Terraform の検査を実行するためのラッパー。Terraform の検査は、`terraform version`・`init`・`validate`・`test` の 4 つのステージを順に実行することである。terraform は provider と Unix ソケットで通信するので、Claude Code の sandbox の中では動かない。sandbox の外で人間のアカウントのまま実行すると、Claude が書きうる構成・テスト・provider のコードが、人間のファイルにアクセスできる。そのため、ラッパーは、検査を専用の macOS のアカウントで、Seatbelt の profile の中で実行する。設計は [docs/work/20261217_KAD-233_tf-check-wrapper/design.md](../docs/work/20261217_KAD-233_tf-check-wrapper/design.md) と [plan.md](../docs/work/20261217_KAD-233_tf-check-wrapper/plan.md)、設計の理由は [.claude/rules/CLAUDE_CONFIG.md](../.claude/rules/CLAUDE_CONFIG.md#cc-tf-check) にある。
 
 このセクションで使う語は次のとおり。ほかの語は design の[用語](../docs/work/20261217_KAD-233_tf-check-wrapper/design.md#terms)にある。
 
@@ -1275,7 +1275,8 @@ Claude Code から Terraform の検査を実行するためのラッパー。Ter
 | --- | --- |
 | 検査用アカウント | Terraform の検査だけを実行する macOS のアカウント `_tfcheck`。資格情報を持たず、人間も Claude もログインしない |
 | ラッパー | `cc-tf-check`。Claude が単独で呼ぶプログラム。人間のアカウントで sandbox の外で動き、作業リポジトリを照合して、検査に渡すファイルを 1 つの tar にまとめる |
-| ランナー | `cc-tf-runner`。ラッパーが `sudo` で検査用アカウントとして起動し、4 つの段を実行するプログラム |
+| ステージ | Terraform の検査が順に実行する 4 つの処理（`terraform version`・`init`・`validate`・`test`）の 1 つ。この順に、ステージ 1〜4 と呼ぶ |
+| ランナー | `cc-tf-runner`。ラッパーが `sudo` で検査用アカウントとして起動し、4 つのステージを実行するプログラム |
 | 検査の profile | `cc-tf-check.sb`。ランナーが terraform に適用する Seatbelt の profile |
 | 対象のリポジトリ | Terraform の構成を持ち、許可の設定ファイルに書いたリポジトリ |
 | 構成のディレクトリ | 対象のリポジトリの中で、Terraform の構成のファイル（`.tf`・`.tftest.hcl`・`.terraform.lock.hcl` など）を置くディレクトリ |
@@ -1307,7 +1308,7 @@ Claude は、次の順で Terraform の検査を実行する。
    /usr/local/libexec/claude-tf/cc-tf-check
    ```
 
-4. Claude は、出力の最後の行を読む。terraform の出力は、行ごとに先頭に `| ` が付いて出る。最後の行は次の形で、`stages=` の 4 つの値は、段 1〜4 の順に、`pass`（合格）・`fail`（不合格）・`not-run`（未実施）のどれかである。`terraform=` は段 1 が返したバージョンで、段 1 がバージョンを返さなかったときは空になる。後ろの 3 つは、インストールした 3 つのファイルの SHA-256 である。
+4. Claude は、出力の最後の行を読む。terraform の出力は、行ごとに先頭に `| ` が付いて出る。最後の行は次の形で、`stages=` の 4 つの値は、ステージ 1〜4 の順に、`pass`（合格）・`fail`（不合格）・`not-run`（未実施）のどれかである。`terraform=` はステージ 1 が返したバージョンで、ステージ 1 がバージョンを返さなかったときは空になる。後ろの 3 つは、インストールした 3 つのファイルの SHA-256 である。
 
    ```text
    cc-tf-check: commit=<SHA> stages=pass,pass,pass,pass terraform=<バージョン> cc-tf-check=<SHA-256> cc-tf-runner=<SHA-256> cc-tf-check.sb=<SHA-256>
@@ -1317,8 +1318,8 @@ Claude は、次の順で Terraform の検査を実行する。
 
 | 終了コード | 条件 | 最後の行 |
 | --- | --- | --- |
-| 0 | 4 つの段がすべて合格した | 出る |
-| 1 | ラッパーが `sudo` を起動した後に、合格でない段がある。`sudo` が失敗したときと、時間の上限を超えたときを含む | 出る |
+| 0 | 4 つのステージがすべて合格した | 出る |
+| 1 | ラッパーが `sudo` を起動した後に、合格でないステージがある。`sudo` が失敗したときと、時間の上限を超えたときを含む | 出る |
 | 2 | ラッパーが `sudo` を起動する前に中止した | 出ない。`DENIED: <理由のコード>: <説明>` の 1 行が出る |
 
 終了コードが 2 のときの主な理由のコードと、Claude の対処は次のとおり。
@@ -1333,8 +1334,8 @@ Claude は、次の順で Terraform の検査を実行する。
 
 制約:
 
-- 構成は、registry のモジュールと、構成のディレクトリの外のローカルのモジュール（`../modules/x` など）を使えない。ランナーは通信を許可せず、ラッパーは構成のディレクトリだけを渡すので、段 2 が不合格になる。
-- 構成のディレクトリにテストのファイル（`.tftest.hcl`）が 1 つもなくても、段 4 は合格する。
+- 構成は、registry のモジュールと、構成のディレクトリの外のローカルのモジュール（`../modules/x` など）を使えない。ランナーは通信を許可せず、ラッパーは構成のディレクトリだけを渡すので、ステージ 2 が不合格になる。
+- 構成のディレクトリにテストのファイル（`.tftest.hcl`）が 1 つもなくても、ステージ 4 は合格する。
 - 構成のディレクトリの中のファイルとディレクトリの名前は、`/` で区切った各部分を、英数字と `._+-` だけでできた 100 文字以下の名前にする。`work/` を前に付けた全体は 255 文字以下にする。大文字と小文字だけが違う名前を置かない。ほかの名前があれば、ラッパーは中止する。
 - 対象のリポジトリの最上位の `mise.toml` は、次の形で書く。ラッパーは、TOML を読むライブラリを使わず、決まった形の行だけから terraform のバージョンを読むので、ほかの書き方では中止する（理由のコード `bad-mise`）。
   - UTF-8 で 64 KiB 以下にし、NUL・CR・複数行の文字列（`"""`・`'''`）を使わない。
@@ -1525,7 +1526,7 @@ sudo install -o root -g wheel -m 0644 "$t" /usr/local/etc/claude-tf/config
 
 - ラッパー・ランナー・検査の profile のどれかを変えたら、人間は、[インストール](#cc-tf-check-install)の 1・2・5・6 をやり直す。terraform のバージョンを変えるときは、人間は、3〜6 をやり直す。許可の設定ファイルの `terraform_version` と、対象のリポジトリの `mise.toml` のバージョンも変える。
 - 人間は、検査の実行中にはインストールし直さない。`pgrep -u _tfcheck` が何も出さないことを確認してからインストールする。
-- macOS を更新したら、人間は `mise run tf:profile-test` をやり直す。検査の profile は、terraform の起動に要る macOS の規則に依存する。macOS の更新でその規則が変わると、段が失敗する。
+- macOS を更新したら、人間は `mise run tf:profile-test` をやり直す。検査の profile は、terraform の起動に要る macOS の規則に依存する。macOS の更新でその規則が変わると、ステージが失敗する。
 
 ランナーは、SIGKILL で終了したときに、実行ディレクトリを削除できない。残った実行ディレクトリは、人間が通常のターミナルで削除する。人間は、`pgrep -u _tfcheck` が何も出さないことを確認してから、`find` が出したディレクトリごとに、検査用アカウントとして、フラグと権限を戻してから削除する。`<ディレクトリ>` は、`find` が出したパスに置き換える。
 
@@ -1548,7 +1549,7 @@ pgrep -f cc-tf-check
 /bin/rm -rf <ディレクトリ>
 ```
 
-段が、検査の profile がブロックした操作で失敗したときは、検査の profile がブロックした操作がシステムのログに残る。人間は、通常のターミナルで次のコマンドを実行して、ブロックされた操作を調べる。
+ステージが、検査の profile がブロックした操作で失敗したときは、検査の profile がブロックした操作がシステムのログに残る。人間は、通常のターミナルで次のコマンドを実行して、ブロックされた操作を調べる。
 
 ```sh
 /usr/bin/log show --last 15m --style compact --predicate 'eventMessage CONTAINS "deny(" AND eventMessage CONTAINS "terraform"'

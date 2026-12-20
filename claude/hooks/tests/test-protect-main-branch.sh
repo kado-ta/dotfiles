@@ -224,6 +224,107 @@ check_input 2 "$(monitor_input "$MAIN" '{"command":"git commit -m x"}')" 'Monito
 check_input 0 "$(monitor_input "$FEAT" '{"command":"git commit -m x"}')" 'Monitor: commit on a feature branch'
 check_input 0 "$(monitor_input "$MAIN" '{"ws":{"url":"wss://example.com/s"}}')" 'Monitor: WebSocket watch'
 
+# Commits written in a form that the first check does not read. The hook rewrites them to a plain `git commit` and runs
+# the same check again (KAD-241)
+# check_block <cwd> <message> <command> <description>: blocked, and the message shows which check blocked it
+check_block() {
+  local input message actual
+  input=$(jq -n --arg cmd "$3" --arg cwd "$1" '{tool_input: {command: $cmd}, cwd: $cwd}')
+  message=$(HOME="$T" PATH="${HOOK_PATH:-$PATH}" "$BASH" "$HOOK" <<<"$input" 2>&1 >/dev/null)
+  actual=$?
+  if [ "$actual" = 2 ] && [[ "$message" == *"$2"* ]]; then
+    pass=$((pass + 1))
+    echo "PASS [2] $4"
+  else
+    fail=$((fail + 1))
+    echo "FAIL [want 2 with '$2', got $actual] $4"
+  fi
+}
+ON_MAIN="Direct commit to 'main' branch"
+SWITCHED='ブランチを切り替えてからコミット'
+NL=$'\n'
+# @ is the place of the git options
+for form in '\git@ commit -m x' '/usr/bin/git@ commit -m x' '$HOME/bin/git@ commit -m x' 'git@ "commit" -m x' "git@ 'commit' -m x" \
+  "git@ \\$NL  commit -m x" 'git@ commit>/dev/null -m x' 'git@ commit</dev/null -F -' 'true&git@ commit -m x'; do
+  plain="${form/@/}"
+  desc="${plain//$NL/<LF>}"
+  check_block "$MAIN" "$ON_MAIN" "$plain" "$desc: on main"
+  check 0 "$FEAT" "$plain" "$desc: on a feature branch"
+  check_block "$FEAT" "$ON_MAIN" "${form/@/ -C $MAIN}" "$desc: -C to main repo"
+  check_block "$FEAT" "$ON_MAIN" "cd $MAIN && $plain" "$desc: cd to main repo"
+  check_block "$FEAT" "$SWITCHED" "git switch main && $plain" "$desc: after switching branches"
+done
+# Every character that can come right before git or right after commit
+for cmd in 'true;\git commit' 'true&\git commit' 'true|\git commit' '\git commit;true' '\git commit&' '\git commit|true' \
+  '(\git commit)' '`\git commit`' 'git "commit";true' "git 'commit'|true"; do
+  check_block "$MAIN" "$ON_MAIN" "$cmd" "separator next to the call: $cmd"
+done
+check_block "$FEAT" "$ON_MAIN" "cd $MAIN;/usr/bin/git commit -m x" 'cd and a semicolon right before a path to git'
+check_block "$FEAT" "$ON_MAIN" "cd $MAIN&&/usr/bin/git commit -m x" 'cd and && right before a path to git'
+check_block "$FEAT" "$ON_MAIN" "cd $MAIN|/usr/bin/git -C $MAIN commit -m x" 'cd and a pipe right before a path to git'
+check_block "$FEAT" "$ON_MAIN" "/usr/bin/git -c \"user.name=a b\" -C $MAIN \\$NL  'commit'>/dev/null -m x" 'several forms in one call'
+check_block "$FEAT" "$ON_MAIN" "git -c 'user.name=a b' -C $MAIN \"commit\" -m x" 'a single-quoted value with a space'
+check_block "$FEAT" "$ON_MAIN" "/usr/bin/\\git -C $MAIN commit -m x" 'a path and a backslash in one call'
+check_block "$FEAT" "$ON_MAIN" "\\git -C $FEAT commit;\\git -C $MAIN commit" 'two calls that share a separator'
+check_block "$FEAT" "$ON_MAIN" "\\git -C $FEAT commit;\\git -C $MAIN commit;true" 'two calls, each followed by a separator'
+check_block "$FEAT" "$ON_MAIN" "ls&github; true&git -C $MAIN commit -m x" 'a later & right before git'
+# Each kind of option, value and path that the rewrite reads
+# shellcheck disable=SC2088 # the hook reads the tilde in the command text
+for cmd in '\git --no-pager commit -m x' '\git -P commit -m x' '\git --git-dir=.git commit -m x' \
+  '\git -c user.name="a b" commit -m x' '~/bin/git commit -m x' './git-2.5_x/git commit -m x'; do
+  check_block "$MAIN" "$ON_MAIN" "$cmd" "option, value or path: $cmd"
+done
+# An option or its value ends at a separator, so the next call is read on its own
+for sep in ';' '&&' '|'; do
+  check_block "$FEAT" "$ON_MAIN" "git --version$sep/usr/bin/git -C $MAIN commit -m x" "an option, $sep and a path to git"
+  check_block "$FEAT" "$ON_MAIN" "git -C $FEAT$sep/usr/bin/git -C $MAIN commit -m x" "a -C value, $sep and a path to git"
+done
+check_block "$FEAT" "$ON_MAIN" "true \\\\${NL}cd $MAIN && \\git commit -m x" 'an escaped backslash at the end of a line is not a continuation'
+check_block "$MAIN" "$ON_MAIN" "\\git -C $FEAT commit -m x" 'the cwd is checked even with -C to a feature branch'
+check 0 "$FEAT" '\git commit -m x && git switch main' 'switching branches after the commit'
+check_block "$FEAT" 'Cannot resolve the repository' '/usr/bin/git -C "$REPO" commit -m x' 'path to git with a variable in -C'
+check_input 2 "$(monitor_input "$MAIN" '{"command":"\\git commit -m x"}')" 'Monitor: \git commit on main'
+check_input 0 "$(monitor_input "$FEAT" '{"command":"\\git commit -m x"}')" 'Monitor: \git commit on a feature branch'
+# A repository directory named git is a path, not a git call, so its own branch decides
+NAMED_GIT="$T/src/git"
+NAMED_GIT_MAIN="$T/src-main/git"
+git init -q -b feature/x "$NAMED_GIT"
+git init -q -b main "$NAMED_GIT_MAIN"
+for cmd in "git -C @ commit \\$NL  -m x" '\git -C @ commit -m x' 'cd @ && \git commit -m x'; do
+  desc="repository named git: ${cmd//$NL/<LF>}"
+  check 0 "$FEAT" "${cmd/@/$NAMED_GIT}" "$desc: on a feature branch"
+  check_block "$FEAT" "$ON_MAIN" "${cmd/@/$NAMED_GIT_MAIN}" "$desc: on main"
+done
+# A path that contains "commit" and a redirection character is not changed
+git init -q -b feature/x "$T/commit>x"
+mkdir "$FEAT/commit<x"
+check 0 "$FEAT" "git -C \"$T/commit>x\" commit -m x" 'path that contains commit> in -C'
+check 0 "$FEAT" 'cd "commit<x" && \git commit -m x' 'path that contains commit< in cd'
+# Commands that do not commit stay allowed on main
+for cmd in '/usr/bin/git log --grep commit' '\git status; echo commit' 'git log -- "commit"' 'git "commit-graph" verify' \
+  '/usr/bin/git commit-tree HEAD^{tree} -m x' "git \\$NL  commit-graph verify" "git log \\$NL  --grep commit" 'true&git log --oneline' \
+  'echo "please run git commit"' "git log --grep 'use git commit'" 'rg "/usr/bin/git commit -m" docs' \
+  "rg '/usr/bin/git commit -m' docs" 'x=/usr/bin/git commit'; do
+  check 0 "$MAIN" "$cmd" "not a commit: ${cmd//$NL/<LF>}"
+done
+check 0 "$FEAT" "git commit \\$NL  -m \"cd $MAIN && /usr/bin/git -C $MAIN commit\"" 'path to git inside a commit message'
+# A failure in the rewrite or in the second check is not taken as "no commit". The first check ends before the tools
+# see these arguments
+while read -r tool arg; do
+  BROKEN_SECOND="$T/broken-second-$tool-${#arg}"
+  mkdir -p "$BROKEN_SECOND"
+  printf '#!/bin/sh\ncase "$*" in *%s*) exit 7 ;; esac\nexec %s "$@"\n' "'$arg'" "$(command -v "$tool")" >"$BROKEN_SECOND/$tool"
+  chmod +x "$BROKEN_SECOND/$tool"
+  HOOK_PATH="$BROKEN_SECOND:$PATH" check_block "$FEAT" 'This hook failed' '\git commit -m x' "broken $tool after the first check: $arg"
+done <<'EOF'
+jq split
+sed "commit"
+grep "commit"
+jq .cwd
+sed &&|
+git symbolic-ref
+EOF
+
 # Unresolvable repository is blocked (fail closed)
 check 2 "$FEAT" 'git -C "$REPO" commit -m x' 'variable in -C'
 check 2 "$FEAT" 'cd "$REPO" && git commit -m x' 'variable in cd'
