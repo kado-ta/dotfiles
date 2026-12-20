@@ -78,3 +78,50 @@ Claude が 2026-12-21 に、Task 3 のコミット `64894e5` の作業ツリー�
 | スキルの一覧 | `/usr/bin/python3 -B claude/scripts/skills-check.py check` | 終了コード 0、`RESULT: no differences` |
 
 シェルスクリプトと workflow は変えていないので、shellcheck・actionlint・zizmor はローカルでは実行せず、CI の結果で確認する。
+
+<a name="review"></a>
+
+## Task の後のレビュー
+
+Claude が 2026-12-21 に、gstack の `/review` を、サブエージェントを起動しない既定の形で実行した。結果は `Pre-Landing Review: No issues found` だった。境目の確認として、次を見た。
+
+- `claude/bin`・`claude/hooks`・`.github/scripts` に残る「段」は、どれも docstring かコメントで、人間や Claude が読む出力の文にはない。
+- 用語集の 2 行とグローバルの CLAUDE.md の 1 項目のほかに、点検スクリプトが数えない行はない。
+- 用語集に追加した 2 行は、どちらも 5 列である。
+
+<a name="main-merge"></a>
+
+## main の取り込み
+
+`/review` の後に、Claude が `git merge-tree --write-tree origin/main HEAD` を実行すると、`claude/skills/security-plan/PITFALLS.md` の衝突が報告された。main は、基準のコミット `2833a50` から `4ec27ff` に進み、PR 336・337・338 が入っていた。
+
+Claude は、plan の [Task の後](plan.md#after-tasks)の手順 2 と手順 3 の順を入れ替え、Crit での差分のレビューの前に main を取り込んだ。取り込んだ後なら、人間は、衝突の解消と main から入った文の書き換えを含む差分を、1 回のレビューで見られるからである。
+
+取り込みの手順は、次のとおりである。
+
+1. 人間が通常のターミナルで `git -C <worktree> merge --no-commit origin/main` を実行した。`.claude/rules/CLAUDE_CONFIG.md` と `claude/README.md` は自動でマージされ、`PITFALLS.md` だけが衝突した。
+2. 人間が通常のターミナルで `git -C <worktree> checkout --theirs -- claude/skills/security-plan/PITFALLS.md` を実行し、作業ツリーの `PITFALLS.md` を main の版にした。
+3. Claude が Edit ツールで、Task 2 と同じ 21 件の置き換えを main の版に加えた。Claude は、結果を main の版と文字単位で比べ、違いが 21 件の置き換えだけであることを確認した。
+4. Claude がマージのコミット `66c9a75` を作った。
+
+main から入った文のうち、範囲の文書に追加された行の「実測」「計測」「測定」「測る」「段」を、Claude は 1 件ずつ次のように分類した。
+
+| ファイルと行 | 語句 | 分類 | 扱い |
+| --- | --- | --- | --- |
+| `PITFALLS.md` の 68 行 | 複数の防御を 1 回で計測するとき | M1 | 「実測」に変えた |
+| `PITFALLS.md` の 68 行 | モデルに値を出力させる計測 | M1 | 「実測」に変えた |
+| `PITFALLS.md` の 109 行 | 計測したツールのバージョン | M1 | 「実測」に変えた |
+| `PITFALLS.md` の 109 行 | 計測したときのバージョン | M1 | 「実測」に変えた |
+| `PITFALLS.md` の 40 行 | 計測した入力の範囲 | K1 | 基準のコミットからある語句で、フックの制限時間に対して処理の時間を測る意味なので、変えない |
+| `PITFALLS.md` の 15・24・67 行 | 前段・手段・段階・後段 | K6 | 変えない |
+
+Claude は、4 件を変えた後に、plan の [Task 4](plan.md#task-4) の Step 1〜3 をもう一度実行した。Step 2 では、`2833a50` の代わりに `origin/main` と比べた。
+
+| 確認 | 結果 |
+| --- | --- |
+| 範囲の文書の点検 | 最後の行が `total old=0 実測=62 計測=18 files=52`。58・18 との差は、上の表の M1 の 4 件である。`PITFALLS.md` は `実測=30 計測=5` で、Task 2 の後と同じだった |
+| `PITFALLS.md` の項目の数 | `grep -c '^- '` が 50 |
+| 見出しとアンカー ID | `git diff origin/main -- '*.md' ':!docs/work/**'` に、見出しとアンカー ID の行の差分はない |
+| `python3 -B .github/scripts/check-repo.py` | 終了コード 0 |
+| `python3 -B .github/scripts/test-check-repo.py` | 終了コード 0。399 件が OK |
+| `/usr/bin/python3 -B claude/scripts/skills-check.py check` | 終了コード 0、`RESULT: no differences` |
