@@ -229,7 +229,7 @@ git -C '<repo>' status --short --ignored --untracked-files=all -- ':(top,icase)A
 ls -ld '<repo>/AGENTS.override.md' '<repo>/AGENTS.md'
 ```
 
-`ls-files -v` の行頭が `S` か小文字（skip-worktree か assume-unchanged の印）、`status` の行頭が `!!`（git が無視している）、`ls` の行頭が `l`（symlink）のどれかなら、3 の `agents:` の項目と同じく、名前と理由を review のコマンドと同じメッセージで伝える。`No such file or directory` は、そのファイルがないことを示すだけで、問題ではない。
+`ls-files -v` の行頭が `S` か小文字（skip-worktree か assume-unchanged の印）、`status` の行頭が `!!`（git が無視している）、`ls` の行頭が `l`（symlink）のどれかなら、3 の `agents:` の項目と同じく、名前と理由を review のコマンドと同じメッセージで伝える。`ls` がファイルの行を出したのに、`ls-files` と `status` のどちらにも出ないときも、git の差分に出ない見込みのファイルとして伝える。大文字と小文字を区別しないボリュームでは、`ls` は Codex と同じく名前の違うファイル（長い s（U+017F）を使った名前など）も開くが、git の `icase` は ASCII の文字しか同じとみなさないためである。`No such file or directory` は、そのファイルがないことを示すだけで、問題ではない。
 
 review のコマンド:
 
