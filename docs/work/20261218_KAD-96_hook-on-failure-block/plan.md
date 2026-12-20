@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-18
 ---
 
@@ -353,7 +353,7 @@ git commit -m "docs(claude): record the KAD-96 plan and checks"
 
 レビューの指摘を直したときと、main を取り込んだときは、Step 1 の検査をすべて動かし直し、test-report を更新して、直した変更と一緒にコミットする。未コミットの変更を残したまま、Step 5 に進まない。
 
-- [ ] **Step 5: Crit で人間のレビューを受け、push と PR を作る**
+- [x] **Step 5: Crit で人間のレビューを受け、push と PR を作る**
 
 Claude は、`/crit-review` でブランチの差分のレビューを開き、Crit での承認の後に push のレビューを開く。`APPROVED FOR PUSH:` が出たら、HEAD が承認したコミットと同じことを確認してから `cc-safe-push` を実行し、`cc-safe-pr create` で PR を作る。PR の本文の最後の行は `Refs: KAD-96` とする。CI の結果を `gh pr checks` で確認する。
 
@@ -363,11 +363,11 @@ Claude は、`/crit-review` でブランチの差分のレビューを開き、C
 
 **ファイル（Files）:** なし。結果は Linear の KAD-96 のコメントに書く。test-report への記録は、人間が close-out を頼んだときに `close-out` スキルが行う。
 
-- [ ] **Step 1: 人間がこの Mac の `~/dotfiles` で pull する**
+- [x] **Step 1: 人間がこの Mac の `~/dotfiles` で pull する**
 
 pull の途中の `claude/settings.json` の読み込みは KAD-246 で未確認なので、人間は、pull の前に、この作業のセッションを含む Claude Code のセッション（ターミナル・IDE・バックグラウンドのものを含む）をすべて閉じる。Claude は、通常のターミナルで順に実行する `git -C ~/dotfiles branch --show-current` と `git -C ~/dotfiles pull --ff-only` を渡す。ブランチが `main` でなければ、人間は pull せずに、そのブランチの作業を終えてから `main` に切り替える。pull が失敗したら、人間はセッションを起動せずに、結果を次のセッションで Claude に伝える。
 
-- [ ] **Step 2: Claude が新しいセッションで、変更が反映されたことを確認する**
+- [x] **Step 2: Claude が新しいセッションで、変更が反映されたことを確認する**
 
 人間は、`~/dotfiles` で新しいセッションを起動する。
 
@@ -383,7 +383,7 @@ pull の途中の `claude/settings.json` の読み込みは KAD-246 で未確認
 [{"matcher":"Bash|Monitor","hooks":[{"type":"command","command":"~/.claude/hooks/validate-command.sh","timeout":10,"onFailure":"block"}]},{"matcher":"Bash|Monitor","hooks":[{"type":"command","command":"~/.claude/hooks/protect-main-branch.sh","timeout":30,"onFailure":"block"}]}]
 ```
 
-- [ ] **Step 3: Claude が実機の振る舞いを確認する**
+- [x] **Step 3: Claude が実機の振る舞いを確認する**
 
 セッションの `cwd` は main のチェックアウト（main ブランチ）である。protect-main-branch の行では `-C` を付けないので、`protect-main-branch.sh` は、Claude Code がフックの入力に入れた `cwd` で判定する。
 
@@ -398,11 +398,11 @@ pull の途中の `claude/settings.json` の読み込みは KAD-246 で未確認
 
 どの確認も、ブロックされなくても状態を変えないコマンドにする。この確認は、設定の値と、2 つのフックの判定が Bash と Monitor で効くことを示す。フックの失敗でブロックされることは、実機では起こさない。起こすには main のチェックアウトのフックを壊す必要があるためで、仕組みは Task 0 で確認する。同じフックが Monitor の 1 回の呼び出しで 2 回動くかは、2 つのフックの出力からは区別できないので、確認しない。Monitor の WebSocket の監視も、実機では試さない。監視には接続先のサーバーが要り、sandbox の外の通信が起きる。2 つのフックが監視の入力で 0 で終わることは、Task 1 の単体テスト `Monitor: WebSocket watch` で確認している。
 
-- [ ] **Step 4: Linear に記録する**
+- [x] **Step 4: Linear に記録する**
 
 Claude は、KAD-96 に Step 2・3 の結果をコメントする。KAD-62 には、[M1](#m1) の結果と、2 つの登録の matcher を `Bash|Monitor` にしたことをコメントし、KAD-62 に残る範囲を書く。残る範囲の中身は、KAD-62 にだけ書く。
 
-- [ ] **Step 5: ほかの Mac**
+- [x] **Step 5: ほかの Mac**
 
 人間がほかの Mac で Step 1 と同じくセッションをすべて閉じてから `~/dotfiles` で pull し、その Mac の新しいセッションで Claude が Step 2・3 を行う。人間が close-out を頼む時点でこの Step が終わっていなければ、Claude は、この Step を後続の Issue に分けることを人間に提案する。
 
