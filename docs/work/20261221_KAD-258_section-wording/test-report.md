@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-21
 ---
 
@@ -86,3 +86,33 @@ shellcheck・actionlint・zizmor は、ローカルでは実行していない�
 - 変えた文を文字列で照合するスクリプトとテストは、上の表の検査に含まれ、すべて成功した。
 
 同じ日に GitHub の main を fetch した。main は基準のコミット `221250a` から動いていなかったので、衝突はない。
+
+<a name="ci"></a>
+
+## CI
+
+この作業の PR は PR 334 で、2026-12-21 にマージされた。マージのコミットは `2b2603c` である。PR 334 の HEAD（`1d2d4a1`）の CI の 3 つのジョブの結果は、`gh pr checks 334` で、次のとおりだった。
+
+| ジョブ | 結果 | 所要時間 |
+| --- | --- | --- |
+| Detect hook test changes | 成功 | 8 秒 |
+| Repository checks | 成功 | 4 分 53 秒 |
+| Hook regression tests | 成功 | 3 分 25 秒 |
+
+ローカルで実行しなかった shellcheck・actionlint・zizmor は、Repository checks のジョブの中で実行され、3 つとも成功した。マージの後の main（`2b2603c`）の CI も成功した。
+
+<a name="after-merge"></a>
+
+## マージの後
+
+2026-12-21 に、Claude Code 2.1.353 で、plan の[人間が sandbox の外で行う手順](plan.md#sandbox-steps)と、マージの後の main の表記を確認した。
+
+| 手順か確認 | 行った主体 | 結果 |
+| --- | --- | --- |
+| 手順 1: 衝突が見つかったときだけ、通常のターミナルで main を取り込む | — | 行っていない。衝突はなかった |
+| 手順 2: この Mac の `~/dotfiles` で pull を実行する | 人間 | 済んだ。Claude が `git worktree list --porcelain` で確認すると、`~/dotfiles` のブランチは `main` で、HEAD は `2b2603c` だった |
+| 手順 2: ほかの Mac の `~/dotfiles` で pull を実行する | 人間 | このセクションでは確認していない。pull だけで効き、`setup.sh` の実行は要らない |
+| pull の後に読み込んだスキルの文が、新しい表記になっているかを確認する | Claude | なっていた。このクローズアウトで読み込んだ `close-out` のスキルの文は、「セクション 6」「3 つ目の項目」と書いている |
+| main の文書に古い表記が残っていないかを確認する | Claude | 残っていない。main（`2b2603c`）の中身は PR 334 の HEAD と同じで、語の点検スクリプトの結果は `total=0（規則を除く） files=52` だった |
+
+PR 334 を作る間に、ほかの PR は main に入らなかった。そのため、今の時点では KAD-261 で直す文はない。KAD-142 のブランチは、plan の[関連](plan.md#related)に挙げた 4 本を変えていて、まだマージされていない。KAD-261 は、KAD-142 の PR のマージの後にもう一度探してから閉じる。
