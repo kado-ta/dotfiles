@@ -14,12 +14,15 @@ created: 2026-12-18
 
 **使うもの（Tech Stack）:** Python 3.9（`/usr/bin/python3 -I`）、git 2.56.1、unittest、zsh。
 
-**根拠（Spec）:** [design.md](design.md)。Crit で 2026-12-18 に承認された後、Claude が次の 4 回、design に追記した。最初の 3 回の追記は、人間が 2026-12-18 に、この plan と一緒に Crit で承認した。4 回目の追記と、それに合わせて直したこの plan は、Crit のブランチの差分のレビューで確認してもらう。
+**根拠（Spec）:** [design.md](design.md)。Crit で 2026-12-18 に承認された後、Claude が次の 7 回、design に追記した。最初の 3 回の追記は、人間が 2026-12-18 に、この plan と一緒に Crit で承認した。4 回目以降の追記と、それに合わせて直したこの plan は、Crit のブランチの差分のレビューで確認してもらう。
 
 - plan を書くとき: shallow のファイルの扱い（C1）と、未決事項 Q1 の決定（C10）。
 - plan の challenge の後: 履歴を固定する環境変数（design の D14）と、design の D4・D6・D13・D15・D16 の追記。D14 は、人間が 2026-12-18 に選んだ案 1 である。
 - 2 回目の plan の challenge の後: design の 4.3・N6・R4・D17〜D19 と、5 章の手順の追記。D17 は、人間が 2026-12-18 に選んだ案 P である。
 - 実装後のレビューの後: design の D20〜D24・R5 と、2〜5 章の追記。人間は 2026-12-20 に、レビューの指摘を採ることと、`GIT_GRAFT_FILE` の値を変えること（D24）を選んだ。この plan では、C10・C19〜C23 と、それに関わる Task の記述を変えた。
+- 2 回目の実装後のレビューの後: design の D25〜D28・R6 と、5 章の追記。人間は 2026-12-20 に、レビューの指摘を採ることを選んだ。この plan では、C1・C10 と、それに関わる Task の記述を変えた。
+- 3 回目の実装後のレビューの後: design の X1・D4・5 章の追記。人間は 2026-12-21 に、レビューの指摘を採ることを選んだ。この plan では、C3 と、それに関わる Task の記述を変えた。
+- 4 回目の実装後のレビューの後: design の D29・D30 と、5 章の追記。人間は 2026-12-21 に、レビューの指摘を採ることを選んだ。この plan では、C1 と、それに関わる Task の記述を変えた。
 
 <a name="related"></a>
 
@@ -106,7 +109,7 @@ design が実装者に任せたことと、plan を書くときと plan の chal
 
 | 番号 | 決めたこと | 理由 |
 | --- | --- | --- |
-| C1 | 作業リポジトリが shallow なら、`prepare` は終了コード 2 で終わり、`git fetch --unshallow` のコマンドを示す。design の D6 に追記した。示すコマンドには、design の D25 の 2 つの引数を付ける | shallow のファイルは、置き換えの ref と同じく履歴の解釈を変え、`GIT_NO_REPLACE_OBJECTS=1` でも変わらなかった。2026-12-18 に計測した |
+| C1 | 作業リポジトリが shallow なら、`prepare` は終了コード 2 で終わり、`git fetch --unshallow` のコマンドを示す。design の D6 に追記した。示すコマンドには、design の D25 の 2 つの引数を付ける。取得元は design の D29 のとおりにする | shallow のファイルは、置き換えの ref と同じく履歴の解釈を変え、`GIT_NO_REPLACE_OBJECTS=1` でも変わらなかった。2026-12-18 に計測した |
 | C2 | origin の URL は `git config --local --no-includes -z --get-all remote.origin.url` で読む。値が 2 つ以上なら、「origin が GitHub の形でない」とみなす。UTF-8 として読めない値は、空の文字列にする。git の終了コードが 1 ならキーがないとし、ほかの失敗では終了コード 2 で終わる | `git config --get` は最後の値を返し、`git fetch` は最初の値を使うので、どちらを確認したかが一通りに決まらない。`-z` なら、改行を含む値も 1 つの値として読める。2026-12-18 の計測で、キーがないときの終了コードは 1、壊れた設定では 128 だった |
 | C3 | 制限時間は、git のプロセスごとに、問い合わせが 20 秒、fetch が 60 秒、origin の URL の読み取り・名前の検査・オブジェクトの種類の確認・先端の履歴の確認が 10 秒である。Claude は、`prepare` を、Bash ツールの制限時間を 300 秒にして実行する | 制限時間の合計は最大 130 秒で、Bash ツールの既定の 120 秒を超える。既定のままでは、`prepare` が理由を出す前に Bash ツールが中断しうる |
 | C4 | 制限時間を超えたら、git をプロセスのグループごと終わらせ、直接の子の終了だけを待つ。例外（中断を含む）で抜けるときも、グループを終わらせる | `subprocess.run(timeout=…)` は直接の子だけを終わらせ、パイプを持つ孫（`git-remote-https`）が残ると戻らない。別のセッションに移った孫がパイプを持っていても、終わりを待たない。落とし穴リストの「状態と順序」の項目 |
@@ -236,6 +239,7 @@ push は `cc-safe-push`、PR は `cc-safe-pr`、Crit は `cc-crit` で Claude �
 | `test_prepare_refuses_grafts` | graft のファイル（確認済みと未確認） | 終了コード 2、貼るコマンドなし | 4 |
 | `test_prepare_refuses_shallow_repository` | shallow | 終了コード 2、`fetch --unshallow` のコマンド。design の D25 の 2 つの引数を含む | 4 |
 | `test_prepare_refuses_a_shallow_head` | shallow のファイルに HEAD がある | 終了コード 2、`fetch --unshallow` のコマンド | 4 |
+| `test_refuse_rewrites_shows_a_command_that_unshallows` | 手元のブランチを上流とするブランチ。origin という名前の remote がないリポジトリ | 示すコマンドを実行すると、shallow でなくなる | 4 |
 | `test_refuse_rewrites_when_a_file_cannot_be_checked` | 履歴の解釈か差分の見せ方を変えるファイルの情報を読めない | `Refused` | 4 |
 | `test_compare_refuses_when_the_merge_base_path_cannot_be_checked` | merge-base の SHA と同じ名前のパスの情報を読めない | `Refused` | 5 |
 | `test_fetch_base_fetches_when_the_history_is_incomplete` | 先端だけがあり、履歴が途切れている | 取得し直す | 3 |
@@ -297,7 +301,7 @@ push は `cc-safe-push`、PR は `cc-safe-pr`、Crit は `cc-crit` で Claude �
 - PITFALLS: 失敗の扱いのテストは、失敗の種類ごとに入力を分ける → Task 2・3
 - PITFALLS: 防御を削除したコピーでテストが失敗するか → Task 4・6 の Step 5
 - PITFALLS: 外部の権限（読み取り専用のトークン）が、新しい呼び出し方（グローバルの設定を読まない git）でも効くか → Task 0 の Step 2
-- PITFALLS: sandbox から書けるものを、sandbox の外で動くもの（貼るコマンドと Codex）が読む → design の 6.3 と 7 章。確認済みの場合、貼るコマンドは fetch を含まない。貼るコマンドは、履歴を固定する環境変数を付ける。終了コード 2 のときに示す fetch のコマンドは、GitHub の形と確認した owner・repo と、応答の照合を通った名前から作る
+- PITFALLS: sandbox から書けるものを、sandbox の外で動くもの（貼るコマンドと Codex）が読む → design の 6.3 と 7 章。確認済みの場合、貼るコマンドは fetch を含まない。貼るコマンドは、履歴を固定する環境変数を付ける。終了コード 2 のときに示す fetch のコマンドの取得元は、確認した owner と repo の URL ではなく、`origin` にする（C21、design の D29）。先端の fetch に入れる名前は、応答の照合を通ったものだけにする。人間が実行する git に関する経路は、design の R6 のとおり受容する
 - PITFALLS: 公開リポジトリの文書に、直していない経路の詳細を書かない → [全体の制約](#global-constraints)
 
 <a name="tasks"></a>
@@ -593,7 +597,7 @@ git commit -m "feat(codex-handoff): ask GitHub for the default branch and fetch 
     - `git("-C", top, "for-each-ref", "--count=1", "refs/replace/")` が 1 行以上を出した: `Refused("the repository has replace refs (refs/replace/); Codex could read replaced objects")`
     - `git("-C", top, "rev-parse", "--git-common-dir")` のディレクトリの下の `info/grafts` に、ファイルかディレクトリかリンクがある（`present`）: `Refused("the repository has a graft file (info/grafts); Codex could read rewritten parents")`。ディレクトリが相対パスなら、`top` からの相対とする。
     - 同じディレクトリの下に、差分の見せ方を変えるファイル（C18）がある（`present`）: `Refused(f"the repository has {<共通の git ディレクトリからの相対パス>}; Codex could be shown different diffs")`。
-    - `git("-C", top, "rev-parse", "--is-shallow-repository")` が `true` を出した: `Refused(f"the repository is shallow; run this in a normal terminal, then run prepare again: git -C {sh_quote(top)} fetch --unshallow {HANDED_FETCH}")`。コマンドが実行できる形でなければ、コマンドの代わりに `run git fetch --unshallow {HANDED_FETCH} in the repository in a normal terminal, then run prepare again` を続ける（C14）。
+    - `git("-C", top, "rev-parse", "--is-shallow-repository")` が `true` を出した: `Refused(f"the repository is shallow; run this in a normal terminal, then run prepare again: git -C {sh_quote(top)} fetch --unshallow {HANDED_FETCH}")`。`origin_urls(top)` が空でなければ、`{HANDED_FETCH}` の後に ` origin` を付ける（design の D29）。コマンドが実行できる形でなければ、コマンドの代わりに `run git fetch --unshallow {HANDED_FETCH} in the repository in a normal terminal, then run prepare again` を続ける（C14）。
     - 3 つの git のどれかが失敗した（`None` を返した）か、2 つのファイルのどちらかの情報を読めない（`present` の `unchecked`）: `Refused("cannot check the repository for files that change history or diffs")`
 
 - [ ] **Step 1: 失敗するテストを書く**
@@ -603,6 +607,7 @@ git commit -m "feat(codex-handoff): ask GitHub for the default branch and fetch 
 - `test_prepare_refuses_files_that_change_diffs`: 同じく 2 つを並べ、C18 の場所にファイルを置く。終了コード 2、`different diffs`、`command:` がない。
 - `test_prepare_refuses_grafts_with_the_environment_variable`: `GIT_GRAFT_FILE=/dev/null` の環境で、2 つを `subTest` で並べる。`info/grafts` がなければ終了コード 0、あれば終了コード 2。
 - `test_prepare_refuses_shallow_repository`: `.git/shallow` に main の先端を書く。終了コード 2、`fetch --unshallow`。
+- `test_refuse_rewrites_shows_a_command_that_unshallows`: `--depth 1` のクローンを 2 つ作る。1 つは、手元のブランチを上流とするブランチに切り替える。もう 1 つは、remote の名前を `upstream` にする。どちらでも、示すコマンドを実行した後は `Refused` を出さない。
 - `test_history_git_disables_commit_graph`: 引数と `GIT_GRAFT_FILE` の値を記録してから本物の git を呼ぶ偽の git。`prepare review` の後、`rev-list`・`merge-base`・`diff` の呼び出しのすべてに `--no-replace-objects` と `core.commitGraph=false` があり、`GIT_GRAFT_FILE` が `/dev/null/none` である。
 - `test_refuse_rewrites_when_a_file_cannot_be_checked`: 2 つのファイルのそれぞれで `os.lstat` が `PermissionError` を出す。`Refused` を出す。
 - `test_refuse_rewrites_accepts_a_file_at_info`: 共通の git ディレクトリの `info` をファイルにする。`Refused` を出さない。
@@ -865,6 +870,7 @@ git commit -m "feat(codex-handoff): show the merge base Codex used in result"
 
 `claude/skills/commit-staged-pr/SKILL.md` で変えること:
 
+- 手順 3 の表の最初の 2 行は、PR を探す前に判定する（design の D30）。最初の 2 行は、detached HEAD と、default branch・main・master・staging である。
 - 手順 3 の `gh pr list --head <branch> --state all --json number,state,url` を、codex-handoff の SKILL.md の 1 の節の判定の手順 1〜3 と同じく、探すリポジトリを `--repo` で明示し、`--limit 100` を付け、`headRepository` と `headRepositoryOwner` で絞り込む形にする（T11・C10）。絞り込んだ後は、今の表のとおりに状態で判定する。C11 の件数の規則は、開いている PR にだけ適用する。`--state all` と、`state`・`url` の項目は変えない。閉じた PR とマージした PR も、ブランチを決める表の判定に使うためである。
 - 手順 5 の Codex の項目: 「渡すコマンドは、default branch を取り直してから `--base` で読ませる形になる」と、「`prepare` の `scope:` が `--base origin/<PR の base>` でないとき」の 2 か所を書き直す。新しい形では、Claude は、`scope:` の行が確認済みで、`<owner>/<repo> <name>` が PR の宛先のリポジトリと PR の base に一致するかを照合する。一致しなければ手動の手順で渡し、`--uncommitted` ならコマンドを渡さずに人間に伝える。
 - フェーズ 2 の手順 2 と「要確認（3）」の行の PR の探し方も、手順 3 と同じ方法にする。
@@ -916,4 +922,4 @@ git commit -m "docs(KAD-142): record the implementation checks"
 
 ## 受容するリスク
 
-design の [7 章](design.md#residual-risks) の R1〜R5 のとおり。詳細は Linear の KAD-142 のコメントにある。この plan で新しく受容するリスクは加えない。plan の challenge で見つかった経路は、この plan の Task で直すか、design に意図した違いとして書いた。
+design の [7 章](design.md#residual-risks) の R1〜R6 のとおり。詳細は Linear の KAD-142 のコメントにある。この plan で新しく受容するリスクは加えない。plan の challenge で見つかった経路は、この plan の Task で直すか、design に意図した違いとして書いた。
