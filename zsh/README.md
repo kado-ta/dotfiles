@@ -173,7 +173,7 @@ exec zsh
 
 `mise` の補完に手動の設定は要らない。Homebrew の `mise` が `$(brew --prefix)/share/zsh/site-functions/_mise` を配置し、`.zprofile` の `brew shellenv` がこのディレクトリを `fpath` に追加するので、`compinit` が読み込む。
 
-- `.zprofile` を読まない非ログインシェルでは `fpath` に入らないため、補完は効かない。
+- Homebrew の zsh（ログインシェルにしている `/opt/homebrew/bin/zsh`）は、既定の `fpath` にこのディレクトリを含むので、`.zprofile` を読まない非ログインシェルでも補完が効く。macOS 標準の `/bin/zsh` は既定の `fpath` に含まないので、補完が効くのは、`.zprofile` を読むログインシェルだけ。
 - `mise completion zsh --install` は実行しなくてよい。出力先の `~/.local/share/zsh/site-functions/` は `fpath` に入っておらず、読み込まれない。コマンドが表示する `fpath` の行も、Homebrew 版で足りるので追加しない。
 
 <a name="project-env"></a>
