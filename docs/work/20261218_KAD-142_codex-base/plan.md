@@ -108,7 +108,7 @@ design が実装者に任せたことと、plan を書くときと plan の chal
 | --- | --- | --- |
 | C1 | 作業リポジトリが shallow なら、`prepare` は終了コード 2 で終わり、`git fetch --unshallow` のコマンドを示す。design の D6 に追記した。示すコマンドには、design の D25 の 2 つの引数を付ける | shallow のファイルは、置き換えの ref と同じく履歴の解釈を変え、`GIT_NO_REPLACE_OBJECTS=1` でも変わらなかった。2026-12-18 に計測した |
 | C2 | origin の URL は `git config --local --no-includes -z --get-all remote.origin.url` で読む。値が 2 つ以上なら、「origin が GitHub の形でない」とみなす。UTF-8 として読めない値は、空の文字列にする。git の終了コードが 1 ならキーがないとし、ほかの失敗では終了コード 2 で終わる | `git config --get` は最後の値を返し、`git fetch` は最初の値を使うので、どちらを確認したかが一通りに決まらない。`-z` なら、改行を含む値も 1 つの値として読める。2026-12-18 の計測で、キーがないときの終了コードは 1、壊れた設定では 128 だった |
-| C3 | 制限時間は、git のプロセスごとに、問い合わせが 20 秒、fetch が 60 秒、origin の URL の読み取り・名前の検査・オブジェクトの種類の確認が 10 秒である。Claude は、`prepare` を、Bash ツールの制限時間を 300 秒にして実行する | 制限時間の合計は最大 120 秒で、Bash ツールの既定の 120 秒では、`prepare` が理由を出す前に Bash ツールが中断しうる |
+| C3 | 制限時間は、git のプロセスごとに、問い合わせが 20 秒、fetch が 60 秒、origin の URL の読み取り・名前の検査・オブジェクトの種類の確認・先端の履歴の確認が 10 秒である。Claude は、`prepare` を、Bash ツールの制限時間を 300 秒にして実行する | 制限時間の合計は最大 130 秒で、Bash ツールの既定の 120 秒を超える。既定のままでは、`prepare` が理由を出す前に Bash ツールが中断しうる |
 | C4 | 制限時間を超えたら、git をプロセスのグループごと終わらせ、直接の子の終了だけを待つ。例外（中断を含む）で抜けるときも、グループを終わらせる | `subprocess.run(timeout=…)` は直接の子だけを終わらせ、パイプを持つ孫（`git-remote-https`）が残ると戻らない。別のセッションに移った孫がパイプを持っていても、終わりを待たない。落とし穴リストの「状態と順序」の項目 |
 | C5 | `prepare` は、置き換えの ref・graft のファイル・shallow・差分の見せ方を変えるファイルの確認を、GitHub への問い合わせより前と、計算の後の 2 回行う。2 回目は、`--uncommitted` になる分岐でも行う | 前の確認で、終了コード 2 で終わる場合にネットワークを使わずに済む。後の確認で、計算の途中に増えたファイルを見つける |
 | C6 | graft のファイルがあれば、`prepare` は終了コード 2 で終わる。履歴を固定した git にも `GIT_GRAFT_FILE=/dev/null/none` を付ける | design の D6 と D24。この環境変数は、確認と計算の間に増えた graft のファイルを、計算に使わないためである。2026-12-18 の計測で、`--no-replace-objects` は graft を無効にせず、この環境変数は無効にした。graft のファイルの場所は、`git rev-parse --git-common-dir` の下の `info/grafts` とする。`--git-path` は、環境変数 `GIT_GRAFT_FILE` があると、その値を返すためである |
@@ -229,7 +229,7 @@ push は `cc-safe-push`、PR は `cc-safe-pr`、Crit は `cc-crit` で Claude �
 | `test_query_branch_refuses_malformed_replies` | 応答の形（`HEAD` の行の順序・数・SHA の形・名前の書式文字・先頭の `-`・CR・タブのない行・UTF-8 でない） | `Refused` | 3 |
 | `test_fetch_base_refuses_a_tip_that_is_not_a_commit` | 先端がタグのオブジェクト | `Refused`、コマンドなし | 3 |
 | `test_fetch_base_ignores_a_remote_named_like_the_url` | 設定による ref の書き込み | 先端を取得し、ref を書かない | 3 |
-| `test_fetch_base_hides_a_command_it_cannot_show` | 実行できる形でないコマンド | 終了コード 2 のメッセージにコマンドがない | 3 |
+| `test_fetch_base_hides_a_command_it_cannot_show` | 実行できる形でないコマンド | 終了コード 2 のメッセージにコマンドがなく、付ける引数がある | 3 |
 | `test_object_type_does_not_fetch_a_missing_object` | 部分クローンの自動の取得 | 取得せずに `None` を返す | 3 |
 | `test_fetch_base_quotes_the_name_in_the_command` | シェルの特別な文字を含むブランチの名前 | 示すコマンドで、名前が単一引用符に入る | 3 |
 | `test_prepare_refuses_replace_refs` | 置き換えの ref（確認済みと未確認） | 終了コード 2、貼るコマンドなし | 4 |
@@ -240,6 +240,7 @@ push は `cc-safe-push`、PR は `cc-safe-pr`、Crit は `cc-crit` で Claude �
 | `test_compare_refuses_when_the_merge_base_path_cannot_be_checked` | merge-base の SHA と同じ名前のパスの情報を読めない | `Refused` | 5 |
 | `test_fetch_base_fetches_when_the_history_is_incomplete` | 先端だけがあり、履歴が途切れている | 取得し直す | 3 |
 | `test_fetch_base_refuses_when_the_history_stays_incomplete` | 先端だけがあり、取得に失敗する | `Refused`、fetch のコマンド | 3 |
+| `test_fetch_base_fetches_when_the_history_check_times_out` | 先端の履歴の確認が制限時間を超える | 取得し直す | 3 |
 | `test_prepare_refuses_without_git` | git がない | 終了コード 2、貼るコマンドなし | 5 |
 | `test_prepare_escapes_changed_names` | 変更の一覧のファイル名に、行の区切りの文字がある | エスケープされ、偽の行ができない | 5 |
 | `test_result_compares_the_parent_request_with_the_child` | 親と子の記録の依頼文が違う | 「不明」 | 6 |
@@ -518,12 +519,12 @@ git commit -m "feat(codex-handoff): read the origin URL as a GitHub repository"
   - `query_default_branch(owner, repo)` → `(name, sha, reason)`。確認できたら `reason` は `None`。確認できなければ、`name` と `sha` は `None` で、`reason` は `"the GitHub query failed"` か `"GitHub returned no default branch tip"` である。`run_git("/", ["ls-remote", "--symref", "https://github.com/<owner>/<repo>.git", "HEAD"], QUERY_TIMEOUT, query_env())` で問い合わせる。git の終了コードが 0 でないか、制限時間を超えたら、`reason` は `"the GitHub query failed"` である。終了コード 0 で応答が下の形でなければ、`Refused(f"unexpected reply from GitHub for {owner}/{repo}")` を出す。
   - `object_type(top, sha)` → 種類の文字列か `None`。`run_git(top, ["--no-replace-objects", "cat-file", "-t", sha], LOCAL_TIMEOUT, …)` が終了コード 0 なら、出力から末尾の改行を除いた文字列を返し、0 以外なら `None` を返す。環境は、`fetch_env()` に `GIT_NO_LAZY_FETCH=1` を加えたものである（C22）。制限時間を超えたら、`Refused(f"could not check the object {sha} in time; run prepare again")` を出す。
   - `has_history(top, sha, head)` → 真偽値。`rev-list --quiet <sha> --not <head> --` が終了コード 0 で終わったかを返す。環境は、`fetch_env()` に `GIT_GRAFT_FILE=/dev/null/none` と `GIT_NO_LAZY_FETCH=1` を加えたものである。引数の先頭に、定数 `HISTORY_ARGS`（`--no-replace-objects -c core.commitGraph=false`）を付ける。制限時間を超えたときも、途切れているとみなす。
-  - `fetch_base(top, head, owner, repo, name, sha)` → `None`。`head` は、解決済みの HEAD の SHA である。`object_type(top, sha)` が `None` か、種類が `commit` で `has_history` が偽なら、fetch してから、`object_type` をもう一度呼ぶ。fetch が終了コード 0 で終われば、git が履歴のつながりを確認しているので、`has_history` はもう一度呼ばない。
+  - `fetch_base(top, head, owner, repo, name, sha)` → `None`。`head` は、解決済みの HEAD の SHA である。`object_type(top, sha)` が `None` か、種類が `commit` で `has_history` が偽なら、fetch してから、`object_type` をもう一度呼ぶ。fetch の後に `has_history` はもう一度呼ばない。手元の ref が、履歴の途切れた先端を指しているときは、fetch が終了コード 0 で終わっても、足りない履歴は手元に入らない。このときは、後の `compare` が変更の一覧を出せず、`prepare` は `cannot list the changes` で終了コード 2 で終わる。
     - 種類が `commit` なら、正常に終わる。
     - 種類が `commit` でも `None` でもなければ、`Refused(f"the tip of {json.dumps(name)} on {owner}/{repo} is not a commit")` を出す。
     - fetch が失敗したか、制限時間を超えたか、fetch の後も `None` なら、`Refused` を出す。メッセージは、`could not fetch {json.dumps(name)} from {owner}/{repo}` に、次のどちらかを続ける（C14）。
       - 下の復旧のコマンドが実行できる形なら: `; run this in a normal terminal, then run prepare again: <復旧のコマンド>`
-      - 実行できる形でなければ: `; the command has characters that cannot be shown, so fetch {json.dumps(f"refs/heads/{name}")} from origin in a normal terminal, then run prepare again`
+      - 実行できる形でなければ: `; the command has characters that cannot be shown, so fetch {json.dumps(f"refs/heads/{name}")} from origin in a normal terminal with --no-tags --no-recurse-submodules --no-write-fetch-head, then run prepare again`
   - 復旧のコマンド: `git -C <top> fetch --no-tags --no-recurse-submodules --no-write-fetch-head origin refs/heads/<name>`（C21、design の D25）。後ろの 2 つの引数は、定数 `HANDED_FETCH` にまとめ、人間に渡すほかの fetch でも使う。`<top>` と `refs/heads/<name>` は `sh_quote` で包む。
   - テストの土台: `Base.github_origin(owner="o", repo="r", form="git@github.com:{}/{}.git", ahead=False)`。bare の代役を作り、origin の URL を設定し、`add_env_config` で `url.<bare>.insteadOf=https://github.com/<owner>/<repo>.git` を追加し、bare の代役のパスを返す。`ahead=True` なら、bare の代役の main に、作業リポジトリにないコミットを 1 つ追加する。design 5.7 の例は `https://github.com/` を書き換えるが、テストごとに 1 つのリポジトリだけを差し替えるため、URL 全体を書き換える。
 
@@ -555,7 +556,8 @@ fetch の引数: `fetch --no-tags --no-recurse-submodules --no-auto-maintenance 
 - `test_fetch_base_refuses_when_fetch_fails`・`test_fetch_base_refuses_after_the_time_limit`（`FETCH_TIMEOUT` を 1 に差し替え）・`test_fetch_base_refuses_when_the_tip_is_missing`（渡す SHA を、bare の代役にない値にする）: どれも `Refused` で、終了コード 2 のメッセージが `run this in a normal terminal` と `refs/heads/main` を含む。
 - `test_fetch_base_fetches_when_the_history_is_incomplete`: 先端のコミットだけを作業リポジトリに置き、その親を置かない。`fetch_base` が取得し、親も手元に入る。`rev-list` の環境と引数も照合する。
 - `test_fetch_base_refuses_when_the_history_stays_incomplete`: 同じ状態で、bare の代役を削除して fetch を失敗させる。`Refused` で、fetch のコマンドを含む。
-- `test_fetch_base_hides_a_command_it_cannot_show`: 名前に U+200B を入れ、fetch が失敗する偽の git。終了コード 2 のメッセージが `cannot be shown` を含み、`git -C` を含まない。
+- `test_fetch_base_hides_a_command_it_cannot_show`: 名前に U+200B を入れ、fetch が失敗する偽の git。終了コード 2 のメッセージが `cannot be shown` と、付ける 3 つの引数を含み、`git -C` を含まない。
+- `test_fetch_base_fetches_when_the_history_check_times_out`: 先端だけを置き、`LOCAL_TIMEOUT` を短くし、`rev-list` で 30 秒待つ偽の git を使う。`fetch_base` が 15 秒より短い時間で取得し直し、親も手元に入る。
 
 - [ ] **Step 2: テストが失敗することを確認する**
 
@@ -855,6 +857,8 @@ git commit -m "feat(codex-handoff): show the merge base Codex used in result"
 - 「base が default branch でないとき」の節: 節の名前を「手動で渡すとき」に変え、手動の手順の 5 つの場合のすべてを、この節で扱う。
   - fetch と `--base` は C10 のとおりにする。PR の宛先のリポジトリが origin のリポジトリと違えば、fetch は `git fetch --no-tags --no-recurse-submodules --no-write-fetch-head '<origin の URL の owner と repo を宛先のものに替えた URL>' '+refs/heads/<base>:refs/remotes/codex-base/<宛先の owner>/<宛先の repo>/<base>'` で、`--base` は、その取得先の ref である。同じなら、fetch は `git fetch --no-recurse-submodules --no-write-fetch-head origin '+refs/heads/<base>:refs/remotes/origin/<base>'` で、`--base` は `'refs/remotes/origin/<base>'` である。
   - 範囲を確認する前に、`prepare` が終了コード 2 で終わる状態でないかを、読むだけのコマンドで確認する。コマンドを渡す直前の時刻を控え、その後の回だけを 6 の節の照合に使う（design の D28）。
+  - 上流の設定がないとみなすのは、`git rev-parse` が `fatal: no such branch: ` か `fatal: no upstream configured for branch ` で始まる行を出したときだけにする。ほかの理由で失敗したときは、確認できない場合として扱う。
+  - この節のコマンドをフックが拒否したときは、確認の結果として読まず、書き方を変えて実行せずに、人間に聞く。
   - 範囲を確認する 3 つのコマンド（`git status --short --untracked-files=all`・`git merge-base HEAD <ref>`・`git diff --no-relative --name-status <merge-base> --`）の `<ref>` も、同じ完全な ref 名にする。`git merge-base` と `git diff` の前に、履歴を固定する環境変数を付ける。Claude は、出た merge-base を控え、6 の節の照合に使う。AGENTS のファイルを確認するコマンドも書く（C23）。
   - review のコマンドの `codex review` の前に、履歴を固定する環境変数を付ける。
 - 「失敗したとき」の節: 終了コード 2 の場合の行き先として、3 の節を指す。
