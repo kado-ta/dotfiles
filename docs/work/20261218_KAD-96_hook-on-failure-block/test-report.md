@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-18
 ---
 
@@ -235,6 +235,48 @@ Claude が 2026-12-19 に、レビューの指摘（[レビュー](#review)）�
 | 規約のコマンドの `shellcheck -S warning` | 終了コード 0 |
 | `actionlint` | 終了コード 0 |
 | `zizmor --offline .` | 終了コード 0。指摘なし |
+
+<a name="post-merge"></a>
+
+## マージの後
+
+PR #329 の CI では、最後の head（`b83aeff`）で 3 つのチェック（`Detect hook test changes`・`Hook regression tests`・`Repository checks`）がすべて成功した。人間が PR #329 を 2026-12-20 01:40（JST）にマージした。マージのコミットは `0ee3342` である。
+
+plan の [Task 5](plan.md) の手順を、2026-12-20 に 2 台の Mac で行った。この節では、plan の「この Mac」（plan を書いたセッションを動かした Mac）を 1 台目の Mac、plan の「ほかの Mac」を 2 台目の Mac と書く。Claude Code のバージョンは、どちらの Mac でも 2.1.353 だった。結果はすべて期待どおりだった。
+
+<a name="post-merge-first-mac"></a>
+
+### 1 台目の Mac
+
+| 手順 | 主体 | 結果 |
+| --- | --- | --- |
+| Step 1: `~/dotfiles` で pull する | 人間（通常のターミナル） | 01:41（JST）に、ブランチが `main` であることを確認するコマンドで pull し、`f21e4c8` から `0ee3342` へ fast-forward した |
+| Step 2: リンク先 | Claude | `~/.claude/settings.json` は `~/dotfiles/claude/settings.json` を、`~/.claude/hooks` は `~/dotfiles/claude/hooks` を指した |
+| Step 2: ブランチとコミット | Claude | ブランチは `main` で、`merge-base --is-ancestor 0ee3342 HEAD` は終了コード 0 で終わった |
+| Step 2: 2 つの登録の値 | Claude | `jq` の出力は、plan の期待する 1 行と一致した |
+| Step 2: `/hooks` の表示 | 人間 | 2 つのフックが、PreToolUse に `[User]`、`Bash\|Monitor` で出た |
+| Step 3: 効きすぎの確認 | Claude | Bash の `true` は動いた。Monitor の `echo kad96-ok` は動き、通知に `kad96-ok` が出た |
+| Step 3: validate-command | Claude | Bash と Monitor の両方で、`validate-command.sh` がコマンドをブロックした |
+| Step 3: protect-main-branch | Claude | Bash と Monitor の両方で、`protect-main-branch.sh` がコマンドをブロックした |
+| Step 4: Linear への記録 | Claude | KAD-96 に Step 2・3 の結果を、KAD-62 に M1 の結果と残る範囲をコメントした |
+
+Claude は、pull の後に始めた 2 つのセッションで確認した。protect-main-branch の行は、main のチェックアウトで始めたセッションで、`cd` も `-C` も付けずに実行した。`/hooks` を除く Step 2 と、Step 3 のほかの行は、worktree `kad-96` で始めたセッションの結果である。
+
+close-out のときに、worktree `kad-96` で `git worktree list --porcelain` を実行すると、最初の項目は `~/dotfiles`・`refs/heads/main`・HEAD `0ee3342` だった。
+
+人間が pull の前に Claude Code のセッションをすべて閉じたかは、Claude が聞いていないので、この記録からは分からない。
+
+<a name="post-merge-second-mac"></a>
+
+### 2 台目の Mac
+
+人間が 21:27（JST）に pull した。その後に始めたセッションで、Claude と人間が、Step 2 と Step 3 のすべての行を、1 台目の Mac と同じ分担で行った。HEAD は `0ee3342` だった。Step 3 の 6 行は、どれも main のチェックアウトのセッションで、`cd` も `-C` も付けずに実行した。結果の表は、KAD-96 のコメント「ほかの Mac での確認」にある。
+
+<a name="post-merge-not-tested"></a>
+
+### 実機で試していないこと
+
+plan の Task 5 のとおり、フックの失敗でブロックされることと、Monitor の WebSocket の監視は、マージの後の実機では試していない。フックを起動できないときに Claude Code が Bash の呼び出しをブロックすることは、マージの前に [M4](#m4) で確認した。
 
 <a name="pitfall-candidates"></a>
 
