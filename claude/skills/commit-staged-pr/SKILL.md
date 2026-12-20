@@ -23,7 +23,7 @@ description: Use when the user asks to commit only the currently staged git chan
    ```
 
 2. ステージにシークレット（`.env`、認証情報、`*.tfstate` など）が含まれていたら、コミットせずに中断して確認する。
-3. ブランチを決める。現在のブランチの PR は `gh pr list --repo github.com/<探すリポジトリ> --head '<branch>' --state all --limit 100 --json number,state,url,headRepository,headRepositoryOwner` で調べる。探すリポジトリの決め方（origin。fork なら親のリポジトリも）と、head のリポジトリの owner と名前が origin と一致する PR だけを選ぶ絞り込みは、`/codex-handoff` の SKILL.md の「review の渡し方を決める」の手順 1〜3 と同じにする。一致する PR が 2 件以上のときと、一致しない PR があるときの扱いは、開いている PR にだけ適用する。`gh` が失敗して default branch や PR の有無が分からないときは、推測で進めずに確認する。表は、絞り込んだ PR の状態で上から順に判定し、最初に当てはまる行に従う。
+3. ブランチを決める。下の表の最初の 2 行（detached HEAD と、default branch / main / master / staging）は、PR を探す前に判定し、当てはまればその行に従う（PR は探さない）。どちらにも当てはまらなければ、現在のブランチの PR を探す。現在のブランチの PR は `gh pr list --repo github.com/<探すリポジトリ> --head '<branch>' --state all --limit 100 --json number,state,url,headRepository,headRepositoryOwner` で調べる。探すリポジトリの決め方（origin。fork なら親のリポジトリも）と、head のリポジトリの owner と名前が origin と一致する PR だけを選ぶ絞り込みは、`/codex-handoff` の SKILL.md の「review の渡し方を決める」の手順 1〜3 と同じにする。一致する PR が 2 件以上のときと、一致しない PR があるときの扱いは、開いている PR にだけ適用する。`gh` が失敗して default branch や PR の有無が分からないときは、推測で進めずに確認する。表は、絞り込んだ PR の状態で上から順に判定し、最初に当てはまる行に従う。
 
    | 現在のブランチ | 対応 | PR の base |
    |---|---|---|

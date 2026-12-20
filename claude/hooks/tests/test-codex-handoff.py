@@ -1924,6 +1924,22 @@ class HistoryTest(Base):
         self.assertEqual(self.refusal(), f"the repository is shallow; run git {fetch} in the repository in a "
                                          "normal terminal, then run prepare again")
 
+    def test_refuse_rewrites_shows_a_command_that_unshallows(self):
+        # ローカルのブランチを追跡するブランチでは、取得元のない fetch は自分自身から取得し、成功しても shallow のまま残る。
+        # origin という名前の remote がなければ、origin を付けると失敗する。
+        self.commit("a.txt")
+        source = f"file://{self.top}"
+        for remote, track in (("origin", ["--track", BRANCH]), ("upstream", [])):
+            with self.subTest(remote=remote):
+                self.repo = self.tmp / f"from-{remote}"
+                self.git("clone", "-q", "--depth", "1", "-o", remote, source, str(self.repo), cwd=self.tmp)
+                self.top = self.git("rev-parse", "--show-toplevel").rstrip("\n")
+                self.git("switch", "-q", "-c", "work", *track)
+                command = self.refusal().partition("then run prepare again: ")[2]
+                out = subprocess.run(["/bin/sh", "-c", command], env=self.env, capture_output=True, text=True, check=False)
+                self.assertEqual(out.returncode, 0, out.stderr)
+                self.refuse_rewrites()
+
     def test_refuse_rewrites_when_a_file_cannot_be_checked(self):
         # sandbox が読み取りを拒否したファイルを、「ない」とみなさない。
         self.refuse_rewrites()

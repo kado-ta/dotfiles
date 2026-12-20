@@ -202,7 +202,7 @@ ls -ld '<common>/info/grafts' '<common>/info/attributes'
 git -C '<repo>' rev-parse --abbrev-ref --symbolic-full-name '<ref>@{upstream}'
 ```
 
-- 次のどれかなら渡さず、[3 の表](#prepare-refused)の同じ理由の行のとおりに進める: 2 つ目が `true`（shallow）、3 つ目に出力がある（置き換えの ref）、4 つ目にファイルの行が出る（履歴の解釈か差分の見せ方を変えるファイル）、5 つ目が成功する（上流の設定）。shallow のときに人間に渡す fetch は `git -C '<repo>' fetch --unshallow --no-recurse-submodules --no-write-fetch-head` で、実行した後に、この確認からやり直す。
+- 次のどれかなら渡さず、[3 の表](#prepare-refused)の同じ理由の行のとおりに進める: 2 つ目が `true`（shallow）、3 つ目に出力がある（置き換えの ref）、4 つ目にファイルの行が出る（履歴の解釈か差分の見せ方を変えるファイル）、5 つ目が成功する（上流の設定）。shallow のときに人間に渡す fetch は `git -C '<repo>' fetch --unshallow --no-recurse-submodules --no-write-fetch-head origin` で、実行した後に、この確認からやり直す。
 - 5 つ目は、上流の設定がなければ失敗する（失敗が正常）。ただし「設定がない」とみなすのは、`fatal: no such branch: ` か `fatal: no upstream configured for branch ` で始まる行が出たときだけにする。終了コードでは見分けない（確認できなかったときも同じ 128 になる）。
 - `ls` の結果は、`No such file or directory` と `Not a directory` だけを「ない」とみなす。`Operation not permitted` などで読めないとき、1〜3 つ目が失敗したとき、5 つ目がほかの理由で失敗したときは、確認できないので、表の `cannot check the repository for files …` の行のとおりに進める。
 - この節のコマンドをフックが拒否したとき（`<base>` がフックのブロックする文字列を含むなど）は、失敗の結果として読まない。1 の 4 と同じく、書き方を変えて実行せずに、フックが拒否したことを伝えて人間に聞く。

@@ -678,7 +678,8 @@ def refuse_rewrites(top):
     if present(os.path.join(top, common, "info", "attributes"), unchecked):
         raise Refused("the repository has info/attributes; Codex could be shown different diffs")
     if shallow == "true":
-        fetch = f"fetch --unshallow {HANDED_FETCH}"
+        # 取得元がないと、今のブランチの追跡先から取得する。追跡先がローカルのブランチなら、成功しても shallow のまま残る。
+        fetch = f"fetch --unshallow {HANDED_FETCH}{' origin' if origin_urls(top) else ''}"
         command = f"git -C {sh_quote(top)} {fetch}"
         if runnable(command):
             raise Refused("the repository is shallow; run this in a normal terminal, then run prepare again: "
