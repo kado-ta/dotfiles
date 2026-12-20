@@ -129,6 +129,69 @@ Step 4 では、Claude は、`cc-safe-push` とテストを scratchpad にコピ
 
 テストを追加した後、11 通りのすべてで、少なくとも 1 つのテストが失敗した。元の `cc-safe-push` では、`test-cc-safe-push.py` は 97 件 OK だった。
 
+<a name="task-4-checks"></a>
+
+### Task 4: 一覧の先頭の GitHub Actions のファイルの変更
+
+Claude は、2026-12-21 に、Claude Code の sandbox の中で、`/usr/bin/python3 -B claude/hooks/tests/test-cc-crit.py` でテストを実行した。
+
+| 段階 | 結果 |
+| --- | --- |
+| Step 1: テストを追加した後、実装の前 | 一覧のテストの 6 件は、先頭のセクションがないことで失敗した。`test_push_review_accepts_actions_changes` は通った |
+| Step 2: 実装の後 | 247 件のうち、[Task 3](#task-3-checks) と同じ `test_sigterm_stops_crit_and_does_not_open_the_browser` の 1 件だけが失敗した。追加した 7 件と、ほかの既存のテストは通った |
+
+Step 2 では、Claude は、テスト用のリポジトリで一覧を作った。次の 2 つは、その一覧の先頭から `## この一覧の読み方` の見出しまで。その下の 2 つの段落は、変更の前にタイトルの直後にあった文と同じである。
+
+0 件の範囲（`docs/readme.md` の追加だけ）:
+
+```markdown
+# 公開されるもの一覧（push のレビュー）
+
+## GitHub Actions のファイルの変更（0 件）
+
+なし。
+
+ワークフローやアクションが使う、ほかのファイル（スクリプトや Dockerfile など）の変更は、この節に出ない。途中のコミットだけにある変更は、「累積の差分に出ない変更」の節に出る。
+
+## この一覧の読み方
+```
+
+3 件の範囲（ワークフローの追加、ワークフローの名前の変更、`action.yml` の追加）:
+
+```markdown
+# 公開されるもの一覧（push のレビュー）
+
+## GitHub Actions のファイルの変更（3 件）
+
+パスと名前から、GitHub Actions のワークフローかアクションとみなしたファイル。承認すると、push か PR の作成のときに、変更した内容が GitHub Actions で動きうる。使う権限とシークレットを確認してから承認する。
+
+- 追加: ` .github/workflows/ci.yaml `
+- 名前の変更: ` .github/workflows/old.yml ` -> ` .github/workflows/new.yml `
+- 追加: ` tools/release/action.yml `
+
+ワークフローやアクションが使う、ほかのファイル（スクリプトや Dockerfile など）の変更は、この節に出ない。途中のコミットだけにある変更は、「累積の差分に出ない変更」の節に出る。
+
+## この一覧の読み方
+```
+
+Step 3 では、Claude は、Task 3 の Step 4 と同じ方法で、`cc-crit` の判定を 1 か所ずつ弱めたコピーを作り、`ActionsListingTests`・`ListingTests`・`PushReviewTests` の 3 つのクラスを実行した。弱めていないコピーでは、3 つのクラスは OK だった。
+
+| 弱めた判定 | 失敗したテスト |
+| --- | --- |
+| `casefold()` の削除 | `test_actions_paths_ignore_case` |
+| `.github/workflows/` の条件の削除 | `test_actions_files_come_first`・`test_actions_paths_are_escaped`・`test_actions_paths_ignore_case`・`test_changed_deleted_and_moved_actions_files_are_listed` |
+| `.github/actions/` の条件の削除 | `test_actions_files_come_first` |
+| `action.yml` の条件の削除 | `test_actions_files_come_first`・`test_actions_paths_ignore_case` |
+| `action.yaml` の条件の削除 | `test_actions_files_come_first` |
+| 名前の変更の前のパスの確認の削除 | `test_changed_deleted_and_moved_actions_files_are_listed` |
+| 名前の変更の後のパスの確認の削除 | `test_changed_deleted_and_moved_actions_files_are_listed` |
+| 変更の種類を、追加・変更・削除・名前の変更の 4 つの記号に限る | `test_changed_deleted_and_moved_actions_files_are_listed` |
+| 名前の変更の前と後を逆に表示 | `test_changed_deleted_and_moved_actions_files_are_listed` |
+| セクションを一覧の末尾に移動 | `ActionsListingTests` の一覧のテストの 6 件すべて |
+| `inline()` の削除 | `test_actions_files_come_first`・`test_actions_paths_are_escaped`・`test_actions_paths_ignore_case`・`test_changed_deleted_and_moved_actions_files_are_listed` |
+
+11 通りのすべてで、少なくとも 1 つのテストが失敗した。
+
 <a name="review"></a>
 
 ## レビュー
