@@ -1202,10 +1202,13 @@ def is_actions_file(path: str) -> bool:
     """GitHub Actions のワークフローかアクションとみなすファイル。大文字・小文字は区別しない。
 
     ルートの .github/workflows/ と .github/actions/ の下のすべての階層と、場所を問わず名前が action.yml か
-    action.yaml のファイル。push のレビューで、人間が見落とさないように一覧の先頭に出すためだけに使う。
+    action.yaml のファイル。.github・.github/workflows・.github/actions という名前の項目そのもの（symlink など）も
+    含める。ディレクトリを symlink にすると、ランナーはその先を読むため。push のレビューで、人間が見落とさないように
+    一覧の先頭に出すためだけに使う。
     """
     folded = path.casefold()
-    return folded.startswith((".github/workflows/", ".github/actions/")) \
+    return folded in (".github", ".github/workflows", ".github/actions") \
+        or folded.startswith((".github/workflows/", ".github/actions/")) \
         or folded.rsplit("/", 1)[-1] in ("action.yml", "action.yaml")
 
 
@@ -1274,7 +1277,8 @@ def listing_text(copy: Path, base: str, head: str, decision: Any, push: dict[str
             actions.append(item)
     top = [f"## GitHub Actions のファイルの変更（{len(actions)} 件）", "",
            *(["パスと名前から、GitHub Actions のワークフローかアクションとみなしたファイル。承認すると、push か PR の作成の"
-              "ときに、変更した内容が GitHub Actions で動きうる。使う権限とシークレットを確認してから承認する。", "", *actions]
+              "ときに、変更した内容が GitHub Actions で動きうる。使う権限とシークレットを確認してから承認する。"
+              "パスの表記は、下の「この一覧の読み方」の節のとおり。", "", *actions]
              if actions else ["なし。"]), "",
            "ワークフローやアクションが使う、ほかのファイル（スクリプトや Dockerfile など）の変更は、この節に出ない。"
            "途中のコミットだけにある変更は、「累積の差分に出ない変更」の節に出る。", ""]

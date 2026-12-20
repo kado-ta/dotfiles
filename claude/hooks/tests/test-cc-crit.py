@@ -1523,7 +1523,8 @@ class ActionsListingTests(CopyBase):
 
     ACTIONS = "## GitHub Actions のファイルの変更"
     ASK = ("パスと名前から、GitHub Actions のワークフローかアクションとみなしたファイル。承認すると、push か PR の作成のときに、"
-           "変更した内容が GitHub Actions で動きうる。使う権限とシークレットを確認してから承認する。")
+           "変更した内容が GitHub Actions で動きうる。使う権限とシークレットを確認してから承認する。"
+           "パスの表記は、下の「この一覧の読み方」の節のとおり。")
     LAST = ("ワークフローやアクションが使う、ほかのファイル（スクリプトや Dockerfile など）の変更は、この節に出ない。"
             "途中のコミットだけにある変更は、「累積の差分に出ない変更」の節に出る。")
 
@@ -1586,6 +1587,22 @@ class ActionsListingTests(CopyBase):
             f"- 名前の変更: {i(w + 'out.yml')} -> {i('docs/out.yml')}",
             f"- 名前の変更: {i(w + 'old.yml')} -> {i(w + 'new.yml')}",
             f"- 名前の変更: {i('docs/in.yml')} -> {i(w + 'in.yml')}"])
+
+    def test_symlinked_actions_directories_are_listed(self):
+        # ディレクトリそのものを symlink にすると、ランナーは symlink の先のアクションを読む。
+        os.makedirs(self.repo / ".github")
+        for name, target in ((".github/actions", "../tools"), (".github/workflows", "../ci")):
+            os.symlink(target, self.repo / name)
+            self.git("--literal-pathspecs", "add", "--", name)
+        _, text = self.listing(head=self.commit_all("link the action directories"))
+        self.assert_items(self.actions_section(text), 2,
+                          [f"- 追加: {wrapper.inline(n)}" for n in (".github/actions", ".github/workflows")])
+
+    def test_symlinked_github_directory_is_listed(self):
+        os.symlink("ci", self.repo / ".github")
+        self.git("--literal-pathspecs", "add", "--", ".github")
+        _, text = self.listing(head=self.commit_all("link the github directory"))
+        self.assert_items(self.actions_section(text), 1, [f"- 追加: {wrapper.inline('.github')}"])
 
     def test_actions_paths_ignore_case(self):
         names = [".GitHub/Workflows/X.yml", "tools/ACTION.YML"]
