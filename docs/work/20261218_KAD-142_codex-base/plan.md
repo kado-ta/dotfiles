@@ -18,12 +18,12 @@ created: 2026-12-18
 
 - plan を書くとき: shallow のファイルの扱い（C1）と、未決事項 Q1 の決定（C10）。
 - plan の challenge の後: 履歴を固定する環境変数（design の D14）と、design の D4・D6・D13・D15・D16 の追記。D14 は、人間が 2026-12-18 に選んだ案 1 である。
-- 2 回目の plan の challenge の後: design の 4.3・N6・R4・D17〜D19 と、5 章の手順の追記。D17 は、人間が 2026-12-18 に選んだ案 P である。
-- 実装後のレビューの後: design の D20〜D24・R5 と、2〜5 章の追記。人間は 2026-12-20 に、レビューの指摘を採ることと、`GIT_GRAFT_FILE` の値を変えること（D24）を選んだ。この plan では、C10・C19〜C23 と、それに関わる Task の記述を変えた。
-- 2 回目の実装後のレビューの後: design の D25〜D28・R6 と、5 章の追記。人間は 2026-12-20 に、レビューの指摘を採ることを選んだ。この plan では、C1・C10 と、それに関わる Task の記述を変えた。
-- 3 回目の実装後のレビューの後: design の X1・D4・5 章の追記。人間は 2026-12-21 に、レビューの指摘を採ることを選んだ。この plan では、C3 と、それに関わる Task の記述を変えた。
-- 4 回目の実装後のレビューの後: design の D29・D30 と、5 章の追記。人間は 2026-12-21 に、レビューの指摘を採ることを選んだ。この plan では、C1 と、それに関わる Task の記述を変えた。
-- 実装後の Codex のレビュー（5 回目）の後: design の D31・D32・R7 と、5 章の追記。人間は 2026-12-21 に、指摘のうち 2 件を直し、1 件を受容することを選んだ。この plan では、手順書で変えることと、受容するリスクの記述を変えた。
+- 2 回目の plan の challenge の後: design の 4.3・N6・R4・D17〜D19 と、セクション 5 の手順の追記。D17 は、人間が 2026-12-18 に選んだ案 P である。
+- 実装後のレビューの後: design の D20〜D24・R5 と、セクション 2〜5 の追記。人間は 2026-12-20 に、レビューの指摘を採ることと、`GIT_GRAFT_FILE` の値を変えること（D24）を選んだ。この plan では、C10・C19〜C23 と、それに関わる Task の記述を変えた。
+- 2 回目の実装後のレビューの後: design の D25〜D28・R6 と、セクション 5 の追記。人間は 2026-12-20 に、レビューの指摘を採ることを選んだ。この plan では、C1・C10 と、それに関わる Task の記述を変えた。
+- 3 回目の実装後のレビューの後: design の X1・D4・セクション 5 の追記。人間は 2026-12-21 に、レビューの指摘を採ることを選んだ。この plan では、C3 と、それに関わる Task の記述を変えた。
+- 4 回目の実装後のレビューの後: design の D29・D30 と、セクション 5 の追記。人間は 2026-12-21 に、レビューの指摘を採ることを選んだ。この plan では、C1 と、それに関わる Task の記述を変えた。
+- 実装後の Codex のレビュー（5 回目）の後: design の D31・D32・R7 と、セクション 5 の追記。人間は 2026-12-21 に、指摘のうち 2 件を直し、1 件を受容することを選んだ。この plan では、手順書で変えることと、受容するリスクの記述を変えた。
 
 <a name="related"></a>
 
@@ -36,7 +36,7 @@ created: 2026-12-18
 
 ## 用語
 
-design の[用語](design.md#terms)の語を、同じ意味で使う。とくに、スクリプト・`prepare`・`result`・貼るコマンド・受け渡しのメッセージ・state・`visible()`・手動の手順・`cc-safe-pr`・作業リポジトリ・リポジトリの設定・環境変数の設定・default branch・base・PR の base・PR の宛先のリポジトリ・先端・merge-base・範囲・範囲の表示・手元の refs・履歴の解釈を変えるファイル・差分の見せ方を変えるファイル・履歴を固定する環境変数・確認済み・未確認は、design の定義のとおりである。G・N・X・R・D・A・Q の番号は design の番号で、C・S・T の番号は design の用語の節が指す KAD-38 の指摘の番号である。この plan の C1〜C23 は、[決めたこと](#decisions) の番号で、KAD-38 の C の番号とは別である。
+design の[用語](design.md#terms)の語を、同じ意味で使う。とくに、スクリプト・`prepare`・`result`・貼るコマンド・受け渡しのメッセージ・state・`visible()`・手動の手順・`cc-safe-pr`・作業リポジトリ・リポジトリの設定・環境変数の設定・default branch・base・PR の base・PR の宛先のリポジトリ・先端・merge-base・範囲・範囲の表示・手元の refs・履歴の解釈を変えるファイル・差分の見せ方を変えるファイル・履歴を固定する環境変数・確認済み・未確認は、design の定義のとおりである。G・N・X・R・D・A・Q の番号は design の番号で、C・S・T の番号は design の用語のセクションが指す KAD-38 の指摘の番号である。この plan の C1〜C23 は、[決めたこと](#decisions) の番号で、KAD-38 の C の番号とは別である。
 
 この plan では、次の語も使う。
 
@@ -87,7 +87,7 @@ Claude Code と、このリポジトリの道具:
 - スクリプトは、git の標準エラーを出力に混ぜない。終了コード 2 のメッセージに入れる入力は、owner・repo・ブランチの名前・merge-base の SHA と、Task 3・Task 4 が示すコマンド（作業ツリーのパスを含む）だけにする。ブランチの名前と ref の名前は、引用する（C20）。
 - 1 コミット = 1 つの Task。コミットのメッセージは Conventional Commits で、タイトルは英語、本文は日本語にする。
 - Task 1〜7 の確認のコマンドは、`/usr/bin/python3 -B claude/hooks/tests/test-codex-handoff.py` である。Markdown を変える Task（0・4・6・7・8）では、コミットの前に、ルートの CLAUDE.md の規約の 5 つの検査も実行する。5 つは `python3 -B .github/scripts/check-repo.py`、`python3 -B .github/scripts/test-check-repo.py`、`git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' | xargs -0 shellcheck -S warning`、`actionlint`、`zizmor --offline .` である。
-- 公開リポジトリなので、直していない経路の詳細（再現の手順、狙える設定やパス）は、この plan・test-report・コミットに書かない（design の 7 章と Linear の KAD-142）。
+- 公開リポジトリなので、直していない経路の詳細（再現の手順、狙える設定やパス）は、この plan・test-report・コミットに書かない（design のセクション 7 と Linear の KAD-142）。
 - 前提が覆ったときと、plan のとおりに進められないときは、実装者は中断して Claude に伝える。Claude は plan を直し、人間に Crit で承認を取り直す。
 
 <a name="review-focus"></a>
@@ -142,9 +142,9 @@ design が実装者に任せたことと、plan を書くときと plan の chal
 | --- | --- | --- |
 | `claude/skills/codex-handoff/scripts/codex-handoff` | 関数と定数の追加と、`review_command`・`read_record`・`load_runs`・`cmd_result` の変更 | 1〜6 |
 | `claude/hooks/tests/test-codex-handoff.py` | テストの土台（bare の代役、環境変数の設定の追加、偽の git）と、テストの追加・書き換え | 1〜6 |
-| `claude/skills/codex-handoff/SKILL.md` | 1・3・5・6 の節、「`/review` と並行するとき」、「base が default branch でないとき」、「失敗したとき」 | 7 |
+| `claude/skills/codex-handoff/SKILL.md` | セクション 1・3・5・6、「`/review` と並行するとき」、「base が default branch でないとき」、「失敗したとき」 | 7 |
 | `claude/skills/commit-staged-pr/SKILL.md` | 手順 3 の PR の選び方（T11）と、手順 5 の Codex の項目 | 7 |
-| `.claude/rules/CLAUDE_CONFIG.md` | codex-handoff の節 | 7 |
+| `.claude/rules/CLAUDE_CONFIG.md` | codex-handoff のセクション | 7 |
 | `docs/work/20261218_KAD-142_codex-base/test-report.md` | plan の challenge の記録（作成済み）に加えて、Task 0 の計測、Task 4・6 の防御を削除したコピーの結果、各 Task の確認の結果 | 0・4・6・8 |
 | `docs/work/20261218_KAD-142_codex-base/design.md`・`plan.md` | `status` | 8 |
 
@@ -166,7 +166,7 @@ push は `cc-safe-push`、PR は `cc-safe-pr`、Crit は `cc-crit` で Claude �
 
 ## セキュリティの確認
 
-方式・入口・信頼境界は、design の [6 章](design.md#security) のとおりである。plan の challenge の後に、design の 6.1 の解析・拒否リストの行と、6.3 の信頼境界の表を、design に追記した。
+方式・入口・信頼境界は、design の [セクション 6](design.md#security) のとおりである。plan の challenge の後に、design の 6.1 の解析・拒否リストの行と、6.3 の信頼境界の表を、design に追記した。
 
 <a name="security-failure"></a>
 
@@ -302,7 +302,7 @@ push は `cc-safe-push`、PR は `cc-safe-pr`、Crit は `cc-crit` で Claude �
 - PITFALLS: 失敗の扱いのテストは、失敗の種類ごとに入力を分ける → Task 2・3
 - PITFALLS: 防御を削除したコピーでテストが失敗するか → Task 4・6 の Step 5
 - PITFALLS: 外部の権限（読み取り専用のトークン）が、新しい呼び出し方（グローバルの設定を読まない git）でも効くか → Task 0 の Step 2
-- PITFALLS: sandbox から書けるものを、sandbox の外で動くもの（貼るコマンドと Codex）が読む → design の 6.3 と 7 章。確認済みの場合、貼るコマンドは fetch を含まない。貼るコマンドは、履歴を固定する環境変数を付ける。終了コード 2 のときに示す fetch のコマンドの取得元は、確認した owner と repo の URL ではなく、`origin` にする（C21、design の D29）。先端の fetch に入れる名前は、応答の照合を通ったものだけにする。人間が実行する git に関する経路は、design の R6 のとおり受容する
+- PITFALLS: sandbox から書けるものを、sandbox の外で動くもの（貼るコマンドと Codex）が読む → design の 6.3 とセクション 7。確認済みの場合、貼るコマンドは fetch を含まない。貼るコマンドは、履歴を固定する環境変数を付ける。終了コード 2 のときに示す fetch のコマンドの取得元は、確認した owner と repo の URL ではなく、`origin` にする（C21、design の D29）。先端の fetch に入れる名前は、応答の照合を通ったものだけにする。人間が実行する git に関する経路は、design の R6 のとおり受容する
 - PITFALLS: 公開リポジトリの文書に、直していない経路の詳細を書かない → [全体の制約](#global-constraints)
 
 <a name="tasks"></a>
@@ -490,7 +490,7 @@ def test_github_repo_keeps_case(self):
 - `test_origin_urls_reads_only_the_repository_config`: リポジトリの設定の値、環境変数の設定の `remote.origin.url`、include の先の `remote.origin.url`、その URL を書き換える `insteadOf` を置く。`origin_urls` が、リポジトリの設定の値だけを、書き換える前の形で返す。
 - `test_origin_urls_keeps_a_value_with_a_newline`: リポジトリの設定に、エスケープした改行を含む値を 1 つ書く。`origin_urls` が、改行を含む 1 つの値を返す。
 - `test_origin_urls_empties_a_non_utf8_value`: リポジトリの設定に、UTF-8 でないバイトを含む値を書く。`origin_urls` が `[""]` を返す。
-- `test_origin_urls_refuses_a_broken_config`: リポジトリの設定の末尾に、閉じていない節の見出しを書く。`Refused` を出す。
+- `test_origin_urls_refuses_a_broken_config`: リポジトリの設定の末尾に、閉じていないセクションの見出しを書く。`Refused` を出す。
 
 - [ ] **Step 2: テストが失敗することを確認する**
 
@@ -838,45 +838,45 @@ git commit -m "feat(codex-handoff): show the merge base Codex used in result"
 
 `claude/skills/codex-handoff/SKILL.md` で変えること:
 
-- 1 の節: `prepare review` と `prepare full` を使う前に、毎回、G5 の判定を行うと書く。判定の手順は次のとおりにする。
+- セクション 1: `prepare review` と `prepare full` を使う前に、毎回、G5 の判定を行うと書く。判定の手順は次のとおりにする。
   1. Claude は、`git config --local --no-includes --get-all remote.origin.url` で origin の URL を読む。出力がちょうど 1 行で、GitHub の形なら、owner と repo を決める。そうでなければ、推測で進めずに人間に聞く。改行を含む値は 2 行以上になるので、人間に聞く側になる。
   2. Claude は、`gh repo view github.com/<owner>/<repo> --json nameWithOwner,isFork,parent,defaultBranchRef` で、今の名前、fork か、親のリポジトリ、default branch を確認する。`nameWithOwner` が `<owner>/<repo>` と違えば、名前を変えたか移したリポジトリなので、人間に聞く。大文字と小文字は区別しない。
   3. PR を探すリポジトリは、origin が fork なら、origin と親のリポジトリの両方、そうでなければ origin のリポジトリにする（C10）。Claude は、リポジトリごとに `gh pr list --repo github.com/<探すリポジトリ> --head <branch> --state open --limit 100 --json number,baseRefName,headRepository,headRepositoryOwner,isCrossRepository` で PR を探し、結果を合わせて C11 のとおりに選ぶ。
   4. `gh` が失敗したら、Claude は推測で進めずに人間に聞く。
   5. 手動の手順で渡すのは、origin が fork のとき、選んだ PR が fork から出ている（`isCrossRepository` が真）とき、選んだ PR の base が default branch でないとき、これから作る PR の base が default branch でないとき、人間が別のリポジトリに出すと言ったときの 5 つである。前の 3 つは G5 の 3 つで、後の 2 つは design 5.6 の G5 の判定の項目にある。
-- 3 の節:
+- セクション 3:
   - `prepare` は、Bash ツールの `timeout` を 300000 にして実行すると書く（C3）。
   - 終了コード 2 の項目に、design 5.4 の表の行と、それぞれの Claude の動作を追記する。どの場合かは、メッセージの先頭の文で見分けると書く。
   - `scope:` の項目は、確認済み（`checked on GitHub:` で始まる）と未確認（`unconfirmed (` で始まる）の伝え方にする。未確認なら、Claude は理由と、範囲の表示が範囲とずれうることを伝える。
   - Claude は、`scope:` の行の merge-base を控える。確認済みなら `--base` の後ろの SHA、未確認なら `merge base <M> at prepare` の SHA である。`--uncommitted` のときは控えない。
-  - Claude は、`scope:` の行を、1 の節の判定で `gh` から得た値と照合する。PR があれば、PR の base とも照合する。違うか、照合できなければ、Claude はコマンドを渡さずに人間に聞く（design 5.6）。
+  - Claude は、`scope:` の行を、セクション 1 の判定で `gh` から得た値と照合する。PR があれば、PR の base とも照合する。違うか、照合できなければ、Claude はコマンドを渡さずに人間に聞く（design 5.6）。
     - 確認済みなら、`<owner>/<repo> <name>` を照合する。
     - 未確認なら、`refs/remotes/origin/` か `refs/heads/` の後ろの名前を、default branch の名前と照合する。`default branch not found` のときは、今と同じく、コミット済みの変更が読まれないことを伝える。
     - 大文字と小文字を区別しないのは、owner と repo だけである。名前に `\u` などのエスケープが出ていれば、照合できないとみなす。
-- 5 の節: 送る範囲の注意に、確認済みか未確認かを追記する。
-- 6 の節: `result` の `merge base:` の行と、3 で控えた merge-base の照合を追記する。
+- セクション 5: 送る範囲の注意に、確認済みか未確認かを追記する。
+- セクション 6: `result` の `merge base:` の行と、3 で控えた merge-base の照合を追記する。
   - 一致しない回があれば、Claude は、その回の Codex がレビューした範囲が人間の確認した範囲と違うことを、両方の SHA と一緒に、指摘と並べて人間に伝える。
   - `merge base: unknown` の回と、`prepare` の後の `run` の回があれば、Claude は、その回の範囲を照合できなかったことを人間に伝える。
   - `--uncommitted` で渡した回は、照合しない。
   - 照合で確認するのは、Codex が依頼文に書いた merge-base であることを書く（design 5.5）。
-- 「`/review` と並行するとき」の最初の項目: 今の `gh pr view --json baseRefName` の手順を削除し、1 の節の判定を指す。
-- 「base が default branch でないとき」の節: 節の名前を「手動で渡すとき」に変え、手動の手順の 5 つの場合のすべてを、この節で扱う。
+- 「`/review` と並行するとき」の最初の項目: 今の `gh pr view --json baseRefName` の手順を削除し、セクション 1 の判定を指す。
+- 「base が default branch でないとき」のセクション: セクションの名前を「手動で渡すとき」に変え、手動の手順の 5 つの場合のすべてを、このセクションで扱う。
   - fetch と `--base` は C10 のとおりにする。PR の宛先のリポジトリが origin のリポジトリと違えば、fetch は `git fetch --no-tags --no-recurse-submodules --no-write-fetch-head '<origin の URL の owner と repo を宛先のものに替えた URL>' '+refs/heads/<base>:refs/remotes/codex-base/<宛先の owner>/<宛先の repo>/<base>'` で、`--base` は、その取得先の ref である。同じなら、fetch は `git fetch --no-recurse-submodules --no-write-fetch-head origin '+refs/heads/<base>:refs/remotes/origin/<base>'` で、`--base` は `'refs/remotes/origin/<base>'` である。
-  - 範囲を確認する前に、`prepare` が終了コード 2 で終わる状態でないかを、読むだけのコマンドで確認する。コマンドを渡す直前の時刻を控え、その後の回だけを 6 の節の照合に使う（design の D28）。
+  - 範囲を確認する前に、`prepare` が終了コード 2 で終わる状態でないかを、読むだけのコマンドで確認する。コマンドを渡す直前の時刻を控え、その後の回だけをセクション 6 の照合に使う（design の D28）。
   - 上流の設定がないとみなすのは、`git rev-parse` が `fatal: no such branch: ` か `fatal: no upstream configured for branch ` で始まる行を出したときだけにする。ほかの理由で失敗したときは、確認できない場合として扱う。
-  - この節のコマンドをフックが拒否したときは、確認の結果として読まず、書き方を変えて実行せずに、人間に聞く。
-  - 範囲を確認する 3 つのコマンド（`git status --short --untracked-files=all`・`git merge-base HEAD <ref>`・`git diff --no-relative --name-status <merge-base> --`）の `<ref>` も、同じ完全な ref 名にする。`git merge-base` と `git diff` の前に、履歴を固定する環境変数を付ける。Claude は、出た merge-base を控え、6 の節の照合に使う。AGENTS のファイルを確認するコマンドも書く（C23）。`ls` がファイルを見つけたのに git のコマンドに出ないときも伝える（design の D32）。
+  - このセクションのコマンドをフックが拒否したときは、確認の結果として読まず、書き方を変えて実行せずに、人間に聞く。
+  - 範囲を確認する 3 つのコマンド（`git status --short --untracked-files=all`・`git merge-base HEAD <ref>`・`git diff --no-relative --name-status <merge-base> --`）の `<ref>` も、同じ完全な ref 名にする。`git merge-base` と `git diff` の前に、履歴を固定する環境変数を付ける。Claude は、出た merge-base を控え、セクション 6 の照合に使う。AGENTS のファイルを確認するコマンドも書く（C23）。`ls` がファイルを見つけたのに git のコマンドに出ないときも伝える（design の D32）。
   - review のコマンドの `codex review` の前に、履歴を固定する環境変数を付ける。
-- 「失敗したとき」の節: 終了コード 2 の場合の行き先として、3 の節を指す。
+- 「失敗したとき」のセクション: 終了コード 2 の場合の行き先として、セクション 3 を指す。
 
 `claude/skills/commit-staged-pr/SKILL.md` で変えること:
 
 - 手順 3 の表の最初の 2 行は、PR を探す前に判定する（design の D30）。最初の 2 行は、detached HEAD と、default branch・main・master・staging である。
-- 手順 3 の `gh pr list --head <branch> --state all --json number,state,url` を、codex-handoff の SKILL.md の 1 の節の判定の手順 1〜3 と同じく、探すリポジトリを `--repo` で明示し、`--limit 100` を付け、`headRepository` と `headRepositoryOwner` で絞り込む形にする（T11・C10）。絞り込んだ後は、今の表のとおりに状態で判定する。C11 の件数の規則は、開いている PR にだけ適用する。`--state all` と、`state`・`url` の項目は変えない。閉じた PR とマージした PR も、ブランチを決める表の判定に使うためである。
+- 手順 3 の `gh pr list --head <branch> --state all --json number,state,url` を、codex-handoff の SKILL.md のセクション 1 の判定の手順 1〜3 と同じく、探すリポジトリを `--repo` で明示し、`--limit 100` を付け、`headRepository` と `headRepositoryOwner` で絞り込む形にする（T11・C10）。絞り込んだ後は、今の表のとおりに状態で判定する。C11 の件数の規則は、開いている PR にだけ適用する。`--state all` と、`state`・`url` の項目は変えない。閉じた PR とマージした PR も、ブランチを決める表の判定に使うためである。
 - 手順 5 の Codex の項目: 「渡すコマンドは、default branch を取り直してから `--base` で読ませる形になる」と、「`prepare` の `scope:` が `--base origin/<PR の base>` でないとき」の 2 か所を書き直す。新しい形では、Claude は、`scope:` の行が確認済みで、`<owner>/<repo> <name>` が PR の宛先のリポジトリと PR の base に一致するかを照合する。一致しなければ手動の手順で渡し、`--uncommitted` ならコマンドを渡さずに人間に伝える。
 - 「要確認（3）」の行の PR の探し方も、手順 3 と同じ方法にする。フェーズ 2 の手順 2 は、PR を作る前の重複の確認なので、origin のリポジトリで、head と base が同じ open な PR だけを探す（design の D31）。
 
-`.claude/rules/CLAUDE_CONFIG.md` の codex-handoff の節で変えること:
+`.claude/rules/CLAUDE_CONFIG.md` の codex-handoff のセクションで変えること:
 
 - `scope:` の行の項目に、GitHub から得た値も `visible()` を通すことを追記する。
 - 最後の段落の「比べる base を sandbox の refs で動かせることは Linear の KAD-142 にある」を、base の決め方の要約と、残る経路は Linear の KAD-142 にあることに置き換える。要約は、確認済みは GitHub の先端と merge-base の SHA、未確認は完全な ref 名、履歴を固定する環境変数、`prepare` が終了コード 2 で終わる条件、`result` の照合である。経緯の参照に、この作業の design を追記する。
@@ -908,7 +908,7 @@ git commit -m "docs(codex-handoff): describe the checked merge base and the manu
 - [ ] **Step 1: test-report に、各 Task の確認のコマンドと結果を書く**
 - [ ] **Step 2: design と plan の `status` を `in-progress` にする**
 
-レビューの記録（`/review`・Codex・`/security-review`）と、落とし穴の候補の表は、レビューのときに test-report に書く（security-plan の 6 章）。落とし穴リストへの反映は、同じ PR で行う。
+レビューの記録（`/review`・Codex・`/security-review`）と、落とし穴の候補の表は、レビューのときに test-report に書く（security-plan のセクション 6）。落とし穴リストへの反映は、同じ PR で行う。
 
 - [ ] **Step 3: 検査を実行してコミットする**
 
@@ -923,4 +923,4 @@ git commit -m "docs(KAD-142): record the implementation checks"
 
 ## 受容するリスク
 
-design の [7 章](design.md#residual-risks) の R1〜R7 のとおり。詳細は Linear の KAD-142 のコメントにある。この plan で新しく受容するリスクは加えない。plan の challenge で見つかった経路は、この plan の Task で直すか、design に意図した違いとして書いた。
+design の [セクション 7](design.md#residual-risks) の R1〜R7 のとおり。詳細は Linear の KAD-142 のコメントにある。この plan で新しく受容するリスクは加えない。plan の challenge で見つかった経路は、この plan の Task で直すか、design に意図した違いとして書いた。

@@ -11,7 +11,7 @@ created: 2026-12-18
 
 - Linear: KAD-142（この作業）、KAD-47（親）、KAD-42（論点 3 の移し元）、KAD-38（指摘の出どころ）、KAD-138（`result` が出す回の絞り込み）、KAD-146（`~` で起動したセッションの書き込みの範囲）。KAD-138 は、この作業の後に行う。
 - 前の作業: [KAD-38 の test-report](../20261128_KAD-38_codex-handoff/test-report.md#codex-triage)、[KAD-42 の design](../20261207_KAD-42_codex-sandbox-reads/design.md)
-- 仕組みの説明: [CLAUDE_CONFIG.md の codex-handoff の節](../../../.claude/rules/CLAUDE_CONFIG.md#codex-handoff)
+- 仕組みの説明: [CLAUDE_CONFIG.md の codex-handoff のセクション](../../../.claude/rules/CLAUDE_CONFIG.md#codex-handoff)
 
 <a name="reader"></a>
 
@@ -33,11 +33,11 @@ codex-handoff の部品:
 - `prepare`: スクリプトのサブコマンド。貼るコマンドと、範囲の表示を出す。
 - モード: `prepare` の引数。`review` は Codex のレビュー、`challenge` は Codex への自由な依頼、`full` は `review` の後に `challenge` を行う。
 - 貼るコマンド: `prepare` が出し、人間が通常のターミナルで実行するコマンド。sandbox の外で動き、Codex を起動する。
-- 受け渡しのメッセージ: Claude が、貼るコマンドと、送る範囲の注意を人間に示すメッセージ。SKILL.md の「5. コマンドを渡す」の節が形を決めている。
+- 受け渡しのメッセージ: Claude が、貼るコマンドと、送る範囲の注意を人間に示すメッセージ。SKILL.md の「5. コマンドを渡す」のセクションが形を決めている。
 - `result`: スクリプトのサブコマンド。Codex の記録から、Codex の結果と、このブランチで Codex を実行した回数を出す。
 - state: `prepare` が `$TMPDIR/codex-handoff/<セッション>/state.json` に書く、最後の `prepare` の記録。sandbox から書けるので、スクリプトはコマンドの組み立てに使わない。
 - `visible()`: スクリプトの関数。見えない文字と行を変える文字をエスケープして、1 行に収める。
-- 手動の手順: codex-handoff の SKILL.md の「手動で渡すとき」の節の手順。Claude が fetch と Codex のコマンドを組み立て、人間が通常のターミナルで実行する。`prepare` を使わないので、完了の目印は付かない。
+- 手動の手順: codex-handoff の SKILL.md の「手動で渡すとき」のセクションの手順。Claude が fetch と Codex のコマンドを組み立て、人間が通常のターミナルで実行する。`prepare` を使わないので、完了の目印は付かない。
 
 関係するスキルとプログラム:
 
@@ -113,7 +113,7 @@ KAD-38 で作った codex-handoff では、Claude が `prepare` で貼るコマ�
 非ゴール:
 
 - N1: G5 の PR を、`prepare` で扱うこと。人間が 2026-12-18 に、手動の手順に回す案（案 A）を選んだ。
-- N2: git のオブジェクトの中身が正しいことを確認すること。残る経路は Linear の KAD-142 に記録する（[7 章](#residual-risks)）。
+- N2: git のオブジェクトの中身が正しいことを確認すること。残る経路は Linear の KAD-142 に記録する（[セクション 7](#residual-risks)）。
 - N3: `result` が出す回を、渡したコマンドの回だけに絞ること。KAD-138 で扱う。
 - N4: GitHub 以外のホスティングのリポジトリで、base を確認すること。
 - N5: 受け渡しの時点で操られている Claude から、人間を守ること（1.1）。
@@ -182,9 +182,9 @@ KAD-38 で作った codex-handoff では、Claude が `prepare` で貼るコマ�
 
 次は、文書による。
 
-- sandbox は、リポジトリの設定への書き込みをブロックする（[CLAUDE_CONFIG.md の git の rerere の節](../../../.claude/rules/CLAUDE_CONFIG.md#git-rerere)）。作業リポジトリが submodule の場合は、ブロックしない（同じ節）。この場合の扱いは、R5 に書く。
+- sandbox は、リポジトリの設定への書き込みをブロックする（[CLAUDE_CONFIG.md の git の rerere のセクション](../../../.claude/rules/CLAUDE_CONFIG.md#git-rerere)）。作業リポジトリが submodule の場合は、ブロックしない（同じセクション）。この場合の扱いは、R5 に書く。
 - `claude/hooks/gh-read-token.sh` は、`_` を含む owner を受け付けず、読み取りのトークンを渡さない。そのため、`_` を含む owner の非公開のリポジトリは、未確認になる見込みである。この見込みは、スクリプトを読んで得たもので、計測していない。
-- sandbox は、`.codex` という名前の場所への書き込みをブロックする（[CLAUDE_CONFIG.md の Codex の設定ディレクトリの節](../../../.claude/rules/CLAUDE_CONFIG.md#codex-dir)）。そのため、Codex の記録（`~/.codex/sessions` の下）は sandbox から書けない。
+- sandbox は、`.codex` という名前の場所への書き込みをブロックする（[CLAUDE_CONFIG.md の Codex の設定ディレクトリのセクション](../../../.claude/rules/CLAUDE_CONFIG.md#codex-dir)）。そのため、Codex の記録（`~/.codex/sessions` の下）は sandbox から書けない。
 - dotfiles で起動したセッションからは、グローバルの git の設定（`bin/.gitconfig` へのリンク）に書けない。プロジェクト設定の書き込みの禁止に `./bin` がある。`~` で起動したセッションの書き込みの範囲は、KAD-146 で扱う。
 
 <a name="record-facts"></a>
@@ -249,7 +249,7 @@ KAD-38 で作った codex-handoff では、Claude が `prepare` で貼るコマ�
 
 ### 5.1 `prepare` の流れ
 
-この節は、`review` か `full` のモードの `prepare` が、review のコマンドを作る流れを書く。`challenge` のモードと、`full` の challenge の部分は、この作業で変えない。
+このセクションは、`review` か `full` のモードの `prepare` が、review のコマンドを作る流れを書く。`challenge` のモードと、`full` の challenge の部分は、この作業で変えない。
 
 1. `prepare` は、次のどれかに該当すれば、終了コード 2 で終わる（5.4）。確認済みでも未確認でも同じである。`prepare` は、この確認を、GitHub に問い合わせる前と、貼るコマンドを決めた後の 2 回行う。2 回目は、貼るコマンドが `--uncommitted` になる場合も行う。
    - 置き換えの ref が 1 つでもある。
@@ -399,8 +399,8 @@ commit-staged-pr の SKILL.md:
 
 ### 5.7 そのほかに変えるもの
 
-- `.claude/rules/CLAUDE_CONFIG.md` の codex-handoff の節: 実装者は、「比べる base を sandbox の refs で動かせることは Linear の KAD-142 にある」の文を、base の決め方（5.1〜5.3）の説明と、残る経路は Linear の KAD-142 にあることを書いた文に置き換える。
-- `claude/hooks/tests/test-codex-handoff.py`: 実装者は、5.1〜5.5 のテストを追加する。テストは、作業リポジトリの外に作った bare のリポジトリを、環境変数の設定（`url.<bare の URL>.insteadOf=https://github.com/`）で、問い合わせの URL の代わりに使う。実装者は、スクリプトにテストのための分岐を追加しない。KAD-47 のテストの節の「`--base` の fetch を実際に動かす試験」は、このテストで行う。
+- `.claude/rules/CLAUDE_CONFIG.md` の codex-handoff のセクション: 実装者は、「比べる base を sandbox の refs で動かせることは Linear の KAD-142 にある」の文を、base の決め方（5.1〜5.3）の説明と、残る経路は Linear の KAD-142 にあることを書いた文に置き換える。
+- `claude/hooks/tests/test-codex-handoff.py`: 実装者は、5.1〜5.5 のテストを追加する。テストは、作業リポジトリの外に作った bare のリポジトリを、環境変数の設定（`url.<bare の URL>.insteadOf=https://github.com/`）で、問い合わせの URL の代わりに使う。実装者は、スクリプトにテストのための分岐を追加しない。KAD-47 のテストのセクションの「`--base` の fetch を実際に動かす試験」は、このテストで行う。
 
 <a name="rollback"></a>
 
@@ -412,7 +412,7 @@ PR を revert する。この作業は、設定ファイル（`claude/settings.j
 
 ## 6. セキュリティの確認
 
-この章は、security-plan の節のうち、design で書く方式・入口・信頼境界を書く。失敗したとき・導入と戻す順序・前提の実測・否定テストは、plan で書く。
+このセクションは、security-plan のセクションのうち、design で書く方式・入口・信頼境界を書く。失敗したとき・導入と戻す順序・前提の実測・否定テストは、plan で書く。
 
 <a name="security-method"></a>
 
@@ -424,7 +424,7 @@ PR を revert する。この作業は、設定ファイル（`claude/settings.j
 | OS・基盤の境界 | sandbox が、リポジトリの設定、worktree の git ディレクトリの場所を決めるファイル、Codex の記録への書き込みをブロックする | 強い。origin の URL と、照合に使う Codex の記録を、1.1 の攻撃者が書き換えられない | 採る。前提として使う（[3.2](#sandbox-facts)） |
 | 解析・拒否リスト | `prepare` が、履歴の解釈を変えるファイルを、自分の計算で使わない。5.1 の 1 と 6 の条件に該当すれば、終了コード 2 で終わる。貼るコマンドが、履歴を固定する環境変数で、Codex に置き換えの ref・graft のファイル・commit-graph のファイルを使わせない | 弱い。挙げていない書き方は、ブロックされない | 補助として採る。`prepare` の計算を正しくするために使う。merge-base が一致したまま比べる中身だけを変える経路は、照合では見つけられない。履歴の解釈を変えるファイルによるものは、5.1 の 7 の環境変数で防ぐ。ほかのものは、残るリスクとする（N6・R4） |
 
-撤退の条件: plan に対する Codex の challenge（security-plan の 5 章）と実装後のレビューを合わせて、この表の解析・拒否リストの行に挙げていない、範囲の計算を変える仕組みが 2 種類以上見つかったら、実装者は、方式を変えるかを人間に聞く。数えるのは仕組みの種類で、`prepare` の計算と Codex の側の計算の両方を数える。
+撤退の条件: plan に対する Codex の challenge（security-plan のセクション 5）と実装後のレビューを合わせて、この表の解析・拒否リストの行に挙げていない、範囲の計算を変える仕組みが 2 種類以上見つかったら、実装者は、方式を変えるかを人間に聞く。数えるのは仕組みの種類で、`prepare` の計算と Codex の側の計算の両方を数える。
 
 2026-12-18 の plan の challenge で、Codex の側の計算を変える仕組みが 2 種類（graft のファイルと commit-graph のファイル）見つかった。`prepare` の計算を一時のリポジトリで行う案は、Codex の側の計算を変えないので、この 2 種類には効かない。人間は 2026-12-18 に、貼るコマンドで 3 つの仕組みを無効にする案（案 1）を選んだ（D14）。この 2 種類は表に加えたので、以後は数えない。
 
@@ -449,7 +449,7 @@ PR を revert する。この作業は、設定ファイル（`claude/settings.j
 | 境界の外で動くもの・受け取る側 | 読む・実行する・出すもの | 境界の内側から書けるか・渡せるか | 対策 |
 | --- | --- | --- | --- |
 | 貼るコマンドの Codex（sandbox の外） | `--base` の値 | 確認済みの場合、`prepare` が埋め込んだ SHA なので、`prepare` の後には変えられない | 5.2 の 6 |
-| 貼るコマンドの Codex | 作業リポジトリの `.git` のオブジェクト・手元の refs・履歴の解釈を変えるファイル・作業ツリーのファイル | 1.1 の攻撃者が書ける | 5.1 の 1・6・7、5.6 の照合。残る経路は [7 章](#residual-risks) |
+| 貼るコマンドの Codex | 作業リポジトリの `.git` のオブジェクト・手元の refs・履歴の解釈を変えるファイル・作業ツリーのファイル | 1.1 の攻撃者が書ける | 5.1 の 1・6・7、5.6 の照合。残る経路は [セクション 7](#residual-risks) |
 | 人間（受け渡しのメッセージを読む） | `scope:` の行と変更の一覧 | GitHub の応答の値と、1.1 の攻撃者が決められる名前が入る | 今の `visible()` のエスケープを、新しい値にも使う。確認済みか未確認かは、`scope:` の行の先頭の固定の位置に出し、ref の名前は引用する（5.1 の 9、5.2 の 7、5.3）。終了コード 2 のメッセージも同じである |
 | `prepare`（sandbox の中） | origin の URL | 1.1 の攻撃者は、リポジトリの設定と、worktree の git ディレクトリの場所を決めるファイルを書けない（[3.2](#sandbox-facts)）。作業リポジトリが submodule の場合は、この前提が成り立たない（R5）。グローバルの設定は、`~` で起動したセッションからは書けうる（KAD-146） | リポジトリの設定だけを読む（5.1 の 2）。`scope:` の行に owner と repo を出す（5.2 の 7） |
 | `prepare` | GitHub の応答 | 5.2 の 2 の git は、作業リポジトリの外で動き、環境変数の設定だけを読む。1.1 の攻撃者は、環境変数の設定を書けない。環境変数の設定は、Claude Code と、sandbox から書けないセッションの環境のファイルが渡す（[3.2](#sandbox-facts)） | 決まった形でだけ受け付ける（5.2 の 2） |
