@@ -11,7 +11,7 @@
 | 仕様書 | 機能が存在する間 | 振る舞いを変える PR で一緒に更新し、常に最新に保つ | `docs/specs/` |
 | ADR | 恒久 | 書く前に決定・理由・代替案を確認する。本文は原則変えない。覆すときは新しい ADR を作り、旧 ADR を `superseded by ADR-NNNN` にする | `docs/decisions/` |
 | runbook | 運用が続く間 | 随時更新する | `docs/runbooks/` |
-| 作業文書（plan / design / 調査 / 試験記録 / epic） | 作業完了まで | 完了後は変更しない（履歴として残す） | `docs/work/YYYYMMDD_<ID>_<slug>/` |
+| 作業文書（plan / design / 調査 / テスト記録 / epic） | 作業完了まで | 完了後は変更しない（履歴として残す） | `docs/work/YYYYMMDD_<ID>_<slug>/` |
 
 ```text
 docs/
@@ -47,11 +47,11 @@ docs/
 - メタ情報は YAML ヘッダーに書いてよい。キーと値は英語にする。
   - 作業文書: `status` と `created`（`YYYY-MM-DD`）。`status` の値は `draft` / `in-review` / `in-progress` / `done`。
   - ADR: MADR の項目（`status` / `date` / `decision-makers` など）。`status` の値は `proposed` / `accepted` / `rejected` / `deprecated` / `superseded by ADR-NNNN`。
-- 関連リンク（Issue・ADR・仕様書・前の作業）は YAML ヘッダーではなく、本文の「関連」欄に書く。
+- 関連リンク（Issue・ADR・仕様書・前の作業）は YAML ヘッダーではなく、本文の「関連」セクションに書く。
 
 ## Headings
 
-superpowers の writing-plans が書く plan と、brainstorming が書く設計書を日本語で書くときは、見出しと項目名を次の表の形にする。英語で書く文書と、リポジトリに見出しの規則がある文書には適用しない。英語の名前を括弧で残すのは、executing-plans・subagent-driven-development とレビュワーのプロンプトが、節を英語の名前で探すため。
+superpowers の writing-plans が書く plan と、brainstorming が書く設計書を日本語で書くときは、見出しと項目名を次の表の形にする。英語で書く文書と、リポジトリに見出しの規則がある文書には適用しない。英語の名前を括弧で残すのは、executing-plans・subagent-driven-development とレビュワーのプロンプトが、セクションを英語の名前で探すため。
 
 | writing-plans の名前 | 日本語で書く形 |
 | --- | --- |
@@ -67,7 +67,7 @@ superpowers の writing-plans が書く plan と、brainstorming が書く設計
 | `- [ ] **Step N: …**` | `- [ ] **Step N: 〈日本語〉**` |
 | `Run:`・`Expected:` | `実行（Run）:`・`期待する結果（Expected）:` |
 
-brainstorming は設計書の見出しを決めておらず、英語の名前で求める節は Approaches だけ。設計書の見出しは次の表の形にする。ほかのスキル（epic-slicing・security-plan など）が設計書に求める節は、そのスキルの指示の位置に、表の見出しに追加して置く。
+brainstorming は設計書の見出しを決めておらず、英語の名前で求めるセクションは Approaches だけ。設計書の見出しは次の表の形にする。ほかのスキル（epic-slicing・security-plan など）が設計書に求めるセクションは、そのスキルの指示の位置に、表の見出しに追加して置く。
 
 | brainstorming が求める内容 | 日本語の見出し |
 | --- | --- |
