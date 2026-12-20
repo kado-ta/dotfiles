@@ -64,7 +64,7 @@ git と GitHub:
 - 差分の見せ方を変えるファイル: `.git` の下にあり、merge-base も変更の一覧も変えずに、`git diff` が出す中身だけを変えるファイル。sandbox から書ける。どのファイルかは Linear の KAD-142 にある。2 回目の plan の challenge の後に追記した。
 - 履歴を固定する環境変数: 貼るコマンドが `codex review` に付ける、次の 3 つの環境変数。Codex の git に、置き換えの ref・graft のファイル・commit-graph のファイルを使わせない。plan の challenge の後に追記した（[5.1](#design-common)）。
   - `GIT_NO_REPLACE_OBJECTS=1`
-  - `GIT_GRAFT_FILE=/dev/null`
+  - `GIT_GRAFT_FILE=/dev/null/none`（存在しえないパス）
   - `GIT_CONFIG_PARAMETERS="'core.commitgraph'='false'"`
 
 この文書で決める区分:
@@ -161,7 +161,7 @@ KAD-38 で作った codex-handoff では、Claude が `prepare` で貼るコマ�
 - worktree のセッションでは、sandbox は、worktree の直下の `.git` ファイルと、worktree の git ディレクトリの `commondir`・`gitdir` への書き込みをブロックした。Claude は、長さ 0 の追記でファイルを開いて確認し、中身と更新時刻が変わらないことも確認した。
 - worktree の git ディレクトリには、sandbox の中から新しいファイルを書けた。ただし、`extensions.worktreeConfig` は設定されていないので、git は worktree の git ディレクトリの `config.worktree` を読まない。この設定は、リポジトリの設定にある。
 - このセッションの sandbox の設定では、セッションの環境のファイルがある `~/.claude/session-env` への書き込みが禁止されていた。
-- 使い捨てのリポジトリで、次を確認した。環境変数 `GIT_NO_REPLACE_OBJECTS=1` と `--no-replace-objects` は、graft のファイルを無効にしなかった。環境変数 `GIT_GRAFT_FILE` を存在しないパスにすると、graft のファイルは無効になった。shallow のファイルに書いたコミットは、親がないものとして扱われ、`GIT_NO_REPLACE_OBJECTS=1` でも変わらなかった。
+- 使い捨てのリポジトリで、次を確認した。環境変数 `GIT_NO_REPLACE_OBJECTS=1` と `--no-replace-objects` は、graft のファイルを無効にしなかった。環境変数 `GIT_GRAFT_FILE` を存在しないパスにすると、graft のファイルは無効になった。`/dev/null` にしても無効になったが、git は空の graft のファイルとして開き、非推奨の警告をコマンドごとに 8 行出した。`/dev/null/none` では、警告は出なかった。shallow のファイルに書いたコミットは、親がないものとして扱われ、`GIT_NO_REPLACE_OBJECTS=1` でも変わらなかった。
 
 次は、plan の challenge の後に、2026-12-18 に、同じバージョンで使い捨てのリポジトリを使って確認した。commit-graph のファイルについての計測の詳細は、Linear の KAD-142 にある。
 
@@ -486,6 +486,7 @@ PR を revert する。この作業は、設定ファイル（`claude/settings.j
 | D21 | fetch が失敗したときに示すコマンドの取得元を、`origin` にする（5.4） | 同上 |
 | D22 | 先端のオブジェクトの種類を調べる git に、自動の取得をさせない。merge-base は HEAD を先に渡して求める。作業ツリーの状態は、問い合わせと fetch の後に調べる（5.1 の 4・8、5.2 の 3） | 同上 |
 | D23 | これから作る PR の base が default branch でないときも、手動の手順で渡す。手動の手順の取得先の ref の名前に、宛先のリポジトリの owner と名前を入れる（5.6） | 同上 |
+| D24 | `GIT_GRAFT_FILE` の値を、`/dev/null` から `/dev/null/none` に変える。graft のファイルを使わせない効き目は同じで、git の警告が出なくなる（3.2） | 人間、2026-12-20 |
 
 <a name="assumptions"></a>
 

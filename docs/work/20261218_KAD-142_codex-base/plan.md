@@ -19,7 +19,7 @@ created: 2026-12-18
 - plan を書くとき: shallow のファイルの扱い（C1）と、未決事項 Q1 の決定（C10）。
 - plan の challenge の後: 履歴を固定する環境変数（design の D14）と、design の D4・D6・D13・D15・D16 の追記。D14 は、人間が 2026-12-18 に選んだ案 1 である。
 - 2 回目の plan の challenge の後: design の 4.3・N6・R4・D17〜D19 と、5 章の手順の追記。D17 は、人間が 2026-12-18 に選んだ案 P である。
-- 実装後のレビューの後: design の D20〜D23・R5 と、2〜5 章の追記。人間は 2026-12-20 に、レビューの指摘を採ることを選んだ。この plan では、C10・C19〜C23 と、それに関わる Task の記述を変えた。
+- 実装後のレビューの後: design の D20〜D24・R5 と、2〜5 章の追記。人間は 2026-12-20 に、レビューの指摘を採ることと、`GIT_GRAFT_FILE` の値を変えること（D24）を選んだ。この plan では、C10・C19〜C23 と、それに関わる Task の記述を変えた。
 
 <a name="related"></a>
 
@@ -111,7 +111,7 @@ design が実装者に任せたことと、plan を書くときと plan の chal
 | C3 | 制限時間は、git のプロセスごとに、問い合わせが 20 秒、fetch が 60 秒、origin の URL の読み取り・名前の検査・オブジェクトの種類の確認が 10 秒である。Claude は、`prepare` を、Bash ツールの制限時間を 300 秒にして実行する | 制限時間の合計は最大 120 秒で、Bash ツールの既定の 120 秒では、`prepare` が理由を出す前に Bash ツールが中断しうる |
 | C4 | 制限時間を超えたら、git をプロセスのグループごと終わらせ、直接の子の終了だけを待つ。例外（中断を含む）で抜けるときも、グループを終わらせる | `subprocess.run(timeout=…)` は直接の子だけを終わらせ、パイプを持つ孫（`git-remote-https`）が残ると戻らない。別のセッションに移った孫がパイプを持っていても、終わりを待たない。落とし穴リストの「状態と順序」の項目 |
 | C5 | `prepare` は、置き換えの ref・graft のファイル・shallow・差分の見せ方を変えるファイルの確認を、GitHub への問い合わせより前と、計算の後の 2 回行う。2 回目は、`--uncommitted` になる分岐でも行う | 前の確認で、終了コード 2 で終わる場合にネットワークを使わずに済む。後の確認で、計算の途中に増えたファイルを見つける |
-| C6 | graft のファイルがあれば、`prepare` は終了コード 2 で終わる。履歴を固定した git にも `GIT_GRAFT_FILE=/dev/null` を付ける | design の D6。`/dev/null` は、確認と計算の間に増えた graft のファイルを、計算に使わないためである。2026-12-18 の計測で、`--no-replace-objects` は graft を無効にせず、`/dev/null` は無効にした。graft のファイルの場所は、`git rev-parse --git-common-dir` の下の `info/grafts` とする。`--git-path` は、環境変数 `GIT_GRAFT_FILE` があると、その値を返すためである |
+| C6 | graft のファイルがあれば、`prepare` は終了コード 2 で終わる。履歴を固定した git にも `GIT_GRAFT_FILE=/dev/null/none` を付ける | design の D6 と D24。この環境変数は、確認と計算の間に増えた graft のファイルを、計算に使わないためである。2026-12-18 の計測で、`--no-replace-objects` は graft を無効にせず、この環境変数は無効にした。graft のファイルの場所は、`git rev-parse --git-common-dir` の下の `info/grafts` とする。`--git-path` は、環境変数 `GIT_GRAFT_FILE` があると、その値を返すためである |
 | C7 | 履歴を固定した git が commit-graph のファイルを使わないことは、偽の git で引数を記録するテストで確認する | 親や木の値を書き換えた commit-graph のファイルを、テストで作るのは難しい。`history_git` が `-c core.commitGraph=false` を付けることを確認する |
 | C8 | fetch に `--no-auto-maintenance`・`--no-write-fetch-head`・空の `--refmap=` を付ける。問い合わせの環境と取得の環境には、`GIT_TERMINAL_PROMPT=0` と空の `GIT_ASKPASS` を入れる。問い合わせの git は `/` で動かし、`GIT_DIR` と `GIT_COMMON_DIR` を渡さない。作業リポジトリで動かす git には、2 つとも今の値のまま渡す | fetch の後の自動の保守と、資格情報の対話で、制限時間を使わない。空の `--refmap=` がないと、設定によっては fetch が ref を書く。作業リポジトリで動かす git だけから `GIT_DIR` を除くと、1 回の `prepare` の中で、git ごとに別のリポジトリを読みうる。2026-12-18 の計測で、空の `GIT_ASKPASS` は `SSH_ASKPASS` と `core.askPass` を無効にし、`/` の git はリポジトリの設定を読まず、`GIT_DIR` があるとその先の設定を読んだ |
 | C9 | Task 0 の Codex の 2 回の実行は、使い捨てのリポジトリで行い、このブランチの Codex の回数に数えない。回数の上限は、1 つのブランチで 5 回である | このブランチの差分を読ませないので、レビューではなく計測である。人間が数えると決めたら、test-report に回数として記録する |
@@ -197,7 +197,7 @@ push は `cc-safe-push`、PR は `cc-safe-pr`、Crit は `cc-crit` で Claude �
 2026-12-18 に、Claude Code 2.1.351 の sandbox の中で、git 2.56.1 と使い捨てのリポジトリで計測した。commit-graph のファイルについての計測の詳細は、Linear の KAD-142 にある。
 
 - `git config --local --no-includes --get-all remote.origin.url` は、環境変数の設定と include の先を読まず、`insteadOf` で書き換える前の値を返した。`-z` を付けると、値を NUL で区切り、改行を含む値も 1 つの値として返した。キーがないときの終了コードは 1、壊れた設定では 128 だった。
-- 環境変数 `GIT_NO_REPLACE_OBJECTS=1` と `--no-replace-objects` は、graft のファイルを無効にしなかった。`GIT_GRAFT_FILE` を存在しないパスにしても、`/dev/null` にしても、graft のファイルは無効になった。
+- 環境変数 `GIT_NO_REPLACE_OBJECTS=1` と `--no-replace-objects` は、graft のファイルを無効にしなかった。`GIT_GRAFT_FILE` を存在しないパスにしても、`/dev/null` にしても、graft のファイルは無効になった。`/dev/null` では、git が graft の非推奨の警告をコマンドごとに 8 行出し、存在しえないパスの `/dev/null/none` では出さなかった。
 - shallow のファイルに書いたコミットは、親がないものとして扱われ、`GIT_NO_REPLACE_OBJECTS=1` でも変わらなかった。
 - `git ls-remote --symref <bare> HEAD` は、`ref: refs/heads/main` と `HEAD` をタブで区切った行と、SHA と `HEAD` をタブで区切った行を返した。名前の末尾が `HEAD` のブランチ（`release/HEAD`）があると、そのブランチの行も返した。コミットのない bare のリポジトリでは、何も出さずに終了コード 0 で終わった。環境変数の設定の `insteadOf` は、グローバルとシステムの設定を読まない git にも効いた。
 - `/` で動かした `git ls-remote` は、作業リポジトリの設定の include の先の `insteadOf` を読まなかった。環境変数 `GIT_DIR` があると、その先の設定を読んだ。
@@ -237,7 +237,8 @@ push は `cc-safe-push`、PR は `cc-safe-pr`、Crit は `cc-crit` で Claude �
 | `test_prepare_refuses_shallow_repository` | shallow | 終了コード 2、`fetch --unshallow` のコマンド | 4 |
 | `test_prepare_refuses_a_shallow_head` | shallow のファイルに HEAD がある | 終了コード 2、`fetch --unshallow` のコマンド | 4 |
 | `test_prepare_refuses_files_that_change_diffs` | 差分の見せ方を変えるファイル（確認済みと未確認） | 終了コード 2、貼るコマンドなし | 4 |
-| `test_history_git_disables_commit_graph` | commit-graph のファイル | 計算の git のすべての引数に `-c core.commitGraph=false` と `--no-replace-objects` があり、環境に `GIT_GRAFT_FILE=/dev/null` がある | 4 |
+| `test_history_git_disables_commit_graph` | commit-graph のファイル | 計算の git のすべての引数に `-c core.commitGraph=false` と `--no-replace-objects` があり、環境に `GIT_GRAFT_FILE=/dev/null/none` がある | 4 |
+| `test_handed_environment_hides_history_files_without_warnings` | 置き換えの ref と graft のファイル | 貼るコマンドの環境変数を付けた本物の `git log` が、2 つを使わず、警告も出さない | 5 |
 | `test_prepare_confirmed_ignores_local_remote_refs` | 手元の refs の書き換え | merge-base と先端が bare の代役の値になる | 5 |
 | `test_prepare_ignores_global_config` | グローバルの設定の `insteadOf` | グローバルの設定が指す bare のリポジトリに問い合わせない。`GIT_ALLOW_PROTOCOL` で問い合わせが失敗し、未確認になる | 5 |
 | `test_prepare_confirmed_ignores_included_origin` | include の先の origin の URL | include の先の URL を使わない | 5 |
@@ -572,7 +573,7 @@ git commit -m "feat(codex-handoff): ask GitHub for the default branch and fetch 
 **受け渡し（Interfaces）:**
 - 受け取るもの（Consumes）: Task 3 の `runnable`。
 - 渡すもの（Produces）:
-  - `history_git(top, *args)` → `git()` と同じ戻り値。`git("-C", top, "--no-replace-objects", "-c", "core.commitGraph=false", *args, env=…)` を、`os.environ` に `GIT_GRAFT_FILE=/dev/null` を加えた環境で動かす。
+  - `history_git(top, *args)` → `git()` と同じ戻り値。`git("-C", top, "--no-replace-objects", "-c", "core.commitGraph=false", *args, env=…)` を、`os.environ` に `GIT_GRAFT_FILE=/dev/null/none` を加えた環境で動かす。
   - `refuse_rewrites(top)` → `None`。次の場合に `Refused` を出す。
     - `git("-C", top, "for-each-ref", "--count=1", "refs/replace/")` が 1 行以上を出した: `Refused("the repository has replace refs (refs/replace/); Codex could read replaced objects")`
     - `git("-C", top, "rev-parse", "--git-common-dir")` のディレクトリの下の `info/grafts` に、ファイルかディレクトリかリンクがある（`os.path.lexists`）: `Refused("the repository has a graft file (info/grafts); Codex could read rewritten parents")`。ディレクトリが相対パスなら、`top` からの相対とする。
@@ -587,7 +588,7 @@ git commit -m "feat(codex-handoff): ask GitHub for the default branch and fetch 
 - `test_prepare_refuses_files_that_change_diffs`: 同じく 2 つを並べ、C18 の場所にファイルを置く。終了コード 2、`different diffs`、`command:` がない。
 - `test_prepare_refuses_grafts_with_the_environment_variable`: `GIT_GRAFT_FILE=/dev/null` の環境で、2 つを `subTest` で並べる。`info/grafts` がなければ終了コード 0、あれば終了コード 2。
 - `test_prepare_refuses_shallow_repository`: `.git/shallow` に main の先端を書く。終了コード 2、`fetch --unshallow`。
-- `test_history_git_disables_commit_graph`: 引数と `GIT_GRAFT_FILE` の値を記録してから本物の git を呼ぶ偽の git。`prepare review` の後、`rev-list`・`merge-base`・`diff` の呼び出しのすべてに `--no-replace-objects` と `core.commitGraph=false` があり、`GIT_GRAFT_FILE` が `/dev/null` である。
+- `test_history_git_disables_commit_graph`: 引数と `GIT_GRAFT_FILE` の値を記録してから本物の git を呼ぶ偽の git。`prepare review` の後、`rev-list`・`merge-base`・`diff` の呼び出しのすべてに `--no-replace-objects` と `core.commitGraph=false` があり、`GIT_GRAFT_FILE` が `/dev/null/none` である。
 - `test_refuse_rewrites_when_git_fails`: `for-each-ref` で失敗する偽の git。`Refused` を出す。
 
 - [ ] **Step 2: テストが失敗することを確認する**
@@ -639,7 +640,7 @@ git commit -m "feat(codex-handoff): refuse or ignore files that change how histo
 - 受け取るもの（Consumes）: Task 2 の `origin_urls`・`github_repo`、Task 3 の `query_default_branch`・`fetch_base`・`github_origin`、Task 4 の `history_git`・`refuse_rewrites`。
 - 渡すもの（Produces）:
   - `review_command(top)` → 今と同じ `(review, scope, changes)`。`review` は、貼るコマンドのうち review の部分の文字列である。`scope` は `scope: ` の後ろの文字列、`changes` は `--base` のときの変更の一覧で、ないときは `None`。
-  - 定数 `CODEX_GIT_ENV`。値は、履歴を固定する環境変数を空白で並べた `GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null GIT_CONFIG_PARAMETERS="'core.commitgraph'='false'"` である。今の `NO_BASE` は削除し、下の `scope` の表の形にする。
+  - 定数 `CODEX_GIT_ENV`。値は、履歴を固定する環境変数を空白で並べた `GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null/none GIT_CONFIG_PARAMETERS="'core.commitgraph'='false'"` である。今の `NO_BASE` は削除し、下の `scope` の表の形にする。
 
 `review_command` の流れ:
 
@@ -706,7 +707,8 @@ git commit -m "feat(codex-handoff): refuse or ignore files that change how histo
 - `test_prepare_review_local_base_without_origin`: `--base 'refs/heads/main'`。
 - `test_prepare_quotes_words_starting_with_equals`: `refs/remotes/origin/=x` はなく、ローカルのブランチ `=x` だけがあるので、`--base 'refs/heads/=x'`。fetch を含まない。
 - `test_prepare_review_without_default_branch`: 未確認・base がないの形。
-- `test_handed_command_runs_in_zsh`: 偽の codex が、`GIT_NO_REPLACE_OBJECTS`・`GIT_GRAFT_FILE`・`GIT_CONFIG_PARAMETERS` の値も記録し、`1`・`/dev/null`・`'core.commitgraph'='false'` であることを確認する。
+- `test_handed_command_runs_in_zsh`: 偽の codex が、`GIT_NO_REPLACE_OBJECTS`・`GIT_GRAFT_FILE`・`GIT_CONFIG_PARAMETERS` の値も記録し、`1`・`/dev/null/none`・`'core.commitgraph'='false'` であることを確認する。
+- `test_handed_environment_hides_history_files_without_warnings`: `prepare review` が出したコマンドから、`codex review` の前の環境変数を取り出す。置き換えの ref と graft のファイルを作った後に、その環境変数を付けて本物の `git log` を動かす。履歴が作る前と同じで、標準エラーが空であることを確認する。
 
 - [ ] **Step 2: テストが失敗することを確認する**
 

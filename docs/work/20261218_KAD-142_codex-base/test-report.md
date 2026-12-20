@@ -230,7 +230,7 @@ review の依頼文は、次の 3 つの行にあった。
 
 A1〜A5 は、どれも覆らなかった。Task 0 の Codex の 3 回の実行は、plan の C9 のとおり、このブランチの Codex の回数に数えない。plan では 2 回の予定だったが、3 つ目の環境変数の確認のために 1 回増えた。
 
-`GIT_GRAFT_FILE` の値を `/dev/null/none` に変えるかは、人間に聞いている。返事が来るまで、Claude は plan で承認された `/dev/null` で実装する。
+`GIT_GRAFT_FILE` の値は、plan で承認された `/dev/null` で実装した。人間は 2026-12-20 に、`/dev/null/none` に変えることを選び、Claude は実装後のレビューの後に変えた（[変えた後の確認](#graft-value)）。
 
 <a name="implementation-checks"></a>
 
@@ -423,7 +423,7 @@ Claude は、スクリプトのコピーから防御を 1 つずつ削除し、�
 
 人間が 2026-12-20 に、通常のターミナルで main を取り込んだ。衝突はなかった。Claude は、マージのコミットで、テストとリポジトリの検査を実行した。テストは 185 件がすべて成功した。`.github/scripts/test-check-repo.py` は 399 件がすべて成功し、ほかの 4 つの検査は終了コード 0 で終わった。
 
-その後、Claude は、[落とし穴の候補](#pitfall-candidates) を `claude/skills/security-plan/PITFALLS.md` に戻した。項目の数が上限の 50 個だったので、新しい項目は作らず、既存の 7 つの項目と「前提の実測で確認すること」の冒頭の文に追記した。分類が F で「防げない」の 3 行は、ベンダーに報告する種類かを人間に聞いてから戻す。
+その後、Claude は、[落とし穴の候補](#pitfall-candidates) を `claude/skills/security-plan/PITFALLS.md` に戻した。項目の数が上限の 50 個だったので、新しい項目は作らず、既存の 7 つの項目と「前提の実測で確認すること」の冒頭の文に追記した。分類が F で「防げない」の 3 行は、ベンダーに報告する種類ではないことを人間に確認してから、別のコミットで既存の項目に追記した。
 
 <a name="remeasure-codex"></a>
 
@@ -446,6 +446,17 @@ Claude は、スクリプトのコピーから防御を 1 つずつ削除し、�
 - `codex-rs/core/src/tasks/review.rs`: review の子のセッションの作り方
 - `codex-rs/protocol/src/config_types.rs`: `ShellEnvironmentPolicy` の既定値
 - `codex-rs/prompts/src/review_request.rs`: review の依頼文
+
+<a name="graft-value"></a>
+
+## `GIT_GRAFT_FILE` の値の変更
+
+2026-12-20 に、Claude は、スクリプトの定数 `NO_GRAFT_FILE` と、SKILL.md の手動の手順の 3 つのコマンドの値を、`/dev/null` から `/dev/null/none` に変えた（design の D24）。テストの期待値を先に変え、本物の git で警告が出ないことを確認するテスト `test_handed_environment_hides_history_files_without_warnings` を追加した。
+
+| 確認 | 結果 |
+| --- | --- |
+| スクリプトを変える前のテスト | 追加したテストは、標準エラーに graft の非推奨の警告があるという理由で失敗した。値を照合するほかのテストは、値の違いで失敗した |
+| スクリプトを変えた後のテスト | 186 件がすべて成功した |
 
 <a name="pitfall-candidates"></a>
 
