@@ -67,10 +67,15 @@ GITHUB_URL = re.compile(r"(?:git@github\.com:|ssh://git@github\.com/|https://git
 # graft のファイルを使わせないための GIT_GRAFT_FILE の値。存在しえないパスにする。/dev/null は空のファイルとして開けるので、
 # git が graft の非推奨の警告を毎回出す。
 NO_GRAFT_FILE = "/dev/null/none"
+# 置き換えの ref と commit-graph のファイルを使わせないための git の引数（graft のファイルは GIT_GRAFT_FILE で使わせない）。
+HISTORY_ARGS = ("--no-replace-objects", "-c", "core.commitGraph=false")
 # 渡すコマンドの codex review に付ける環境変数。prepare の後に履歴の解釈を変えるファイル（置き換えの ref・graft のファイル・
 # commit-graph のファイル）が増えても、Codex の git に使わせない。
 CODEX_GIT_ENV = (f"GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE={NO_GRAFT_FILE} "
                  "GIT_CONFIG_PARAMETERS=\"'core.commitgraph'='false'\"")
+# 人間に渡す fetch に付ける引数。sandbox の外で動くので、sandbox から書き換えられるサブモジュールの設定を使わせず、symlink に
+# 差し替えられる FETCH_HEAD にも書かせない。
+HANDED_FETCH = "--no-recurse-submodules --no-write-fetch-head"
 # scope: の行は、比べる base を GitHub で確認したか（この印か unconfirmed）で始める。ref の名前は sandbox から決められるので、
 # 行の途中の文では区別させず、名前は json.dumps で引用する（空白に見える文字もエスケープされる）。
 CONFIRMED = "checked on GitHub"
@@ -92,7 +97,10 @@ class Refused(Exception):
 def git(*args, env=None):
     """git を実行し、成功なら出力（行末の改行を 1 つだけ除く）、失敗なら None を返す。UTF-8 で読めなければ止める。
     env を渡したときだけ、その環境で動かす。"""
-    cp = subprocess.run(["git", *args], capture_output=True, env=env)
+    try:
+        cp = subprocess.run(["git", *args], capture_output=True, env=env)
+    except OSError:
+        raise Refused("git could not be started") from None
     if cp.returncode != 0:
         return None
     try:
@@ -213,10 +221,18 @@ def object_type(top, sha):
     return out.decode("utf-8", errors="replace").removesuffix("\n") if code == 0 else None
 
 
-def fetch_base(top, owner, repo, name, sha):
-    """先端のコミットが手元になければ、ref も FETCH_HEAD も書かずに取得する。取得できなければ Refused を出す。"""
+def has_history(top, sha, head):
+    """コミット sha の祖先が、head の履歴に届くまで手元にそろっているか。確認できないときも False を返す（取得し直せばよい）。"""
+    code, _ = run_git(top, [*HISTORY_ARGS, "rev-list", "--quiet", sha, "--not", head, "--"], LOCAL_TIMEOUT,
+                      {**fetch_env(), "GIT_GRAFT_FILE": NO_GRAFT_FILE, "GIT_NO_LAZY_FETCH": "1"})
+    return code == 0
+
+
+def fetch_base(top, head, owner, repo, name, sha):
+    """先端のコミットかその祖先が手元になければ、ref も FETCH_HEAD も書かずに取得する。取得できなければ Refused を出す。"""
     kind = object_type(top, sha)
-    if kind is None:
+    # 途中で切れた取得は、先端だけを手元に残すことがある。
+    if kind is None or (kind == "commit" and not has_history(top, sha, head)):
         # 空の --refmap= がないと、URL と同じ名前の remote の設定で ref が書かれる。
         code, _ = run_git(top, ["fetch", "--no-tags", "--no-recurse-submodules", "--no-auto-maintenance",
                                 "--no-write-fetch-head", "--refmap=", github_url(owner, repo), f"refs/heads/{name}"],
@@ -228,7 +244,7 @@ def fetch_base(top, owner, repo, name, sha):
         raise Refused(f"the tip of {json.dumps(name)} on {owner}/{repo} is not a commit")
     failed = f"could not fetch {json.dumps(name)} from {owner}/{repo}"
     # 取得元は origin にする。SSH の鍵だけがあるターミナルでは、https の URL から非公開のリポジトリを取得できない。
-    command = (f"git -C {sh_quote(top)} fetch --no-tags --no-recurse-submodules origin "
+    command = (f"git -C {sh_quote(top)} fetch --no-tags {HANDED_FETCH} origin "
                f"{sh_quote(f'refs/heads/{name}')}")
     if runnable(command):
         raise Refused(f"{failed}; run this in a normal terminal, then run prepare again: {command}")
@@ -629,8 +645,19 @@ def invisible_agents_files(top):
 
 def history_git(top, *args):
     """置き換えの ref・graft のファイル・commit-graph のファイルを使わずに、履歴と差分を読む git。戻り値は git() と同じ。"""
-    return git("-C", top, "--no-replace-objects", "-c", "core.commitGraph=false", *args,
-               env={**os.environ, "GIT_GRAFT_FILE": NO_GRAFT_FILE})
+    return git("-C", top, *HISTORY_ARGS, *args, env={**os.environ, "GIT_GRAFT_FILE": NO_GRAFT_FILE})
+
+
+def present(path, unchecked):
+    """path があるか（symlink は先を見ない）。調べられなければ、unchecked をメッセージにして Refused を出す。os.path.lexists は、
+    sandbox が読み取りを拒否したファイルも「ない」とみなす。"""
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        raise Refused(unchecked) from None
+    return True
 
 
 def refuse_rewrites(top):
@@ -640,20 +667,22 @@ def refuse_rewrites(top):
     # --git-path info/grafts は、GIT_GRAFT_FILE があるとその値を返すので、共通の git ディレクトリから組み立てる。
     common = git("-C", top, "rev-parse", "--git-common-dir")
     shallow = git("-C", top, "rev-parse", "--is-shallow-repository")
+    unchecked = "cannot check the repository for files that change history or diffs"
     if replaced is None or not common or shallow is None:
-        raise Refused("cannot check the repository for files that change history or diffs")
+        raise Refused(unchecked)
     if replaced:
         raise Refused("the repository has replace refs (refs/replace/); Codex could read replaced objects")
-    if os.path.lexists(os.path.join(top, common, "info", "grafts")):
+    if present(os.path.join(top, common, "info", "grafts"), unchecked):
         raise Refused("the repository has a graft file (info/grafts); Codex could read rewritten parents")
-    if os.path.lexists(os.path.join(top, common, "info", "attributes")):
+    if present(os.path.join(top, common, "info", "attributes"), unchecked):
         raise Refused("the repository has info/attributes; Codex could be shown different diffs")
     if shallow == "true":
-        command = f"git -C {sh_quote(top)} fetch --unshallow"
+        fetch = f"fetch --unshallow {HANDED_FETCH}"
+        command = f"git -C {sh_quote(top)} {fetch}"
         if runnable(command):
             raise Refused("the repository is shallow; run this in a normal terminal, then run prepare again: "
                           f"{command}")
-        raise Refused("the repository is shallow; run git fetch --unshallow in the repository in a normal terminal, "
+        raise Refused(f"the repository is shallow; run git {fetch} in the repository in a normal terminal, "
                       "then run prepare again")
 
 
@@ -681,7 +710,7 @@ def compare(top, base, head, label):
     if changes is None:
         raise Refused(f"cannot list the changes against the merge base with {label} (no common history?)")
     # Codex の依頼文の git diff <SHA> には -- がないので、同じ名前のパスがあると失敗する。
-    if os.path.lexists(os.path.join(top, merge_base)):
+    if present(os.path.join(top, merge_base), f"cannot check for a path named like the merge base {merge_base}"):
         raise Refused(f"a path named like the merge base {merge_base} is at the top of the work tree; "
                       "Codex could not run git diff on it")
     return int(ahead), merge_base, changes
@@ -697,7 +726,7 @@ def codex_review_base(top, value):
 
 def confirmed_review(top, head, owner, repo, name, tip):
     """GitHub で確認した default branch の先端と比べる（確認済み）。手元の refs は、注記のほかには使わない。"""
-    fetch_base(top, owner, repo, name, tip)
+    fetch_base(top, head, owner, repo, name, tip)
     try:
         local = origin_head(top)
     except Refused:
@@ -733,7 +762,7 @@ def unconfirmed_review(top, head, reason):
     review = codex_review_base(top, ref)
     if ref == tracking:
         refspec = sh_quote(f"+refs/heads/{name}:{tracking}")
-        review = f"git fetch --no-recurse-submodules origin {refspec} && {review}"
+        review = f"git fetch {HANDED_FETCH} origin {refspec} && {review}"
     return (review, f"{prefix} --base {json.dumps(ref)} (merge base {merge_base} at prepare; the listed changes may "
                     f"differ from what Codex reads; {ahead} commits ahead)", changes)
 

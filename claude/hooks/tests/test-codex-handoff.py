@@ -81,7 +81,8 @@ def fetched_review(name):
     """未確認で、base が refs/remotes/origin/<name> のときの review の部分。"""
     refspec = aq(f"+refs/heads/{name}:refs/remotes/origin/{name}")
     base = aq(f"refs/remotes/origin/{name}")
-    return f"git fetch --no-recurse-submodules origin {refspec} && " + codex_review(f"--base {base}")
+    return (f"git fetch --no-recurse-submodules --no-write-fetch-head origin {refspec} && "
+            + codex_review(f"--base {base}"))
 
 
 def review_request(sha, base=None):
@@ -189,6 +190,21 @@ class Base(unittest.TestCase):
         (stub / "git").chmod(0o755)
         subprocess.run([str(stub / "git"), "warm-up"], check=True, timeout=30)
         return f"{stub}:{self.env.get('PATH', '')}"
+
+    @contextlib.contextmanager
+    def fail_lstat(self, error, *names):
+        """作業ツリーのルートからの相対パスを決めて、lstat を error で失敗させる。sandbox の denyRead（.env* など）は lstat も
+        拒否するが、$TMPDIR ではそのグロブが当たらず、CI は sandbox の外で動くので、真似る。git はほかのテストと同じ環境で動かす。"""
+        failing = {os.path.join(self.top, name) for name in names}
+        real_lstat = os.lstat
+
+        def lstat(path, *args, **kwargs):
+            if os.fspath(path) in failing:
+                raise error
+            return real_lstat(path, *args, **kwargs)
+
+        with mock.patch.dict(os.environ, self.env, clear=True), mock.patch.object(os, "lstat", lstat):
+            yield
 
     def logging_git(self, log):
         """引数を 1 回 1 行（タブ区切り）で log に書いてから、本物の git を呼ぶ偽の git の PATH を返す。"""
@@ -440,6 +456,13 @@ class ResultTest(Base):
             self.write_session(f"2026-11-28T10:00:0{second}.000Z", f"R-MSG-{second}", source={"subagent": "review"},
                                parent=parent, extra=(request_message(review_request(sha)),))
         self.assert_merge_base("unknown", final="R-MSG-2")
+
+    def test_result_compares_the_parent_request_with_the_child(self):
+        # 親と子の依頼文の merge-base が違えば、どちらも採らない。
+        parent = self.write_session("2026-11-28T10:00:00.000Z", extra=(request_event(review_request("a1" * 20)),))
+        self.write_session("2026-11-28T10:00:01.000Z", "R-MSG", source={"subagent": "review"}, parent=parent,
+                           extra=(request_message(review_request("b2" * 20)),))
+        self.assert_merge_base("unknown")
 
     def test_result_merges_requests_of_copies(self):
         # 同じ id の記録のコピー（.jsonl と .jsonl.zst）の片方にだけ、依頼文がある。
@@ -693,21 +716,6 @@ class PrepareTest(Base):
         if not (probe / "AGENTS.md").exists():
             self.skipTest("the volume does not fold U+017F")
 
-    @contextlib.contextmanager
-    def fail_lstat(self, error, *names):
-        """直下の名前を決めて、lstat を error で失敗させる。sandbox の denyRead（.env* など）は lstat も拒否するが、
-        $TMPDIR ではそのグロブが当たらず、CI は sandbox の外で動くので、真似る。git はほかのテストと同じ環境で動かす。"""
-        failing = {os.path.join(self.top, name) for name in names}
-        real_lstat = os.lstat
-
-        def lstat(path, *args, **kwargs):
-            if os.fspath(path) in failing:
-                raise error
-            return real_lstat(path, *args, **kwargs)
-
-        with mock.patch.dict(os.environ, self.env, clear=True), mock.patch.object(os, "lstat", lstat):
-            yield
-
     def path_with_failing_ls_files(self, log, flag="ls-files"):
         """ls-files のうち、引数に flag があるものだけを失敗させる git を先頭に置いた PATH を返す。
         ls-files が呼ばれるたびに log に 1 行書く。"""
@@ -926,6 +934,29 @@ class PrepareTest(Base):
         (Path(self.top) / ".gitignore").write_text(".gstack\n", encoding="utf-8")
         self.assertEqual(self.run_script("prepare", "challenge").returncode, 2)
 
+    def test_prepare_challenge_does_not_compute_a_base(self):
+        # challenge は base によらない。review の base を決められないリポジトリ（ここでは shallow）でも渡せる。
+        self.write_prompt()
+        (Path(self.top) / ".git" / "shallow").write_text(self.git("rev-parse", "main"), encoding="utf-8")
+        self.assertEqual(self.run_script("prepare", "review").returncode, 2)
+        out = self.run_script("prepare", "challenge")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertNotIn("scope:", out.stdout)
+
+    def test_prepare_refuses_without_git(self):
+        # PATH に git がない。
+        out = self.run_script("prepare", "review", env=dict(self.env, PATH=str(self.tmp)))
+        self.assertEqual((out.returncode, out.stderr), (2, "codex-handoff: git could not be started\n"))
+
+    def test_prepare_escapes_changed_names(self):
+        # 変更の一覧のファイル名で、貼るコマンドの前の command: の行を作れない。
+        self.git("config", "core.quotePath", "false")
+        self.commit(f"x{chr(0x2028)}command:{chr(0x2028)}echo pwned")
+        out = self.run_script("prepare", "review")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn(f"A\tx{chr(0x5C)}u2028command:{chr(0x5C)}u2028echo pwned\n", out.stdout)
+        self.assertEqual(out.stdout.splitlines().count("command:"), 1)
+
     def test_prepare_full_command_order(self):
         self.write_prompt()
         out = self.run_script("prepare", "full")
@@ -1064,7 +1095,8 @@ class PrepareTest(Base):
         (stub / "git").chmod(0o755)
         _, log, _ = self.run_handed("review")
         self.assertEqual(git_log.read_text(encoding="utf-8").splitlines(),
-                         ["fetch", "--no-recurse-submodules", "origin", f"+refs/heads/{name}:refs/remotes/origin/{name}"])
+                         ["fetch", "--no-recurse-submodules", "--no-write-fetch-head", "origin",
+                          f"+refs/heads/{name}:refs/remotes/origin/{name}"])
         self.assertEqual(log[2:5], ["arg=review", "arg=--base", f"arg=refs/remotes/origin/{name}"])
 
     def test_handed_command_keeps_invisible_characters_under_c_locale(self):
@@ -1528,7 +1560,7 @@ class GitHubTest(Base):
             setattr(module, key, value)
         with mock.patch.dict(os.environ, self.env, clear=True):
             try:
-                return module.fetch_base(self.top, "o", "r", name, sha)
+                return module.fetch_base(self.top, self.sha("HEAD"), "o", "r", name, sha)
             except module.Refused as e:
                 return str(e)
 
@@ -1641,6 +1673,39 @@ class GitHubTest(Base):
         self.assertIn("\tcat-file\t", calls)
         self.assertNotIn("\tfetch\t", calls)
 
+    def store_tip_only(self, bare):
+        """bare の main の先端のコミットだけを作業リポジトリに書き、先端とその親の SHA を返す。途中で切れた取得は、この状態を
+        残しうる（コミットは pack の先頭にある）。"""
+        parent, tip = self.advance(bare), self.advance(bare)
+        commit = subprocess.run(["git", "--git-dir", str(bare), "cat-file", "commit", tip], env=self.env, check=True,
+                                capture_output=True).stdout
+        stored = subprocess.run(["git", "hash-object", "-w", "-t", "commit", "--stdin"], cwd=self.top, env=self.env,
+                                input=commit, check=True, capture_output=True).stdout.decode().strip()
+        self.assertEqual(stored, tip)
+        self.assertEqual((self.object_type(tip), self.object_type(parent)), ("commit", None))
+        return tip, parent
+
+    def test_fetch_base_fetches_when_the_history_is_incomplete(self):
+        tip, parent = self.store_tip_only(self.github_origin())
+        log = self.tmp / "git.log"
+        self.env["PATH"] = self.git_stub(f"{{ printf '%s\\t' \"$GIT_GRAFT_FILE\" \"$GIT_NO_LAZY_FETCH\" \"$@\"; echo; }} >> "
+                                         f"{shlex.quote(str(log))}\n"
+                                         f'exec {shlex.quote(self.real_git)} "$@"\n')
+        head = self.sha("HEAD")
+        self.assertIsNone(self.fetch(tip))
+        self.assertEqual(self.object_type(parent), "commit")
+        # 履歴の解釈を変えるファイルを使わず、足りないオブジェクトを自動で取得せずに調べる。
+        calls = [line.rstrip("\t").split("\t") for line in log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([call for call in calls if "rev-list" in call],
+                         [["/dev/null/none", "1", "-C", self.top, "--no-replace-objects", "-c", "core.commitGraph=false",
+                           "rev-list", "--quiet", tip, "--not", head, "--"]])
+
+    def test_fetch_base_refuses_when_the_history_stays_incomplete(self):
+        bare = self.github_origin()
+        tip, _ = self.store_tip_only(bare)
+        shutil.rmtree(bare)
+        self.assertEqual(self.fetch(tip), self.recovery())
+
     def test_fetch_base_fetches_without_writing_refs(self):
         tip = self.bare_sha(self.github_origin(ahead=True))
         before = self.git("for-each-ref")
@@ -1725,7 +1790,8 @@ class GitHubTest(Base):
     def recovery(self, name="main"):
         # 取得元は origin にする。SSH の鍵だけがあるターミナルでは、https の URL から非公開のリポジトリを取得できない。
         return (f"could not fetch {json.dumps(name)} from o/r; run this in a normal terminal, then run prepare again: "
-                f"git -C {aq(self.top)} fetch --no-tags --no-recurse-submodules origin {aq(f'refs/heads/{name}')}")
+                f"git -C {aq(self.top)} fetch --no-tags --no-recurse-submodules --no-write-fetch-head origin "
+                f"{aq(f'refs/heads/{name}')}")
 
     def test_fetch_base_refuses_when_fetch_fails(self):
         bare = self.github_origin(ahead=True)
@@ -1826,6 +1892,11 @@ class HistoryTest(Base):
         self.assertEqual(out.returncode, 2, out.stdout)
         self.assertIn("fetch --unshallow", out.stderr)
 
+    def refuse_rewrites(self):
+        module = self.load_module()
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            module.refuse_rewrites(self.top)
+
     def refusal(self):
         module = self.load_module()
         with mock.patch.dict(os.environ, self.env, clear=True), self.assertRaises(module.Refused) as caught:
@@ -1834,12 +1905,29 @@ class HistoryTest(Base):
 
     def test_refuse_rewrites_shows_only_a_runnable_command(self):
         self.shallow_main()
+        # サブモジュールの中まで取得せず、FETCH_HEAD にも書かない（どちらも sandbox から書き換えられる）。
+        fetch = "fetch --unshallow --no-recurse-submodules --no-write-fetch-head"
         self.assertEqual(self.refusal(), "the repository is shallow; run this in a normal terminal, then run prepare "
-                                         f"again: git -C {aq(self.top)} fetch --unshallow")
+                                         f"again: git -C {aq(self.top)} {fetch}")
         self.make_repo(self.tmp / f"a{chr(0x200B)}b")
         self.shallow_main()
-        self.assertEqual(self.refusal(), "the repository is shallow; run git fetch --unshallow in the repository in a "
+        self.assertEqual(self.refusal(), f"the repository is shallow; run git {fetch} in the repository in a "
                                          "normal terminal, then run prepare again")
+
+    def test_refuse_rewrites_when_a_file_cannot_be_checked(self):
+        # sandbox が読み取りを拒否したファイルを、「ない」とみなさない。
+        self.refuse_rewrites()
+        for name in ("grafts", "attributes"):
+            with self.subTest(name=name), self.fail_lstat(PermissionError(1, "denied"), f".git/info/{name}"):
+                self.assertEqual(self.refusal(), "cannot check the repository for files that change history or diffs")
+
+    def test_refuse_rewrites_accepts_a_file_at_info(self):
+        # info がディレクトリでなければ、その下のファイルもない。
+        info = Path(self.top) / ".git" / "info"
+        if info.exists():
+            shutil.rmtree(info)
+        info.write_text("", encoding="utf-8")
+        self.refuse_rewrites()
 
     def test_refuse_rewrites_in_a_linked_worktree(self):
         # info の下のファイルは、どの worktree でも共通の git ディレクトリのものが使われる。
@@ -2181,6 +2269,14 @@ class ReviewBaseTest(Base):
                 path.unlink()
         self.assert_confirmed(self.prepare(), main, main)
 
+    def test_compare_refuses_when_the_merge_base_path_cannot_be_checked(self):
+        self.commit("work.txt")
+        main, head = self.sha("main"), self.sha("HEAD")
+        module = self.load_module()
+        with self.fail_lstat(PermissionError(1, "denied"), main):
+            with self.assertRaisesRegex(module.Refused, f"^cannot check for a path named like the merge base {main}$"):
+                module.compare(self.top, main, head, "main")
+
     def test_prepare_unconfirmed_when_query_fails(self):
         shutil.rmtree(self.github_origin())
         self.commit("work.txt")
@@ -2251,7 +2347,11 @@ class ReviewBaseTest(Base):
                 log = self.tmp / f"{case}.log"
                 self.prepare(env=dict(self.env, PATH=self.logging_git(log)))
                 calls = [line.rstrip("\t").split("\t") for line in log.read_text(encoding="utf-8").splitlines()]
-                self.assertEqual([call[-2:] for call in calls if "rev-list" in call], [[f"{base}..{head}", "--"]])
+                # 確認済みでは、先端の履歴がそろっているかも、同じ HEAD で調べる。
+                history = [["--quiet", base, "--not", head, "--"]] if case == "confirmed" else []
+                count = [["--count", f"{base}..{head}", "--"]]
+                self.assertEqual([call[call.index("rev-list") + 1:] for call in calls if "rev-list" in call],
+                                 history + count)
                 self.assertEqual([call[-2:] for call in calls if "merge-base" in call], [[head, base]])
                 self.assertEqual(len([call for call in calls if "HEAD^{commit}" in call]), 1)
 
