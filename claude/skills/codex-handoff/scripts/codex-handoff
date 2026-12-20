@@ -70,6 +70,9 @@ NO_GRAFT_FILE = "/dev/null"
 # commit-graph のファイル）が増えても、Codex の git に使わせない。
 CODEX_GIT_ENV = (f"GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE={NO_GRAFT_FILE} "
                  "GIT_CONFIG_PARAMETERS=\"'core.commitgraph'='false'\"")
+# scope: の行は、比べる base を GitHub で確認したか（この印か unconfirmed）で始める。ref の名前は sandbox から決められるので、
+# 行の途中の文では区別させず、名前は json.dumps で引用する（空白に見える文字もエスケープされる）。
+CONFIRMED = "checked on GitHub"
 ORIGIN_REFS = "refs/remotes/origin/"
 # Codex（0.178.0 の prompts/src/review_request.rs）が作る review の依頼文。全体が一致するときだけ読む。
 REVIEW_REQUEST = re.compile(
@@ -200,8 +203,10 @@ def query_default_branch(owner, repo):
 
 
 def object_type(top, sha):
-    """手元のオブジェクトの種類を返す。なければ None。"""
-    code, out = run_git(top, ["--no-replace-objects", "cat-file", "-t", sha], LOCAL_TIMEOUT, fetch_env())
+    """手元のオブジェクトの種類を返す。なければ None。部分クローンの git は足りないオブジェクトを自動で取得するので、禁止する
+    （取得は fetch_base が、長い制限時間で行う）。"""
+    code, out = run_git(top, ["--no-replace-objects", "cat-file", "-t", sha], LOCAL_TIMEOUT,
+                        {**fetch_env(), "GIT_NO_LAZY_FETCH": "1"})
     if code is None:
         raise Refused(f"could not check the object {sha} in time; run prepare again")
     return out.decode("utf-8", errors="replace").removesuffix("\n") if code == 0 else None
@@ -219,14 +224,15 @@ def fetch_base(top, owner, repo, name, sha):
     if kind == "commit":
         return
     if kind is not None:
-        raise Refused(f"the tip of {name} on {owner}/{repo} is not a commit")
-    failed = f"could not fetch {name} from {owner}/{repo}"
-    command = (f"git -C {sh_quote(top)} fetch --no-tags --no-recurse-submodules {github_url(owner, repo)} "
+        raise Refused(f"the tip of {json.dumps(name)} on {owner}/{repo} is not a commit")
+    failed = f"could not fetch {json.dumps(name)} from {owner}/{repo}"
+    # 取得元は origin にする。SSH の鍵だけがあるターミナルでは、https の URL から非公開のリポジトリを取得できない。
+    command = (f"git -C {sh_quote(top)} fetch --no-tags --no-recurse-submodules origin "
                f"{sh_quote(f'refs/heads/{name}')}")
     if runnable(command):
         raise Refused(f"{failed}; run this in a normal terminal, then run prepare again: {command}")
-    raise Refused(f"{failed}; the command has characters that cannot be shown, so fetch refs/heads/{name} from "
-                  f"{github_url(owner, repo)} in a normal terminal, then run prepare again")
+    raise Refused(f"{failed}; the command has characters that cannot be shown, so fetch "
+                  f"{json.dumps(f'refs/heads/{name}')} from origin in a normal terminal, then run prepare again")
 
 
 def breaks_lines(text):
@@ -288,11 +294,11 @@ def warn_unreadable(bad_lines, unidentified):
 
 
 def parse_review_request(text):
-    """Codex が作った review の依頼文なら、("base", merge-base の SHA) か ("uncommitted",) を返す。ほかの文は None。"""
+    """Codex が作った review の依頼文なら、merge-base の SHA か "uncommitted" を返す。ほかの文は None。"""
     if text == UNCOMMITTED_REQUEST:
-        return ("uncommitted",)
+        return "uncommitted"
     m = REVIEW_REQUEST.fullmatch(text)
-    return ("base", m.group("sha")) if m else None
+    return m.group("sha") if m else None
 
 
 def user_texts(item, payload):
@@ -308,15 +314,6 @@ def user_texts(item, payload):
         return []
     return [part["text"] for part in (content if isinstance(content, list) else [])
             if isinstance(part, dict) and part.get("type") == kind and isinstance(part.get("text"), str)]
-
-
-def merge_base_used(requests):
-    """1 つの review の回の依頼文から、Codex が使った merge-base を決める。依頼文がないか、食い違えば "unknown"。"""
-    found = set(requests)
-    if len(found) != 1:
-        return "unknown"
-    kind, *sha = found.pop()
-    return sha[0] if kind == "base" else "uncommitted"
 
 
 def read_record(path):
@@ -381,8 +378,8 @@ def load_runs(home, toplevel, branch):
     （source が exec でないもの）とほかの subagent は数えない。同じ id の記録の写し（.jsonl と .jsonl.zst）は
     1 件と数え、メタデータはリポジトリとブランチのそろった写しから、最終メッセージは本文のある写しから取る。
 
-    review の回には、Codex が使った merge-base（merge_base_used）も付ける。子のない回の依頼文は使わない。challenge の
-    依頼文には作業ツリーのファイルの中身が入り、review の依頼文と同じ文にもなりうる。
+    review の回には、依頼文から読んだ merge-base も付ける。依頼文がないか、食い違えば "unknown"。子のない回の依頼文は
+    使わない。challenge の依頼文には作業ツリーのファイルの中身が入り、review の依頼文と同じ文にもなりうる。
     """
     by_id, bad_lines, unidentified = {}, 0, 0
     # 保存の途中やバックアップのファイル（.jsonl.tmp など）は読まない。
@@ -424,7 +421,8 @@ def load_runs(home, toplevel, branch):
             "message": message,
         }
         if kind == "review":
-            run["merge_base"] = merge_base_used(request for member in group for request in member["requests"])
+            found = {request for member in group for request in member["requests"]}
+            run["merge_base"] = found.pop() if len(found) == 1 else "unknown"
         runs.append(run)
     # 文字列ではなく時刻で並べる（オフセットの違う時刻が混ざっても順序を保つ）。
     runs.sort(key=lambda run: (parse_time(run["timestamp"]) or EARLIEST, run["timestamp"]))
@@ -668,14 +666,16 @@ def origin_head(top):
 def compare(top, base, head, label):
     """base（SHA か完全な ref 名）より先のコミットの数、merge-base、merge-base から作業ツリーまでの変更の一覧を返す。
     先のコミットがなければ (0, None, None)。label は、メッセージに出す base の名前。"""
-    ahead = history_git(top, "rev-list", "--count", f"{base}..{head}")
+    # -- がないと、範囲と同じ名前のパスがあるときに失敗する。
+    ahead = history_git(top, "rev-list", "--count", f"{base}..{head}", "--")
     if ahead is None or not ahead.isdigit():
         raise Refused(f"cannot count the commits ahead of {label}")
     if int(ahead) == 0:
         return 0, None, None
     # --base の Codex が読む範囲を確認できないとき（共通の祖先がないなど）は渡さない。diff.relative の設定と
-    # 実行した場所によらず、リポジトリ全体の変更を出す。
-    merge_base = history_git(top, "merge-base", base, head)
+    # 実行した場所によらず、リポジトリ全体の変更を出す。merge-base が 2 つ以上あると、git merge-base が出すものは引数の順で
+    # 変わりうるので、Codex と同じく HEAD を先に渡す。
+    merge_base = history_git(top, "merge-base", head, base)
     changes = history_git(top, "diff", "--no-relative", "--name-status", merge_base, "--") if merge_base else None
     if changes is None:
         raise Refused(f"cannot list the changes against the merge base with {label} (no common history?)")
@@ -690,7 +690,7 @@ def codex_review_base(top, value):
     """value と比べる codex review。Codex は、value の上流（@{upstream}）を解決できて、それが先に進んでいれば、上流と比べる。
     普通の追跡の設定では、SHA と完全な ref 名の上流は解決できない。"""
     if git("-C", top, "rev-parse", "--abbrev-ref", "--symbolic-full-name", f"{value}@{{upstream}}") is not None:
-        raise Refused(f"an upstream is configured for {value}; Codex could compare with it instead")
+        raise Refused(f"an upstream is configured for {json.dumps(value)}; Codex could compare with it instead")
     return f"{CODEX_GIT_ENV} codex review --base {sh_quote(value)} {RO}"
 
 
@@ -701,20 +701,21 @@ def confirmed_review(top, head, owner, repo, name, tip):
         local = origin_head(top)
     except Refused:
         local = None
-    note = f"; local origin/HEAD points to {local}" if local not in (None, name) else ""
-    label = f"{owner}/{repo} {name} at {tip}"
+    note = f"; local origin/HEAD points to {json.dumps(local)}" if local not in (None, name) else ""
+    label = f"{owner}/{repo} {json.dumps(name)} at {tip}"
     ahead, merge_base, changes = compare(top, tip, head, label)
     if not ahead:
         return (f"{CODEX_GIT_ENV} codex review --uncommitted {RO}",
-                f"--uncommitted (no commits ahead of {label}, checked on GitHub{note})", None)
+                f"{CONFIRMED}: --uncommitted (no commits ahead of {label}{note})", None)
     return (codex_review_base(top, merge_base),
-            f"--base {merge_base} (merge base with {label}, checked on GitHub; {ahead} commits ahead{note})", changes)
+            f"{CONFIRMED}: --base {merge_base} (merge base with {label}; {ahead} commits ahead{note})", changes)
 
 
 def unconfirmed_review(top, head, reason):
     """手元の refs で決めた base と比べる（未確認）。手元の base が古いとマージ済みの変更まで読むので、remote-tracking ref なら
     渡すコマンドの中で取り直す。そのため、出す変更の一覧は、Codex が読む範囲とずれうる。"""
     uncommitted = f"{CODEX_GIT_ENV} codex review --uncommitted {RO}"
+    prefix = f"unconfirmed ({reason}):"
     name = origin_head(top) or "main"
     if breaks_lines(name):
         raise Refused("the default branch name contains a control character")
@@ -723,16 +724,16 @@ def unconfirmed_review(top, head, reason):
     ref = next((ref for ref in (tracking, f"refs/heads/{name}")
                 if git("-C", top, "rev-parse", "--verify", "--quiet", ref)), None)
     if ref is None:
-        return (uncommitted, f"--uncommitted (unconfirmed: {reason}; default branch not found; committed changes are "
-                             "not reviewed)", None)
-    ahead, merge_base, changes = compare(top, ref, head, ref)
+        return (uncommitted, f"{prefix} --uncommitted (default branch not found; committed changes are not reviewed)",
+                None)
+    ahead, merge_base, changes = compare(top, ref, head, json.dumps(ref))
     if not ahead:
-        return uncommitted, f"--uncommitted (unconfirmed: {reason}; no commits ahead of {ref})", None
+        return uncommitted, f"{prefix} --uncommitted (no commits ahead of {json.dumps(ref)})", None
     review = codex_review_base(top, ref)
     if ref == tracking:
         refspec = sh_quote(f"+refs/heads/{name}:{tracking}")
         review = f"git fetch --no-recurse-submodules origin {refspec} && {review}"
-    return (review, f"--base {ref} (unconfirmed: {reason}; merge base {merge_base} at prepare; the listed changes may "
+    return (review, f"{prefix} --base {json.dumps(ref)} (merge base {merge_base} at prepare; the listed changes may "
                     f"differ from what Codex reads; {ahead} commits ahead)", changes)
 
 
@@ -769,10 +770,6 @@ def cmd_prepare(ctx, mode, over_limit):
         raise Refused("the repository path, branch name or home directory contains a control character")
     prompt = Path(top) / PROMPT
     text = read_prompt(prompt) if "challenge" in markers else None
-    # 未追跡のディレクトリも中のファイルごとに出す（設定の status.showUntrackedFiles より優先する）。
-    status = git("-C", top, "status", "--short", "--untracked-files=all")
-    if status is None:
-        raise Refused("git status failed; check the repository before handing over Codex")
     runs, bad_lines, unidentified = load_runs(codex_home(), top, ctx["branch"])
     count, adds = len(runs), len(markers)
     if not over_limit and (count + adds > LIMIT or unidentified):
@@ -784,6 +781,12 @@ def cmd_prepare(ctx, mode, over_limit):
         print("Ask the user before running more. Nothing was prepared.")
         warn_unreadable(bad_lines, unidentified)
         return 3
+    review, scope, changes = review_command(top) if "review" in markers else (None, None, None)
+    # 作業ツリーは、GitHub への問い合わせと取得の後に調べる（待つ間に増えたファイルも出す）。未追跡のディレクトリも、中の
+    # ファイルごとに出す（設定の status.showUntrackedFiles より優先する）。
+    status = git("-C", top, "status", "--short", "--untracked-files=all")
+    if status is None:
+        raise Refused("git status failed; check the repository before handing over Codex")
     # Codex が読むのに git の差分に出ない AGENTS ファイル。回数の判定の後、state を書く前に調べ、調べられなければ止める。
     agents = invisible_agents_files(top)
     # prepare ごとに目印の場所を変え、前に渡したコマンド（履歴からの再実行も）の目印を次の wait が読まないようにする。
@@ -795,7 +798,6 @@ def cmd_prepare(ctx, mode, over_limit):
     lines = [f"mode: {mode} (codex runs on this branch: {count} -> {count + adds} of {LIMIT})", f"nonce: {nonce}"]
     pieces = []
     if "review" in markers:
-        review, scope, changes = review_command(top)
         pieces.append(f'{cd}{review}; builtin echo "exit=$?" > {quoted["review"]}')
         lines.append(f"scope: {visible(scope)}")
         if changes is not None:
