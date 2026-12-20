@@ -434,6 +434,7 @@ class ExecuteTests(Base):
         self.caches = self.root / "caches"
         self.caches.mkdir()
         for name, value in (("user_home", lambda: self.home), ("private_root", lambda: self.caches),
+                            ("verify_not_default_branch", lambda d, control: None),
                             ("verify_base_on_remote", lambda d, base, control=None: None)):
             patcher = mock.patch.object(policy, name, value)
             patcher.start()
@@ -469,6 +470,8 @@ class PushBase(Base):
         self.other = self.root / "other.git"
         for bare in (self.dest, self.other):
             subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
+        # git init --bare の HEAD は、実行する環境の init.defaultBranch で変わるので固定する。
+        local_git(self.dest, "symbolic-ref", "HEAD", "refs/heads/main")
         # GitHub と同じく、コミットだけの取得（--filter）に応じる。
         local_git(self.dest, "config", "uploadpack.allowFilter", "true")
         self.caches = self.root / "caches"
@@ -612,8 +615,8 @@ class RealPushTests(PushBase):
         self.assertFalse(has_ref(self.dest, "refs/heads/feature/demo"))
 
 
-class BaseCheckTests(PushBase):
-    """push の前に、レビューの範囲の base が GitHub（ここでは dest）にあることを確かめる。"""
+class RemoteCheckBase(PushBase):
+    """承認の記録を書いて execute() を動かす補助。push の前の確認のテストが使う。"""
 
     def setUp(self):
         super().setUp()
@@ -632,6 +635,9 @@ class BaseCheckTests(PushBase):
         d = self.evaluate()
         policy.write_approval(self.home, {"version": 1, "git_common_dir": d.common, "github": d.slug,
                                           "branch": d.branch, "head": d.sha, "base": base})
+        return self.execute_here()
+
+    def execute_here(self):
         real_evaluate = policy.evaluate
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.object(policy, "evaluate", lambda cwd: real_evaluate(cwd, self.config)), \
@@ -644,6 +650,10 @@ class BaseCheckTests(PushBase):
             finally:
                 os.chdir(cwd)
         return rc, out.getvalue() + err.getvalue()
+
+
+class BaseCheckTests(RemoteCheckBase):
+    """push の前に、レビューの範囲の base が GitHub（ここでは dest）にあることを確かめる。"""
 
     def test_base_on_the_remote_default_branch_pushes(self):
         self.publish(self.init)
@@ -705,6 +715,180 @@ class BaseCheckTests(PushBase):
         policy.verify_base_on_remote(self.evaluate(), self.init)
         self.assertEqual(snapshot(), before)
         self.assertEqual(list(self.caches.iterdir()), [])
+
+    def test_base_check_reports_an_unreadable_remote(self):
+        # execute() では既定のブランチの確認が先に失敗するので、base の確認を直接呼ぶ。
+        self.publish(self.init)
+        with mock.patch.object(policy, "remote_url", lambda slug: str(self.root / "missing.git")):
+            with self.assertRaises(policy.RemoteError):
+                policy.verify_base_on_remote(self.evaluate(), self.init)
+
+
+class DefaultBranchTests(RemoteCheckBase):
+    """push の前に GitHub（ここでは dest）の既定のブランチを読み、送り先がそのブランチなら push しない。"""
+
+    UNDETERMINED = "cannot determine the default branch on GitHub"
+    SHA = "0123456789abcdef0123456789abcdef01234567"
+
+    def set_default(self, ref):
+        local_git(self.dest, "symbolic-ref", "HEAD", ref)
+
+    def dest_refs(self):
+        return local_git(self.dest, "for-each-ref", "--format=%(refname) %(objectname)")
+
+    def assert_not_pushed(self, result, before, code, text):
+        rc, output = result
+        self.assertEqual(rc, code, output)
+        self.assertIn(text, output)
+        self.assertEqual(self.dest_refs(), before)
+
+    @contextlib.contextmanager
+    def patched_run(self, ls_remote=None):
+        """run の呼び出しを（引数, control）で記録する。ls_remote を渡すと、ls-remote だけをその結果か例外にする。"""
+        calls = []
+        real_run = policy.run
+
+        def fake(cwd, *args, **kwargs):
+            calls.append((args, kwargs.get("control")))
+            if ls_remote is not None and "ls-remote" in args:
+                if isinstance(ls_remote, BaseException):
+                    raise ls_remote
+                return ls_remote
+            return real_run(cwd, *args, **kwargs)
+
+        with mock.patch.object(policy, "run", fake):
+            yield calls
+
+    def test_default_branch_on_the_remote_is_denied(self):
+        self.publish(self.init, "refs/heads/feature/demo")
+        self.set_default("refs/heads/feature/demo")
+        self.commit("feature")
+        before = self.dest_refs()
+        self.assert_not_pushed(self.approve_and_execute(self.init), before, policy.EXIT_DENIED,
+                               "DENIED: protected destination branch: feature/demo (the default branch on GitHub)")
+
+    def test_default_branch_match_ignores_case(self):
+        # Develop は作業リポジトリだけに、develop は dest だけに作る。大文字・小文字を区別しないボリュームのため。
+        self.publish(self.init, "refs/heads/develop")
+        self.set_default("refs/heads/develop")
+        local_git(self.repo, "switch", "-q", "-c", "Develop")
+        self.commit("feature")
+        before = self.dest_refs()
+        self.assert_not_pushed(self.approve_and_execute(self.init), before, policy.EXIT_DENIED,
+                               "DENIED: protected destination branch: Develop (the default branch on GitHub)")
+
+    def test_undetermined_default_branch_is_denied(self):
+        self.publish(self.init)
+        self.commit("feature")
+        for name, setup in (("missing", lambda: self.set_default("refs/heads/missing")),
+                            ("detached", lambda: local_git(self.dest, "update-ref", "--no-deref", "HEAD", self.init))):
+            with self.subTest(name):
+                setup()
+                before = self.dest_refs()
+                self.assert_not_pushed(self.approve_and_execute(self.init), before, policy.EXIT_DENIED,
+                                       "DENIED: " + self.UNDETERMINED)
+
+    def test_only_one_symref_line_for_head_is_accepted(self):
+        sha = self.SHA
+        blocked = [
+            b"",
+            f"{sha}\tHEAD\n".encode(),
+            b"ref: refs/heads/a\tHEAD\nref: refs/heads/b\tHEAD\n",
+            b"ref: refs/heads/a\tHEAD\nref: refs/heads/a\tHEAD\n",
+            b"ref: refs/heads/a\tHEAD\nref: refs/tags/a\tHEAD\n",
+            b"ref: refs/heads/a\trefs/heads/x/HEAD\n",
+            b"ref: refs/tags/a\tHEAD\n",
+            b"ref: refs/heads/\tHEAD\n",
+            b"ref: refs/heads/a HEAD\n",
+            b"ref: refs/heads/a\tb\tHEAD\n",
+            b"ref: refs/heads/a\tHEAD\r\n",
+            b"ref: refs/heads/\xff\tHEAD\n",
+        ]
+        for raw in blocked:
+            with self.subTest(raw=raw):
+                with self.assertRaises(policy.PolicyError) as cm:
+                    policy.parse_default_branch(raw)
+                self.assertEqual(str(cm.exception), self.UNDETERMINED)
+        readable = [
+            (f"ref: refs/heads/a\tHEAD\n{sha}\tHEAD\n{sha}\trefs/heads/x/HEAD\n".encode(), "a"),
+            (b"ref: refs/heads/x/HEAD\tHEAD\n", "x/HEAD"),
+            ("ref: refs/heads/開発\tHEAD\n".encode(), "開発"),
+        ]
+        for raw, name in readable:
+            with self.subTest(raw=raw):
+                self.assertEqual(policy.parse_default_branch(raw), name)
+
+    def test_default_branch_read_failure_stops_the_push(self):
+        self.publish(self.init)
+        self.commit("feature")
+        well_formed = subprocess.CompletedProcess([], 128, b"ref: refs/heads/main\tHEAD\n", b"")
+        for effect in (subprocess.TimeoutExpired("git", 1), OSError("cannot run git"), well_formed):
+            with self.subTest(type(effect).__name__):
+                before = self.dest_refs()
+                with self.patched_run(ls_remote=effect):
+                    result = self.approve_and_execute(self.init)
+                self.assert_not_pushed(result, before, policy.EXIT_FAILED, policy.REMOTE_UNREADABLE)
+
+    def test_default_branch_is_read_before_the_base(self):
+        self.publish(self.init)
+        self.commit("feature")
+        with self.patched_run() as calls:
+            rc, output = self.approve_and_execute(self.init)
+        self.assertEqual(rc, 0, output)
+
+        def only(predicate):
+            found = [i for i, (args, _) in enumerate(calls) if predicate(args)]
+            self.assertEqual(len(found), 1, calls)
+            return found[0]
+
+        url = str(self.dest)
+        ls_remote = only(lambda args: "ls-remote" in args)
+        fetch = only(lambda args: "fetch" in args)
+        push = only(lambda args: "push" in args)
+        self.assertLess(ls_remote, fetch)
+        self.assertLess(fetch, push)
+        controls = {calls[i][1] for i in (ls_remote, fetch, push)}
+        self.assertEqual(len(controls), 1, calls)
+        self.assertIsNotNone(controls.pop())
+        self.assertEqual(calls[ls_remote][0], ("ls-remote", "--symref", "--", url, "HEAD"))
+        self.assertEqual(calls[only(lambda args: args[:2] == ("config", "remote.check.url"))][0][2], url)
+        self.assertIn(url, calls[push][0])
+
+    def test_default_branch_is_not_read_without_approval(self):
+        self.publish(self.init)
+        self.commit("feature")
+        for name, text in (("no approval", policy.NO_APPROVAL), ("main", "protected destination branch: main")):
+            with self.subTest(name):
+                if name == "main":
+                    local_git(self.repo, "switch", "-q", "-c", "main")
+                with self.patched_run() as calls:
+                    rc, output = self.execute_here()
+                self.assertEqual(rc, policy.EXIT_DENIED, output)
+                self.assertIn(text, output)
+                self.assertFalse([args for args, _ in calls if "ls-remote" in args])
+
+    def test_default_branch_comes_from_the_remote(self):
+        # 作業リポジトリの origin/HEAD は sandbox から書けるので、送り先の判定に使わない。
+        self.publish(self.init)
+        local_git(self.repo, "update-ref", "refs/remotes/origin/feature/demo", self.init)
+        local_git(self.repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/feature/demo")
+        head = self.commit("feature")
+        rc, output = self.approve_and_execute(self.init)
+        self.assertEqual(rc, 0, output)
+        self.assertEqual(local_git(self.dest, "rev-parse", "refs/heads/feature/demo"), head)
+
+    def test_similar_names_are_pushed(self):
+        self.publish(self.init, "refs/heads/x/HEAD")
+        # 送り先が既定のブランチの名前で終わる・始まる、既定のブランチが送り先の名前で終わる、の 3 通り。
+        for default, branch in (("develop", "feature/develop"), ("develop", "develop-2"), ("feature/develop", "develop")):
+            with self.subTest(default=default, branch=branch):
+                self.publish(self.init, f"refs/heads/{default}")
+                self.set_default(f"refs/heads/{default}")
+                local_git(self.repo, "switch", "-q", "-c", branch, self.init)
+                head = self.commit(branch)
+                rc, output = self.approve_and_execute(self.init)
+                self.assertEqual(rc, 0, output)
+                self.assertEqual(local_git(self.dest, "rev-parse", f"refs/heads/{branch}"), head)
 
 
 class ApprovalTests(Base):

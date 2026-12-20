@@ -38,9 +38,11 @@ PATTERN = re.compile(r"[A-Za-z0-9*][A-Za-z0-9._/*-]*\Z")
 HEADS = "refs/heads/"
 TRANSPORT = "ssh"
 PUSH_TIMEOUT = 600
-# base の確認と push で SSH の接続を 1 本にまとめ、1Password の承認を 1 回にする。push の後に閉じる。
+# 既定のブランチの確認・base の確認・push で SSH の接続を 1 本にまとめ、1Password の承認を 1 回にする。
+# push の後に閉じる。
 CONTROL_PERSIST = 30
 REMOTE_UNREADABLE = "PUSH FAILED: could not read the remote branches"
+DEFAULT_BRANCH_UNDETERMINED = "cannot determine the default branch on GitHub"
 EXIT_FAILED = 1
 EXIT_DENIED = 2
 SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*\Z")
@@ -379,6 +381,42 @@ def approved_base(d: Decision) -> str:
     return record["base"]
 
 
+def parse_default_branch(raw: bytes) -> str:
+    """ls-remote --symref -- <URL> HEAD の出力から、GitHub の既定のブランチの名前を読む。
+
+    git は、最後の要素が HEAD のブランチ（x/HEAD など）の行も出すので、形を限って読む。
+    行と列はバイト列のまま確かめ、名前だけを UTF-8 で読む。
+    """
+    lines = [line for line in raw.split(b"\n") if line.startswith(b"ref: ") and line.endswith(b"\tHEAD")]
+    if len(lines) != 1:
+        raise PolicyError(DEFAULT_BRANCH_UNDETERMINED)
+    fields = lines[0].split(b"\t")
+    prefix = b"ref: " + HEADS.encode("ascii")
+    if len(fields) != 2 or not fields[0].startswith(prefix) or len(fields[0]) == len(prefix):
+        raise PolicyError(DEFAULT_BRANCH_UNDETERMINED)
+    try:
+        return fields[0][len(prefix):].decode("utf-8")
+    except UnicodeDecodeError:
+        raise PolicyError(DEFAULT_BRANCH_UNDETERMINED)
+
+
+def verify_not_default_branch(d: Decision, control: Path) -> None:
+    """送り先のブランチが、GitHub の既定のブランチでないことを確かめる。
+
+    作業リポジトリの origin/HEAD は sandbox から書き換えられるので使わず、push の直前に GitHub から読む。
+    大文字・小文字だけが違う名前も同じブランチとみなす（PROTECTED と同じ）。
+    """
+    try:
+        cp = run(control, "ls-remote", "--symref", "--", remote_url(d.slug), "HEAD",
+                 timeout=PUSH_TIMEOUT, control=control)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        raise RemoteError()
+    if cp.returncode:
+        raise RemoteError()
+    if parse_default_branch(cp.stdout).casefold() == d.branch.casefold():
+        raise PolicyError(f"protected destination branch: {d.branch} (the default branch on GitHub)")
+
+
 def verify_base_on_remote(d: Decision, base: str, control: Path | None = None) -> None:
     """レビューの範囲の base が、GitHub のどれかのブランチから届くことを確かめる。
 
@@ -506,6 +544,7 @@ def execute() -> int:
         return EXIT_FAILED
     try:
         try:
+            verify_not_default_branch(decision, control)
             verify_base_on_remote(decision, base, control)
         except PolicyError as e:
             print("DENIED: " + str(e), file=sys.stderr)
