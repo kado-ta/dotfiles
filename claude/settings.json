@@ -368,20 +368,24 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash",
+        "matcher": "Bash|Monitor",
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/hooks/validate-command.sh"
+            "command": "~/.claude/hooks/validate-command.sh",
+            "timeout": 10,
+            "onFailure": "block"
           }
         ]
       },
       {
-        "matcher": "Bash",
+        "matcher": "Bash|Monitor",
         "hooks": [
           {
             "type": "command",
-            "command": "~/.claude/hooks/protect-main-branch.sh"
+            "command": "~/.claude/hooks/protect-main-branch.sh",
+            "timeout": 30,
+            "onFailure": "block"
           }
         ]
       },

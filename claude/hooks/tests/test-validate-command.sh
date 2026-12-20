@@ -32,6 +32,22 @@ check() {
   fi
 }
 
+# check_input <expected-exit> <hook-input-json> <description>
+# フックの入力の全体を渡す。Bash 以外のツール（Monitor）の入力に使う。
+check_input() {
+  local expected="$1" input="$2" desc="$3"
+  local actual
+  "$BASH" "$HOOK" <<<"$input" >/dev/null 2>&1
+  actual=$?
+  if [ "$actual" = "$expected" ]; then
+    pass=$((pass + 1))
+    echo "PASS [$expected] $desc"
+  else
+    fail=$((fail + 1))
+    echo "FAIL [want $expected, got $actual] $desc"
+  fi
+}
+
 # Ordinary commands pass
 check 0 'git status'
 check 0 'ls -la'
@@ -76,6 +92,12 @@ check 2 '/usr/local/libexec/claude-tf/cc-tf-check x' 'cc-tf-check with an argume
 check 2 'timeout 600 /usr/local/libexec/claude-tf/cc-tf-check' 'cc-tf-check after timeout'
 check 2 '/usr/local/libexec/claude-tf/cc-tf-runner' 'another file in the cc-tf-check directory'
 check 0 '/usr/bin/python3 -B claude/hooks/tests/test-cc-tf-check.py' 'the cc-tf-check tests'
+
+# Monitor（matcher Bash|Monitor）: コマンドは Bash のコマンドと同じに判定する。WebSocket の監視（ws）にはシェルのコマンドがないので通す
+check_input 2 '{"tool_name":"Monitor","tool_input":{"command":"rm -rf /tmp/x","description":"d","timeout_ms":60000}}' 'Monitor: rm -rf'
+check_input 2 '{"tool_name":"Monitor","tool_input":{"command":"psql -h db.prod.example.com","description":"d","timeout_ms":60000}}' 'Monitor: production access'
+check_input 0 '{"tool_name":"Monitor","tool_input":{"command":"git status","description":"d","timeout_ms":60000}}' 'Monitor: ordinary command'
+check_input 0 '{"tool_name":"Monitor","tool_input":{"ws":{"url":"wss://example.com/s"},"description":"d","timeout_ms":60000}}' 'Monitor: WebSocket watch'
 
 # A broken or missing jq blocks every command, because it cannot be inspected (fail closed)
 BROKEN_JQ="$T/broken-jq"
