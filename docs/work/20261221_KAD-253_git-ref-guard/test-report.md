@@ -371,7 +371,7 @@ Step 1 は、もう 1 台の Mac の確認である。人間は、同じコマ�
 
 ## Task 1 の実測
 
-2026-12-21 に、Claude（Task 1 を実装したサブエージェント）が、plan の Task 1 の Step 2・4・5・6 を、Claude の sandbox の中で実行した。git は Homebrew の 2.56.1 と Apple の 2.54.0（Apple Git-157）、bash は `/bin/bash` の 3.2.57 だった。テストのスクリプト（`claude/hooks/tests/test-cc-git-branch-check.sh`）は、第 1 引数にファイルを渡すと、ブランチの検査の代わりにそのファイルをテスト用の設定に登録して動く。Step 7 は、この記録に含めない。
+2026-12-21 に、Claude（Task 1 を実装したサブエージェント）が、plan の Task 1 の Step 2・4・5・6 を、Claude の sandbox の中で実行した。git は Homebrew の 2.56.1 と Apple の 2.54.0（Apple Git-157）、bash は `/bin/bash` の 3.2.57 だった。テストのスクリプト（`claude/hooks/tests/test-cc-git-branch-check.sh`）は、第 1 引数にファイルを渡すと、ブランチの検査の代わりにそのファイルをテスト用の設定に登録して動く。Step 7 は、別の Claude（サブエージェントに実装を任せたセッション）が実行した。結果は、このセクションの「Step 7」にある。
 
 Step 2（実装の前のテスト）:
 
@@ -536,6 +536,12 @@ Step 6（時間）:
 | 50 コミットの `git rebase --force-rebase main`（2.54.0） | 25.8 秒 | 0.44 秒 |
 
 - テスト用の設定ありの `git commit` の 1 回あたりの時間は、何もしない hook の約 0.22 秒（[影響の確認の実測](#claude-measurements-5)）の 2 倍を超えなかった。
+
+Step 7（履歴の長いリポジトリと KAD-241 の残る形）:
+
+- 2026-12-21 に、Claude（サブエージェントに実装を任せたセッション）が、コミット `fcd8c2c` のブランチの検査で、Claude の sandbox の中で実行した。修正ラウンド 1 は、テストのスクリプトと test-report だけを変え、ブランチの検査を変えていない。git は Homebrew の 2.56.1 だけで、Apple の git では実行していない。
+- 履歴の長いリポジトリ: Claude は、このリポジトリを `$TMPDIR` にローカルの clone で作り、origin の URL を `ssh://example.invalid/dotfiles.git` に変えた。clone のコミットは 1947 個、リモート追跡ブランチは 13 個だった。Claude がテスト用の設定で main に `git commit --allow-empty` を行うと、git は終了コード 128 で終わった。main は変わらず、標準エラーには保護するブランチの文の 1 行目が 1 回出た。かかった時間は 0.20 秒で、plan の上限の 5 秒以内だった。
+- KAD-241 の残る形: Claude は、Linear の KAD-253 のコメントにある形を 26 個のスクリプトにし、同じ clone で `/bin/bash` と `/bin/zsh` で 1 回ずつ、合わせて 52 回実行した。52 回とも、main は変わらず、標準エラーにブランチの検査の 1 行目が出た。形との対応と、確かめていないことは、Linear の KAD-253 のコメントに書いた。
 
 ほかに分かったこと:
 

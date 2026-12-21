@@ -213,7 +213,7 @@ claude --version; command -v git; git --version; /usr/bin/git --version
 - 受け取るもの（Consumes）: Task 0 のシステムの設定のキーと値。
 - 渡すもの（Produces）: `cc-git-branch-check.sh <stage>`。標準入力は reference-transaction の行。終了コードは、通すとき 0、ブロックするとき 1。標準出力には何も出さず、ブロックするときだけ、標準エラーに文の全体を 1 回の `printf` で出す。テストは `bash claude/hooks/tests/test-cc-git-branch-check.sh [<ブランチの検査のパス>]` で、`GIT` 環境変数で git を選ぶ（既定は `git`）。
 
-- [ ] **Step 1: `cc-git.gitconfig` とテストを書く**
+- [x] **Step 1: `cc-git.gitconfig` とテストを書く**
 
 `cc-git.gitconfig` は、Task 0 で確認した `[credential]` の `helper` と、[全体の制約](#global-constraints) の登録を、この順に書く。テストは、このファイルからテスト用の設定を作るので、先に書く。
 
@@ -302,13 +302,13 @@ claude --version; command -v git; git --version; /usr/bin/git --version
 - 前提の確認のテスト `non-commit object`: `git update-ref refs/heads/main <ツリーの値>` が終了コード 128 で終わり、main が変わらず、標準エラーにブランチの検査の 1 行目がないことを確認する。ブランチの検査は、git が `prepared` より前にコミット以外の値を拒むことを前提にしているためである（[Claude が決めたこと](#plan-decisions)）。
 - 環境のテスト `child git environment`: 直接起動で、PATH の先頭の偽の `git` が、起動のたびに引数と環境を記録してから本物の git に渡す。環境に `GIT_CONFIG` を設定して main の行を渡し、記録のすべての起動に `GIT_NO_LAZY_FETCH=1`・`GIT_NO_REPLACE_OBJECTS=1`・`GIT_GRAFT_FILE=/dev/null/none` があり、`config` の起動に `GIT_CONFIG` がないことを確認する。
 
-- [ ] **Step 2: 実装の前にテストを動かす**
+- [x] **Step 2: 実装の前にテストを動かす**
 
 実行（Run）: `bash claude/hooks/tests/test-cc-git-branch-check.sh "$TMPDIR/stub-pass.sh"`（`/bin/cat >/dev/null; exit 0` だけのファイル）と、`"$TMPDIR/stub-block.sh"`（`/bin/cat >/dev/null; [ "${1-}" = prepared ] && exit 1; exit 0` だけのファイル）。
 
 期待する結果（Expected）: どちらの stub でも `SETUP-FAIL` が出ない。`stub-pass.sh` では否定テストがすべて FAIL、効きすぎの確認がすべて PASS になる。`stub-block.sh` では、直接起動しないで git を通す効きすぎの確認がすべて FAIL になる。`non-commit object` は、どちらの stub でも PASS になるので、この期待から除く。テストの名前ごとの結果を test-report に記録する。
 
-- [ ] **Step 3: `cc-git-branch-check.sh` を実装する**
+- [x] **Step 3: `cc-git-branch-check.sh` を実装する**
 
 ブランチの検査は、設計書の [判定の規則](design.md#rules) を実装する。下の「N 行目」は、その表の行を指す。表の 2 行目は形の誤った行、4 行目は新しい値の形の誤り、6 行目は値の変わらない行、7 行目は対象のリポジトリの判定、9 行目はたどれるコミットの判定である。表が決めない部分は、次のとおりにする。
 
@@ -325,13 +325,13 @@ claude --version; command -v git; git --version; /usr/bin/git --version
 - 出す文は 1 つだけにする。8 行目でブロックするときは、判定できないときの文を出す。9 行目と 10 行目でブロックするときは、上の項目のとおりに選ぶ。
 - ブロックするときの文は、1 行目（[全体の制約](#global-constraints)）の後に、設計書の [ブロックするときの文](design.md#message) の項目を英語で書く。判定できないときの文は、ブランチの名前を含まない。
 
-- [ ] **Step 4: テストを動かす**
+- [x] **Step 4: テストを動かす**
 
 実行（Run）: `bash claude/hooks/tests/test-cc-git-branch-check.sh` と `GIT=/usr/bin/git bash claude/hooks/tests/test-cc-git-branch-check.sh`
 
 期待する結果（Expected）: 両方とも `fail=0`。
 
-- [ ] **Step 5: 改変版でテストが失敗することを確認する**
+- [x] **Step 5: 改変版でテストが失敗することを確認する**
 
 次の改変版を `$TMPDIR` に 1 つずつ作り、テストに渡す。どの改変版でも、表の「失敗するはずのテスト」の 1 つ以上が FAIL になることを確認し、FAIL を出したテストの名前を test-report に記録する。
 
@@ -359,7 +359,7 @@ claude --version; command -v git; git --version; /usr/bin/git --version
 | ASCII 以外の名前の規則を、`refs/heads/` で始まる名前だけに当てる | `non-ASCII three-part name` |
 | ASCII 以外の名前の規則で、`/` の数を見ない | `non-ASCII deeper name` |
 
-- [ ] **Step 6: 大きな入力の時間を計測する**
+- [x] **Step 6: 大きな入力の時間を計測する**
 
 直接起動で、保護するブランチでない ref の行を 10,000 行、標準入力に渡す。計測した時間を test-report に記録する。期待する結果（Expected）: 5 秒以内に 0 で終わる。この計測は、git を起動しない、ブランチの検査の読み方だけの時間である。5 秒を超えたら、Claude は読み方を直す。
 
@@ -370,13 +370,13 @@ claude --version; command -v git; git --version; /usr/bin/git --version
 
 期待する結果（Expected）: 記録だけをする。人間は、この費用を受容した（[受容するリスク](#accepted-risks)）。ただし、テスト用の設定ありの `git commit` の 1 回あたりの時間が、何もしない hook で計った約 0.22 秒（[影響の確認の実測](test-report.md#claude-measurements-5)）の 2 倍を超えたら、Claude は人間に伝える。ブランチの検査が、判定の対象の行のない更新で git を起動しているなど、設計と違う動きをしている見込みがあるためである。
 
-- [ ] **Step 7: 履歴の長いリポジトリと KAD-241 の残る形で確認する**
+- [x] **Step 7: 履歴の長いリポジトリと KAD-241 の残る形で確認する**
 
 このリポジトリを `$TMPDIR` にローカルの clone で作り、origin の URL を `ssh://example.invalid/<名前>` に変え、`refs/remotes/origin/main` を残したまま、テスト用の設定で main にコミットする。期待する結果（Expected）: 5 秒以内にブロックされる。かかった時間を test-report に記録する。この計測は、7 行目と 9 行目の git の時間を含む。5 秒を超えたら、Claude は人間に伝え、読み方を直すかを聞く。Step 6 と違って人間に聞くのは、git の時間を短くするには、9 行目の調べ方（設計書の D7）を変える必要があるかもしれないためである。
 
 同じ clone で、Linear の KAD-253 のコメントにある KAD-241 の残る形（今のフックが見落とす書き方）で main にコミットする。scratchpad のスクリプトで実行し、リポジトリには入れない。期待する結果（Expected）: すべてブロックされる。test-report には形の数と結果だけを、書き方は Linear の KAD-253 のコメントに書く。
 
-- [ ] **Step 8: 検査を動かしてコミットする**
+- [x] **Step 8: 検査を動かしてコミットする**
 
 実行（Run）: `python3 -B .github/scripts/check-repo.py`、`git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' | xargs -0 shellcheck -S warning`（新しいファイルは先に `git add` する）。期待する結果（Expected）: FAIL なし、警告なし。
 
