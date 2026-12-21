@@ -376,11 +376,13 @@ Step 1 は、もう 1 台の Mac の確認である。人間は、同じコマ�
 Step 2（実装の前のテスト）:
 
 - stub は、ブランチの検査の代わりにテストのスクリプトに渡す、1 行のスクリプトである。stub-pass は、標準入力を読んで 0 で終わる。stub-block は、標準入力を読み、第 1 引数が `prepared` なら 1、ほかは 0 で終わる。
-- Claude は、テストのスクリプトと一緒に、ブランチの検査の実装も、stub で動かす前に書いた。stub での最初の実行で、テストのスクリプトの誤りが 3 つ分かった。リポジトリのルートの求め方、直接起動して通る確認で標準エラーまで比べていたこと（標準入力が閉じていると、stub の `/bin/cat` がエラーを出す）、`child git environment` の記録のファイルを先に作っていなかったことである。Claude は 3 つを直し、コミットしたテストのスクリプトで stub を動かし直した。下の表は、動かし直した結果である。
-- stub-pass は PASS 47 件・FAIL 54 件、stub-block は PASS 11 件・FAIL 90 件で、どちらも SETUP-FAIL は 0 件だった。
-- stub-pass では、否定テストがすべて FAIL し、効きすぎの確認がすべて PASS した。stub-block では、git を通す効きすぎの確認がすべて FAIL した。両方の stub で PASS したのは、段階が `prepared` でない 10 件と、`non-commit object` だった。
+- Claude は、テストのスクリプトと一緒に、ブランチの検査の実装も、stub で動かす前に書いた。stub での最初の実行で、テストのスクリプトの誤りが 2 つ分かった。リポジトリのルートの求め方と、`child git environment` の記録のファイルを先に作っていなかったことである。Claude は 2 つを直した。
+- 直接起動するテストは、通る確認でも、標準エラーの全体を期待する文（空）と比べる。Claude は、最初の実行の後に、通る確認では標準エラーを比べないように変えたが、Task 1 のレビューの後に元に戻した（修正ラウンド 1）。
+- 下の表と件数は、修正ラウンド 1 の後のテストのスクリプトで stub を動かした結果である。stub-pass は PASS 42 件・FAIL 60 件、stub-block は PASS 6 件・FAIL 96 件で、どちらも SETUP-FAIL は 0 件だった。
+- stub-pass では、否定テストがすべて FAIL した。効きすぎの確認は、`stage not prepared` のうち標準入力を閉じた 5 件のほかは、すべて PASS した。stub-block では、git を通す効きすぎの確認がすべて FAIL した。両方の stub で PASS したのは、段階が `prepared` でない確認のうち標準入力を閉じない 5 件と、`non-commit object` だった。
+- 標準入力を閉じた `stage not prepared` の 5 件は、両方の stub で、標準エラーが期待する文（空）と違うために FAIL した。stub の `/bin/cat` が、閉じた標準入力で `cat: stdin: Bad file descriptor` を出すためで、テストの欠陥ではない。
 
-Step 4（実装でのテスト）: 両方の git で `pass=101 fail=0 setup-fail=0` だった。テストのスクリプトの 1 回の実行は、2.56.1 で 70 秒、2.54.0 で 84 秒かかった。
+Step 4（実装でのテスト）: 修正ラウンド 1 の後のテストのスクリプトで、両方の git で `pass=102 fail=0 setup-fail=0` だった。テストのスクリプトの 1 回の実行は、ほかのテストと並行に動かさないとき、2.56.1 で 70 秒（修正ラウンド 1 の前）、2.54.0 で 81 秒かかった。修正ラウンド 1 では、否定テスト `pull --rebase on main` に、plan のとおりリモート `second` を追加した。ほかの否定テストには、もとから `second` があった。
 
 | テストの名前 | stub-pass | stub-block | 実装（2.56.1） | 実装（2.54.0） |
 | --- | --- | --- | --- | --- |
@@ -414,15 +416,15 @@ Step 4（実装でのテスト）: 両方の git で `pass=101 fail=0 setup-fail
 | `renamed destination` | PASS | FAIL | PASS | PASS |
 | `shorthand destination` | PASS | FAIL | PASS | PASS |
 | `stage not prepared: no argument` | PASS | PASS | PASS | PASS |
-| `stage not prepared: no argument, closed stdin` | PASS | PASS | PASS | PASS |
+| `stage not prepared: no argument, closed stdin` | FAIL | FAIL | PASS | PASS |
 | `stage not prepared: preparing` | PASS | PASS | PASS | PASS |
-| `stage not prepared: preparing, closed stdin` | PASS | PASS | PASS | PASS |
+| `stage not prepared: preparing, closed stdin` | FAIL | FAIL | PASS | PASS |
 | `stage not prepared: committed` | PASS | PASS | PASS | PASS |
-| `stage not prepared: committed, closed stdin` | PASS | PASS | PASS | PASS |
+| `stage not prepared: committed, closed stdin` | FAIL | FAIL | PASS | PASS |
 | `stage not prepared: aborted` | PASS | PASS | PASS | PASS |
-| `stage not prepared: aborted, closed stdin` | PASS | PASS | PASS | PASS |
+| `stage not prepared: aborted, closed stdin` | FAIL | FAIL | PASS | PASS |
 | `stage not prepared: unknown` | PASS | PASS | PASS | PASS |
-| `stage not prepared: unknown, closed stdin` | PASS | PASS | PASS | PASS |
+| `stage not prepared: unknown, closed stdin` | FAIL | FAIL | PASS | PASS |
 | `unrelated refs` | PASS | FAIL | PASS | PASS |
 | `get-url exit 2` | PASS | FAIL | PASS | PASS |
 | `no line to check` | PASS | FAIL | PASS | PASS |
@@ -449,6 +451,7 @@ Step 4（実装でのテスト）: 両方の git で `pass=101 fail=0 setup-fail
 | `local path remote` | FAIL | FAIL | PASS | PASS |
 | `fetch from local path` | FAIL | FAIL | PASS | PASS |
 | `refspec outside refs/remotes` | FAIL | FAIL | PASS | PASS |
+| `PD1 outside refs/remotes` | FAIL | FAIL | PASS | PASS |
 | `shared destination` | FAIL | FAIL | PASS | PASS |
 | `custom transport` | FAIL | FAIL | PASS | PASS |
 | `file URL remote` | FAIL | FAIL | PASS | PASS |
@@ -489,7 +492,8 @@ Step 4（実装でのテスト）: 両方の git で `pass=101 fail=0 setup-fail
 Step 5（改変版）:
 
 - 改変版は、ブランチの検査の 1 か所を plan の表のとおりに変えたコピーである。Claude は、改変版を `$TMPDIR` にだけ置き、2.56.1 でテストのスクリプトに渡した。
-- 21 個のどの改変版でも、plan の表の「失敗するはずのテスト」の 1 つ以上が FAIL し、SETUP-FAIL は 0 件だった。
+- plan の表の 21 個のどの改変版でも、plan の表の「失敗するはずのテスト」の 1 つ以上が FAIL し、SETUP-FAIL は 0 件だった。この 21 個は、修正ラウンド 1 の前のテストのスクリプトで動かした。
+- Task 1 のレビューで、PD1 の候補を `refs/remotes/` の下の行に限ることを確かめるテストがないと分かった。Claude は、修正ラウンド 1 で、否定テスト `PD1 outside refs/remotes` と、その限定を外した改変版（表の最後の行）を追加した。この改変版は、修正ラウンド 1 の後のテストのスクリプトで動かし、`PD1 outside refs/remotes` の 1 件だけが FAIL した。
 - Claude は、改変版を動かす前に、`clone --bare: local commit on main` と `clone --mirror: local commit on main` のリポジトリに、ネットワーク上のリモート追跡ブランチを追加した。追加する前は、bare の確認を除いた改変版でも、リモート追跡ブランチがないことで更新が通り、2 つのテストが FAIL しなかったためである。
 
 | 改変版 | FAIL したテスト |
@@ -515,6 +519,7 @@ Step 5（改変版）:
 | 子の git に `GIT_GRAFT_FILE` を渡さない | `grafts file`・`child git environment` |
 | ASCII 以外の名前の規則を `refs/heads/` で始まる名前だけに当てる | `non-ASCII three-part name: refs/headſ/master`・`non-ASCII three-part name: refſ/heads/master` |
 | ASCII 以外の名前の規則で `/` の数を見ない | `non-ASCII deeper name` |
+| PD1 の候補を `refs/remotes/` の下の行に限らない（修正ラウンド 1 で追加） | `PD1 outside refs/remotes` |
 
 「9 行目を常に通す」と「PD1 の値に、同じ更新のまとまりのすべての行を加える」で FAIL した 36 件は、同じ組だった。`commit on main`・`commit on main: --no-verify`・`master and staging` の 2 件・`uppercase name`・`commit on main in linked worktree`・`merge --no-ff into main`・`pull --rebase on main`・`cherry-pick`・`branch -f`・`switch -C`・`stash branch staging`・`rebase --abort after main moved`・`local path remote`・`fetch from local path`・`refspec outside refs/remotes`・`shared destination`・`custom transport`・`file URL remote`・`local push URL`・`vcs remote`・`URL forms outside the list` の 5 件・`global-only remote`・`insteadOf to local path`・`pushInsteadOf to local path`・`same transaction, local remote`・`sha256 repository`・`reftable repository`・`grafts file`・`replace ref`・`get-url exit 2 with network tracking branch`・`blocking line order: staging before main` である。
 
