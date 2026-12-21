@@ -43,6 +43,9 @@ MAX_PROMPT = 8000
 MAX_COMMAND = 20000
 MODES = ("review", "full", "challenge")
 MARKER = re.compile(r"exit=(?:\d+|interrupted)")
+# 貼るコマンドの Codex が -o で最後のエージェントのメッセージを書く、結果のファイルの名前。目印と同じディレクトリに置くので、
+# 目印の名前（review・challenge）と違う名前にする。
+RESULT_NAMES = {"review": "review.txt", "challenge": "challenge.txt"}
 SESSION_ID = re.compile(r"[A-Za-z0-9-]+")
 NONCE = re.compile(r"[0-9a-f]{16}")
 FRACTION = re.compile(r"^(.*T\d\d:\d\d:\d\d)\.(\d+)(.*)$")
@@ -69,7 +72,7 @@ GITHUB_URL = re.compile(r"(?:git@github\.com:|ssh://git@github\.com/|https://git
 NO_GRAFT_FILE = "/dev/null/none"
 # 置き換えの ref と commit-graph のファイルを使わせないための git の引数（graft のファイルは GIT_GRAFT_FILE で使わせない）。
 HISTORY_ARGS = ("--no-replace-objects", "-c", "core.commitGraph=false")
-# 渡すコマンドの codex review に付ける環境変数。prepare の後に履歴の解釈を変えるファイル（置き換えの ref・graft のファイル・
+# 渡すコマンドの codex exec review に付ける環境変数。prepare の後に履歴の解釈を変えるファイル（置き換えの ref・graft のファイル・
 # commit-graph のファイル）が増えても、Codex の git に使わせない。
 CODEX_GIT_ENV = (f"GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE={NO_GRAFT_FILE} "
                  "GIT_CONFIG_PARAMETERS=\"'core.commitgraph'='false'\"")
@@ -755,11 +758,11 @@ def compare(top, base, head, label):
 
 
 def codex_review_base(top, value):
-    """value と比べる codex review。Codex は、value の上流（@{upstream}）を解決できて、それが先に進んでいれば、上流と比べる。
+    """value と比べる codex exec review。Codex は、value の上流（@{upstream}）を解決できて、それが先に進んでいれば、上流と比べる。
     普通の追跡の設定では、SHA と完全な ref 名の上流は解決できない。"""
     if git("-C", top, "rev-parse", "--abbrev-ref", "--symbolic-full-name", f"{value}@{{upstream}}") is not None:
         raise Refused(f"an upstream is configured for {json.dumps(value)}; Codex could compare with it instead")
-    return f"{CODEX_GIT_ENV} codex review --base {sh_quote(value)} {RO}"
+    return f"{CODEX_GIT_ENV} codex exec review --base {sh_quote(value)} {RO}"
 
 
 def confirmed_review(top, head, owner, repo, name, tip):
@@ -773,7 +776,7 @@ def confirmed_review(top, head, owner, repo, name, tip):
     label = f"{owner}/{repo} {json.dumps(name)} at {tip}"
     ahead, merge_base, changes = compare(top, tip, head, label)
     if not ahead:
-        return (f"{CODEX_GIT_ENV} codex review --uncommitted {RO}",
+        return (f"{CODEX_GIT_ENV} codex exec review --uncommitted {RO}",
                 f"{CONFIRMED}: --uncommitted (no commits ahead of {label}{note})", None)
     return (codex_review_base(top, merge_base),
             f"{CONFIRMED}: --base {merge_base} (merge base with {label}; {ahead} commits ahead{note})", changes)
@@ -782,7 +785,7 @@ def confirmed_review(top, head, owner, repo, name, tip):
 def unconfirmed_review(top, head, reason):
     """手元の refs で決めた base と比べる（未確認）。手元の base が古いとマージ済みの変更まで読むので、remote-tracking ref なら
     渡すコマンドの中で取り直す。そのため、出す変更の一覧は、Codex が読む範囲とずれうる。"""
-    uncommitted = f"{CODEX_GIT_ENV} codex review --uncommitted {RO}"
+    uncommitted = f"{CODEX_GIT_ENV} codex exec review --uncommitted {RO}"
     prefix = f"unconfirmed ({reason}):"
     name = origin_head(top) or "main"
     if breaks_lines(name):
@@ -806,7 +809,7 @@ def unconfirmed_review(top, head, reason):
 
 
 def review_command(top):
-    """渡す codex review、読ませる範囲の説明、merge-base からの変更（--base のとき。ないときは None）を返す。"""
+    """渡す codex exec review、読ませる範囲の説明、merge-base からの変更（--base のとき。ないときは None）を返す。"""
     refuse_rewrites(top)
     # 途中で HEAD が動いても、数と merge-base を同じコミットから求める。
     head = history_git(top, "rev-parse", "--verify", "HEAD^{commit}")
@@ -861,12 +864,14 @@ def cmd_prepare(ctx, mode, over_limit):
     nonce = secrets.token_hex(8)
     marker_dir = ctx["marker_root"] / nonce
     quoted = {name: sh_quote(str(marker_dir / name)) for name in markers}
+    # Codex は、ターンが完了したときだけ、最後のエージェントのメッセージを -o のファイルに書く。-o は呼び出しの最後に置く。
+    results = {name: sh_quote(str(marker_dir / RESULT_NAMES[name])) for name in markers}
     cd = f"cd {sh_quote(top)} && "
     # state.json は sandbox から書けるので、wait が同じ nonce と mode を待ったかを Claude が見比べられるよう出す。
     lines = [f"mode: {mode} (codex runs on this branch: {count} -> {count + adds} of {LIMIT})", f"nonce: {nonce}"]
     pieces = []
     if "review" in markers:
-        pieces.append(f'{cd}{review}; builtin echo "exit=$?" > {quoted["review"]}')
+        pieces.append(f'{cd}{review} -o {results["review"]}; builtin echo "exit=$?" > {quoted["review"]}')
         lines.append(f"scope: {visible(scope)}")
         if changes is not None:
             # --base の Codex は merge-base からの差分（コミット済みも）を読む。status には未コミットの分しか出ない。
@@ -875,7 +880,7 @@ def cmd_prepare(ctx, mode, over_limit):
     if "challenge" in markers:
         # here-string（<<<）は zsh が一時ファイルに書くので、プロンプトをディスクに残さないようパイプで渡す。
         exec_ = (f"builtin print -rn -- {zsh_quote(text)} | "
-                 "codex exec - -s read-only -c skills.include_instructions=false")
+                 f"codex exec - -s read-only -c skills.include_instructions=false -o {results['challenge']}")
         pieces.append(f'{cd}{exec_}; builtin echo "exit=$?" > {quoted["challenge"]}')
         lines.append(f"prompt: {visible(str(prompt))} ({len(text)} characters, embedded in the command)")
     # zsh の always は、Ctrl-C で前のコマンドが止まっても動く（; の後ろは打ち切られる）。書かれなかった目印を埋める。

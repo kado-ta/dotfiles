@@ -33,23 +33,34 @@ NO_FINAL = "(no final message: interrupted or failed)"
 NO_URL = "no origin URL in the repository config"
 NOT_GITHUB = "origin is not a GitHub URL"
 RO = "-c 'sandbox_mode=\"read-only\"' -c skills.include_instructions=false"
-# 貼るコマンドの codex review に付ける、履歴を固定する環境変数。
+# 貼るコマンドの codex exec review に付ける、履歴を固定する環境変数。
 CODEX_GIT_ENV = ("GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null/none "
                  "GIT_CONFIG_PARAMETERS=\"'core.commitgraph'='false'\"")
 PROMPT = Path(".gstack") / "tmp" / "codex-challenge.md"
 # シェルにとって特別な文字と、複数行・日本語を含むプロンプト。
 TRICKY = "it's \"q\" \\ back $HOME !! `x` %s 日本語\nline2\ttab"
-# 渡したコマンドを zsh で動かすときの偽の codex。cwd・履歴を固定する環境変数・引数を記録し、標準入力を別のファイルに
-# 写して、指定の終了コードで終わる。
+# 渡したコマンドを zsh で動かすときの偽の codex。cwd・履歴を固定する環境変数・引数を記録し、指定の終了コードで終わる。
+# codex exec review と codex exec -（標準入力は別のファイルにコピーする）だけを扱い、ほかは 99 で終わる。本物と同じく、
+# 終了コードが 0 のときだけ、-o の次の引数のパスに、末尾の改行なしで STUB-REVIEW か STUB-CHALLENGE を書く。
 STUB_CODEX = """#!/bin/sh
 { printf 'cwd=%s\\n' "$PWD"
   printf 'env=%s|%s|%s\\n' "$GIT_NO_REPLACE_OBJECTS" "$GIT_GRAFT_FILE" "$GIT_CONFIG_PARAMETERS"
   printf 'arg=%s\\n' "$@"; } >> "$STUB_LOG"
-case "$1" in
-  review) exit "${STUB_REVIEW_EXIT:-0}" ;;
-  exec) cat > "$STUB_STDIN"; exit "${STUB_EXEC_EXIT:-0}" ;;
+[ "$1" = exec ] || exit 99
+case "$2" in
+  review) code="${STUB_REVIEW_EXIT:-0}"; text=STUB-REVIEW ;;
+  -) cat > "$STUB_STDIN"; code="${STUB_EXEC_EXIT:-0}"; text=STUB-CHALLENGE ;;
+  *) exit 99 ;;
 esac
-exit 99
+if [ "$code" = 0 ]; then
+  out=
+  while [ $# -gt 0 ]; do
+    [ "$1" = -o ] && out=$2
+    shift
+  done
+  [ -n "$out" ] && printf '%s' "$text" > "$out"
+fi
+exit "$code"
 """
 
 
@@ -74,7 +85,7 @@ def review_part(stdout):
 
 
 def codex_review(scope):
-    return f"{CODEX_GIT_ENV} codex review {scope} {RO}"
+    return f"{CODEX_GIT_ENV} codex exec review {scope} {RO}"
 
 
 def fetched_review(name):
@@ -316,6 +327,15 @@ class Base(unittest.TestCase):
         path = self.marker_path(name, nonce)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
+
+    def result_path(self, name, nonce=NONCE):
+        """結果のファイルのパス。目印と同じディレクトリで、review は review.txt、challenge は challenge.txt。"""
+        return self.marker_root / nonce / f"{name}.txt"
+
+    def result_option(self, stdout, name="review"):
+        """貼るコマンドの Codex の末尾の -o と結果のファイルのパス。nonce は prepare の出力の nonce: の行から読む。"""
+        nonce = re.search(r"^nonce: ([0-9a-f]{16})$", stdout, re.M).group(1)
+        return f" -o {aq(str(self.result_path(name, nonce)))}"
 
 
 class ResultTest(Base):
@@ -785,7 +805,7 @@ class PrepareTest(Base):
                 + f" }} }} always {{ {fills} }}")
 
     def review_piece(self, nonce, scope="--uncommitted"):
-        return (f'cd {aq(self.top)} && {codex_review(scope)}; '
+        return (f'cd {aq(self.top)} && {codex_review(scope)} -o {aq(str(self.result_path("review", nonce)))}; '
                 f'builtin echo "exit=$?" > {self.quoted_marker("review", nonce)}')
 
     def nonce(self):
@@ -862,7 +882,7 @@ class PrepareTest(Base):
         (Path(self.top) / "new dir" / "inner.key").write_text("k", encoding="utf-8")
         out = self.run_script("prepare", "review")
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertEqual(review_part(out.stdout), fetched_review("main"))
+        self.assertEqual(review_part(out.stdout), fetched_review("main") + self.result_option(out.stdout))
         self.assertEqual(scope_line(out.stdout),
                          unconfirmed_scope("refs/remotes/origin/main", NOT_GITHUB, self.sha("main")))
         # --base で Codex が読む、コミット済みの差分も出す（status は未コミットの分だけ）。
@@ -875,7 +895,7 @@ class PrepareTest(Base):
         self.add_origin("master")
         out = self.run_script("prepare", "review")
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertEqual(review_part(out.stdout), fetched_review("master"))
+        self.assertEqual(review_part(out.stdout), fetched_review("master") + self.result_option(out.stdout))
 
     def test_prepare_review_local_base_without_origin(self):
         self.commit("work.txt")
@@ -893,14 +913,15 @@ class PrepareTest(Base):
         self.commit("work.txt")
         out = self.run_script("prepare", "review")
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertEqual(review_part(out.stdout), codex_review("--base 'refs/heads/=x'"))
+        self.assertEqual(review_part(out.stdout),
+                         codex_review("--base 'refs/heads/=x'") + self.result_option(out.stdout))
 
     def test_prepare_review_without_default_branch(self):
         self.make_repo(self.tmp / "solo", with_main=False)
         self.commit("work.txt")
         out = self.run_script("prepare", "review")
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertEqual(review_part(out.stdout), codex_review("--uncommitted"))
+        self.assertEqual(review_part(out.stdout), codex_review("--uncommitted") + self.result_option(out.stdout))
         self.assertEqual(scope_line(out.stdout), f"unconfirmed ({NO_URL}): --uncommitted (default branch not found; "
                                                  "committed changes are not reviewed)")
 
@@ -1023,9 +1044,9 @@ class PrepareTest(Base):
         self.assertEqual(out.returncode, 0, out.stderr)
         cmd = command_line(out.stdout)
         self.assertIn("builtin print -rn -- $'", cmd)
-        self.assertIn("' | codex exec - -s read-only -c skills.include_instructions=false;", cmd)
+        self.assertIn("' | codex exec - -s read-only -c skills.include_instructions=false -o ", cmd)
         self.assertNotIn(str(prompt), cmd)  # 貼った時点ではファイルを読まない
-        self.assertNotIn("codex review", cmd)
+        self.assertNotIn("codex exec review", cmd)
         self.assertEqual(self.read_state()["markers"], ["challenge"])
 
     def test_prepare_challenge_refuses_symlinked_parent(self):
@@ -1065,10 +1086,56 @@ class PrepareTest(Base):
         self.assertEqual(out.returncode, 0, out.stderr)
         cmd = command_line(out.stdout)
         nonce = self.nonce()
-        self.assertLess(cmd.index("codex review"), cmd.index("codex exec"))
+        self.assertLess(cmd.index("codex exec review"), cmd.index("codex exec -"))
         self.assertLess(cmd.index(self.quoted_marker("review", nonce)), cmd.index(self.quoted_marker("challenge", nonce)))
         self.assertIn("mode: full (codex runs on this branch: 0 -> 2 of 5)", out.stdout)
         self.assertEqual(self.read_state()["markers"], ["review", "challenge"])
+
+    def test_prepare_review_writes_the_result_file(self):
+        # 確認済みの --base、--uncommitted、未確認の fetch 付きの 3 つの形で、review の部分の末尾が -o と結果のファイル。
+        for case in ("confirmed", "uncommitted", "fetched"):
+            with self.subTest(case=case):
+                self.make_repo(self.tmp / case)
+                if case == "confirmed":
+                    self.github_origin()
+                    self.commit("work.txt")
+                    review = codex_review(f"--base '{self.sha('main')}'")
+                elif case == "uncommitted":
+                    review = codex_review("--uncommitted")
+                else:
+                    self.add_origin("main")
+                    review = fetched_review("main")
+                out = self.run_script("prepare", "review")
+                self.assertEqual(out.returncode, 0, out.stderr)
+                path = aq(str(self.marker_root / self.nonce() / "review.txt"))
+                self.assertEqual(review_part(out.stdout), f"{review} -o {path}")
+
+    def test_prepare_challenge_writes_the_result_file(self):
+        self.write_prompt()
+        out = self.run_script("prepare", "challenge")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        nonce = self.nonce()
+        path = aq(str(self.marker_root / nonce / "challenge.txt"))
+        self.assertIn(f"' | codex exec - -s read-only -c skills.include_instructions=false -o {path}; "
+                      f'builtin echo "exit=$?" > {self.quoted_marker("challenge", nonce)}', command_line(out.stdout))
+
+    def test_prepare_full_writes_both_result_files(self):
+        self.write_prompt()
+        out = self.run_script("prepare", "full")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        cmd, nonce = command_line(out.stdout), self.nonce()
+        review, challenge = (aq(str(self.marker_root / nonce / name)) for name in ("review.txt", "challenge.txt"))
+        self.assertEqual((cmd.count(review), cmd.count(challenge)), (1, 1))
+        self.assertLess(cmd.index(review), cmd.index(challenge))
+
+    def test_result_names_differ_from_markers(self):
+        module = self.load_module()
+        names = module.RESULT_NAMES
+        self.assertEqual(set(names), {"review", "challenge"})
+        self.assertEqual(len(set(names.values())), 2)
+        for file in names.values():
+            self.assertNotIn(file, {"review", "challenge"})
+            self.assertRegex(file, r"\A[A-Za-z0-9.]+\Z")
 
     def test_prepare_rejects_other_forms(self):
         # 受け付けるのは prepare {review|full|challenge} [--over-limit]・wait・result だけ。
@@ -1174,17 +1241,19 @@ class PrepareTest(Base):
         # 先頭の空白で、HIST_IGNORE_SPACE の zsh の履歴にプロンプトを残さない。
         self.assertTrue(cmd.startswith(" { command mkdir -p -m 700 "), cmd[:40])
         self.assertEqual(self.marker_path("review", nonce).read_text(encoding="utf-8"), "exit=0\n")
-        # 履歴を固定する環境変数は、codex review にだけ渡る。
-        self.assertEqual(log, [f"cwd={self.top}", "env=1|/dev/null/none|'core.commitgraph'='false'", "arg=review",
-                               "arg=--uncommitted", "arg=-c", 'arg=sandbox_mode="read-only"', "arg=-c",
-                               "arg=skills.include_instructions=false"])
+        # 履歴を固定する環境変数は、codex exec review にだけ渡る。
+        self.assertEqual(log, [f"cwd={self.top}", "env=1|/dev/null/none|'core.commitgraph'='false'", "arg=exec",
+                               "arg=review", "arg=--uncommitted", "arg=-c", 'arg=sandbox_mode="read-only"', "arg=-c",
+                               "arg=skills.include_instructions=false", "arg=-o",
+                               f"arg={self.result_path('review', nonce)}"])
         cmd, log, stdin = self.run_handed("full", review_exit=0, exec_exit=1)
         nonce = self.nonce()
         self.assertNotIn("!!", cmd)  # 対話の zsh の履歴展開に当たらない書き方にする
         self.assertEqual(self.marker_path("review", nonce).read_text(encoding="utf-8"), "exit=0\n")
         self.assertEqual(self.marker_path("challenge", nonce).read_text(encoding="utf-8"), "exit=1\n")
-        self.assertEqual(log[8:], [f"cwd={self.top}", "env=||", "arg=exec", "arg=-", "arg=-s", "arg=read-only", "arg=-c",
-                                   "arg=skills.include_instructions=false"])
+        self.assertEqual(log[11:], [f"cwd={self.top}", "env=||", "arg=exec", "arg=-", "arg=-s", "arg=read-only",
+                                    "arg=-c", "arg=skills.include_instructions=false", "arg=-o",
+                                    f"arg={self.result_path('challenge', nonce)}"])
         self.assertEqual(stdin.read_text(encoding="utf-8"), TRICKY)
 
     def test_handed_command_quotes_the_base(self):
@@ -1199,7 +1268,7 @@ class PrepareTest(Base):
         self.assertEqual(git_log.read_text(encoding="utf-8").splitlines(),
                          ["fetch", "--no-recurse-submodules", "--no-write-fetch-head", "origin",
                           f"+refs/heads/{name}:refs/remotes/origin/{name}"])
-        self.assertEqual(log[2:5], ["arg=review", "arg=--base", f"arg=refs/remotes/origin/{name}"])
+        self.assertEqual(log[2:6], ["arg=exec", "arg=review", "arg=--base", f"arg=refs/remotes/origin/{name}"])
 
     def test_handed_command_keeps_invisible_characters_under_c_locale(self):
         # 見えない文字は UTF-8 のバイトで埋め込むので、ロケールに左右されない（\u は C ロケールで失敗する）。
@@ -1208,6 +1277,22 @@ class PrepareTest(Base):
         cmd, _, stdin = self.run_handed("challenge", LC_ALL="C", LANG="C")
         self.assertIn("\\xe2\\x80\\xa8", cmd)
         self.assertEqual(stdin.read_bytes(), prompt.encode("utf-8"))
+
+    def test_handed_command_writes_the_result_file(self):
+        _, log, _ = self.run_handed("review")
+        nonce = self.nonce()
+        path = self.marker_root / nonce / "review.txt"
+        self.assertEqual(log[2:4], ["arg=exec", "arg=review"])
+        self.assertEqual(log[-2:], ["arg=-o", f"arg={path}"])
+        self.assertEqual(path.read_text(encoding="utf-8"), "STUB-REVIEW")
+        self.assertEqual(self.marker_path("review", nonce).read_text(encoding="utf-8"), "exit=0\n")
+
+    def test_handed_command_without_a_result_file(self):
+        # Review Focus 5: Codex が古く、codex exec review か -o を受け付けずに 0 以外で終わる。
+        self.run_handed("review", review_exit=2)
+        nonce = self.nonce()
+        self.assertEqual(self.marker_path("review", nonce).read_text(encoding="utf-8"), "exit=2\n")
+        self.assertFalse((self.marker_root / nonce / "review.txt").exists())
 
     def test_prepare_reports_ignored_agents_file(self):
         # Codex は git が無視している AGENTS.md も読むが、status には出ない。
@@ -1348,7 +1433,7 @@ class PrepareTest(Base):
         self.git("commit", "-q", "-m", "links")
         out = self.run_script("prepare", "review")
         self.assertEqual(self.agents_lines(out), ['agents: AGENTS.md: symlink to "CLAUDE.md"'])
-        self.assertIn("codex review", command_line(out.stdout))
+        self.assertIn("codex exec review", command_line(out.stdout))
 
     def test_prepare_reports_broken_agents_symlink(self):
         os.symlink("missing.md", Path(self.top) / "AGENTS.md")
@@ -2094,7 +2179,7 @@ class HistoryTest(Base):
         history = self.git("log", "--format=%H %P")
         out = self.run_script("prepare", "review")
         self.assertEqual(out.returncode, 0, out.stderr)
-        handed = review_part(out.stdout).partition(" codex review ")[0]
+        handed = review_part(out.stdout).partition(" codex exec review ")[0]
         self.graft_head()
         self.replace_head_tree()
         self.assertNotEqual(self.git("log", "--format=%H %P"), history)
@@ -2127,12 +2212,13 @@ class ReviewBaseTest(Base):
             review = codex_review("--uncommitted")
             scope = f"checked on GitHub: --uncommitted (no commits ahead of {repo} {json.dumps(name)} at {tip}{note})"
         self.assertEqual(scope_line(out.stdout), scope)
-        self.assertEqual(review_part(out.stdout), review)
+        self.assertEqual(review_part(out.stdout), review + self.result_option(out.stdout))
 
     def assert_unconfirmed(self, out, reason):
         """origin の remote-tracking ref がなく、main より 1 コミット先のときの、未確認の形。"""
         self.assertEqual(scope_line(out.stdout), unconfirmed_scope("refs/heads/main", reason, self.sha("main")))
-        self.assertEqual(review_part(out.stdout), codex_review("--base 'refs/heads/main'"))
+        self.assertEqual(review_part(out.stdout),
+                         codex_review("--base 'refs/heads/main'") + self.result_option(out.stdout))
 
     def set_default(self, bare, name):
         """bare のリポジトリの main と同じコミットにブランチを作り、default branch にする。"""
@@ -2367,7 +2453,7 @@ class ReviewBaseTest(Base):
                     self.github_origin()
                 self.commit("work.txt")
                 value = self.sha("main") if case == "confirmed" else "refs/heads/main"
-                self.assertIn(f"codex review --base '{value}' ", review_part(self.prepare().stdout))
+                self.assertIn(f"codex exec review --base '{value}' ", review_part(self.prepare().stdout))
                 self.git("config", f"branch.{value}.remote", ".")
                 self.git("config", f"branch.{value}.merge", "refs/heads/main")
                 self.assertIn(f"an upstream is configured for {json.dumps(value)}; Codex could compare with it instead",
@@ -2422,7 +2508,7 @@ class ReviewBaseTest(Base):
         self.add_origin("release")
         self.git("branch", "origin/release", "main")
         out = self.prepare()
-        self.assertEqual(review_part(out.stdout), fetched_review("release"))
+        self.assertEqual(review_part(out.stdout), fetched_review("release") + self.result_option(out.stdout))
         self.assertEqual(scope_line(out.stdout),
                          unconfirmed_scope("refs/remotes/origin/release", NOT_GITHUB, self.sha("main")))
 
