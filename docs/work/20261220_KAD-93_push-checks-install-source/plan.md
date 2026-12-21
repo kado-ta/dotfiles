@@ -64,7 +64,7 @@ D1 と D2 は、2026-12-20 に人間が決めた。D3 以降は Claude の案で
 | D5 | 人間は、取り出したコミットの SHA を、ブラウザで開いた GitHub の main の最新のコミットと照合してからインストールする。違えば、取り出しからやり直す。コミットの SHA を指定して取り出すときは、そのコミットが GitHub の main の履歴にあることを、取り出しのブロックが git で確認する。人間は、出力の SHA とタイトルを、指定した SHA と、インストールするつもりのコミットのタイトルと照合する。PR のマージの後の確認とインストールでは、2 台の Mac で同じマージコミットの SHA を指定する。作業の間に main が進んでも、比べる対象を変えないため |
 | D6 | cc-safe-push は、push のたびに、push と同じ URL から既定のブランチを読む。SSH の接続は、今ある base の確認と push が使い回す接続を使う。この接続は、30 秒使わないと閉じる。push するコミットのコピーに時間がかかったときは、今と同じく、1Password の許可がもう 1 回出ることがある。送り先のブランチと既定のブランチの名前を、どちらも `casefold()` した値で比べ、等しければブロックする。固定の `main`・`master`・`staging` と、`protectedBranches` のブロックは残す |
 | D7 | cc-safe-push は、`git ls-remote` の出力を LF で行に分ける。`ref: ` で始まり、タブと `HEAD` で終わる行がちょうど 1 行あり、その行が `ref: refs/heads/<名前>` と `HEAD` の 2 列だけでできていて、名前が空でなく UTF-8 として読めるときだけ、既定のブランチが決まる。名前の文字は ASCII に限らない。決まらなければブロックする（終了コード 2）。`git ls-remote` が 0 以外で終了したとき・タイムアウトしたとき・起動できないときは失敗にする（終了コード 1）。どちらでも push しない |
-| D8 | 一覧の先頭に出す GitHub Actions のファイルは、リポジトリのルートの `.github/workflows/` と `.github/actions/` の下のすべての階層のファイルと、場所を問わず名前が `action.yml` か `action.yaml` のファイル。大文字・小文字は区別しない。一覧の「変わるファイル」に出る変更の種類（追加・変更・削除・名前の変更）を、すべて対象にする。名前の変更では、変更の前か後のどちらかが該当すれば、1 件として出す。判定には、範囲の base と HEAD の差分だけを使う。途中のコミットで変えて HEAD で元に戻した変更は、今あるセクション「累積の差分に出ない変更」に出る。`push` で起動するワークフローは push した先端のコミットで動くと、GitHub の公式ドキュメントが書いているため |
+| D8 | 一覧の先頭に出す GitHub Actions のファイルは、リポジトリのルートの `.github/workflows/` と `.github/actions/` の下のすべての階層のファイルと、場所を問わず名前が `action.yml` か `action.yaml` のファイル。ルートの `.github`・`.github/workflows`・`.github/actions` という名前の項目そのもの（symlink など）も対象にする。大文字・小文字は区別しない。一覧の「変わるファイル」に出る変更の種類（追加・変更・削除・名前の変更）を、すべて対象にする。名前の変更では、変更の前か後のどちらかが該当すれば、1 件として出す。判定には、範囲の base と HEAD の差分だけを使う。途中のコミットで変えて HEAD で元に戻した変更は、今あるセクション「累積の差分に出ない変更」に出る。`push` で起動するワークフローは push した先端のコミットで動くと、GitHub の公式ドキュメントが書いているため |
 | D9 | 該当する変更がないときも、セクションを「0 件」として出す。セクションがないことと、該当がないことを区別できるようにするため。見出しの件数が 1 件以上であることを、人間への合図にする |
 | D10 | cc-crit は、push のレビューを開くときには既定のブランチを確認しない。その時点の確認には、SSH の接続と 1Password の許可がもう 1 回要るため。既定のブランチでレビューを開いた場合は、人間が Crit で承認した後に、cc-safe-push がブロックする |
 | D11 | 承認の記録の形式と `APPROVAL_VERSION` は変えない。記録の項目も、記録が指すもの（HEAD・範囲・PR の文面）も変わらないため |
@@ -84,6 +84,15 @@ D1 と D2 は、2026-12-20 に人間が決めた。D3 以降は Claude の案で
 | Task 1 の Step 1 の文と Step 2 の表で、次の 6 か所を変えた。`wrapper-mismatch` の表の行の順序と、固定の作業中の行の条件。固定の作業中に `tf:profile-test` も実行しないこと。初めてのインストールと入れ直しを、ラッパーごとに分けること。インストールのブロックが途中で失敗したときの戻り方。cc-safe-push の「インストール」の 2 で、許可リストの確認をブロックの先頭に置くこと。cc-safe-pr と cc-crit の「インストール」で、インストール済みの Mac には cc-safe-push の「更新するとき」を案内すること | PR 1 の 2 回目の Codex の `challenge` の指摘による。固定の作業中の行が、作業と関係のないファイルの違いまで想定どおりにしうる。main のチェックアウトが古いと、表の 2 つの行に同時に該当する。`tf:profile-test` は、main のチェックアウトのランナーを読み込む。初めてかどうかを Mac の単位で読むと、cc-safe-pr の入れ直しの手順がない。途中で失敗すると、新しいファイルと古いファイルが混ざったまま残る。許可リストが空でも、ラッパーが先に置き換わる |
 
 ほかの指摘による変更は、Task 1 の Step 1〜3 に反映した。指摘ごとの採否は [test-report](test-report.md#review) に書く。
+
+PR 2 の `/review`・Codex の指摘を受けて、次の 4 つを変えた。人間は、2026-12-21 に会話で認めた。指摘ごとの採否は、test-report の [PR 2 のレビュー](test-report.md#review-pr-2)と [Codex の 3 回目](test-report.md#codex-review-pr-2-3)に書く。
+
+| 変えたところ | 理由 |
+| --- | --- |
+| D8 に、ルートの `.github`・`.github/workflows`・`.github/actions` という名前の項目そのもの（symlink など）を追加した | ディレクトリを symlink にすると、ランナーはその先のワークフローやアクションを読む |
+| Task 3 の `verify_not_default_branch()` で、`control` を空の bare リポジトリにしてから問い合わせる形にした | git をリポジトリでないディレクトリで動かすと、git は上の階層のリポジトリを探し、その設定を読む |
+| 変えるファイルに `claude/CLAUDE.md` を追加した | グローバルの CLAUDE.md は、cc-safe-push の拒否と失敗では `git push` のコマンドを伝えるよう Claude に指示していた。既定のブランチの 2 つの拒否と、GitHub を読めない失敗では、送り先が既定のブランチでないことを確認できていないので、伝えないようにする |
+| Task 6 の Step 6 で、profile のテストの前に、インストールした 2 つのファイルを main のチェックアウトのものと `cmp` で照合するようにした | テストは main のチェックアウトの profile を試す。PR 2 のマージの後に main で cc-crit が変わると、照合しなければ、インストールしていないバージョンのテストの結果を記録しうる |
 
 2026-12-21 に、Claude は、main に入った KAD-258 の表記の規則と、グローバルの CLAUDE.md の「実測」「計測」の使い分けに合わせて、この plan と test-report の表記を変えた。「節」は「セクション」、「試験」は「テスト」、権限の「規則」は「ルール」、「公式文書」は「公式ドキュメント」にした。文の内容は変えていない。cc-crit が一覧に出す文の案は、今の cc-crit の一覧の文に合わせて「節」のままにした。
 
@@ -123,6 +132,7 @@ D1 と D2 は、2026-12-20 に人間が決めた。D3 以降は Claude の案で
 | 2 | `claude/README.md` | cc-safe-push の「動作」の表と、cc-crit の「使い方」に追記する |
 | 2 | `.claude/rules/CLAUDE_CONFIG.md` | cc-crit のセクションに、一覧の先頭のセクションの説明を追記する |
 | 2 | `claude/skills/crit-review/SKILL.md` | 「6. push のレビュー」と「失敗したとき」の 2 つのセクションに追記する |
+| 2 | `claude/CLAUDE.md` | cc-safe-push の拒否と失敗のうち、Claude が `git push` のコマンドを伝えないものを追記する |
 | 2 | `claude/skills/security-plan/PITFALLS.md` | Task 5 で戻すと決めた指摘を追記する |
 | 2 | `docs/work/20261220_KAD-93_push-checks-install-source/` | `plan.md` と `test-report.md` |
 
@@ -321,7 +331,7 @@ git commit -m "docs(work): plan the push destination checks"
 
 - 渡すもの（Produces）:
   - `parse_default_branch(raw: bytes) -> str`。D7 のとおりに既定のブランチが決まれば `<名前>` を返し、それ以外は `PolicyError("cannot determine the default branch on GitHub")` を送出する。バイト列のまま行と列を確認し、名前だけを UTF-8 で読む。読めないときの `UnicodeDecodeError` も、この `PolicyError` にする。
-  - `verify_not_default_branch(d: Decision, control: Path) -> None`。`run(control, "ls-remote", "--symref", "--", remote_url(d.slug), "HEAD", timeout=PUSH_TIMEOUT, control=control)` の結果を読む。終了コードが 0 以外のとき・タイムアウト・`OSError` では `RemoteError` を送出する。送り先のブランチが既定のブランチなら `PolicyError(f"protected destination branch: {d.branch} (the default branch on GitHub)")` を送出する。
+  - `verify_not_default_branch(d: Decision, control: Path) -> None`。`control` を空の bare リポジトリにしてから、`run(control, "ls-remote", "--symref", "--", remote_url(d.slug), "HEAD", timeout=PUSH_TIMEOUT, control=control)` の結果を読む。終了コードが 0 以外のとき・タイムアウト・`OSError` では `RemoteError` を送出する。送り先のブランチが既定のブランチなら `PolicyError(f"protected destination branch: {d.branch} (the default branch on GitHub)")` を送出する。
 - `execute()` は、`verify_base_on_remote()` の前に `verify_not_default_branch()` を呼ぶ。例外の扱いは、`verify_base_on_remote()` と同じ `try` に含める。
 
 - [ ] **Step 1: テストの土台を直し、今のテストが通ることを確認する**
@@ -476,7 +486,7 @@ Step 1〜7 は、人間が 2 台の Mac で 1 台ずつ、通常のターミナ�
 - [ ] **Step 4:** 同じシェルで、README の cc-safe-push の「更新するとき」の 4 行の `sudo install` を実行する。変わるのは `cc-safe-push` と `cc-crit` だけだが、4 つともインストールする。README が、`cc-safe-push`・`cc-safe-pr`・`cc-crit` の 3 つをそろえて再インストールすると決めていて、`cc-crit` の手順は profile を含むため。
 - [ ] **Step 5:** 同じ手順の照合のコマンドで、`OK` が 4 行出ることを確認し、取り出したリポジトリを削除する。
 - [ ] **Step 6:** `cd ~/dotfiles` に移り、次の 2 つを実行する。
-  - `mise run crit:profile-test`: 最後の行が `OK` で始まる。Crit の profile が、読み書きをブロックすべき場所をブロックすることのテスト。スキップがあれば、理由が、その Mac にないファイルだけであることを確認する。
+  - `cmp claude/bin/cc-crit.sb /usr/local/libexec/claude-crit/cc-crit.sb && cmp claude/bin/cc-crit /usr/local/libexec/claude-crit/cc-crit && mise run crit:profile-test`: README の「profile のテスト」と同じコマンド。`cmp` が違いを出したら、テストは動かないので、中断して Claude に伝える。最後の行が `OK` で始まる。Crit の profile が、読み書きをブロックすべき場所をブロックすることのテスト。スキップがあれば、理由が、その Mac にないファイルだけであることを確認する。
   - `mise run local:check`: `cc-crit`・`cc-crit.sb`・`cc-safe-push`・`cc-safe-pr` の 4 行が `OK` になる。Terraform のラッパーをインストールしていない Mac では、`claude-tf` の 3 行が `DIFF`（`not installed`）になり、終了コードは 1 になる。Step 2 で控えた違いのほかに、新しい `DIFF` か `UNKNOWN` があれば、Claude に伝える。
 - [ ] **Step 7:** main のチェックアウトで `/usr/local/libexec/claude-push/cc-safe-push` を引数なしで実行し、`DENIED: protected destination branch: main` が出て、終了コードが 2 になることを確認する。このブロックは固定の名前によるもので、push の許可リストを読めることの確認になる。既定のブランチの確認には届かない。push の許可リストに dotfiles がない Mac では、`is not on the allowlist` が出る。
 - [ ] **Step 8:** Claude は、close-out の PR に Step 7 までの結果を書き、push のレビューを開く。一覧の先頭に新しいセクションが出ることと、`cc-safe-push` が成功することを確認する。push の成功は、この Mac で、GitHub から SSH で既定のブランチを読めたことの確認になる。push した後に分かる結果なので、Linear の KAD-93 に書く。もう 1 台の Mac では、次にその Mac で push したときに確認し、同じ場所に書く。
