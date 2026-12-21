@@ -1276,6 +1276,43 @@ class ResultTest(Base):
         self.assertEqual(len(pids), 1)
         self.assert_reaped(pids[0])
 
+    def test_load_runs_reads_records_in_parallel(self):
+        # T14（D5）: 1 行目の読み取りと全部読みを、それぞれ同時に 2 つ動かす。どちらかを 1 件ずつ順に動かすと、Barrier を
+        # 待ち切れずに BrokenBarrierError が出る。
+        self.write_review("2026-11-28T10:00:00.000Z", "R-MSG", zst=True)
+        module = self.load_module()
+        real_first_meta, real_read_record = module.first_meta, module.read_record
+        first_barrier, read_barrier = threading.Barrier(2, timeout=5), threading.Barrier(2, timeout=5)
+
+        def first_meta(path):
+            first_barrier.wait()
+            return real_first_meta(path)
+
+        def read_record(path):
+            read_barrier.wait()
+            return real_read_record(path)
+
+        with mock.patch.object(module, "first_meta", first_meta), mock.patch.object(module, "read_record", read_record):
+            runs, _ = module.load_runs(self.codex_home, self.top, BRANCH)
+        self.assertEqual([run["kind"] for run in runs], ["review"])
+
+    def test_load_runs_uses_results_in_path_order(self):
+        # T15（D5）: 全部読みの結果は、終わった順ではなく、パスの順にまとめる。同じ id の 2 つの記録のうち、名前の末尾の番号で
+        # パスの順が先の .jsonl の記録の最終メッセージを使い、その読み取りが後に終わっても変わらない。
+        self.write_session("2026-11-28T10:00:00.000Z", "FIRST", sid="01a22251-order")
+        self.write_session("2026-11-28T10:00:00.000Z", "SECOND", sid="01a22251-order", zst=True)
+        module = self.load_module()
+        real_read_record = module.read_record
+
+        def read_record(path):
+            if not path.name.endswith(".zst"):
+                time.sleep(0.5)
+            return real_read_record(path)
+
+        with mock.patch.object(module, "read_record", read_record):
+            runs, _ = module.load_runs(self.codex_home, self.top, BRANCH)
+        self.assertEqual([run["message"] for run in runs], ["FIRST"])
+
     def test_result_does_not_match_replaced_bytes(self):
         # C6: AgentMessage の行と task_complete の行の文が UTF-8 として読めない記録は、U+FFFD に置き換えた文で
         # 結果のファイルと一致させない。その回は今回の受け渡しの回にせず、ほかの回のセクションに出す。

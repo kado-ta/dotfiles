@@ -69,3 +69,63 @@ Claude は、実装の中で次のことを plan と違えた。どれも、テ�
 | `zizmor --offline .`（1.33.1） | 終了コード 0。指摘なし |
 
 Claude は、テスト記録を書いた後に、Markdown を検査する `check-repo.py` をもう一度実行した。終了コードは 0 だった。
+
+<a name="task-2"></a>
+
+## Task 2: 記録の読み取りを並列にする
+
+<a name="task-2-tests"></a>
+
+### テストの結果
+
+2026-12-22 に、Claude が plan の Task 2 を実装した。テストの実行の方法は、Task 1 と同じである。
+
+| 時点 | 対象 | 結果 |
+| --- | --- | --- |
+| 実装の前 | T14・T15 | T14 が `threading.BrokenBarrierError` でエラーになり、T15 は通った。plan の Step 2 のとおりである |
+| 実装の後 | T14・T15 | 2 件、OK |
+| 実装の後 | テストの全体 | 288 件、OK |
+
+<a name="task-2-timing"></a>
+
+### 実行時間の計測
+
+2026-12-22 に、Claude が、plan の P8 のとおり、worktree で sandbox の中から計測した。BASE のスクリプトは `git show f8bb8d5:…` で `$TMPDIR` に書き、変更の後のスクリプトは worktree の Task 2 の実装の後のものを使った。どちらも `/usr/bin/time -p /usr/bin/python3 -I <スクリプト> result` で、BASE、変更の後の順に交互に 3 回ずつ動かした。
+
+記録の数は、計測の前と後で同じだった。`.jsonl` の記録が 157 件、`.jsonl.zst` の記録が 418 件である。
+
+| 回 | BASE のスクリプト（秒） | 変更の後のスクリプト（秒） |
+| --- | --- | --- |
+| 1 | 4.66 | 1.93 |
+| 2 | 5.58 | 1.84 |
+| 3 | 5.38 | 1.99 |
+| 中央値 | 5.38 | 1.93 |
+
+変更の後の中央値は、BASE のスクリプトの中央値より短い。
+
+計測の後に、Claude は、2 つのスクリプトの `result` の標準出力と標準エラーを比べた。どちらも同じだった。このブランチの Codex の回は 0 回なので、比べられたのは回数の行だけである。
+
+<a name="task-2-mutants"></a>
+
+### 変異のスクリプトの結果
+
+Claude は、M5 の変異のスクリプトで、`ResultTest` の 115 件を動かした。失敗したのは T15 の 1 件だけで、最終メッセージが `SECOND` だった。plan の Step 6 の表のとおりである。
+
+M5 は、2 か所を変えて作った。選んだ記録の全部読みを `pool.submit` と `as_completed` で行う箇所と、まとめるループが、選んだ記録を終わった順に回す箇所である。
+
+<a name="task-2-checks"></a>
+
+### 検査の結果
+
+2026-12-22 に、Claude が Task 2 の実装とテスト記録の追記の後に、次の検査を worktree で実行した。ツールのバージョンは、Task 1 の検査と同じである。
+
+| 検査 | 結果 |
+| --- | --- |
+| `/usr/bin/python3 -B claude/hooks/tests/test-codex-handoff.py` | 288 件、OK |
+| `python3 -B .github/scripts/check-repo.py` | 終了コード 0 |
+| `python3 -B .github/scripts/test-check-repo.py` | 399 件、OK |
+| `git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' \| xargs -0 shellcheck -S warning` | 終了コード 0 |
+| `actionlint` | 終了コード 0 |
+| `zizmor --offline .` | 終了コード 0。指摘なし |
+
+Claude は、この検査の結果を書いた後に、`check-repo.py` をもう一度実行した。終了コードは 0 だった。
