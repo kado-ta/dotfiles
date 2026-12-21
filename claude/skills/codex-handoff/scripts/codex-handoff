@@ -13,8 +13,11 @@ default branch の先端から決め、merge-base の SHA を渡す。問い合�
 unconfirmed と理由を出す。目印は ~/Library/Caches/codex-handoff/<セッション>/<prepare ごとの乱数>/ に
 コマンドが作り（sandbox からは書けない。settings.json の denyWrite と Edit の deny でも守る）、state は
 $TMPDIR/codex-handoff/<セッション>/state.json に置く。challenge のプロンプトは prepare が sandbox の中で読み、
-コマンドに埋め込む。Codex の記録からは、session_meta の時刻とコミット、task_complete の last_agent_message、
-review の依頼文の merge-base の SHA だけを出す（Codex は sandbox の外で動くので、記録には denyRead のファイルの中身も入りうる）。
+コマンドに埋め込む。貼ったコマンドの Codex は、最後のエージェントのメッセージを -o で目印のディレクトリの review.txt・
+challenge.txt に書き、result は、その名前の目印が exit=0 のときだけ、その中身を今回の結果として出す。Codex の記録からは、
+session_meta の時刻とコミット、task_complete の last_agent_message、review の依頼文の merge-base の SHA だけを出し、
+最後のエージェントのメッセージ（AgentMessage）は、結果のファイルと比べるためだけに読む（Codex は sandbox の外で動くので、
+結果のファイルと記録には denyRead のファイルの中身も入りうる）。
 終了コード: 0 成功、1 待った実行に失敗がある、2 拒否（引数・環境・前提が足りない）、
 3 要確認（実行回数が上限を超える、またはどの実行か分からない記録があって回数が確かでない）。
 """
@@ -915,11 +918,12 @@ def cmd_prepare(ctx, mode, over_limit):
         pieces.append(f'{cd}{exec_}; builtin echo "exit=$?" > {quoted["challenge"]}')
         lines.append(f"prompt: {visible(str(prompt))} ({len(text)} characters, embedded in the command)")
     # zsh の always は、Ctrl-C で前のコマンドが止まっても動く（; の後ろは打ち切られる）。書かれなかった目印を埋める。
-    # 先頭の空白で、HIST_IGNORE_SPACE の zsh の永続の履歴にプロンプトを残さない。alias に左右されないよう
-    # command・builtin を付ける。
+    # 同じコマンドを再実行したときは、初めに前の実行の目印を消す。残すと、2 回目が中断しても always は空でない目印を
+    # 埋めず、result は前の結果のファイルを今回の結果として出す。先頭の空白で、HIST_IGNORE_SPACE の zsh の永続の履歴に
+    # プロンプトを残さない。alias に左右されないよう command・builtin を付ける。
     fills = "; ".join(f'[[ -s {q} ]] || builtin echo "exit=interrupted" > {q}' for q in quoted.values())
-    command = (f" {{ command mkdir -p -m 700 {sh_quote(str(marker_dir))} && {{ " + "; ".join(pieces)
-               + f" }} }} always {{ {fills} }}")
+    command = (f" {{ command mkdir -p -m 700 {sh_quote(str(marker_dir))} && command rm -f -- {' '.join(quoted.values())}"
+               + " && { " + "; ".join(pieces) + f" }} }} always {{ {fills} }}")
     if len(command) > MAX_COMMAND:
         raise Refused(f"the command would be too long ({len(command)} characters; the limit is {MAX_COMMAND}); "
                       "shorten the prompt")

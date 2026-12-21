@@ -55,6 +55,7 @@ TRICKY = "it's \"q\" \\ back $HOME !! `x` %s 日本語\nline2\ttab"
 # 渡したコマンドを zsh で動かすときの偽の codex。cwd・履歴を固定する環境変数・引数を記録し、指定の終了コードで終わる。
 # codex exec review と codex exec -（標準入力は別のファイルにコピーする）だけを扱い、ほかは 99 で終わる。本物と同じく、
 # 終了コードが 0 のときだけ、-o の次の引数のパスに、末尾の改行なしで STUB-REVIEW か STUB-CHALLENGE を書く。
+# 終了コードの代わりに int を指定すると、ターミナルの Ctrl-C と同じく、自分のプロセスグループに SIGINT を送る。
 STUB_CODEX = """#!/bin/sh
 { printf 'cwd=%s\\n' "$PWD"
   printf 'env=%s|%s|%s\\n' "$GIT_NO_REPLACE_OBJECTS" "$GIT_GRAFT_FILE" "$GIT_CONFIG_PARAMETERS"
@@ -65,6 +66,11 @@ case "$2" in
   -) cat > "$STUB_STDIN"; code="${STUB_EXEC_EXIT:-0}"; text=STUB-CHALLENGE ;;
   *) exit 99 ;;
 esac
+if [ "$code" = int ]; then
+  kill -INT 0
+  sleep 5
+  exit 130
+fi
 if [ "$code" = 0 ]; then
   out=
   while [ $# -gt 0 ]; do
@@ -1027,6 +1033,51 @@ class ResultTest(Base):
         self.assertIn(f"nonce: {NONCE} (mode: full)\nthis handoff:\n== review (result file)\nmerge base: {SHA_A}\n"
                       f"| R-MSG\n== challenge (result file)\n{NO_RESULT}\nother runs since ", out.stdout)
 
+    def test_result_full_judges_a_challenge_after_the_review_marker(self):
+        # 貼るコマンドの full は、review の目印を書いた後に challenge を始める。受け渡しの期間の終わりは、遅いほうの目印の
+        # 更新時刻なので、review の目印より後に始まった challenge の回も判定する。
+        t0 = self.start_handoff(mode="full")
+        self.write_review(iso(t0 + timedelta(seconds=1)), "R-MSG", request=review_request(SHA_A))
+        self.write_session(iso(t0 + timedelta(seconds=61)), "C-MSG")
+        self.finish_handoff("review", "R-MSG", mtime=t0 + timedelta(seconds=60))
+        self.finish_handoff("challenge", "C-MSG", mtime=t0 + timedelta(seconds=120))
+        out = self.result()
+        self.assertIn("== challenge (result file)\n| C-MSG\nother runs since ", out.stdout)
+        self.assertEqual(other_runs(out.stdout), f"{NO_OTHERS}\n")
+
+    def test_result_judges_while_the_period_is_open(self):
+        # full で review は終わり、challenge の目印はまだない。受け渡しの期間の終わりは今の時刻で、review を判定する。
+        t0 = self.start_handoff(mode="full")
+        self.write_review(iso(t0 + timedelta(milliseconds=1)), "R-MSG", request=review_request(SHA_A))
+        self.finish_handoff("review", "R-MSG")
+        out = self.result()
+        self.assertIn(f"== review (result file)\nmerge base: {SHA_A}\n| R-MSG\n== challenge (result file)\n{NO_RESULT}\n"
+                      "other runs since ", out.stdout)
+        self.assertEqual(other_runs(out.stdout), f"{NO_OTHERS}\n")
+
+    def test_result_rejects_inexact_result_files(self):
+        # 結果のファイルの側だけが違う（末尾の改行、前後の空白）。比べる前に書き換えないので、どの回とも一致しない。
+        for result in ("R-MSG\n", " R-MSG", "R-MSG "):
+            with self.subTest(result=result):
+                self.clear()
+                t0 = self.start_handoff()
+                self.write_review(iso(t0 + timedelta(seconds=1)), "R-MSG", request=review_request(SHA_A))
+                self.finish_handoff("review", result, mtime=t0 + timedelta(seconds=60))
+                out = self.result()
+                self.assertIn("== review (result file)\nmerge base: unknown\n", out.stdout)
+                self.assertIn(f"merge base: {SHA_A}\n| R-MSG\n", other_runs(out.stdout))
+
+    def test_result_full_pairs_each_result_file_with_its_marker(self):
+        # full で review は終わり、challenge は失敗した。challenge.txt には前の実行の中身が残る。challenge の結果を出すかは、
+        # challenge の目印で決める（review の目印では決めない）。
+        t0 = self.start_handoff(mode="full")
+        self.write_review(iso(t0 + timedelta(seconds=1)), "R-MSG", request=review_request(SHA_A))
+        self.finish_handoff("review", "R-MSG", mtime=t0 + timedelta(seconds=60))
+        self.finish_handoff("challenge", "C-OLD", marker="exit=1", mtime=t0 + timedelta(seconds=120))
+        out = self.result()
+        self.assertIn(f"== challenge (result file)\n{NO_RESULT}\nother runs since ", out.stdout)
+        self.assertNotIn("C-OLD", out.stdout)
+
     def test_result_hides_a_stale_result_after_a_failed_rerun(self):
         # Review Focus 4: 同じ貼るコマンドを 2 回実行し、2 回目の Codex が失敗した（F5）。
         t0 = self.start_handoff()
@@ -1180,13 +1231,13 @@ class PrepareTest(Base):
         return aq(str(self.marker_path(name, nonce)))
 
     def expected(self, pieces, names, nonce):
-        """目印のディレクトリを作ってから順に実行し、中断で書かれなかった目印を zsh の always で埋める形。
+        """目印のディレクトリを作り、前の実行の目印を消してから順に実行し、中断で書かれなかった目印を zsh の always で埋める形。
         先頭の空白は、HIST_IGNORE_SPACE でシェルの履歴に残さないため。alias に左右されないよう command・builtin を付ける。"""
         directory = aq(str(self.marker_root / nonce))
-        fills = "; ".join(f'[[ -s {m} ]] || builtin echo "exit=interrupted" > {m}'
-                          for m in (self.quoted_marker(n, nonce) for n in names))
-        return (f" {{ command mkdir -p -m 700 {directory} && {{ " + "; ".join(pieces)
-                + f" }} }} always {{ {fills} }}")
+        quoted = [self.quoted_marker(n, nonce) for n in names]
+        fills = "; ".join(f'[[ -s {m} ]] || builtin echo "exit=interrupted" > {m}' for m in quoted)
+        return (f" {{ command mkdir -p -m 700 {directory} && command rm -f -- {' '.join(quoted)} && {{ "
+                + "; ".join(pieces) + f" }} }} always {{ {fills} }}")
 
     def review_piece(self, nonce, scope="--uncommitted"):
         return (f'cd {aq(self.top)} && {codex_review(scope)} -o {aq(str(self.result_path("review", nonce)))}; '
@@ -1595,6 +1646,14 @@ class PrepareTest(Base):
     def run_handed(self, mode, review_exit=0, exec_exit=0, **extra_env):
         out = self.run_script("prepare", mode)
         self.assertEqual(out.returncode, 0, out.stderr)
+        cmd = command_line(out.stdout)
+        log, stdin = self.run_command(cmd, review_exit, exec_exit, **extra_env)
+        return cmd, log, stdin
+
+    def run_command(self, cmd, review_exit=0, exec_exit=0, interactive=False, **extra_env):
+        """渡したコマンドを偽の codex で zsh に実行させ、偽の codex の記録の行と、標準入力のコピーのパスを返す。
+        interactive なら、ユーザーのターミナルと同じく対話の zsh（-i）で、自分のプロセスグループで動かす。対話の zsh は、
+        Ctrl-C で止まったコマンドの後も always の部分を動かす（-i のない zsh は、always を動かさずに終わる）。"""
         stub = self.tmp / "bin"
         stub.mkdir(exist_ok=True)
         (stub / "codex").write_text(STUB_CODEX, encoding="utf-8")
@@ -1610,11 +1669,11 @@ class PrepareTest(Base):
         # 通常のターミナルにはない変数。sandbox の中では、GIT_CONFIG_PARAMETERS にプロキシなどの設定が入っている。
         for name in ("GIT_NO_REPLACE_OBJECTS", "GIT_GRAFT_FILE", "GIT_CONFIG_PARAMETERS"):
             env.pop(name, None)
-        cmd = command_line(out.stdout)
-        done = subprocess.run(["/bin/zsh", "-f", "-c", cmd], cwd=self.tmp, env=env,
-                              capture_output=True, text=True, check=False)
+        done = subprocess.run(["/bin/zsh", "-f", *(["-i"] if interactive else []), "-c", cmd], cwd=self.tmp, env=env,
+                              capture_output=True, text=True, check=False, start_new_session=interactive,
+                              stdin=subprocess.DEVNULL if interactive else None)
         self.assertEqual(done.stderr, "")
-        return cmd, log.read_text(encoding="utf-8").splitlines(), stdin
+        return log.read_text(encoding="utf-8").splitlines(), stdin
 
     def test_handed_command_runs_in_zsh(self):
         # Review Focus 1: リポジトリのパスに空白と ' があり、プロンプトにシェルの特別な文字がある
@@ -1670,6 +1729,23 @@ class PrepareTest(Base):
         self.assertEqual(log[-2:], ["arg=-o", f"arg={path}"])
         self.assertEqual(path.read_text(encoding="utf-8"), "STUB-REVIEW")
         self.assertEqual(self.marker_path("review", nonce).read_text(encoding="utf-8"), "exit=0\n")
+
+    def test_handed_command_rerun_interrupted_does_not_keep_the_first_markers(self):
+        # 同じ貼るコマンドを 2 回実行し、2 回目を Ctrl-C で止めた。1 回目の exit=0 を残さず、always が exit=interrupted を書く
+        # （残ると、result は 1 回目の結果のファイルを今回の結果として出す）。full では、2 回目の review は終わり、challenge を
+        # 止めたので、2 回目の review と 1 回目の challenge を組にしない。
+        cases = (("review", {"review_exit": "int"}, {"review": "exit=interrupted\n"}),
+                 ("full", {"exec_exit": "int"}, {"review": "exit=0\n", "challenge": "exit=interrupted\n"}))
+        self.write_prompt("challenge prompt")
+        for mode, exits, markers in cases:
+            with self.subTest(mode=mode):
+                cmd, _, _ = self.run_handed(mode)
+                nonce = self.nonce()
+                for name in markers:
+                    self.assertEqual(self.marker_path(name, nonce).read_text(encoding="utf-8"), "exit=0\n")
+                self.run_command(cmd, interactive=True, **exits)
+                for name, value in markers.items():
+                    self.assertEqual(self.marker_path(name, nonce).read_text(encoding="utf-8"), value, name)
 
     def test_handed_command_without_a_result_file(self):
         # Review Focus 5: Codex が古く、codex exec review か -o を受け付けずに 0 以外で終わる。
