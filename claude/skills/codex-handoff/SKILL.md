@@ -72,8 +72,9 @@ Write ツールで、リポジトリのルートの `.gstack/tmp/codex-challenge
 - 終了コード 2: 理由（環境・リポジトリ・プロンプト・`git status` の失敗・最初のコミットの前）を読んで伝える。最初のコミットの前は、Codex の記録にブランチが入らず、結果も回数も追えないので使えない。review で比べる base を決められなかったときは、[下の表](#prepare-refused)のとおりに進める。
 - 終了コード 3: このブランチの Codex の実行回数が上限（5 回。challenge も数える）を超えるか、記録の組の中に回の分からないものがあって回数が確かでない。組は、同じディレクトリで、名前の末尾の `.zst` を除くと同じ名前になる記録（`.jsonl` と `.jsonl.zst`）のまとまり。理由は `limit:` の行で見分ける（2 つの行が出ることもある）。
   - `limit: codex runs on this branch:` の行なら、回数が上限を超える。回数を伝えて、続けるかを確認する。
-  - `limit: Codex record groups that identify no run:` の行なら、どの回の記録かが分からない記録の組（分からない組）がある。標準エラーの `warning: Codex record groups that identify no run:` の行の数と、その後の `warning:   ` で始まる行のパスを伝える。パスは、記録の置き場所（環境変数 `CODEX_HOME` があれば `$CODEX_HOME/sessions`、なければ `~/.codex/sessions`）からの相対パス。人間が通常のターミナルで記録を確認し、記録の置き場所の外に移すか削除できること（その後は `prepare` からやり直す）と、`--over-limit` を付けると回数の上限の判定も外れることを伝えて、続けるかを確認する。Claude は、その記録を読まず、移さず、削除しない。
-  - `limit: Codex record groups that could not be read because zstd could not be started:` の行なら、`zstd` を起動できず、圧縮した記録（`.jsonl.zst`）を読めなかった。原因は記録ではなく、Claude Code の Bash が使う PATH に `zstd` がないことなので、記録を移すか削除するよう案内しない。組の数を伝え、人間が `zstd` を使えるようにしてから（Homebrew なら `brew install zstd`）、`prepare` からやり直せることと、`--over-limit` を付けると回数の上限の判定も外れることを伝えて、続けるかを確認する。
+  - `limit: Codex record groups that identify no run:` の行なら、どの回の記録かが分からない記録の組（分からない組）がある。標準エラーの `warning: Codex record groups that identify no run:` の行の数と、その後の `warning:   ` で始まる行のパスを伝える。パスは、記録の置き場所（環境変数 `CODEX_HOME` が空でなければ `$CODEX_HOME/sessions`、空か設定がなければ `~/.codex/sessions`）からの相対パス。人間が通常のターミナルで記録を確認し、記録の置き場所の外に移せること（その後は `prepare` からやり直す）と、`--over-limit` を付けると回数の上限の判定も外れることを伝えて、続けるかを確認する。記録の削除は案内しない（原因が記録でないこともあるため）。パスが `.jsonl.zst` なら、`zstd` か読み取りの権限が原因のこともあるので、人間に、通常のターミナルで `zstd -t '<記録の置き場所>/<パス>'` を実行して確認してもらう。成功すれば、記録は壊れていないので、移す必要はない。Claude は、その記録を読まず、移さず、削除しない。
+  - `limit: Codex record groups that could not be read because zstd could not be started:` の行なら、`zstd` を起動できず、圧縮した記録（`.jsonl.zst`）を読めなかった。原因は記録ではなく、Claude Code の Bash から `zstd` を起動できないこと（PATH にない、実行できないなど）なので、記録を移すか削除するよう案内しない。組の数を伝え、人間が `zstd` を使えるようにしてから（Homebrew なら `brew install zstd`）、`prepare` からやり直せることと、`--over-limit` を付けると回数の上限の判定も外れることを伝えて、続けるかを確認する。
+  - 分からない組か `zstd` で読めなかった組の `limit:` の行では、その行の回数（`the run count (<数>)`）と、今回の分（`review`・`challenge` は 1 回、`full` は 2 回）を足すと上限（5 回）を超えるかも伝える。`--over-limit` は、回数の上限の判定も外すため。
   - 続けると承認されたら、`--over-limit` を付けて実行し直す（allow にないので、確認が出ることがある）。
 - 終了コード 0 で、`warning: Codex record groups that may still be being written:` の行が出たら、書きかけに見える記録の組（どの回の記録かがまだ分からず、`.jsonl` の記録が 5 分以内に更新された組）があり、回数が、その行の数まで少なく出ているかもしれない。そのまま進めてよく、5 のメッセージでそのことを伝える。
 
@@ -166,8 +167,8 @@ Write ツールで、リポジトリのルートの `.gstack/tmp/codex-challenge
 - `no current handoff:` の行が出たら、どの回が今回渡したコマンドの回かを確認できないことをユーザーに伝える。`wait` が 2 で終わったときも同じ。
 - 前の受け渡しの結果が要るときは、ユーザーに、通常のターミナルに残る Codex の出力を貼ってもらう。
 - 次の警告の行が出たら、その数をユーザーに伝える。
-  - `warning: Codex record groups that identify no run:`（分からない組）: その後の `warning:   ` で始まる行のパスも伝え、人間が通常のターミナルで記録を確認し、記録の置き場所の外に移すか削除できることを伝える。Claude は、その記録を読まず、移さず、削除しない（3 の終了コード 3 と同じ）。
-  - `warning: Codex record groups that could not be read because zstd could not be started:`: `zstd` を起動できず、このブランチの実行回数が、その数まで少なく出ているかもしれないこと。人間が `zstd` を使えるようにできることも伝え、記録を移すか削除するよう案内しない（3 の終了コード 3 と同じ）。
+  - `warning: Codex record groups that identify no run:`（分からない組）: その後の `warning:   ` で始まる行のパスも伝え、人間が通常のターミナルで記録を確認し、記録の置き場所の外に移せることを伝える。記録の削除は案内せず、`.jsonl.zst` のパスなら `zstd -t` で確認してもらう。Claude は、その記録を読まず、移さず、削除しない（3 の終了コード 3 と同じ）。
+  - `warning: Codex record groups that could not be read because zstd could not be started:`: `zstd` を起動できず、このブランチの実行回数が少なく出ているかもしれないこと。1 つの組に別の回の記録があることもあるので、組の数は、少なく出ている回数の上限ではない。人間が `zstd` を使えるようにできることも伝え、記録を移すか削除するよう案内しない（3 の終了コード 3 と同じ）。
   - `warning: Codex record groups that may still be being written:`（書きかけの組）: このブランチの実行回数が、その数まで少なく出ているかもしれないこと。
   - `warning: Codex records that could only be partly decompressed:`: 途中までしか解凍できなかった記録があること。
   - `warning: Codex runs on this branch with an unreadable start time, left out of both sections:`: 開始の時刻を読めず、今回の結果のセクションにもほかの回のセクションにも出さなかった回があること。
@@ -199,7 +200,7 @@ Claude が自分から使い、そのあとで Claude が `/review` を始める
 
 1 の[判定](#base-check)で手動になったとき（origin が fork、PR が fork から出ている、積み重ねた PR など base が default branch でない（これから作る PR も）、人間が別のリポジトリに出すと言った）は、review を `prepare` を使わずに渡す。完了の目印は付かないので、終わったら知らせてもらう。challenge は base によらないので、`full` と `challenge` の challenge の部分は `prepare challenge` で渡し、1〜6 の手順で待つ（`full` なら、review の結果を読んでから challenge を渡す）。
 
-渡す前に、`result` の `codex runs on this branch:` の行の回数と、その後の警告を見て、`full` なら 2 回分、`review` なら 1 回分が上限に収まるか、分からない組・`zstd` で読めなかった組・書きかけの組の警告の行（`warning: Codex record groups that identify no run:`・`warning: Codex record groups that could not be read because zstd could not be started:`・`warning: Codex record groups that may still be being written:`）がないかを確認する。上限を超えるときと、分からない組か `zstd` で読めなかった組があるときは、3 の終了コード 3 と同じく扱い、書きかけの組があるときは、3 の終了コード 0 の書きかけの組の項目と同じく扱う。
+渡す前に、`result` の `codex runs on this branch:` の行の回数と、その後の警告を見て、`full` なら 2 回分、`review` なら 1 回分が上限に収まるか、分からない組・`zstd` で読めなかった組・書きかけの組の警告の行（`warning: Codex record groups that identify no run:`・`warning: Codex record groups that could not be read because zstd could not be started:`・`warning: Codex record groups that may still be being written:`）がないかを確認する。上限を超えるときと、分からない組か `zstd` で読めなかった組があるときは、回数と警告の行（分からない組ならパスの行も）を人間に伝え、渡すかを確認する。人間が対処する方法（記録を移す、`zstd` を使えるようにする）は 3 の終了コード 3 と同じだが、review の部分には `prepare` も `--over-limit` も使わない（`prepare review`・`prepare full` は origin の default branch と比べるので、手動で選んだ base を外れる）。人間が対処したら、`result` で回数と警告を確認し直す。渡すと決まったら、対処したかによらず、下の手順で決めた base の review のコマンドを渡す。challenge の部分は `prepare challenge` で渡すので、その終了コード 3 は 3 のとおりに扱う。書きかけの組があるときは、3 の終了コード 0 の書きかけの組の項目と同じく扱う。
 
 次の値を決める。`<repo>` はリポジトリのルート。宛先のリポジトリと `<base>` は、上から順に、最初に決まったものを使う。
 

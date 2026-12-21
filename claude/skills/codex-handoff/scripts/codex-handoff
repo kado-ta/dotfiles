@@ -321,14 +321,14 @@ def parse_time(text):
 
 def run_order(timestamp):
     """回を並べるキー。小数秒のすべての桁で時刻を比べ（オフセットの違う時刻は同じ時点として比べる）、同じなら時刻の
-    文字列で比べる。parse_time は 7 桁目から切り捨てるので、秒までの時刻と、小数秒の全桁を分けて比べる。
-    読めない時刻は先頭に並べる。"""
+    文字列で比べる。parse_time は 7 桁目から切り捨てるので、parse_time の時刻（マイクロ秒まで）と、小数秒の 7 桁目からを
+    分けて比べる。オフセットはマイクロ秒までなので、7 桁目からはオフセットで変わらない。読めない時刻は先頭に並べる。"""
     value = parse_time(timestamp)
     if value is None:
         return EARLIEST, Decimal(0), timestamp
     m = FRACTION.match(timestamp.replace("Z", "+00:00"))
-    fraction = Decimal("0." + m.group(2)) if m else Decimal(0)
-    return value.replace(microsecond=0), fraction, timestamp
+    rest = m.group(2)[6:] if m else ""
+    return value, Decimal("0." + (rest or "0")), timestamp
 
 
 def warn_records(notes, hidden=0):
@@ -344,15 +344,18 @@ def warn_records(notes, hidden=0):
     if notes["in_progress"]:
         n = notes["in_progress"]
         lines.append(f"warning: Codex record groups that may still be being written: {n} (the run count may be too "
-                     f"low by up to {n}; if they still identify no run 5 minutes after their last change, prepare stops)")
+                     f"low by up to {n}; if they still identify no run more than 5 minutes after their last change, "
+                     "prepare stops)")
     if notes["partial"]:
         lines.append(f"warning: Codex records that could only be partly decompressed: {notes['partial']}")
     if hidden:
         lines.append(f"warning: Codex runs on this branch with an unreadable start time, left out of both sections: "
                      f"{hidden}")
     if notes["unknown_groups"]:
+        # 原因が zstd・読み取りの権限・Codex の記録の形の変化のこともあるので、削除は案内しない。
         lines.append(f"warning: Codex record groups that identify no run: {notes['unknown_groups']} "
-                     "(the run count may be too low; check the files below, then move or delete them)")
+                     "(the run count may be too low; check the files below, then move them out of the sessions "
+                     "directory; do not delete them)")
         # パスの名前で偽の行を作らせない。
         lines += [f"warning:   {visible(path)}" for path in notes["unknown_paths"]]
     for line in lines:
@@ -996,6 +999,8 @@ def cmd_prepare(ctx, mode, over_limit):
         if not unknown and not no_zstd:
             print(f"limit: codex runs on this branch: {count}; {mode} adds {adds}; the limit is {LIMIT}.")
         print("Ask the user before running more. Nothing was prepared.")
+        # 標準出力と標準エラーを 1 つにまとめて読まれても、警告が標準出力の後の行に出るようにする。
+        sys.stdout.flush()
         warn_records(notes)
         return 3
     review, scope, changes = review_command(top) if "review" in markers else (None, None, None)
@@ -1046,6 +1051,8 @@ def cmd_prepare(ctx, mode, over_limit):
     lines += ["status:", *([visible(line) for line in status.split("\n")] if status else ["(clean)"]), *agents,
               "command:", command]
     print("\n".join(lines))
+    # 警告を渡すコマンドの行の末尾につなげないよう、先に標準出力を書き出す。
+    sys.stdout.flush()
     warn_records(notes)
     return 0
 

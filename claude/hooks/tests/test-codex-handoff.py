@@ -41,9 +41,9 @@ NO_HANDOFF = "no current handoff: no prepared Codex run in this session for this
 NO_OTHERS = "(no other runs)"
 # 回の分からない組と書きかけの組の警告の行と、limit: の行（KAD-139 の plan の「警告の行と limit: の行の文」）。
 W2 = ("warning: Codex record groups that identify no run: {} (the run count may be too low; check the files below, "
-      "then move or delete them)")
+      "then move them out of the sessions directory; do not delete them)")
 W3 = ("warning: Codex record groups that may still be being written: {0} (the run count may be too low by up to {0}; "
-      "if they still identify no run 5 minutes after their last change, prepare stops)")
+      "if they still identify no run more than 5 minutes after their last change, prepare stops)")
 L1 = "limit: Codex record groups that identify no run: {}, so the run count ({}) may be too low."
 WZ = ("warning: Codex record groups that could not be read because zstd could not be started: {} "
       "(the run count may be too low; make zstd available, then run again)")
@@ -762,6 +762,23 @@ class ResultTest(Base):
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertLess(out.stdout.index("EARLIER-MSG"), out.stdout.index("LATER-MSG"))
 
+    def test_result_orders_times_the_parser_reads(self):
+        # parse_time が読む時刻は、小数秒を落とさずに UTC に直した時刻で並べる。日付と時刻を空白で区切った時刻と、小数秒を
+        # 含むオフセットの時刻（LATE は UTC の 09:00:00.400）。
+        cases = {
+            "a space separator": ("2026-11-28 10:00:00.900Z", "2026-11-28T10:00:00.100Z"),
+            "an offset with a fraction": ("2026-11-28T10:00:00.900+01:00:00.500000", "2026-11-28T09:00:00.200Z"),
+        }
+        for case, (late, early) in cases.items():
+            with self.subTest(case=case):
+                try:
+                    self.write_session(late, "LATE-MSG")
+                    self.write_session(early, "EARLY-MSG")
+                    out = self.result()
+                    self.assertLess(out.stdout.index("EARLY-MSG"), out.stdout.index("LATE-MSG"))
+                finally:
+                    self.clear()
+
     def test_result_prefixes_message_lines(self):
         # Codex の本文が、スクリプトの区切りや回数の行に見えないようにする。
         fake = "first\n== challenge 2026-11-28T11:00:00.000Z abc1234\ncodex runs on this branch: 0 of 5"
@@ -1055,6 +1072,26 @@ class ResultTest(Base):
         self.put_record("rollout-2026-11-28T09-00-00-z.jsonl.zst", b"not zstd")
         _, notes = module.load_runs(self.codex_home, self.top, BRANCH)
         self.assertEqual((notes["unknown_groups"], notes["in_progress"]), (1, 0))
+
+    def test_load_runs_lists_paths_of_unknown_groups_in_order(self):
+        # 分からない組の記録のパスは、組によらず、相対パスの文字列の順に並べる。rollout-x.jsonl と rollout-x.jsonl.zst は
+        # 1 つの組で、rollout-x.jsonl.jsonl は別の組。
+        module = self.load_module()
+        for name in ("rollout-x.jsonl.zst", "rollout-x.jsonl.jsonl", "rollout-x.jsonl"):
+            self.put_record(name, b"not zstd" if name.endswith(".zst") else b"", age=600)
+        _, notes = module.load_runs(self.codex_home, self.top, BRANCH)
+        self.assertEqual(notes["unknown_groups"], 2)
+        self.assertEqual(notes["unknown_paths"], [f"2026/11/28/rollout-x.jsonl{suffix}" for suffix in ("", ".jsonl", ".zst")])
+
+    def test_record_groups_prefers_groups_being_written(self):
+        # 組の状態は表の上の行から照合する。書きかけの .jsonl の記録を含む組は、zstd を起動できずに読めなかった記録を含んでも、
+        # 書きかけの組にする。
+        module = self.load_module()
+        now_ns = time.time_ns()
+        jsonl = self.put_record("rollout-y.jsonl", b"")
+        zst = self.put_record("rollout-y.jsonl.zst", b"x")
+        self.assertEqual(module.record_groups([jsonl, zst], set(), {zst}, self.codex_home / "sessions", now_ns),
+                         (0, [], 1, 0))
 
     def test_result_excuses_copies_of_a_known_run(self):
         # T9: 回の分かる記録と同じ組の、読めないコピーは、分からない組にしない。
@@ -1742,6 +1779,28 @@ class PrepareTest(Base):
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("command:", out.stdout)
         self.assertIn(W3.format(1) + "\n", out.stderr)
+
+    def merged_prepare(self, *args):
+        """prepare を、標準出力と標準エラーを 1 つのパイプにまとめて動かし、(終了コード, 出力) を返す（Claude Code の Bash
+        ツールの読み方）。"""
+        out = subprocess.run([sys.executable, "-I", str(SCRIPT), "prepare", *args], cwd=self.repo, env=self.env,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False, timeout=30)
+        return out.returncode, out.stdout
+
+    def test_prepare_writes_warnings_after_the_output(self):
+        # まとめた出力でも、警告は標準出力の後の行に出る。成功したときは、渡すコマンドの行（command: の次の行）の後。警告が
+        # その行の末尾につながると、人間に渡すコマンドが壊れる。終了コード 3 のときは、limit: の行と確認の文の後。
+        path = self.put_record("rollout-2026-11-28T09-00-00-new.jsonl", b"")
+        code, out = self.merged_prepare("review")
+        self.assertEqual(code, 0, out)
+        lines = out.splitlines()
+        self.assertEqual(lines[lines.index("command:") + 2:], [W3.format(1)], out)
+        path.unlink()
+        self.put_record("rollout-2026-11-28T09-00-00-none.jsonl", b"", age=600)
+        code, out = self.merged_prepare("review")
+        self.assertEqual(code, 3, out)
+        self.assertEqual(out, L1.format(1, 0) + "\nAsk the user before running more. Nothing was prepared.\n"
+                         + W2.format(1) + "\nwarning:   2026/11/28/rollout-2026-11-28T09-00-00-none.jsonl\n")
 
     def test_prepare_over_limit_still_lists_records_without_a_run(self):
         # --over-limit は終了コード 3 の判定を外すが、分からない組の警告の行とパスは出す。
