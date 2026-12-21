@@ -36,6 +36,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 LIMIT = 5
+# 回の分からない .jsonl の記録の組を、書きかけの組とみなす長さ（ナノ秒。5 分ちょうどを含む）。
+WRITING_WINDOW_NS = 300 * 10**9
 POLL_SECONDS = 2
 # git のプロセスごとの制限時間（秒）。ローカルの確認、GitHub への問い合わせ、先端の取得。
 LOCAL_TIMEOUT = 10
@@ -316,12 +318,28 @@ def parse_time(text):
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
-def warn_unreadable(bad_lines, unidentified):
-    if bad_lines:
-        print(f"warning: unreadable lines in Codex records: {bad_lines}", file=sys.stderr)
-    if unidentified:
-        print(f"warning: Codex records that could not be identified: {unidentified} (the run count may be too low)",
-              file=sys.stderr)
+def warn_records(notes, hidden=0):
+    """Codex の記録についての警告の行を、読めない行・分からない組（と記録のパス）・書きかけの組・途中まで解凍した記録・
+    出さなかった時刻の読めない回（hidden）の順に、標準エラーに出す。数が 0 の行は出さない。"""
+    lines = []
+    if notes["bad_lines"]:
+        lines.append(f"warning: unreadable lines in Codex records: {notes['bad_lines']}")
+    if notes["unknown_groups"]:
+        lines.append(f"warning: Codex record groups that identify no run: {notes['unknown_groups']} "
+                     "(the run count may be too low; check the files below, then move or delete them)")
+        # パスの名前で偽の行を作らせない。
+        lines += [f"warning:   {visible(path)}" for path in notes["unknown_paths"]]
+    if notes["in_progress"]:
+        n = notes["in_progress"]
+        lines.append(f"warning: Codex record groups that may still be being written: {n} (the run count may be too "
+                     f"low by up to {n}; if they still identify no run 5 minutes after their last change, prepare stops)")
+    if notes["partial"]:
+        lines.append(f"warning: Codex records that could only be partly decompressed: {notes['partial']}")
+    if hidden:
+        lines.append(f"warning: Codex runs on this branch with an unreadable start time, left out of both sections: "
+                     f"{hidden}")
+    for line in lines:
+        print(line, file=sys.stderr)
 
 
 def parse_review_request(text):
@@ -462,9 +480,39 @@ def identifiable(meta):
     return isinstance(meta.get("cwd"), str) and isinstance(info, dict) and isinstance(info.get("branch"), str)
 
 
-def load_runs(home, toplevel, branch):
+def being_written(path, now_ns):
+    """記録の更新時刻が、基準の時刻 now_ns の 5 分前と同じか、それより後（未来も）か。更新時刻を読めなければ偽。"""
+    try:
+        mtime = os.lstat(path).st_mtime_ns
+    except OSError:
+        return False
+    return mtime >= now_ns - WRITING_WINDOW_NS
+
+
+def record_groups(paths, known, sessions, now_ns):
+    """記録を組（同じディレクトリで、名前の末尾の .zst を除くと同じ名前の記録）に分け、回の分かる記録（known）を含まない
+    組を数える。.jsonl の記録が 5 分以内に更新された組は書きかけの組、ほかは分からない組。
+    (分からない組の数, その記録の置き場所 sessions からの相対パスの並べたリスト, 書きかけの組の数) を返す。"""
+    groups = {}
+    for path in paths:
+        name = path.name[:-len(".zst")] if path.name.endswith(".zst") else path.name
+        groups.setdefault((path.parent, name), []).append(path)
+    unknown, unknown_paths, in_progress = 0, [], 0
+    for members in groups.values():
+        if any(path in known for path in members):
+            continue
+        # Codex が回の途中で行を追加するのは .jsonl の記録だけ（.jsonl.zst は書き終えてから作る）。
+        if any(not path.name.endswith(".zst") and being_written(path, now_ns) for path in members):
+            in_progress += 1
+            continue
+        unknown += 1
+        unknown_paths += [path.relative_to(sessions).as_posix() for path in members]
+    return unknown, sorted(unknown_paths), in_progress
+
+
+def load_runs(home, toplevel, branch, now_ns=None):
     """このブランチの Codex の実行（codex exec・codex review の親の記録）を時刻の順に返す。
-    読めなかった行の数と、どの実行か分からなかった記録の数も返す。
+    記録についての警告の数（notes。warn_records が出す）も返す。now_ns は基準の時刻で、None なら初めに取る。
 
     codex review は親（source: exec）と子（source: {subagent: review}。parent_thread_id が親の id）の
     2 件を作り、結果は子にある。challenge（codex exec）は 1 件で、結果は自分にある。対話の Codex
@@ -477,26 +525,34 @@ def load_runs(home, toplevel, branch):
     使わない。challenge の依頼文には作業ツリーのファイルの中身が入り、review の依頼文と同じ文にもなりうる。
 
     全部読むのは、1 行目の meta（first_meta）がない記録（.jsonl.zst を含む）と、1 行目の meta の id がこのブランチの親か
-    その子の id の記録だけ。読めない行と、どの実行か分からない記録は、全部読んだ記録だけで数える。
+    その子の id の記録だけ。読めない行と途中まで解凍した記録は、全部読んだ記録だけで数える。1 行目の meta で選んだ記録を
+    全部読めなかったときは、1 行目の meta の id で、最終メッセージも最後のエージェントのメッセージもない記録として数える。
+    回の分からない記録は、1 つずつではなく、記録の組で数える（record_groups）。
     """
-    by_id, bad_lines, unidentified = {}, 0, 0
+    if now_ns is None:
+        now_ns = time.time_ns()
+    by_id = {}
+    notes = {"bad_lines": 0, "unknown_groups": 0, "unknown_paths": [], "in_progress": 0, "partial": 0}
     # 保存の途中やバックアップのファイル（.jsonl.tmp など）は読まない。
     paths = sorted([*home.glob("sessions/*/*/*/rollout-*.jsonl"), *home.glob("sessions/*/*/*/rollout-*.jsonl.zst")])
     firsts = {path: None if path.name.endswith(".zst") else first_meta(path) for path in paths}
     done = {path: read_record(path) for path in paths if firsts[path] is None}
     metas = [*filter(None, firsts.values()), *(r[0]["meta"] for r in done.values() if r[0] is not None)]
-    metas = [m for m in metas if isinstance(m.get("id"), str)]
     parents = {m["id"] for m in metas if is_branch_parent(m, toplevel, branch)}
     selected = parents | {m["id"] for m in metas if is_review_child(m) and m["parent_thread_id"] in parents}
+    # 回の分かる記録。1 行目の meta で回の分かった記録は、全部読まなくても含める。
+    known = {path for path in paths if firsts[path] is not None}
     for path in paths:
         if firsts[path] is not None and firsts[path]["id"] not in selected:
             continue
-        record, bad, _, failed = done[path] if path in done else read_record(path)
-        bad_lines += bad
-        # 読み込みに失敗した記録と、読めない行があって session_meta が読めない記録は、どの実行かが分からない。
-        unidentified += failed or (record is None and bad > 0)
+        record, bad, partial, _ = done[path] if path in done else read_record(path)
+        notes["bad_lines"] += bad
+        notes["partial"] += partial
+        if record is None and firsts[path] is not None:
+            record = {"meta": firsts[path], "final": None, "agent": None, "requests": [], "complete": False}
         if record is None:
             continue
+        known.add(path)
         rid = record["meta"]["id"]
         kept = by_id.setdefault(rid, {"meta": record["meta"], "final": record["final"], "agent": record["agent"],
                                       "requests": []})
@@ -536,7 +592,9 @@ def load_runs(home, toplevel, branch):
         runs.append(run)
     # 文字列ではなく時刻で並べる（オフセットの違う時刻が混ざっても順序を保つ）。
     runs.sort(key=lambda run: (parse_time(run["timestamp"]) or EARLIEST, run["timestamp"]))
-    return runs, bad_lines, unidentified
+    notes["unknown_groups"], notes["unknown_paths"], notes["in_progress"] = record_groups(
+        paths, known, home / "sessions", now_ns)
+    return runs, notes
 
 
 def load_state(ctx):
@@ -894,16 +952,17 @@ def cmd_prepare(ctx, mode, over_limit):
         raise Refused("the repository path, branch name or home directory contains a control character")
     prompt = Path(top) / PROMPT
     text = read_prompt(prompt) if "challenge" in markers else None
-    runs, bad_lines, unidentified = load_runs(codex_home(), top, ctx["branch"])
-    count, adds = len(runs), len(markers)
-    if not over_limit and (count + adds > LIMIT or unidentified):
-        if unidentified:
-            print(f"limit: {unidentified} Codex records could not be identified, so the run count ({count}) "
+    runs, notes = load_runs(codex_home(), top, ctx["branch"])
+    count, adds, unknown = len(runs), len(markers), notes["unknown_groups"]
+    if not over_limit and (count + adds > LIMIT or unknown):
+        # 分からない組があれば、回数が上限を超えるときも、分からない組の数を出す（回数が確かでないため）。
+        if unknown:
+            print(f"limit: Codex record groups that identify no run: {unknown}, so the run count ({count}) "
                   "may be too low.")
         else:
             print(f"limit: codex runs on this branch: {count}; {mode} adds {adds}; the limit is {LIMIT}.")
         print("Ask the user before running more. Nothing was prepared.")
-        warn_unreadable(bad_lines, unidentified)
+        warn_records(notes)
         return 3
     review, scope, changes = review_command(top) if "review" in markers else (None, None, None)
     # 作業ツリーは、GitHub への問い合わせと取得の後に調べる（待つ間に増えたファイルも出す）。未追跡のディレクトリも、中の
@@ -953,7 +1012,7 @@ def cmd_prepare(ctx, mode, over_limit):
     lines += ["status:", *([visible(line) for line in status.split("\n")] if status else ["(clean)"]), *agents,
               "command:", command]
     print("\n".join(lines))
-    warn_unreadable(bad_lines, unidentified)
+    warn_records(notes)
     return 0
 
 
@@ -1119,7 +1178,7 @@ def show_handoff(ctx, state, runs, now):
 
 
 def cmd_result(ctx):
-    runs, bad_lines, unidentified = load_runs(codex_home(), ctx["top"], ctx["branch"])
+    runs, notes = load_runs(codex_home(), ctx["top"], ctx["branch"])
     now = datetime.now(timezone.utc)
     state_warning = None
     try:
@@ -1155,7 +1214,7 @@ def cmd_result(ctx):
     sys.stdout.flush()
     if state_warning is not None:
         print(state_warning, file=sys.stderr)
-    warn_unreadable(bad_lines, unidentified)
+    warn_records(notes)
     return 0
 
 
