@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-21
 ---
 
@@ -241,3 +241,18 @@ challenge は、ほかに、テストが確認していない分岐を 8 つ挙�
 - 直した後の suite（`/usr/bin/python3 -B claude/hooks/tests/test-codex-handoff.py`）は、273 件で OK だった。
 - `python3 -B .github/scripts/check-repo.py` は終了コード 0、`python3 -B .github/scripts/test-check-repo.py` は 399 件で OK だった。shellcheck・`actionlint`・`zizmor --offline .` は、指摘なしで終わった。
 - 高リスクの区分ではないので、`/review` と Codex は、直した後にもう一度は行わない。
+
+<a name="post-merge"></a>
+
+## マージの後
+
+2026-12-21 に、人間は PR #356 をマージし、この Mac の `~/dotfiles` を通常のターミナルで pull した。
+
+- Claude Code のバージョン: `2.1.353 (Claude Code)`。
+- pull した後の `~/dotfiles`: ブランチは `main`、HEAD は `76fcfdf` で、PR #356 のマージのコミットである。Claude が、worktree で `git worktree list --porcelain` を実行して確認した。
+
+| 手順 | 主体 | 結果 |
+| --- | --- | --- |
+| PR のマージ | 人間 | 済んだ。人間の答えは「merged」だった |
+| マージの後（この Mac）の pull | 人間 | 済んだ。人間の答えは「pulled」だった。pull した後の HEAD は、PR #356 のマージを含む |
+| マージの後（ほかの Mac） | 人間 | このクローズアウトでは行わない。人間は、後続のタスクに切り出さないと決めた。ほかの Mac で、`prepare` が分からない組の警告の行を出して終了コード 3 で終わったら、Claude は、SKILL.md の「3. 準備する」の終了コード 3 の項目のとおりに人間に案内する |
