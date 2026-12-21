@@ -303,7 +303,7 @@ Google の elephant-goldfish-model。2026-12-07 から試行中で、使うの�
 | 変更の影響 | Claude 自身の読解 | `/pstack:blast-radius`（高リスク） | `understand-diff`（グラフが前提） |
 | 差分のレビュー（今のブランチ） | `/review` | `/pstack:interrogate`（高リスクで実行による証明が要るとき） | 同じ差分に `/code-review`、`requesting-code-review` |
 | 今のブランチ以外の PR のレビュー | `/code-review medium <PR の URL>`（チェックアウトしない。作者を問わない） | 全体が要るときは人間が読む | gstack の `/review`（チェックアウトして書き換える）、`/security-review`・`codex review`・`interrogate`（今のブランチを見る）、`--comment`・`--fix`、ローカルへの取り込み、`ultra`（Claude のアカウントに GitHub を接続する） |
-| 独立したモデルのレビュー | `/codex-handoff`（ユーザーが通常のターミナルで `codex review` を実行する） | challenge（`/codex-handoff full`・`challenge`。セキュリティの境界・設計判断を含む変更） | gstack の `codex`（インストールされていない）、`interrogate`・`arena`（Claude 同士） |
+| 独立したモデルのレビュー | `/codex-handoff`（ユーザーが通常のターミナルで `codex exec review` を実行する） | challenge（`/codex-handoff full`・`challenge`。セキュリティの境界・設計判断を含む変更） | gstack の `codex`（インストールされていない）、`interrogate`・`arena`（Claude 同士） |
 | 計画の人間レビュー | `/crit-review` | — | `/crit:crit`（sandbox で動かない） |
 | セキュリティ | `/security-review`（実装の後） | `security-plan`（plan の段階）、plan の challenge（`/codex-handoff challenge`。高リスク、実装の前） | — |
 | コードの理解 | 通常の読解・Explore | `understand-chat`（グラフがあるとき）、`/pstack:how` | `/understand-anything:understand` を自分で起動しない |
