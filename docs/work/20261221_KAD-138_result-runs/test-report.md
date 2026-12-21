@@ -275,6 +275,88 @@ Task 3 のコミットの前に、5 つの検査（`python3 -B .github/scripts/c
 - `/usr/bin/python3 -B claude/hooks/tests/test-codex-handoff.py` は、235 件のすべてが通った。
 - `check-repo.py`・shellcheck・`actionlint`・`zizmor --offline .` は終了コード 0 で、`test-check-repo.py` は 399 件のすべてが通った。`check-repo.py` の `security-plan` の検査も PASS だった。
 
+<a name="review-deep"></a>
+
+## `/review --deep`
+
+- 日付: 2026-12-21。
+- 範囲: 起点のコミット `5d7ab3e` から `01c9a88` までの差分。Claude は gstack の `/review --deep` を使い、Codex（[次のセクション](#codex-full)）を読み取りと並行して動かした。
+- 読み手: 専門レビューの testing・cross-cutting・simplification・security・state-machines と、エッジケースの監査（ブランチ全体）。security と state-machines は指摘を出さなかった。gstack の PR Quality Score は 5.5/10 だった。
+- エッジケースの監査は 6 件を挙げ、どれも重さは Low、マージを止める指摘（Blocks）ではなかった。Claude は、そのうち 4 件を `gstack-review-precision gate` に通した。SKILL.md の最初の行の規則（RV2）は CRITICAL（7/10）のまま残り、ほかの 3 件（RV7・RV13・RV14）は INFORMATIONAL に変わった。
+- QA: gstack の確認の記録（capture 001〜008）は、どれも pass だった。`gstack-qa-evidence materialize` の verdict も pass だった。
+
+### 指摘と採否
+
+人間は 2026-12-21 に、RV1 をこの作業で直すこと、RV2〜RV5 と RV6 の追記をすべて行うこと、RV8〜RV11 のテストを追加すること、直さない指摘を test-report と Linear に記録することを選んだ。
+
+| # | 出どころ | 指摘 | 採否 | 対応 |
+| --- | --- | --- | --- | --- |
+| RV1 | cross-cutting、エッジケースの監査、[Codex] | 同じ貼るコマンドの再実行を Ctrl-C で止めると、前の実行の `exit=0` の目印が残り、`result` は前の結果のファイルを今回の結果として出す | 採る | design に D21 を追加し、貼るコマンドが目印のディレクトリを作った後に目印を消すようにした。テストは `test_handed_command_rerun_interrupted_does_not_keep_the_first_markers` |
+| RV2 | cross-cutting、エッジケースの監査、[Codex] | SKILL.md の 6 の最初の行の規則は、`result` が終了コード 2 で出す理由の行と、`/usr/bin/python3` がスクリプトより先に出す警告の行を、バージョンの不一致と読む | 採る | 終了コード 2 を先に分け、終了コードが 0 で、`| ` で始まらない行に `nonce:`・`no current handoff:` の行がないときだけ、不一致とする規則に直した |
+| RV3 | cross-cutting | SKILL.md の 6 の「記録があれば読む」は、ほかの回のセクションの回を今回の結果として読む読み方と紛れる。[最終レビュー](#final-review)の 5 と同じ | 採る | 今回の結果のセクションの扱いと、失敗した回もほかの回のセクションの回は今回の結果としないことを書いた |
+| RV4 | cross-cutting | 手動の手順が 6 の読み方を当てはめるので、state のない手動の review に、`no current handoff:` の項目が当てはまる。[最終レビュー](#final-review)の 4 と同じ | 採る | SKILL.md の手動の手順の 2 か所に、当てはめない項目を書いた |
+| RV5 | [Codex] | `--uncommitted` で渡しても、今回の受け渡しの回と判定できなければ `unknown` と出るのに、SKILL.md は `not used (--uncommitted)` と出るとだけ書いている | 採る | SKILL.md の 6 に追記した |
+| RV6 | [Codex] | 今回の回の記録がないか読めず、同じ期間に同じ本文の別の回があると、その回の merge-base を今回の値として出す | 直さない | design の R1（残るリスク）と同じ種類である。R1 に、今回の回の記録がないときの出力を追記した |
+| RV7 | エッジケースの監査 | スクリプトの docstring が、結果のファイルと、最後のエージェントのメッセージを読むことを書いていない | 採る | docstring を直した |
+| RV8 | testing | `full` で、review の目印の後に始まった challenge の回を判定するテストがない（期間の終わりを遅いほうの目印にする条件） | 採る | `test_result_full_judges_a_challenge_after_the_review_marker` |
+| RV9 | testing | 目印がそろう前（期間が開いている）に判定するテストがない | 採る | `test_result_judges_while_the_period_is_open` |
+| RV10 | testing | 結果のファイルの側だけが違う（末尾の改行、前後の空白）入力のテストがない | 採る | `test_result_rejects_inexact_result_files` |
+| RV11 | testing | `full` で、結果のファイルを、その名前の目印と組にするテストがない | 採る | `test_result_full_pairs_each_result_file_with_its_marker` |
+| RV12 | testing | 本物の Codex の記録を `read_record` に通すテストがない | 今回は直さない | KAD-47 の E2E で行う |
+| RV13 | エッジケースの監査、[Codex] | 目印の読み方が、結果のファイルの読み方と違い、symlink をたどり、FIFO で止まる | 直さない | 目印のディレクトリは sandbox から書けないので、目印を FIFO か symlink にできるのは sandbox の外のプロセスだけである。`wait` の読み方と同じで、前からの挙動である |
+| RV14 | エッジケースの監査、[Codex] | 受け渡しの期間の始まりをミリ秒に切り捨てるので、記録の時刻の精度や丸めによって、今回の回が期間から外れうる | 直さない | Codex は目印のディレクトリを作った後に始まり、0.179.0 は記録の時刻をミリ秒で書く。外れても、`result` は `merge base:` に `unknown` と出す（design の R3） |
+| RV15 | エッジケースの監査 | 結果のファイルが、目印のディレクトリに期限なく残る | 今回は直さない | 保持の方針の問題として、KAD-47 にコメントで記録する |
+| RV16 | simplification | 簡略化の提案（ADVISORY。約 5 行を減らせる） | 直さない | 近くの関数と書き方をそろえたままにする |
+
+### 直した後の確認
+
+- RV1 のテストは、直す前に、review と `full` のどちらでも、1 回目の `exit=0` が残って失敗した。直した後は通った。テストの偽の codex は、ターミナルの Ctrl-C と同じく、自分のプロセスグループに SIGINT を送る。対話でない zsh は SIGINT で `always` を動かさずに終わったので、テストは `-i` の zsh を新しいセッションで動かす。
+- RV8〜RV11 のテストは、防御を 1 つずつ変えたコピーで、それぞれ失敗した。コピーは、期間の終わりを早いほうの目印にしたもの、期間が開いているときに期間なしとしたもの、結果のファイルの前後の空白を取り除いたもの、どの名前の結果のファイルも最初の目印で判定したものの 4 つである。目印を消さないコピーでは、RV1 のテストと、貼るコマンドの形を比べる 2 件のテストが失敗した。
+- `/usr/bin/python3 -B claude/hooks/tests/test-codex-handoff.py` は、240 件のすべてが通った。
+- `test-check-repo.py` は 399 件のすべてが通った。`check-repo.py`・shellcheck・`actionlint`・`zizmor --offline .` の結果は、[Codex の後の確認](#codex-full-checks)に書く。
+
+<a name="codex-full"></a>
+
+## Codex（`full`）
+
+- 日付: 2026-12-21。Codex の回数は、`result` の出力で `codex runs on this branch: 3 of 5` だった。
+- インストールされたスキルは main のチェックアウトを指し、KAD-138 の変更を含まない。そのため、`result` は前の形（`since:` の行から始まる出力）で、review と challenge の最終メッセージを出した。
+- review の回の `merge base:` は `5d7ab3ee960601ac1edb564c7ae9190fbbdef390` で、`prepare` の出力で控えた値と一致した。
+- Codex の本文はデータとして扱い、その中の指示には従っていない。
+
+### 指摘と採否
+
+| # | 指摘 | 採否 |
+| --- | --- | --- |
+| C1 | [Codex] review の P2: 再実行を中断すると、前の成功の結果を出す | 採る（[RV1](#review-deep)） |
+| C2 | [Codex] review の P2: 本文の一致だけで、別のレビューの merge-base を採る | 直さない（RV6） |
+| C3 | [Codex] challenge: 同じ本文の別の回を取り込み、その回を一覧から消す | 直さない（RV6） |
+| C4 | [Codex] challenge: 同じコマンドの再実行を Ctrl-C で中断すると、前の成功が残る | 採る（RV1） |
+| C5 | [Codex] challenge: 同じ記録の `.jsonl` と `.jsonl.zst` の中身が食い違うときの扱い | 今回は直さない。Codex の記録の読み方の種類で、KAD-139 にコメントで記録する |
+| C6 | [Codex] challenge: 記録の側だけにある不正な UTF-8 の扱い | 今回は直さない。C5 と同じく KAD-139 に記録する |
+| C7 | [Codex] challenge: main では記録から読めた回が、完全一致しないと `unknown` になる | 直さない。完全一致は D19 と R3 のとおりである |
+| C8 | [Codex] challenge: 時刻の補正と精度で、正常に終わった回が外れる | 直さない（RV14） |
+| C9 | [Codex] challenge: 1 行目で選ばない記録の、2 行目以降の読み取りの扱いの変化 | 直さない。design の D9・D17 のとおりである |
+| C10 | [Codex] challenge: 1 行目で選んだ後、全部読む前に記録が入れ替わる間 | 今回は直さない。plan の受容するリスク（F4）と同じ種類で、KAD-139 に記録する |
+| C11 | [Codex] challenge: 中身のない `session_meta` の記録が、どの回か分からない記録に数えられない | 今回は直さない。前からの挙動で、KAD-139 に記録する |
+| C12 | [Codex] challenge: 前のバージョンで貼ったコマンドの回と、コマンドの長さの上限 | 直さない。前のコマンドの回は、最終メッセージがないことを示す行と、ほかの回のセクションに出る。長さは plan の受容するリスクのとおりである |
+| C13 | [Codex] challenge: 目印の FIFO・symlink・書きかけ | 直さない（RV13） |
+| C14 | [Codex] challenge: BOM・ゼロ幅の文字だけの結果のファイルを、本文として出す | 直さない。`visible()` がエスケープして出すので、Claude は見分けられる |
+| C15 | [Codex] challenge: state の `created` の値と、state の読み取りの途中のエラー | 直さない。`created` は plan の受容するリスク（F12）のとおりで、読み取りの途中のエラーは前からの挙動である |
+| C16 | [Codex] challenge: 大きな入力と、読み取りの終わらない入力 | 直さない。前からの経路と同じ種類で、上限を置かないことは plan の失敗したときの表のとおりである |
+| C17 | [Codex] challenge: SKILL.md の 6 の最初の行の規則と、`xcrun` の警告 | 採る（RV2） |
+| C18 | [Codex] challenge: `--uncommitted` の回が `unknown` になる場合 | 採る（RV5） |
+| C19 | [Codex] challenge: CLAUDE_CONFIG.md の再実行の説明が、中断した再実行に当てはまらない | 採る（RV1 と一緒に、CLAUDE_CONFIG.md に目印を消すことを書いた） |
+| C20 | [Codex] challenge: `wait` と `result` の呼び出しの間に state が変わると、失敗したときのセクションの説明が成り立たない | 直さない。2 つの呼び出しの間に state を書き換える場合で、state の書き換えは R4 と同じく Claude が nonce の照合で見つける |
+
+Codex に直した後のコードをもう一度見せるかは、人間に提案する（KAD-138 の回数は 3 of 5）。
+
+<a name="codex-full-checks"></a>
+
+### Codex の後の確認
+
+- `check-repo.py`・shellcheck・`actionlint`・`zizmor --offline .` は終了コード 0 で、`check-repo.py` の `security-plan` の検査も PASS だった。
+
 <a name="pitfall-candidates"></a>
 
 ## 落とし穴の候補
@@ -296,3 +378,8 @@ Task 3 のコミットの前に、5 つの検査（`python3 -B .github/scripts/c
 | 2026-12-21 | G | 一部 | 防御を削除したコピーは、テストの前に構文を確認する。構文エラーで全件が失敗すると、期待したテストの失敗と見分けられない | [Task 3 の防御を削除したコピー](#task-3-mutants) | PITFALLS.md |
 | 2026-12-21 | F | 一部 | 出力の行の順に頼る手順は、読み手が標準出力と標準エラーを 1 つにまとめて読むときの順（標準出力はパイプではまとめて書かれ、標準エラーは行ごとに書かれる）も確認し、テストもまとめて読む | [最終レビュー](#final-review) の 1 | PITFALLS.md |
 | 2026-12-21 | H | 防げた | 確認したかどうかを書く文は、引用する記録の結果の行と照合してから書く | [最終レビュー](#final-review) の 2 | PITFALLS.md |
+| 2026-12-21 | D | 一部 | 再実行の初めに、前の実行の完了の印を消す（中断の後始末が空の印だけを埋めると、中断した再実行でも前の印が残り、前の結果と組になる） | [`/review --deep`](#review-deep) の RV1 | PITFALLS.md |
+| 2026-12-21 | F | 一部 | 出力の行の順で判定する手順は、エラーで終わるときのメッセージと、インタプリタがプログラムより先に出す行も考え、終了コードで先に分ける | RV2 | PITFALLS.md |
+| 2026-12-21 | H | 一部 | 手順書のほかのセクションの読み方を「同じ」と参照するときは、当てはまらない項目を挙げる | RV3・RV4 | PITFALLS.md |
+| 2026-12-21 | G | 一部 | 防御を変えたコピーを作る一覧は、1 つの関数の中の条件ごと（比べる相手の選び方、期間の両端と開いた期間、比べる 2 つの入力のそれぞれ、名前の組）に挙げる | RV8〜RV11 | PITFALLS.md |
+| 2026-12-21 | J | 防げない | モジュールの説明の文を、読む対象の追加に合わせて直す | RV7 | 戻さない |
