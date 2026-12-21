@@ -330,6 +330,16 @@ class Base(unittest.TestCase):
             path.write_text(text, encoding="utf-8")
         return sid
 
+    def put_record(self, name, data, age=None):
+        """data（bytes）を中身にした記録を self.sessions / name に置き、そのパスを返す。
+        age（秒）があれば、更新時刻を今の age 秒前にする。"""
+        path = self.sessions / name
+        path.write_bytes(data)
+        if age is not None:
+            ns = time.time_ns() - int(age * 10**9)
+            os.utime(path, ns=(ns, ns))
+        return path
+
     def write_review(self, ts, final, child_complete=True, request=None, agent=SAME, **kw):
         """codex review と同じく、親（exec、最終メッセージは null）と子（subagent review）を書く。
         request は、Codex が作った依頼文。文字列か、文字列のリスト。agent は親の記録の最後のエージェントのメッセージで、
@@ -860,6 +870,101 @@ class ResultTest(Base):
             _, _, unidentified = module.load_runs(self.codex_home, self.top, BRANCH)
         self.assertEqual(unidentified, 1)
 
+    def meta_line(self, sid="01a22251-part", ts="2026-11-28T10:00:00.000Z"):
+        """このブランチの親の記録（source が exec）の session_meta の行。"""
+        meta = {"id": sid, "session_id": sid, "source": "exec", "parent_thread_id": None, "cwd": self.top,
+                "timestamp": ts, "git": {"branch": BRANCH, "commit_hash": COMMIT}}
+        return json.dumps({"timestamp": ts, "type": "session_meta", "payload": meta}) + "\n"
+
+    def zstd_returns(self, module, stdout, returncode=1):
+        """read_record が起動する zstd を、stdout を出して returncode で終わる結果に置き換える。"""
+        cp = subprocess.CompletedProcess(args=[], returncode=returncode, stdout=stdout, stderr=b"")
+        return mock.patch.object(module.subprocess, "run", return_value=cp)
+
+    def break_first_line(self, path):
+        """記録の 1 行目の cwd の値の最後の 1 バイトを \\xff（UTF-8 として読めないバイト）に置き換える。"""
+        first, rest = path.read_bytes().split(b"\n", 1)
+        top = json.dumps(self.top).encode()
+        self.assertIn(top, first)
+        path.write_bytes(first.replace(top, top[:-2] + b'\xff"', 1) + b"\n" + rest)
+
+    def test_first_meta_reads_the_first_line_as_utf8(self):
+        # 1 行目に UTF-8 として読めないバイトがあれば、U+FFFD に置き換えて読まずに None にする（D2）。
+        module = self.load_module()
+        sid = self.write_session("2026-11-28T10:00:00.000Z", "MSG")
+        path = next(self.sessions.glob(f"rollout-*-{sid}-*.jsonl"))
+        self.assertIsNotNone(module.first_meta(path))
+        self.break_first_line(path)
+        self.assertIsNone(module.first_meta(path))
+
+    def test_read_record_counts_non_utf8_lines(self):
+        # UTF-8 として読めない行は、読めない行に数え、その記録を完全に読めた記録にしない（D2）。
+        module = self.load_module()
+        sid = self.write_session("2026-11-28T10:00:00.000Z", "MSG")
+        path = next(self.sessions.glob(f"rollout-*-{sid}-*.jsonl"))
+        record, bad, _, _ = module.read_record(path)
+        self.assertEqual((bad, record["complete"]), (0, True))
+        with open(path, "ab") as f:
+            f.write(b'{"type": "event_msg", "payload": {"x": "\xff"}}\n')
+        record, bad, _, _ = module.read_record(path)
+        self.assertEqual((bad, record["complete"]), (1, False))
+
+    def test_read_record_uses_partial_zstd_output(self):
+        # zstd が 0 以外で終わっても、出力があれば読む。その記録は途中まで解凍した記録で、完全に読めた記録ではない（D3）。
+        module = self.load_module()
+        path = self.put_record("rollout-2026-11-28T10-00-00-part.jsonl.zst", b"x")
+        stdout = (self.meta_line() + agent_event([{"type": "Text", "text": "PART"}])).encode()
+        with self.zstd_returns(module, stdout):
+            record, bad, partial, failed = module.read_record(path)
+        self.assertIsNotNone(record)
+        self.assertEqual((partial, record["complete"], failed, bad), (True, False, False, 0))
+        self.assertEqual(record["agent"], "PART")
+
+    def test_read_record_fails_without_zstd_output(self):
+        # zstd が 0 以外で終わり、出力がなければ、読み込みに失敗した記録にする（D3）。
+        module = self.load_module()
+        path = self.put_record("rollout-2026-11-28T10-00-00-part.jsonl.zst", b"x")
+        with self.zstd_returns(module, b""):
+            record, _, _, failed = module.read_record(path)
+        self.assertIsNone(record)
+        self.assertTrue(failed)
+
+    def test_load_runs_counts_partly_decompressed_runs(self):
+        # T8: 途中まで解凍した記録から、このブランチの親の session_meta が読めれば、回に数える。
+        module = self.load_module()
+        self.put_record("rollout-2026-11-28T10-00-00-part.jsonl.zst", b"x")
+        with self.zstd_returns(module, self.meta_line().encode()):
+            runs, _, unidentified = module.load_runs(self.codex_home, self.top, BRANCH)
+        self.assertEqual((len(runs), unidentified), (1, 0))
+
+    def test_load_runs_reads_records_with_a_non_utf8_first_line(self):
+        # D2: 1 行目を UTF-8 として読めない記録は、置き換えた値ではほかのブランチの記録に見えても、全部読む。
+        expected = self.new_records(
+            lambda: self.write_session("2026-11-28T10:00:00.000Z", "OTHER", branch="main"))
+        self.break_first_line(next(iter(expected)))
+        module = self.load_module()
+        real_read_record, read_paths = module.read_record, set()
+
+        def read_record(path):
+            read_paths.add(path)
+            return real_read_record(path)
+
+        with mock.patch.object(module, "read_record", read_record):
+            module.load_runs(self.codex_home, self.top, BRANCH)
+        self.assertEqual(read_paths, expected)
+
+    def test_result_does_not_match_replaced_bytes(self):
+        # C6: AgentMessage の行と task_complete の行の文が UTF-8 として読めない記録は、U+FFFD に置き換えた文で
+        # 結果のファイルと一致させない。その回は今回の受け渡しの回にせず、ほかの回のセクションに出す。
+        t0 = self.start_handoff(mode="challenge")
+        sid = self.write_session(iso(t0 + timedelta(seconds=1)), "AXB")
+        path = next(self.sessions.glob(f"rollout-*-{sid}-*.jsonl"))
+        path.write_bytes(path.read_bytes().replace(b'"AXB"', b'"A\xffB"'))
+        self.finish_handoff("challenge", "A\ufffdB", mtime=t0 + timedelta(seconds=60))
+        out = self.result()
+        self.assertRegex(other_runs(out.stdout), r"(?m)^== run ")
+        self.assertIn("warning: unreadable lines in Codex records: 2\n", out.stderr)
+
     def result(self):
         out = self.run_script("result")
         self.assertEqual(out.returncode, 0, out.stderr)
@@ -1222,7 +1327,7 @@ class ResultTest(Base):
         for case, (kw, expected) in cases.items():
             with self.subTest(case=case):
                 sid = self.write_session("2026-11-28T10:00:00.000Z", "FINAL", **kw)
-                record, _, _ = module.read_record(next(self.sessions.glob(f"rollout-*-{sid}-*.jsonl")))
+                record, _, _, _ = module.read_record(next(self.sessions.glob(f"rollout-*-{sid}-*.jsonl")))
                 self.assertEqual(record["agent"], expected)
 
 

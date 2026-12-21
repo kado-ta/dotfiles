@@ -360,24 +360,36 @@ def agent_text(content):
 
 def read_record(path):
     """1 つの記録から session_meta・最後の task_complete・最後のエージェントのメッセージ・review の依頼文を読む。
-    読めない行の数も返す。
-    ファイルが読めないか、session_meta が読めない（どの実行か分からない）ときは record が None で、unidentified が True。"""
+    (record, bad, partial, failed) を返す。bad は読めない行（UTF-8 か JSON として読めない行）の数、partial は zstd が
+    0 以外で終わったが出力があった（途中まで解凍した）記録か、failed は開けない・読み込みに失敗した・zstd を起動できない・
+    zstd が 0 以外で終わり出力がない記録か。
+    record は、最初の session_meta の行の payload がオブジェクトで、その id が文字列のときだけ辞書で、complete は
+    途中まで解凍しておらず、読めない行もない（完全に読めた）記録か。後の session_meta の行は見ない。"""
+    partial = False
     if path.name.endswith(".zst"):
         try:
             cp = subprocess.run(["zstd", "-dcq", str(path)], capture_output=True)
         except OSError:
-            return None, 0, True
+            return None, 0, False, True
         if cp.returncode != 0:
-            return None, 0, True
+            if not cp.stdout:
+                return None, 0, False, True
+            partial = True
         data = cp.stdout
     else:
         try:
             data = path.read_bytes()
         except OSError:
-            return None, 0, True
-    meta, final, agent, bad, requests = None, None, None, 0, []
+            return None, 0, False, True
+    meta, seen_meta, final, agent, bad, requests = None, False, None, None, 0, []
     # Codex は U+2028 などを JSON の文字列にそのまま書くので、splitlines() ではなく \n だけで分ける。
-    for line in data.decode("utf-8", errors="replace").split("\n"):
+    # 読めないバイトを U+FFFD に置き換えると、別の文と一致しうるので、行ごとに厳密な UTF-8 として読む。
+    for raw in data.split(b"\n"):
+        try:
+            line = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            bad += 1
+            continue
         if not line.strip():
             continue
         try:
@@ -385,13 +397,18 @@ def read_record(path):
         except (ValueError, RecursionError):
             bad += 1
             continue
-        payload = item.get("payload") if isinstance(item, dict) else None
+        if not isinstance(item, dict):
+            continue
+        payload = item.get("payload")
+        if item.get("type") == "session_meta":
+            if not seen_meta:
+                seen_meta = True
+                meta = payload if isinstance(payload, dict) and isinstance(payload.get("id"), str) else None
+            continue
         if not isinstance(payload, dict):
             continue
         done = payload.get("item")
-        if item.get("type") == "session_meta" and meta is None:
-            meta = payload
-        elif item.get("type") == "event_msg" and payload.get("type") == "task_complete":
+        if item.get("type") == "event_msg" and payload.get("type") == "task_complete":
             final = payload.get("last_agent_message")
         elif (item.get("type") == "event_msg" and payload.get("type") == "item_completed"
               and isinstance(done, dict) and done.get("type") == "AgentMessage"):
@@ -400,21 +417,24 @@ def read_record(path):
         else:
             requests += filter(None, map(parse_review_request, user_texts(item, payload)))
     if meta is None:
-        # 壊れた行があって session_meta が見つからなければ、どの実行かが分からない。
-        return None, bad, bad > 0
-    return {"meta": meta, "final": final, "agent": agent, "requests": requests}, bad, False
+        return None, bad, partial, False
+    record = {"meta": meta, "final": final, "agent": agent, "requests": requests,
+              "complete": not partial and bad == 0}
+    return record, bad, partial, False
 
 
 def first_meta(path):
-    """.jsonl の記録の 1 行目が session_meta で、payload がオブジェクト、payload の id が文字列なら、その payload を返す。
-    開けない・読めない・空行・JSON として読めない・条件を満たさないときは None（その記録は全部読む）。"""
+    """.jsonl の記録の 1 行目（先頭から最初の \\n まで）が session_meta で、payload がオブジェクト、payload の id が文字列なら、
+    その payload を返す。開けない・読めない・空白だけの行・UTF-8 か JSON として読めない・条件を満たさないときは None
+    （その記録は全部読む）。"""
     try:
         with open(path, "rb") as f:
             line = f.readline()
     except OSError:
         return None
     try:
-        item = json.loads(line.decode("utf-8", errors="replace"))
+        # UnicodeDecodeError は ValueError の一種。
+        item = json.loads(line.decode("utf-8"))
     except (ValueError, RecursionError):
         return None
     if not isinstance(item, dict) or item.get("type") != "session_meta":
@@ -471,14 +491,13 @@ def load_runs(home, toplevel, branch):
     for path in paths:
         if firsts[path] is not None and firsts[path]["id"] not in selected:
             continue
-        record, bad, unknown = done[path] if path in done else read_record(path)
+        record, bad, _, failed = done[path] if path in done else read_record(path)
         bad_lines += bad
-        unidentified += unknown
+        # 読み込みに失敗した記録と、読めない行があって session_meta が読めない記録は、どの実行かが分からない。
+        unidentified += failed or (record is None and bad > 0)
         if record is None:
             continue
-        rid = record["meta"].get("id")
-        if not isinstance(rid, str):
-            continue
+        rid = record["meta"]["id"]
         kept = by_id.setdefault(rid, {"meta": record["meta"], "final": record["final"], "agent": record["agent"],
                                       "requests": []})
         kept["requests"] += record["requests"]
