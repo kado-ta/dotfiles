@@ -1036,8 +1036,8 @@ class CheckLocalTest(unittest.TestCase):
         self.assertEqual(self.git_log(), [])
 
     def test_claude_git_run_timeout(self):
-        # 偽の git は、子のプロセスの sleep（30 秒）を待つ。プロセスグループごと終わらせないと、sleep がパイプを
-        # 開いたままにし、時間切れの後も待ち続ける。
+        # 偽の git は、子のプロセスの sleep（30 秒）を待つ。プロセスグループごと終わらせないと、sleep が残り、パイプを
+        # 開いたままにする。run_git は kill の後の待ちを 5 秒で打ち切るので、時間では区別できず、sleep の pid で確かめる。
         git = self.fake_git(hang=True)
         # macOS では、新しく書いたスクリプトの最初の起動に 1 秒近くかかることがある。先に 1 回起動しておき、制限時間の
         # 1 秒のうちに、偽の git が sleep を起動するようにする。
