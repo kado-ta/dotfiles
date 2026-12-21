@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-20
 ---
 
@@ -210,6 +210,31 @@ ref: refs/heads/main	HEAD
 ```
 
 この実測は `/` で行った。[PR 2 のレビュー](#review-pr-2)の後、cc-safe-push は、問い合わせを空の bare リポジトリの中で行う。GitHub が返す行の形は、問い合わせを行う場所によらない。
+
+<a name="post-merge-reinstall"></a>
+
+## PR 2 のマージの後の再インストール
+
+plan の Task 6 の Step 1〜7 の結果。人間は、2026-12-21 に、2 台の Mac で 1 台ずつ、通常のターミナルの zsh で、PR 2 のマージコミット `dd9c449` の 40 桁の SHA を入れたコマンドを貼り、出力を Claude Code のセッションに貼った。この記録は、1 台目の Mac の Claude Code 2.1.353 が書いた。このとき、1 台目の Mac の main のチェックアウト（`~/dotfiles`）の HEAD は `dd9c449` だった。
+
+| Step | 1 台目 | 2 台目 |
+| --- | --- | --- |
+| 1 | `lsof` は何も出さなかった | 同じ |
+| 2 | `pull` の後の最後の行は、`dd9c449` と PR 344 のマージコミットのタイトルだった | `pull` は `Already up to date.` で、最後の行は 1 台目と同じだった。`local:check` の `DIFF` は、`cc-crit`・`cc-safe-push` と、Terraform の検査の 3 つのファイル（`not installed`）だった |
+| 3 | 出力の 1 行目は `dd9c449` と PR 344 のマージコミットのタイトルで、`claude/bin` の 7 つのファイルが出た。キーを押さずにプロンプトに戻った | 出力の 1 行目は 1 台目と同じで、`claude/bin` の 7 つのファイルが出た |
+| 4 | パスワードの入力の後、エラーは出なかった | 同じ |
+| 5 | `OK` が 4 行。取り出したリポジトリを削除した | 同じ |
+| 6 の profile のテスト | 39 件で `OK (skipped=1)`。スキップの理由は、この Mac にない `~/.lima/_config` | やり直しで 39 件が `OK (skipped=5)`。スキップの理由は、どれもこの Mac にないファイル（`~/.colima/_lima/_config`・`~/.lima/_config`・`~/.crit` の 2 件・`~/Dev/workbook_intake`）。1 回目は、下のとおり 1 件がエラーになった |
+| 6 の `local:check` | `DIFF`・`UNKNOWN` がなく、ラッパーと profile の 7 つのファイルもすべて `OK` | 4 つのファイルが `OK` で、Terraform の検査の 3 つのファイルが `not installed`。この Mac には Terraform の検査をインストールしていない。2 で控えたほかの違いはなかった |
+| 7 | `DENIED: protected destination branch: main` と `exit=2` | 同じ |
+
+環境は、どちらの Mac も crit 0.25.1（Homebrew、2026-12-09）と git 2.56.1 だった。macOS は、1 台目が 26.7.4、2 台目が 15.7.9 だった。
+
+2 台目の 6 の 1 回目では、`crit:profile-test` の `test_crit_review_answers_health` が `socket.timeout` でエラーになった。人間が、原因が macOS のファイアウォールのステルスモードであることを見つけた（KAD-254）。このエラーは PR 344 の変更と関係しない。PR 344 は `cc-crit.sb` とこのテストを変えておらず、エラーになったのは、テストのプロセスが profile の外から Mac の LAN のアドレスに接続する箇所である。人間は、ステルスモードを解除してから 7 を実行し、その後に 3〜6 をやり直した。やり直しで入れたのは同じマージコミットの同じファイルで、5 の照合も一致したので、Claude は 7 の結果を有効とみなした。
+
+Task 6 で分かった挙動のうち、落とし穴リストに戻すものはない。2 台目の 6 の 1 回目のエラーは、この作業の前から分かっていた環境の挙動で、KAD-254 が README の注意書きかテストの修正で扱う。
+
+Step 8 の push のレビューと push の結果は、この記録を push した後に分かるので、Linear の KAD-93 に書く。2 台目の Mac で cc-safe-push が GitHub から既定のブランチを読めることは、次にその Mac から push したときに確認し、KAD-93 に書く。
 
 <a name="review"></a>
 
