@@ -458,7 +458,7 @@ gstack の新しいバージョンがあるかを確認するだけなら、zsh 
 
 | ファイル                         | イベント                                           | 動作                                                                                                                                                                                                                                      |
 | -------------------------------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `hooks/validate-command.sh`      | PreToolUse（Bash・Monitor）                        | `rm -rf` と、本番環境（`prod` / `prd`）を含むコマンドをブロックする。`sf devops` の参照系コマンドと PR 作成は、単独のコマンドに限り許可する。`cc-safe-push` / `cc-safe-pr` / `cc-crit` は、前後にコマンドや引数を付けた実行をブロックする |
+| `hooks/validate-command.sh`      | PreToolUse（Bash・Monitor）                        | `rm -rf` と、本番環境を指す語を含むコマンドをブロックする。本番環境を指す語は、直後が `uc` でない `prod`、直前の 2 文字が `re` でない `production`、前後が英数字でない `prd` の 3 つで、C ロケールで、大文字と小文字を区別せずに照合する。ブロックするときは、マッチした語と、誤検知のときの進め方を示す。中で呼ぶ grep が失敗したときもブロックする。`sf devops` の参照系コマンドと PR 作成は、単独のコマンドに限り許可する。`cc-safe-push` / `cc-safe-pr` / `cc-crit` は、前後にコマンドや引数を付けた実行をブロックする |
 | `hooks/protect-main-branch.sh`   | PreToolUse（Bash・Monitor）                        | `main`・`master`・`staging` ブランチへの `git commit` をブロックする                                                                                                                                                                      |
 | `hooks/ask-gh-pr-write.sh`       | PreToolUse（Bash・Monitor）                        | `gh` の PR 書き込みと、読み取り（GET）と判定できない `gh api` について、表記ゆれも含めて人間に許可を求め、許可の画面に送り先と操作を出す。`gh api` の判定は隣の `judge-gh-api.py` が行い、単純な形の GET（`cd … && gh api …` と jq などへのパイプ）だけが承認なしで動く（パイプの先のコマンドは、Claude Code の通常の権限の評価に任せる） |
 | `hooks/ask-shared-tree-git.sh`   | PreToolUse（Bash）                                 | ブランチの切り替えなど作業ツリーの状態を動かす git 操作の前に、同じ作業ツリーで別の Claude セッションが動いていれば人間に許可を求める。検査できないときは何もしない                                                                       |
@@ -477,6 +477,7 @@ gstack の新しいバージョンがあるかを確認するだけなら、zsh 
 | エラーの文に含まれる句 | ブロックしたものと原因 | 対処 |
 | --- | --- | --- |
 | `Blocked: jq failed`、`BLOCKED: This hook failed` | フックが、自分の失敗に気付いてブロックした | エラーの文に従い、Claude Code を再起動するか、人間が mise の設定の全体を確認してから `mise trust <ファイル>` を実行する |
+| `Blocked: grep failed` | `validate-command.sh` が、grep の失敗に気付いてブロックした | 人間が Claude Code を再起動する。直らなければ、人間が、フックが使う PATH の grep を確認する |
 | `timed out; blocking because onFailure is "block"` | Claude Code が、フックのタイムアウトでブロックした | 長いコマンドは、短いコマンドに分けて実行する。短いコマンドもブロックされるときは、人間が次の確認と復旧の手順に従う |
 | `failed; blocking because onFailure is "block"` | Claude Code が、フックを起動できなかったか、フックが 0 と 2 以外の終了コードで終わったので、ブロックした | 人間が、次の確認と復旧の手順に従う |
 | `syntax error` | フックのファイルに構文エラーがあり、bash が終了コード 2 で終わった | 人間が、次の確認と復旧の手順に従う（手順 3 で直す） |

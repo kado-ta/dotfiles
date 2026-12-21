@@ -266,7 +266,7 @@ Google の elephant-goldfish-model。2026-12-07 から試行中で、使うの�
 
 | イベント | 提供元 | 内容 |
 | --- | --- | --- |
-| PreToolUse（Bash） | settings | `validate-command.sh`（`rm -rf`・`prod` などを含むコマンドをブロックする）、`protect-main-branch.sh`、`ask-gh-pr-write.sh`、`ask-shared-tree-git.sh`（同じ作業ツリーの別セッション） |
+| PreToolUse（Bash） | settings | `validate-command.sh`（`rm -rf` と、本番環境を指す語を含むコマンドをブロックする）、`protect-main-branch.sh`、`ask-gh-pr-write.sh`、`ask-shared-tree-git.sh`（同じ作業ツリーの別セッション） |
 | PreToolUse（Edit・Write・MultiEdit・NotebookEdit） | settings | `guard-additional-dirs.sh`（`~/.gstack/projects` が symlink のあいだ、Edit・Write 系をすべてブロックする） |
 | PostToolUse（Bash） | settings | PR の URL を表示する |
 | PostToolUse（Bash） | understand-anything | commit・merge などの後にグラフの更新を指示する |
