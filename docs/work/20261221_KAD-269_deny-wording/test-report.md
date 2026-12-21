@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-21
 ---
 
@@ -95,3 +95,20 @@ plan の [Task の後](plan.md#after-tasks)の手順 1 と手順 2 の結果。C
 - 差分の種類は docs-only と判定された。テスト・CI・検査のファイルは変えていない（`GATE_SUMMARY: listed=0`）。
 - 外部の視点のレビュー（Codex）は、`CODEX_MODE: disabled` だったので動いていない。
 - GitHub の main は、レビューの時点で `a7ffe33` まで進んでいた。進んだ分は、KAD-138 の作業文書の 3 本だけを変えている。このブランチのファイルとは重ならない。
+
+<a name="post-merge"></a>
+
+## マージの後
+
+Claude は、2026-12-21 に、クローズアウトのブランチ `docs/KAD-269-close-out` でこのセクションを書いた。
+
+- 機能の PR: PR 352。人間が 2026-12-21 にマージした。マージコミットは `f5661c6`。PR の CI の Repository checks は pass で、Hook regression tests は、`ci.yaml` の `changes` ジョブが挙げるパスのファイルが変わっていないので skipping だった。
+- Claude Code のバージョン: `claude --version` の結果は `2.1.353 (Claude Code)`。
+- 人間が pull した後の `~/dotfiles`: ブランチは `main`、HEAD は `f5661c6`。Claude は、この作業ツリーの `git worktree list --porcelain` の最初の項目から読み、HEAD が PR 352 のマージコミットを含むことを `git merge-base --is-ancestor` で確認した。
+
+plan の[sandbox・フック・権限が関係する手順](plan.md#sandbox-steps)のマージの後の手順と、その結果:
+
+| 手順 | 主体 | 結果 |
+| --- | --- | --- |
+| この Mac の通常のターミナルで `git -C ~/dotfiles pull` を実行する | 人間 | 人間は「マージして、main を pull した」と答えた。pull の後の HEAD は上のとおり |
+| ほかの Mac で同じ pull を実行する | 人間 | このクローズアウトの時点では済んでいない。変えたファイルは `setup.sh` がリンクを張るファイルではないので、pull だけで効く。残りの作業として、Linear の KAD-269 のコメントに書く |
