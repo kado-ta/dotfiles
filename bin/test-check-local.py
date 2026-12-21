@@ -761,17 +761,20 @@ class CheckLocalTest(unittest.TestCase):
 
     @unittest.skipIf(os.geteuid() == 0, "the test user is root")
     def test_claude_git_modes_not_root(self):
+        # 所有者は既定値（root）に任せる。
         d, f = self.claude_git_tree()
-        results = self.modes([(d, "dir"), (f, "file")], owner_uid=0)
+        results = cl.check_claude_git_modes([(str(d), "dir"), (str(f), "file")], owner_gid=os.getgid(),
+                                            ls_path=self.fake_ls())
         self.assertEqual([r.status for r in results], ["DIFF", "DIFF"])
         for r in results:
             self.assertIn("not owned by root", r.detail)
 
     @unittest.skipIf(os.getgid() == 0, "the test user's group is wheel")
     def test_claude_git_modes_not_wheel(self):
-        # ディレクトリはグループを見ない（グループとその他が書けないことだけを見る）。
+        # グループは既定値（wheel）に任せる。ディレクトリはグループを見ない（グループとその他が書けないことだけを見る）。
         d, f = self.claude_git_tree()
-        results = self.modes([(d, "dir"), (f, "file")], owner_gid=0)
+        results = cl.check_claude_git_modes([(str(d), "dir"), (str(f), "file")], owner_uid=os.getuid(),
+                                            ls_path=self.fake_ls())
         self.assertEqual([r.status for r in results], ["OK", "DIFF"])
         self.assertIn("group is not wheel", results[1].detail)
 
@@ -829,6 +832,18 @@ class CheckLocalTest(unittest.TestCase):
         results = self.modes([(d, "dir")])
         self.assertEqual([r.status for r in results], ["DIFF"])
         self.assertIn("not searchable", results[0].detail)
+
+    def test_claude_git_modes_not_readable(self):
+        # 読み取りの権限がなければ、ほかが期待どおりでも DIFF にする。
+        d, f = self.claude_git_tree()
+        real_access = os.access
+
+        def access(path, mode, **kwargs):
+            return False if (str(path), mode) == (str(f), os.R_OK) else real_access(path, mode, **kwargs)
+
+        with mock.patch.object(cl.os, "access", access):
+            results = self.modes([(f, "file")])
+        self.assertEqual(results, [cl.Result("DIFF", f"claude-git mode {f}", "not readable")])
 
     def test_claude_git_modes_missing(self):
         d, f = self.claude_git_tree()
@@ -1007,25 +1022,43 @@ class CheckLocalTest(unittest.TestCase):
                 self.assertEqual(self.git_log(), ["--version"])
 
     def test_claude_git_run_no_git(self):
-        # PATH は見ない。実行できないファイルも、ないとみなす。
-        plain = self.tools / "git"
+        # PATH は見ない。実行できないファイルも、ないとみなす。PATH には、呼ばれたら git.log に書く、実行できる偽の
+        # git を置く。
+        plain = self.tmp / "plain" / "git"
+        plain.parent.mkdir()
         plain.write_text("#!/bin/sh\n", encoding="utf-8")
         plain.chmod(0o644)
+        self.fake_git()
         with mock.patch.dict(os.environ, {"PATH": str(self.tools)}):
             results = cl.check_claude_git_run([str(self.tmp / "missing"), str(plain)], "/etc/claude-gitconfig",
                                               str(self.private))
         self.assertEqual([(r.status, r.label) for r in results], [("UNKNOWN", "claude-git run")])
+        self.assertEqual(self.git_log(), [])
 
     def test_claude_git_run_timeout(self):
         # 偽の git は、子のプロセスの sleep（30 秒）を待つ。プロセスグループごと終わらせないと、sleep がパイプを
         # 開いたままにし、時間切れの後も待ち続ける。
         git = self.fake_git(hang=True)
+        # macOS では、新しく書いたスクリプトの最初の起動に 1 秒近くかかることがある。先に 1 回起動しておき、制限時間の
+        # 1 秒のうちに、偽の git が sleep を起動するようにする。
+        subprocess.run([git, "warm-up"], check=True)
         start = time.monotonic()
         results = cl.check_claude_git_run([git], "/etc/claude-gitconfig", str(self.private), timeout=1)
         self.assertLess(time.monotonic() - start, 15)
         self.assertEqual([(r.status, r.label) for r in results], [("UNKNOWN", f"claude-git run {git}")])
         self.assertIn("timed out", results[0].detail)
         self.assertEqual(os.listdir(self.private), [])
+        # 子の sleep も終わっている。親を失った sleep が回収されるまで、短い上限（5 秒）まで待つ。
+        pid = int((self.tmp / "sleep.pid").read_text())
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                break
+            if time.monotonic() > deadline:
+                self.fail(f"sleep {pid} is still running")
+            time.sleep(0.05)
 
     def test_claude_git_run_turns_off_automatic_maintenance(self):
         # 一時リポジトリの commit が、git の自動メンテナンス（別のセッションに移る子）を起動しないよう、自動メンテナンスと
