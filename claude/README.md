@@ -1615,9 +1615,18 @@ Claude 用の git の設定は、ブランチの検査を `/bin/bash -p <イン�
 人間が、Mac ごとに、通常のターミナルで、次の順に行う。2 つのファイルは、GitHub の main から取り出したファイルからインストールする。
 
 1. 人間は、[インストール元を取り出す](#wrapper-source)。
-2. 人間は、1 と同じシェルで、次のブロックを貼る。ブロックは、ブランチの検査を先に、Claude 用の git の設定を後にインストールする。どちらのファイルも、インストール先と同じディレクトリの一時ファイル（名前が `.` で始まり `.new` で終わるファイル）に書いてから、名前を変えて置く。ほかのプロセスに、書き換えの途中のファイルを読ませないためである。Claude 用の git の設定を後に置くのは、Claude 用の git の設定があってブランチの検査がないと、Claude 用の git の設定を読む git の ref の更新が、作業ブランチでもすべて失敗するためである。
+2. 人間は、1 と同じシェルで、sudo を使う前に、書き込み先の親のディレクトリを確認する。sudo で書いた後に 5 で問題を見つけても、root の書き込みは戻せないためである。
 
    ```sh
+   /bin/ls -lde /usr/local /usr/local/libexec /usr/local/etc
+   ```
+
+   `/usr/local/libexec/claude-git` と `/usr/local/etc/claude-git` があれば、`ls` の引数に加えて同じ条件で確認する。どの行も、5 と同じ条件（所有者が `root`、グループとほかのアカウントが書けない権限、権限の後ろに `+` を出さない）を満たす。この 2 つのディレクトリがないときの `No such file or directory` は、問題ない。条件を満たさない行があれば、人間は、この後に進まず、中断する。
+
+   確認の後、人間は、次のブロックを貼る。ブロックは、ブランチの検査を先に、Claude 用の git の設定を後にインストールする。どちらのファイルも、インストール先と同じディレクトリの一時ファイル（名前が `.` で始まり `.new` で終わるファイル）に書いてから、名前を変えて置く。ほかのプロセスに、書き換えの途中のファイルを読ませないためである。Claude 用の git の設定を後に置くのは、Claude 用の git の設定があってブランチの検査がないと、Claude 用の git の設定を読む git の ref の更新が、作業ブランチでもすべて失敗するためである。
+
+   ```sh
+   : "${src:?}" &&
    test ! -d /usr/local/libexec/claude-git/cc-git-branch-check.sh && test ! -d /usr/local/etc/claude-git/gitconfig &&
    sudo install -d -o root -g wheel -m 0755 /usr/local/libexec/claude-git /usr/local/etc/claude-git &&
    sudo install -o root -g wheel -m 0644 "${src:?}/claude/bin/cc-git-branch-check.sh" /usr/local/libexec/claude-git/.cc-git-branch-check.sh.new &&
@@ -1626,7 +1635,7 @@ Claude 用の git の設定は、ブランチの検査を `/bin/bash -p <イン�
    sudo mv -f /usr/local/etc/claude-git/.gitconfig.new /usr/local/etc/claude-git/gitconfig
    ```
 
-   ブロックの 1 行目は、インストール先がディレクトリのときに、ブロックを終わらせる。インストール先がディレクトリだと、`mv -f` は一時ファイルをその中に移し、成功したように見えるためである。ブロックが途中の行で失敗して一時ファイルが残っても、人間が同じブロックを貼り直すと、`install` が一時ファイルを上書きする。
+   ブロックの 1 行目は、変数 `src` がないときに、`sudo install -d` より前にブロックを終わらせる。ブロックの 2 行目は、インストール先がディレクトリのときに、ブロックを終わらせる。インストール先がディレクトリだと、`mv -f` は一時ファイルをその中に移し、成功したように見えるためである。ブロックが途中の行で失敗して一時ファイルが残っても、人間が同じブロックを貼り直すと、`install` が一時ファイルを上書きする。
 
 3. 人間は、main のチェックアウトの状態を確認する。この後の `mise run local:check` は、main のチェックアウトのファイルを sandbox の外で動かすためである。`git branch --show-current` は `main` を出し、`git status --porcelain` は何も出さず、最後のコマンドは同じ SHA を 2 行出す。違えば、人間は、この後に進まず、main のチェックアウトを直してからやり直す。
 
@@ -1645,7 +1654,7 @@ Claude 用の git の設定は、ブランチの検査を `/bin/bash -p <イン�
    cmp "${src:?}/claude/bin/cc-git.gitconfig" /usr/local/etc/claude-git/gitconfig
    ```
 
-5. 人間は、インストールしたファイルの所有者・権限・ACL を確認してから、`mise run local:check` を実行する。`/bin/ls -lde` は、どの行も、所有者が `root` で、グループとほかのアカウントが書けない権限を出し、権限の後ろに `+`（ACL）を出さない。2 つのファイルの行は、グループが `wheel` で、上の表の権限を出す。権限の後ろの `@` は、拡張属性があることを示し、ACL があることは示さないので、出てよい。`/bin/ls -lde` の出力が期待と違ったら、人間は、`mise run local:check` の出力の `claude-git mode` の行で違いを確認してから、中断する。
+5. 人間は、インストールしたファイルの所有者・権限・ACL を確認してから、`mise run local:check` を実行する。`/bin/ls -lde` は、どの行も、所有者が `root` で、グループとほかのアカウントが書けない権限を出し、権限の後ろに `+`（ACL）を出さない。2 つのファイルの行は、グループが `wheel` で、上の表の権限を出す。権限の後ろの `@` は、拡張属性があることを示し、ACL があることは示さないので、出てよい。`/bin/ls -lde` の出力が期待と違ったら、人間は、`mise run local:check` の出力で違いを確認してから、中断する。出力の読み方は、コードブロックの下に書く。
 
    ```sh
    /bin/ls -lde /usr/local /usr/local/libexec /usr/local/libexec/claude-git /usr/local/libexec/claude-git/cc-git-branch-check.sh /usr/local/etc /usr/local/etc/claude-git /usr/local/etc/claude-git/gitconfig
@@ -1657,7 +1666,7 @@ Claude 用の git の設定は、ブランチの検査を `/bin/bash -p <イン�
    - 条件: `claude-git` の行が 1 行以上あり、そのすべてと `copy` の 2 行が `OK` である。人間が受容した `claude-git` の 1 行が `DIFF` になる Mac では、その 1 行を条件から除く。除く行は Linear の KAD-253 に書いてある。除いた後に `claude-git` の行が 1 行も残らなければ、条件を満たさない。
    - 条件を満たさない Mac では、人間は、ユーザー設定に `env.GIT_CONFIG_SYSTEM` を追加する PR を、main のチェックアウトに取り込まない。
    - `copy` の行に `install it again` が出たら、人間は[違いが出たときの表](#wrapper-mismatch)のとおりにする。
-   - main のチェックアウトが、KAD-253 の 1 つ目の PR（このセクションを追加した PR）を取り込む前なら、`mise run local:check` は、`claude-git` の行も `copy` の 2 行も出さない。このとき、人間は、1 つ目の PR が GitHub の main にマージされているかを確認する。
+   - main のチェックアウトが、KAD-253 の 1 つ目の PR（このセクションを追加した PR）を取り込む前なら、`mise run local:check` は、`claude-git` の行も `copy` の 2 行も出さない。このとき、人間は、1 つ目の PR が GitHub の main にマージされているかを確認する。マージされていれば、人間は、main のチェックアウトを更新して、3 からやり直す。マージされていなければ、人間は、[アンインストール](#claude-git-uninstall)の手順で 2 つのファイルを削除し、1 つ目の PR のマージの後に、1 からやり直す。
 
 6. ほかのラッパーを続けてインストールしないなら、人間は、取り出したリポジトリを削除する。
 
@@ -1669,7 +1678,13 @@ Claude 用の git の設定は、ブランチの検査を `/bin/bash -p <イン�
 
 ### 更新するとき
 
-ブランチの検査か Claude 用の git の設定を変えたら、人間は、[インストール](#claude-git-install)の 1〜6 をやり直す。前のバージョンに戻すときも同じ手順で、1 では[決まったコミットを取り出す](#wrapper-source-pin)。`env.GIT_CONFIG_SYSTEM` を追加する PR を取り込んだ後の Mac では、5 の条件を満たさなかったときの「その PR を取り込まない」は当てはまらない。このとき、人間は、plan の[戻す手順](../docs/work/20261221_KAD-253_git-ref-guard/plan.md#rollback-steps)の 1 から進める。
+ブランチの検査か Claude 用の git の設定を変えたら、人間は、[インストール](#claude-git-install)の 1〜6 をやり直す。前のバージョンに戻すときも同じ手順で、1 では[決まったコミットを取り出す](#wrapper-source-pin)。
+
+git（Homebrew の git・Command Line Tools）を更新した後も、人間は、インストールの 5 の `mise run local:check` を実行し、5 の条件を確認する。設定による登録の解釈が、git のバージョンで変わりうるためである。
+
+決まったコミットを取り出して前のバージョンに戻すと、インストールしたファイルが main のチェックアウトのファイルと違うので、`mise run local:check` の `copy` の 2 行が `DIFF` になり、`claude-git run` の行は動かずに `UNKNOWN` になる。そのため、5 の条件を満たさない。条件を満たさない状態は、main のチェックアウトがそのバージョンに戻るまで（戻す PR を main に取り込むまで）続く。
+
+`env.GIT_CONFIG_SYSTEM` を追加する PR を取り込んだ後の Mac では、5 の条件を満たさなかったときの「その PR を、main のチェックアウトに取り込まない」は当てはまらない。このとき、人間は、plan の[戻す手順](../docs/work/20261221_KAD-253_git-ref-guard/plan.md#rollback-steps)の 1 から進める。
 
 インストールのブロックは、1 つのファイルを名前を変えて置くので、ほかのプロセスは、書き換えの途中のファイルを読まない。ただし、2 つのファイルは 1 つずつ順に置き換わるので、ブロックの途中では、片方だけを置き換えた組で、Claude が起動する git が動く。新しいバージョンに更新するときは、新しいブランチの検査と古い Claude 用の git の設定の組になる。前のバージョンに戻すときは、古いブランチの検査と新しい Claude 用の git の設定の組になる。その組で動くと意味が変わる更新では、ブランチの検査を新しい名前のファイル（例: `cc-git-branch-check-v2.sh`）で今のファイルと並べて置き、それを登録する Claude 用の git の設定を最後に置き換えて切り替える。
 
@@ -1679,16 +1694,16 @@ Claude 用の git の設定は、ブランチの検査を `/bin/bash -p <イン�
 
 ユーザー設定に `env.GIT_CONFIG_SYSTEM` があるときは、人間は、先に、そのキーを削除した PR を、両方の Mac で main のチェックアウトに取り込み（pull し）、Claude Code のすべてのセッション（IDE の拡張機能とバックグラウンドのセッション、それらが起動した MCP のサーバーを含む）を閉じる。`env.GIT_CONFIG_SYSTEM` が残ったプロセスが起動する git は、Claude 用の git の設定がなくなると、普段のシステムの設定を読まない。Claude 用の git の設定を読んだ後にブランチの検査がなくなった git は、ref の更新に失敗しうる。戻す全体の順序は、plan の[戻す手順](../docs/work/20261221_KAD-253_git-ref-guard/plan.md#rollback-steps)にある。
 
-その後、人間は、両方の Mac で、通常のターミナルで次を実行する。1 行目は、Claude 用の git の設定を先に削除し、なくなったことを確認してから、ブランチの検査を削除する。Claude 用の git の設定だけが残る状態を作らないためである。2 行目は、空になった 2 つのディレクトリを削除する。
+その後、人間は、両方の Mac で、通常のターミナルで次を実行する。コマンドは、Claude 用の git の設定を先に削除し、なくなったことを確認してから、ブランチの検査を削除する。Claude 用の git の設定だけが残る状態を作らないためである。その後、空になった 2 つのディレクトリを削除する。途中のコマンドが失敗したら、後ろのコマンドは動かない。
 
 ```sh
-sudo rm -f /usr/local/etc/claude-git/gitconfig && test ! -e /usr/local/etc/claude-git/gitconfig && sudo rm -f /usr/local/libexec/claude-git/cc-git-branch-check.sh
+sudo rm -f /usr/local/etc/claude-git/gitconfig && test ! -e /usr/local/etc/claude-git/gitconfig && sudo rm -f /usr/local/libexec/claude-git/cc-git-branch-check.sh &&
 sudo rmdir /usr/local/etc/claude-git /usr/local/libexec/claude-git
 ```
 
-`rmdir` が `Directory not empty` を出したら、インストールのブロックの一時ファイル（`.gitconfig.new` か `.cc-git-branch-check.sh.new`）が残っている。人間は、`/bin/ls -la` でディレクトリの中を確認し、その一時ファイルだけなら `sudo rm -f` で削除してから、2 行目をやり直す。
+`rmdir` が `Directory not empty` を出したら、インストールのブロックの一時ファイル（`.gitconfig.new` か `.cc-git-branch-check.sh.new`）が残っている。人間は、`/bin/ls -la` でディレクトリの中を確認し、その一時ファイルだけなら `sudo rm -f` で削除してから、`sudo rmdir` だけをやり直す。
 
-`env.GIT_CONFIG_SYSTEM` を追加する PR を取り込む前に 2 つのファイルを削除するときは、Claude は、`bin/check-local.py` の `COPIES` の claude-git の 2 項目と `claude-git check` の段を、そのテストと一緒に削除する PR を作る。`COPIES` と `claude-git check` の段に残すと、`mise run local:check` が `DIFF` と `UNKNOWN` の行を出し続ける。人間は、PR をマージし、main のチェックアウトを更新する。
+`env.GIT_CONFIG_SYSTEM` を追加する PR を取り込む前に 2 つのファイルを削除するときは、Claude は、`bin/check-local.py` の `COPIES` の claude-git の 2 項目と `claude-git check` の段を、そのテストと一緒に削除する PR を作る。この 2 つを残すと、`mise run local:check` が `DIFF` と `UNKNOWN` の行を出し続ける。人間は、PR をマージし、main のチェックアウトを更新する。
 
 [目次に戻る](#toc)
 

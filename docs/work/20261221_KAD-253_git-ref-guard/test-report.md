@@ -670,7 +670,7 @@ F1（plan との違い）: plan の Task 3 は、`check_claude_git_run` が一�
 - `git --version` が 0 以外で終わる分岐: `test_claude_git_run_unreadable_version` に、正しい形の出力を出して 1 で終わる偽の git の subTest を加えた。コードは変えていない。
 - 既定値: `test_claude_git_modes_not_root` は所有者を、`test_claude_git_modes_not_wheel` はグループを、`check_claude_git_modes` の既定値に任せる。
 - PATH を見ないこと: `test_claude_git_run_no_git` は、PATH に実行できる偽の git を置き、その git が呼ばれないことを確かめる。
-- 時間切れで子が終わったこと: `test_claude_git_run_timeout` は、偽の git が起動した `sleep` の pid で、`sleep` も 5 秒以内に終わったことを確かめる。Claude が計測すると、新しく書いたシェルスクリプトの最初の起動に 0.1〜0.9 秒かかり、2 回目からは 0.03 秒以下だった。そのため、時間を計る前に偽の git を起動しないテストでは、制限時間の 1 秒のうちに偽の git が `sleep` を起動しない回があり、改変していないコードでも 6 回中 5 回が ERROR になった。Claude は、時間を計る前に偽の git を 1 回起動しておくようにした。その後は 10 回とも通った。前のテストは `sleep` を確かめないので、偽の git が `sleep` を起動する前に終わった回でも通る。また、`run_git` が kill の後の待ちを 5 秒で打ち切るようになったので、[Task 3 の実測](#task-3) の最後の改変版は、戻るまでの時間の確認（15 秒未満）では FAIL しなくなった。下の改変版の表のとおり、`sleep` の確認で FAIL する。
+- 時間切れで子が終わったこと: `test_claude_git_run_timeout` は、偽の git が起動した `sleep` の pid で、`sleep` も 5 秒以内に終わったことを確かめる。Claude が計測すると、新しく書いたシェルスクリプトの最初の起動に 0.1〜0.9 秒かかり、2 回目からは 0.03 秒以下だった。そのため、時間を計る前に偽の git を起動しないテストでは、制限時間の 1 秒のうちに偽の git が `sleep` を起動しない回があり、改変していないコードでも 6 回中 5 回が ERROR になった。Claude は、時間を計る前に偽の git を 1 回起動しておくようにした。その後は 10 回とも通った。前のテストは `sleep` を確かめないので、偽の git が `sleep` を起動する前に終わった回でも通る。また、`run_git` が kill の後の待ちを 5 秒で打ち切るようになったので、[Task 3 の実測](#task-3) の最後の改変版は、戻るまでの時間が 15 秒未満であることの確認では FAIL しなくなった。下の改変版の表のとおり、`sleep` の確認で FAIL する。
 - `not readable`: `test_claude_git_modes_not_readable` を加えた。このテストは `os.access` を差し替え、読み取りの権限がないファイルが DIFF の `not readable` になることを確かめる。
 - 直していないもの: `test_main_runs_the_claude_git_check` が、`run_main` の patch の並びをコピーしていること。
 

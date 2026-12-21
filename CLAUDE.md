@@ -10,7 +10,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## mise タスク
 
-リポジトリ保守用のタスクはリポジトリルートの `mise.toml` に定義する。どのディレクトリからでも使うタスクは `mise/mise_config.toml` にグローバルタスクとして定義する。`mise tasks` で一覧を表示する。`mise run crit:profile-test` は sandbox の外で、crit・git・macOS を更新した後に実行する。`mise run tf:profile-test` は sandbox の外で、Terraform の検査のファイル（`claude/bin/cc-tf-check`・`cc-tf-runner`・`cc-tf-check.sb`）か terraform をインストールし直した後と、macOS を更新した後に実行する（インストールした profile と terraform を試す）。`mise run local:check`（`bin/check-local.py`。ローカルのリンクとコピーでインストールしたファイルを main のチェックアウトと比べ、Ghostty と herdr の設定をそれぞれのツールで確認する。チェックアウトが main ブランチでなければ動かない）は、設定の変更やセットアップの後に通常のターミナルで実行する。
+リポジトリ保守用のタスクはリポジトリルートの `mise.toml` に定義する。どのディレクトリからでも使うタスクは `mise/mise_config.toml` にグローバルタスクとして定義する。`mise tasks` で一覧を表示する。`mise run crit:profile-test` は sandbox の外で、crit・git・macOS を更新した後に実行する。`mise run tf:profile-test` は sandbox の外で、Terraform の検査のファイル（`claude/bin/cc-tf-check`・`cc-tf-runner`・`cc-tf-check.sb`）か terraform をインストールし直した後と、macOS を更新した後に実行する（インストールした profile と terraform を試す）。`mise run local:check`（`bin/check-local.py`。ローカルのリンクとコピーでインストールしたファイルを main のチェックアウトと比べ、Claude 用の git の設定とブランチの検査のインストール先も照合し、決まった場所の git でブランチの検査を 1 回動かし、Ghostty と herdr の設定をそれぞれのツールで確認する。チェックアウトが main ブランチでなければ動かない）は、設定の変更やセットアップの後と、git（Homebrew の git・Command Line Tools）を更新した後に、通常のターミナルで実行する。
 
 ## Claude Code 設定（`claude/`）
 
