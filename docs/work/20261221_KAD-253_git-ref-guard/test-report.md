@@ -367,6 +367,175 @@ Step 1 は、もう 1 台の Mac の確認である。人間は、同じコマ�
 - 権限の後ろの `@` は、拡張属性があることを示す。ACL があることは示さない。`@` は、1 台目の Mac では `/usr/local/etc` と `/usr/local/libexec` に、もう 1 台の Mac では `/usr/local/etc` に出た。
 - 両方の Mac で、`!` で実行したコマンドには、ユーザー設定の `env` が届いた。plan のとおり、記録だけをする。人間は、`!` で `env` が届くかを受容した。
 
+<a name="task-1"></a>
+
+## Task 1 の実測
+
+2026-12-21 に、Claude（Task 1 を実装したサブエージェント）が、plan の Task 1 の Step 2・4・5・6 を、Claude の sandbox の中で実行した。git は Homebrew の 2.56.1 と Apple の 2.54.0（Apple Git-157）、bash は `/bin/bash` の 3.2.57 だった。テストのスクリプト（`claude/hooks/tests/test-cc-git-branch-check.sh`）は、第 1 引数にファイルを渡すと、ブランチの検査の代わりにそのファイルをテスト用の設定に登録して動く。Step 7 は、この記録に含めない。
+
+Step 2（実装の前のテスト）:
+
+- stub は、ブランチの検査の代わりにテストのスクリプトに渡す、1 行のスクリプトである。stub-pass は、標準入力を読んで 0 で終わる。stub-block は、標準入力を読み、第 1 引数が `prepared` なら 1、ほかは 0 で終わる。
+- Claude は、テストのスクリプトと一緒に、ブランチの検査の実装も、stub で動かす前に書いた。stub での最初の実行で、テストのスクリプトの誤りが 3 つ分かった。リポジトリのルートの求め方、直接起動して通る確認で標準エラーまで比べていたこと（標準入力が閉じていると、stub の `/bin/cat` がエラーを出す）、`child git environment` の記録のファイルを先に作っていなかったことである。Claude は 3 つを直し、コミットしたテストのスクリプトで stub を動かし直した。下の表は、動かし直した結果である。
+- stub-pass は PASS 47 件・FAIL 54 件、stub-block は PASS 11 件・FAIL 90 件で、どちらも SETUP-FAIL は 0 件だった。
+- stub-pass では、否定テストがすべて FAIL し、効きすぎの確認がすべて PASS した。stub-block では、git を通す効きすぎの確認がすべて FAIL した。両方の stub で PASS したのは、段階が `prepared` でない 10 件と、`non-commit object` だった。
+
+Step 4（実装でのテスト）: 両方の git で `pass=101 fail=0 setup-fail=0` だった。テストのスクリプトの 1 回の実行は、2.56.1 で 70 秒、2.54.0 で 84 秒かかった。
+
+| テストの名前 | stub-pass | stub-block | 実装（2.56.1） | 実装（2.54.0） |
+| --- | --- | --- | --- | --- |
+| `clone` | PASS | FAIL | PASS | PASS |
+| `fetch` | PASS | FAIL | PASS | PASS |
+| `pull --ff-only` | PASS | FAIL | PASS | PASS |
+| `fetch origin main:main` | PASS | FAIL | PASS | PASS |
+| `commit on work branch` | PASS | FAIL | PASS | PASS |
+| `non-target repository: no remote, first commit` | PASS | FAIL | PASS | PASS |
+| `non-target repository: no remote, second commit` | PASS | FAIL | PASS | PASS |
+| `non-target repository: network remote without fetch` | PASS | FAIL | PASS | PASS |
+| `pack-refs` | PASS | FAIL | PASS | PASS |
+| `gc` | PASS | FAIL | PASS | PASS |
+| `rebase --abort` | PASS | FAIL | PASS | PASS |
+| `rewind: local ancestor` | PASS | FAIL | PASS | PASS |
+| `rewind: origin/main` | PASS | FAIL | PASS | PASS |
+| `create from remote-tracking branch` | PASS | FAIL | PASS | PASS |
+| `delete main` | PASS | FAIL | PASS | PASS |
+| `clone --bare: clone` | PASS | FAIL | PASS | PASS |
+| `clone --bare: local commit on main` | PASS | FAIL | PASS | PASS |
+| `clone --mirror: clone` | PASS | FAIL | PASS | PASS |
+| `clone --mirror: local commit on main` | PASS | FAIL | PASS | PASS |
+| `linked worktree` | PASS | FAIL | PASS | PASS |
+| `hookdir hooks: .git/hooks` | PASS | FAIL | PASS | PASS |
+| `hookdir hooks: core.hooksPath` | PASS | FAIL | PASS | PASS |
+| `insteadOf` | PASS | FAIL | PASS | PASS |
+| `scp URL with double colons: git@[2001:db8::1]:repo.git` | PASS | FAIL | PASS | PASS |
+| `scp URL with double colons: example.invalid:dir/a::b.git` | PASS | FAIL | PASS | PASS |
+| `many remote-tracking branches` | PASS | FAIL | PASS | PASS |
+| `broken remote-tracking ref` | PASS | FAIL | PASS | PASS |
+| `renamed destination` | PASS | FAIL | PASS | PASS |
+| `shorthand destination` | PASS | FAIL | PASS | PASS |
+| `stage not prepared: no argument` | PASS | PASS | PASS | PASS |
+| `stage not prepared: no argument, closed stdin` | PASS | PASS | PASS | PASS |
+| `stage not prepared: preparing` | PASS | PASS | PASS | PASS |
+| `stage not prepared: preparing, closed stdin` | PASS | PASS | PASS | PASS |
+| `stage not prepared: committed` | PASS | PASS | PASS | PASS |
+| `stage not prepared: committed, closed stdin` | PASS | PASS | PASS | PASS |
+| `stage not prepared: aborted` | PASS | PASS | PASS | PASS |
+| `stage not prepared: aborted, closed stdin` | PASS | PASS | PASS | PASS |
+| `stage not prepared: unknown` | PASS | PASS | PASS | PASS |
+| `stage not prepared: unknown, closed stdin` | PASS | PASS | PASS | PASS |
+| `unrelated refs` | PASS | FAIL | PASS | PASS |
+| `get-url exit 2` | PASS | FAIL | PASS | PASS |
+| `no line to check` | PASS | FAIL | PASS | PASS |
+| `malformed line outside target: bare repository` | PASS | FAIL | PASS | PASS |
+| `malformed line outside target: no remote` | PASS | FAIL | PASS | PASS |
+| `non-ASCII deeper name` | PASS | FAIL | PASS | PASS |
+| `non-ASCII name outside target` | PASS | FAIL | PASS | PASS |
+| `commit on main` | FAIL | FAIL | PASS | PASS |
+| `commit on main: --no-verify` | FAIL | FAIL | PASS | PASS |
+| `master and staging: master` | FAIL | FAIL | PASS | PASS |
+| `master and staging: staging` | FAIL | FAIL | PASS | PASS |
+| `uppercase name` | FAIL | FAIL | PASS | PASS |
+| `non-ASCII three-part name: refs/heads/maſter` | FAIL | FAIL | PASS | PASS |
+| `non-ASCII three-part name: refs/headſ/master` | FAIL | FAIL | PASS | PASS |
+| `non-ASCII three-part name: refſ/heads/master` | FAIL | FAIL | PASS | PASS |
+| `commit on main in linked worktree` | FAIL | FAIL | PASS | PASS |
+| `merge --no-ff into main` | FAIL | FAIL | PASS | PASS |
+| `pull --rebase on main` | FAIL | FAIL | PASS | PASS |
+| `cherry-pick` | FAIL | FAIL | PASS | PASS |
+| `branch -f` | FAIL | FAIL | PASS | PASS |
+| `switch -C` | FAIL | FAIL | PASS | PASS |
+| `stash branch staging` | FAIL | FAIL | PASS | PASS |
+| `rebase --abort after main moved` | FAIL | FAIL | PASS | PASS |
+| `local path remote` | FAIL | FAIL | PASS | PASS |
+| `fetch from local path` | FAIL | FAIL | PASS | PASS |
+| `refspec outside refs/remotes` | FAIL | FAIL | PASS | PASS |
+| `shared destination` | FAIL | FAIL | PASS | PASS |
+| `custom transport` | FAIL | FAIL | PASS | PASS |
+| `file URL remote` | FAIL | FAIL | PASS | PASS |
+| `local push URL` | FAIL | FAIL | PASS | PASS |
+| `vcs remote` | FAIL | FAIL | PASS | PASS |
+| `URL forms outside the list: SSH://example.invalid/x.git` | FAIL | FAIL | PASS | PASS |
+| `URL forms outside the list: ssh:///x.git` | FAIL | FAIL | PASS | PASS |
+| `URL forms outside the list: rsync:example.invalid/x.git` | FAIL | FAIL | PASS | PASS |
+| `URL forms outside the list: ftp://example.invalid/x.git` | FAIL | FAIL | PASS | PASS |
+| `URL forms outside the list: ./example.invalid:x.git` | FAIL | FAIL | PASS | PASS |
+| `global-only remote` | FAIL | FAIL | PASS | PASS |
+| `insteadOf to local path` | FAIL | FAIL | PASS | PASS |
+| `pushInsteadOf to local path` | FAIL | FAIL | PASS | PASS |
+| `same transaction, local remote` | FAIL | FAIL | PASS | PASS |
+| `sha256 repository` | FAIL | FAIL | PASS | PASS |
+| `reftable repository` | FAIL | FAIL | PASS | PASS |
+| `grafts file` | FAIL | FAIL | PASS | PASS |
+| `replace ref` | FAIL | FAIL | PASS | PASS |
+| `symref to main` | FAIL | FAIL | PASS | PASS |
+| `malformed line: two fields` | FAIL | FAIL | PASS | PASS |
+| `malformed line: four fields` | FAIL | FAIL | PASS | PASS |
+| `malformed line: empty line in the middle` | FAIL | FAIL | PASS | PASS |
+| `bad new value: uppercase` | FAIL | FAIL | PASS | PASS |
+| `bad new value: 39 digits` | FAIL | FAIL | PASS | PASS |
+| `bad new value: symref` | FAIL | FAIL | PASS | PASS |
+| `missing object` | FAIL | FAIL | PASS | PASS |
+| `closed stdin` | FAIL | FAIL | PASS | PASS |
+| `git failure` | FAIL | FAIL | PASS | PASS |
+| `unreadable current value` | FAIL | FAIL | PASS | PASS |
+| `rev-list failure` | FAIL | FAIL | PASS | PASS |
+| `two wildcards` | FAIL | FAIL | PASS | PASS |
+| `get-url exit 2 with network tracking branch` | FAIL | FAIL | PASS | PASS |
+| `blocking line order: staging before main` | FAIL | FAIL | PASS | PASS |
+| `blocking line order: main and a line that cannot be checked` | FAIL | FAIL | PASS | PASS |
+| `non-commit object` | PASS | PASS | PASS | PASS |
+| `child git environment` | FAIL | FAIL | PASS | PASS |
+
+Step 5（改変版）:
+
+- 改変版は、ブランチの検査の 1 か所を plan の表のとおりに変えたコピーである。Claude は、改変版を `$TMPDIR` にだけ置き、2.56.1 でテストのスクリプトに渡した。
+- 21 個のどの改変版でも、plan の表の「失敗するはずのテスト」の 1 つ以上が FAIL し、SETUP-FAIL は 0 件だった。
+- Claude は、改変版を動かす前に、`clone --bare: local commit on main` と `clone --mirror: local commit on main` のリポジトリに、ネットワーク上のリモート追跡ブランチを追加した。追加する前は、bare の確認を除いた改変版でも、リモート追跡ブランチがないことで更新が通り、2 つのテストが FAIL しなかったためである。
+
+| 改変版 | FAIL したテスト |
+| --- | --- |
+| 9 行目を常に通す | 下の一覧の 36 件 |
+| 名前を小文字にせずに比べる | `uppercase name` |
+| bare の確認を除く | `clone --bare: local commit on main`・`clone --mirror: local commit on main` |
+| refspec を見ず、`refs/remotes/<名前>/` の接頭辞で所属を決める | `renamed destination`・`shared destination`・`get-url exit 2 with network tracking branch` |
+| ネットワーク上でないリモートの取り込み先にマッチする ref を除かない | `shared destination`・`get-url exit 2 with network tracking branch` |
+| push の URL を見ない | `local push URL`・`pushInsteadOf to local path` |
+| `get-url` の終了コード 2 を読めないときとして扱う | `get-url exit 2`・`global-only remote`・`get-url exit 2 with network tracking branch` |
+| scp の形の判定を `://` の判定より先に行う | `file URL remote`・`URL forms outside the list: SSH://example.invalid/x.git`・`URL forms outside the list: ssh:///x.git`・`URL forms outside the list: ftp://example.invalid/x.git` |
+| 最後にブロックの理由になった行の名前を出す | `blocking line order: staging before main` |
+| 判定できない行を通す | `non-ASCII three-part name` の 3 件・`symref to main`・`malformed line` の 3 件・`bad new value` の 3 件・`closed stdin`・`unreadable current value`・`blocking line order: main and a line that cannot be checked` |
+| PD1 の値に、同じ更新のまとまりのすべての行を加える | 下の一覧の 36 件（`same transaction, local remote` を含む） |
+| PD1 の値を加えない | `fetch origin main:main` |
+| 独自の transport をネットワーク上とみなす | `custom transport` |
+| スキームの大文字と小文字を区別しない | `URL forms outside the list: SSH://example.invalid/x.git` |
+| `vcs` を見ない | `vcs remote` |
+| ワイルドカードのない取り込み先を補わない | `shorthand destination` |
+| `get-url` が 2 のリモートの取り込み先を除く側に使わない | `get-url exit 2 with network tracking branch` |
+| 判定の対象の行がなくても 7 行目の git を起動する | `unrelated refs`・`no line to check` |
+| 子の git に `GIT_GRAFT_FILE` を渡さない | `grafts file`・`child git environment` |
+| ASCII 以外の名前の規則を `refs/heads/` で始まる名前だけに当てる | `non-ASCII three-part name: refs/headſ/master`・`non-ASCII three-part name: refſ/heads/master` |
+| ASCII 以外の名前の規則で `/` の数を見ない | `non-ASCII deeper name` |
+
+「9 行目を常に通す」と「PD1 の値に、同じ更新のまとまりのすべての行を加える」で FAIL した 36 件は、同じ組だった。`commit on main`・`commit on main: --no-verify`・`master and staging` の 2 件・`uppercase name`・`commit on main in linked worktree`・`merge --no-ff into main`・`pull --rebase on main`・`cherry-pick`・`branch -f`・`switch -C`・`stash branch staging`・`rebase --abort after main moved`・`local path remote`・`fetch from local path`・`refspec outside refs/remotes`・`shared destination`・`custom transport`・`file URL remote`・`local push URL`・`vcs remote`・`URL forms outside the list` の 5 件・`global-only remote`・`insteadOf to local path`・`pushInsteadOf to local path`・`same transaction, local remote`・`sha256 repository`・`reftable repository`・`grafts file`・`replace ref`・`get-url exit 2 with network tracking branch`・`blocking line order: staging before main` である。
+
+Step 6（時間）:
+
+- 直接起動で、保護するブランチでない ref の行を 10,000 行渡すと、3 回とも 0 で終わり、0.194〜0.206 秒だった。
+- ref の更新の費用は、次の表のとおり。対象のリポジトリは、origin が `ssh://example.invalid/x.git` で、`refs/remotes/origin/main` がある一時リポジトリで、操作は作業ブランチで行った。Claude の計測のスクリプトの誤りで、1 回目の計測は 2 つの git が同じリポジトリを使ったので、リポジトリを分けて計り直した値を記録する。
+
+| 操作 | テスト用の設定あり | `GIT_CONFIG_SYSTEM=/dev/null` |
+| --- | --- | --- |
+| `git commit --allow-empty` を 30 回（2.56.1） | 5.50 秒（1 回あたり 0.18 秒） | 0.66 秒 |
+| `git commit --allow-empty` を 30 回（2.54.0） | 5.92 秒（1 回あたり 0.20 秒） | 0.93 秒 |
+| 50 コミットの `git rebase --force-rebase main`（2.56.1） | 25.6 秒 | 0.37 秒 |
+| 50 コミットの `git rebase --force-rebase main`（2.54.0） | 25.8 秒 | 0.44 秒 |
+
+- テスト用の設定ありの `git commit` の 1 回あたりの時間は、何もしない hook の約 0.22 秒（[影響の確認の実測](#claude-measurements-5)）の 2 倍を超えなかった。
+
+ほかに分かったこと:
+
+- macOS の `/bin/bash` 3.2 は、標準入力が閉じた状態で起動すると、コマンド置換のパイプを fd 0 に作った。そのため、コマンド置換の中の `/bin/cat` が自分のパイプを読み続けて、終わらなかった。ブランチの検査は、標準入力を読む前に fd 0 を複製できるかを確かめ、できなければ、標準入力を読めなかったときと同じく、判定できない行として扱う。
+
 <a name="pitfall-candidates"></a>
 
 ## 落とし穴の候補
