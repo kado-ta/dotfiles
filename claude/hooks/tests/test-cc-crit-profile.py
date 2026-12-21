@@ -88,6 +88,13 @@ def lan_address():
     return None if addr.startswith("127.") else addr
 
 
+def listen_hosts(port):
+    # このポートで TCP を待ち受けるソケットのローカルのアドレスの集合。lsof は INADDR_ANY を * と出す。
+    cp = subprocess.run(["/usr/sbin/lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-Fn"],
+                        capture_output=True, text=True)
+    return {line[1:].rpartition(":")[0] for line in cp.stdout.splitlines() if line.startswith("n")}
+
+
 class ProfileTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -221,8 +228,17 @@ class ProfileTests(unittest.TestCase):
             # crit は 127.0.0.1 だけで待ち受けるので、LAN のアドレスからは届かない。
             addr = lan_address()
             if addr is not None:
-                with self.assertRaises(ConnectionRefusedError):
+                try:
                     socket.create_connection((addr, port), timeout=3).close()
+                except ConnectionRefusedError:
+                    pass
+                except socket.timeout:
+                    # macOS のファイアウォールのステルスモードは、閉じたポートへの接続にも応答しない。
+                    # 待ち受けていても、ファイアウォールが接続をブロックすればタイムアウトしうるので、
+                    # 「届かない」とはみなさず、このポートで待ち受けるアドレスを直接確かめる（crit は daemon が待ち受ける）。
+                    self.assertEqual(listen_hosts(port), {"127.0.0.1"})
+                else:
+                    self.fail(f"crit answered on {addr}:{port}")
         finally:
             proc.terminate()
             proc.wait(timeout=10)

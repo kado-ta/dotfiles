@@ -1198,6 +1198,20 @@ def check_screen_files(copy: Path, base: str, head: str, listing: str, home_real
         raise Denied("adding the listing changes how crit pairs renames in this range; push it from a terminal")
 
 
+def is_actions_file(path: str) -> bool:
+    """GitHub Actions のワークフローかアクションとみなすファイル。大文字・小文字は区別しない。
+
+    ルートの .github/workflows/ と .github/actions/ の下のすべての階層と、場所を問わず名前が action.yml か
+    action.yaml のファイル。.github・.github/workflows・.github/actions という名前の項目そのもの（symlink など）も
+    含める。ディレクトリを symlink にすると、ランナーはその先を読むため。push のレビューで、人間が見落とさないように
+    一覧の先頭に出すためだけに使う。
+    """
+    folded = path.casefold()
+    return folded in (".github", ".github/workflows", ".github/actions") \
+        or folded.startswith((".github/workflows/", ".github/actions/")) \
+        or folded.rsplit("/", 1)[-1] in ("action.yml", "action.yaml")
+
+
 def listing_text(copy: Path, base: str, head: str, decision: Any, push: dict[str, Any],
                  home_real: Path, crit_home: Path) -> str:
     """push で公開されるもののうち、crit の range モードの画面に出ないものを、すべて書いた Markdown。"""
@@ -1225,14 +1239,14 @@ def listing_text(copy: Path, base: str, head: str, decision: Any, push: dict[str
     final = {path: (new_mode, new_sha) for _, new_mode, _, new_sha, path in cumulative}
     scan: list[tuple[str, str]] = [("ブランチ名", decision.branch)]
     b = BACKSLASH
-    out = ["# 公開されるもの一覧（push のレビュー）", "",
+    reading = ["## この一覧の読み方", "",
            "このファイルは、画面に出ないものを見せるために cc-crit が作った。push されない。", "",
            f"書き方: 見えない文字（CR を含む）は `{b}uXXXX`（4 桁を超えるものは `{b}UXXXXXXXX`）、UTF-8 として読めない"
            f"バイトは `{b}xNN` と書く。1 行の値（パスなど）では、改行とタブも同じように書く。バックスラッシュは、表記で"
            f"直後に u・U・x・バックスラッシュが続くときに `{b}{b}` と 2 つ重ねる。読み方: `{b}{b}` は 1 つのバックスラッシュ、"
            f"`{b}u`・`{b}U`・`{b}x` で始まるものは表記、ほかのバックスラッシュはそのまま。「見えない文字」の節には、"
-           "CRLF の CR は挙げない（表記では書き換える）。", "",
-           "## 送り先", "", f"- リポジトリ: {inline(decision.slug)}", f"- ブランチ: {inline(decision.branch)}",
+           "CRLF の CR は挙げない（表記では書き換える）。", ""]
+    out = ["## 送り先", "", f"- リポジトリ: {inline(decision.slug)}", f"- ブランチ: {inline(decision.branch)}",
            f"- 範囲: {base}..{head}（コミット {len(commits)} 個）", "", "## PR", ""]
     pr = push.get("pr")
     if pr is None:
@@ -1249,14 +1263,25 @@ def listing_text(copy: Path, base: str, head: str, decision: Any, push: dict[str
             sorted(path for *_, path in cumulative):
         raise Denied("unexpected git output")
     labels = {"A": "追加", "C": "追加", "D": "削除", "R": "名前の変更"}
-    changed, shown = [], 1  # 画面には、この一覧のファイルも出る
+    changed, actions, shown = [], [], 1  # 画面には、この一覧のファイルも出る
     # 名前の変更は 1 件、コピーは追加。画面に出すのは、そこから拡張子で外したもの（crit の filterBinary）。
     for status, old, path in files:
         hidden_by_crit = crit_extension(path) in CRIT_HIDDEN_EXTENSIONS
         if not hidden_by_crit:
             shown += 1
         names = f"{inline(old)} -> {inline(path)}" if status == "R" else inline(path)
-        changed.append(f"- {labels.get(status, '変更')}{'（画面に出ない）' if hidden_by_crit else ''}: {names}")
+        item = f"- {labels.get(status, '変更')}{'（画面に出ない）' if hidden_by_crit else ''}: {names}"
+        changed.append(item)
+        # 名前の変更は、前と後のどちらかが該当すれば出す。
+        if is_actions_file(path) or (status == "R" and is_actions_file(old)):
+            actions.append(item)
+    top = [f"## GitHub Actions のファイルの変更（{len(actions)} 件）", "",
+           *(["パスと名前から、GitHub Actions のワークフローかアクションとみなしたファイル。承認すると、push か PR の作成の"
+              "ときに、変更した内容が GitHub Actions で動きうる。使う権限とシークレットを確認してから承認する。"
+              "パスの表記は、下の「この一覧の読み方」の節のとおり。", "", *actions]
+             if actions else ["なし。"]), "",
+           "ワークフローやアクションが使う、ほかのファイル（スクリプトや Dockerfile など）の変更は、この節に出ない。"
+           "途中のコミットだけにある変更は、「累積の差分に出ない変更」の節に出る。", ""]
     out += [f"## 変わるファイル（{len(changed)} 件。画面に出るのは、この一覧を含めて {shown} 件）", "",
             "base..HEAD で変わるファイルのすべて。名前の変更は、crit の画面と同じく 1 件に数える。"
             "画面のファイルの数を、見出しの「画面に出る」件数と見比べる。", "", *(changed or ["なし。"]), ""]
@@ -1327,7 +1352,8 @@ def listing_text(copy: Path, base: str, head: str, decision: Any, push: dict[str
     found = [f"- {inline(where)}: {line} 行 {column} 列 {code}"
              for where, text in scan for line, column, code in invisible_chars(text)]
     out += ["## 見えない文字", "", *(found or ["なし。"]), ""]
-    return "\n".join(out)
+    # 承認すると GitHub Actions で動きうる変更を、見落とさないように先頭に置く。
+    return "\n".join(["# 公開されるもの一覧（push のレビュー）", "", *top, *reading, *out])
 
 
 def add_listing_commit(copy: Path, head: str, text: str, home_real: Path, crit_home: Path) -> str:
