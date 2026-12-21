@@ -9,6 +9,7 @@ Library/Caches の下にできる。テストと同じインタプリタで動�
 import contextlib
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 import re
@@ -38,6 +39,17 @@ NO_RESULT = ("(no final message: the handed command has not finished with exit=0
 NOT_RUN = "(no marker directory: the handed command has not run yet)"
 NO_HANDOFF = "no current handoff: no prepared Codex run in this session for this repository and branch"
 NO_OTHERS = "(no other runs)"
+# 回の分からない組と書きかけの組の警告の行と、limit: の行（KAD-139 の plan の「警告の行と limit: の行の文」）。
+W2 = ("warning: Codex record groups that identify no run: {} (the run count may be too low; check the files below, "
+      "then move them out of the sessions directory; do not delete them)")
+W3 = ("warning: Codex record groups that may still be being written: {0} (the run count may be too low by up to {0}; "
+      "if they still identify no run more than 5 minutes after their last change, prepare stops)")
+L1 = "limit: Codex record groups that identify no run: {}, so the run count ({}) may be too low."
+WZ = ("warning: Codex record groups that could not be read because zstd could not be started: {} "
+      "(the run count may be too low; make zstd available, then run again)")
+L2 = ("limit: Codex record groups that could not be read because zstd could not be started: {}, "
+      "so the run count ({}) may be too low.")
+W5 = "warning: Codex runs on this branch with an unreadable start time, left out of both sections: {}"
 SHA_A = "a1" * 20
 SHA_B = "b2" * 20
 # write_session の agent の既定（final と同じ値にする）を表す印。
@@ -219,6 +231,16 @@ class Base(unittest.TestCase):
                               env=self.env if env is None else env, capture_output=True, text=True, check=False,
                               timeout=30)
 
+    def path_without_zstd(self):
+        """git だけを置いたディレクトリと、zstd のない /usr/bin・/bin からなる PATH を返す（zstd を起動できない環境）。"""
+        bindir = self.tmp / "git-only"
+        bindir.mkdir(exist_ok=True)
+        if not (bindir / "git").exists():
+            (bindir / "git").symlink_to(self.real_git)
+        path = f"{bindir}:/usr/bin:/bin"
+        self.assertIsNone(shutil.which("zstd", path=path))
+        return path
+
     def load_module(self):
         loader = importlib.machinery.SourceFileLoader("codex_handoff_agents_under_test", str(SCRIPT))
         module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
@@ -329,6 +351,16 @@ class Base(unittest.TestCase):
         else:
             path.write_text(text, encoding="utf-8")
         return sid
+
+    def put_record(self, name, data, age=None):
+        """data（bytes）を中身にした記録を self.sessions / name に置き、そのパスを返す。
+        age（秒）があれば、更新時刻を今の age 秒前にする。"""
+        path = self.sessions / name
+        path.write_bytes(data)
+        if age is not None:
+            ns = time.time_ns() - int(age * 10**9)
+            os.utime(path, ns=(ns, ns))
+        return path
 
     def write_review(self, ts, final, child_complete=True, request=None, agent=SAME, **kw):
         """codex review と同じく、親（exec、最終メッセージは null）と子（subagent review）を書く。
@@ -604,9 +636,11 @@ class ResultTest(Base):
         out = self.run_script("result")
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("R-MSG", out.stdout)
-        # 壊れた行は読める記録の中の 1 行、解凍できない .zst はどの実行かも分からない 1 件として分けて出す。
+        # 壊れた行は読める記録の中の 1 行、解凍できない .zst は分からない組の 1 つとして分けて出す。
         self.assertIn("warning: unreadable lines in Codex records: 1", out.stderr)
-        self.assertIn("warning: Codex records that could not be identified: 1", out.stderr)
+        # .jsonl.zst の記録だけの組は、更新時刻によらず分からない組になる（D5）。
+        self.assertIn(W2.format(1) + "\n", out.stderr)
+        self.assertIn("warning:   2026/11/28/rollout-2026-11-28T11-00-00-bad.jsonl.zst\n", out.stderr)
 
     def test_result_keeps_line_separators_inside_json(self):
         # Codex は U+2028・U+2029 などを JSON の文字列にそのまま書く。行を分けるのは \n だけ。
@@ -702,6 +736,24 @@ class ResultTest(Base):
         self.assertIn("SHORT-FRACTION-MSG", out.stdout)
         self.assertNotIn("UNKNOWN-TIME-MSG", out.stdout)  # 時刻が読めない回は、prepare の後の回とみなさない
         self.assertIn("codex runs on this branch: 2 of 5", out.stdout)
+        # T18: どちらのセクションにも出さなかった時刻の読めない回の数を、警告の行に出す。
+        self.assertIn(W5.format(1) + "\n", out.stderr)
+
+    def test_result_shows_unknown_times_without_a_handoff(self):
+        # state がなければ、時刻の読めない回もほかの回のセクションに出すので、W5 は出さない。
+        self.write_session("not a time", "UNKNOWN-TIME-MSG")
+        out = self.result()
+        self.assertIn("UNKNOWN-TIME-MSG", other_runs(out.stdout))
+        self.assertNotIn("unreadable start time", out.stderr)
+
+    def test_result_orders_by_all_fraction_digits(self):
+        # T19: 小数秒のすべての桁で、UTC に直した時刻を比べる。EARLY は 10:00:00.1234561Z で、LATE より 0.8 マイクロ秒前。
+        self.write_session("2026-11-28T10:00:00.1234569Z", "LATE-MSG")
+        self.write_session("2026-11-28T11:00:00.1234561+01:00", "EARLY-MSG")
+        out = self.result()
+        self.assertIn("LATE-MSG", other_runs(out.stdout))
+        self.assertIn("EARLY-MSG", other_runs(out.stdout))
+        self.assertLess(out.stdout.index("EARLY-MSG"), out.stdout.index("LATE-MSG"))
 
     def test_result_orders_by_time_not_by_text(self):
         self.write_session("2026-11-28T02:00:00.000Z", "LATER-MSG")
@@ -709,6 +761,23 @@ class ResultTest(Base):
         out = self.run_script("result")
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertLess(out.stdout.index("EARLIER-MSG"), out.stdout.index("LATER-MSG"))
+
+    def test_result_orders_times_the_parser_reads(self):
+        # parse_time が読む時刻は、小数秒を落とさずに UTC に直した時刻で並べる。日付と時刻を空白で区切った時刻と、小数秒を
+        # 含むオフセットの時刻（LATE は UTC の 09:00:00.400）。
+        cases = {
+            "a space separator": ("2026-11-28 10:00:00.900Z", "2026-11-28T10:00:00.100Z"),
+            "an offset with a fraction": ("2026-11-28T10:00:00.900+01:00:00.500000", "2026-11-28T09:00:00.200Z"),
+        }
+        for case, (late, early) in cases.items():
+            with self.subTest(case=case):
+                try:
+                    self.write_session(late, "LATE-MSG")
+                    self.write_session(early, "EARLY-MSG")
+                    out = self.result()
+                    self.assertLess(out.stdout.index("EARLY-MSG"), out.stdout.index("LATE-MSG"))
+                finally:
+                    self.clear()
 
     def test_result_prefixes_message_lines(self):
         # Codex の本文が、スクリプトの区切りや回数の行に見えないようにする。
@@ -797,7 +866,7 @@ class ResultTest(Base):
             return real_read_record(path)
 
         with mock.patch.object(module, "read_record", read_record):
-            runs, _, _ = module.load_runs(self.codex_home, self.top, BRANCH)
+            runs, _ = module.load_runs(self.codex_home, self.top, BRANCH)
         self.assertEqual(read_paths, expected)
         self.assertEqual([run["kind"] for run in runs], ["review"])
 
@@ -845,7 +914,8 @@ class ResultTest(Base):
 
     def test_load_runs_counts_unread_records_by_their_first_line(self):
         # 2 行目以降を読めない 2 つの記録（このブランチの親と、ブランチの違う親）。どちらも 1 行目の meta は読める。
-        # どの回か分からない記録には、このブランチの親の分だけを数える（P10）。
+        # D11: このブランチの親は、1 行目の id で、最終メッセージも最後のエージェントのメッセージもない回として数える。
+        # どちらの記録も回の分かる記録なので、組は分からない組にも書きかけの組にもならない。
         failing = self.new_records(lambda: self.write_session("2026-11-28T10:00:00.000Z", "MINE"))
         failing |= self.new_records(lambda: self.write_session("2026-11-28T10:10:00.000Z", "OTHER", branch="main"))
         module = self.load_module()
@@ -857,8 +927,270 @@ class ResultTest(Base):
             return real_read_bytes(path)
 
         with mock.patch.object(Path, "read_bytes", read_bytes):
-            _, _, unidentified = module.load_runs(self.codex_home, self.top, BRANCH)
-        self.assertEqual(unidentified, 1)
+            runs, notes = module.load_runs(self.codex_home, self.top, BRANCH)
+        self.assertEqual([(run["kind"], run["message"], run["agent_message"]) for run in runs], [("run", None, None)])
+        self.assertEqual((notes["unknown_groups"], notes["in_progress"]), (0, 0))
+
+    def meta_line(self, sid="01a22251-part", ts="2026-11-28T10:00:00.000Z"):
+        """このブランチの親の記録（source が exec）の session_meta の行。"""
+        meta = {"id": sid, "session_id": sid, "source": "exec", "parent_thread_id": None, "cwd": self.top,
+                "timestamp": ts, "git": {"branch": BRANCH, "commit_hash": COMMIT}}
+        return json.dumps({"timestamp": ts, "type": "session_meta", "payload": meta}) + "\n"
+
+    def zstd_returns(self, module, stdout, returncode=1):
+        """read_record が起動する zstd を、stdout を出して returncode で終わる結果に置き換える。"""
+        cp = subprocess.CompletedProcess(args=[], returncode=returncode, stdout=stdout, stderr=b"")
+        return mock.patch.object(module.subprocess, "run", return_value=cp)
+
+    def break_first_line(self, path):
+        """記録の 1 行目の cwd の値の最後の 1 バイトを \\xff（UTF-8 として読めないバイト）に置き換える。"""
+        first, rest = path.read_bytes().split(b"\n", 1)
+        top = json.dumps(self.top).encode()
+        self.assertIn(top, first)
+        path.write_bytes(first.replace(top, top[:-2] + b'\xff"', 1) + b"\n" + rest)
+
+    def test_first_meta_reads_the_first_line_as_utf8(self):
+        # 1 行目に UTF-8 として読めないバイトがあれば、U+FFFD に置き換えて読まずに None にする（D2）。
+        module = self.load_module()
+        sid = self.write_session("2026-11-28T10:00:00.000Z", "MSG")
+        path = next(self.sessions.glob(f"rollout-*-{sid}-*.jsonl"))
+        self.assertIsNotNone(module.first_meta(path))
+        self.break_first_line(path)
+        self.assertIsNone(module.first_meta(path))
+
+    def test_read_record_counts_non_utf8_lines(self):
+        # UTF-8 として読めない行は、読めない行に数え、その記録を完全に読めた記録にしない（D2）。
+        module = self.load_module()
+        sid = self.write_session("2026-11-28T10:00:00.000Z", "MSG")
+        path = next(self.sessions.glob(f"rollout-*-{sid}-*.jsonl"))
+        record, bad, _, _ = module.read_record(path)
+        self.assertEqual((bad, record["complete"]), (0, True))
+        with open(path, "ab") as f:
+            f.write(b'{"type": "event_msg", "payload": {"x": "\xff"}}\n')
+        record, bad, _, _ = module.read_record(path)
+        self.assertEqual((bad, record["complete"]), (1, False))
+
+    def test_read_record_uses_partial_zstd_output(self):
+        # zstd が 0 以外で終わっても、出力があれば読む。その記録は途中まで解凍した記録で、完全に読めた記録ではない（D3）。
+        module = self.load_module()
+        path = self.put_record("rollout-2026-11-28T10-00-00-part.jsonl.zst", b"x")
+        stdout = (self.meta_line() + agent_event([{"type": "Text", "text": "PART"}])).encode()
+        with self.zstd_returns(module, stdout):
+            record, bad, partial, failed = module.read_record(path)
+        self.assertIsNotNone(record)
+        self.assertEqual((partial, record["complete"], failed, bad), (True, False, False, 0))
+        self.assertEqual(record["agent"], "PART")
+
+    def test_read_record_fails_without_zstd_output(self):
+        # zstd が 0 以外で終わり、出力がなければ、回の分からない記録にする（D3）。zstd は起動できたので、D13 の記録ではない。
+        module = self.load_module()
+        path = self.put_record("rollout-2026-11-28T10-00-00-part.jsonl.zst", b"x")
+        with self.zstd_returns(module, b""):
+            record, _, _, no_zstd = module.read_record(path)
+        self.assertIsNone(record)
+        self.assertFalse(no_zstd)
+
+    def test_read_record_reports_zstd_that_cannot_start(self):
+        # D13: zstd を起動できなければ、記録の問題ではなく、zstd を起動できなかった記録として返す。
+        module = self.load_module()
+        path = self.put_record("rollout-2026-11-28T10-00-00-z.jsonl.zst", b"x")
+        with mock.patch.object(module.subprocess, "run", side_effect=FileNotFoundError(2, "No such file", "zstd")):
+            self.assertEqual(module.read_record(path), (None, 0, False, True))
+
+    def test_load_runs_counts_groups_zstd_cannot_read(self):
+        # D13: zstd を起動できずに読めなかった .jsonl.zst の組は、分からない組にせず、別に数える。パスも出さない。
+        # 回の分かる記録の .jsonl.zst のコピーは、今と同じく数えない（T9）。
+        module = self.load_module()
+        sid = self.write_session("2026-11-28T10:00:00.000Z", "MSG")
+        self.put_record(next(self.sessions.glob(f"rollout-*-{sid}-*.jsonl")).name + ".zst", b"x", age=8 * 86400)
+        self.put_record("rollout-2026-11-20T09-00-00-old.jsonl.zst", b"x", age=8 * 86400)
+        with mock.patch.object(module.subprocess, "run", side_effect=FileNotFoundError(2, "No such file", "zstd")):
+            runs, notes = module.load_runs(self.codex_home, self.top, BRANCH)
+        self.assertEqual(len(runs), 1)
+        self.assertEqual((notes["no_zstd"], notes["unknown_groups"], notes["unknown_paths"]), (1, 0, []))
+
+    def test_result_warns_when_zstd_cannot_start(self):
+        # D13: result は、zstd を起動できなかった組の数を警告の行に出し、移すか削除する案内（W2）は出さない。
+        self.put_record("rollout-2026-11-20T09-00-00-old.jsonl.zst", b"x", age=8 * 86400)
+        out = self.run_script("result", env=dict(self.env, PATH=self.path_without_zstd()))
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn(WZ.format(1) + "\n", out.stderr)
+        self.assertNotIn("identify no run", out.stderr)
+        self.assertNotRegex(out.stderr, r"(?m)^warning:   ")
+
+    def test_load_runs_counts_partly_decompressed_runs(self):
+        # T8: 途中まで解凍した記録から、このブランチの親の session_meta が読めれば、回に数える。
+        module = self.load_module()
+        self.put_record("rollout-2026-11-28T10-00-00-part.jsonl.zst", b"x")
+        with self.zstd_returns(module, self.meta_line().encode()):
+            runs, notes = module.load_runs(self.codex_home, self.top, BRANCH)
+        self.assertEqual((len(runs), notes["partial"], notes["unknown_groups"]), (1, 1, 0))
+
+    def test_load_runs_reads_records_with_a_non_utf8_first_line(self):
+        # D2: 1 行目を UTF-8 として読めない記録は、置き換えた値ではほかのブランチの記録に見えても、全部読む。
+        expected = self.new_records(
+            lambda: self.write_session("2026-11-28T10:00:00.000Z", "OTHER", branch="main"))
+        self.break_first_line(next(iter(expected)))
+        module = self.load_module()
+        real_read_record, read_paths = module.read_record, set()
+
+        def read_record(path):
+            read_paths.add(path)
+            return real_read_record(path)
+
+        with mock.patch.object(module, "read_record", read_record):
+            module.load_runs(self.codex_home, self.top, BRANCH)
+        self.assertEqual(read_paths, expected)
+
+    def test_result_does_not_match_replaced_bytes(self):
+        # C6: AgentMessage の行と task_complete の行の文が UTF-8 として読めない記録は、U+FFFD に置き換えた文で
+        # 結果のファイルと一致させない。その回は今回の受け渡しの回にせず、ほかの回のセクションに出す。
+        t0 = self.start_handoff(mode="challenge")
+        sid = self.write_session(iso(t0 + timedelta(seconds=1)), "AXB")
+        path = next(self.sessions.glob(f"rollout-*-{sid}-*.jsonl"))
+        path.write_bytes(path.read_bytes().replace(b'"AXB"', b'"A\xffB"'))
+        self.finish_handoff("challenge", "A\ufffdB", mtime=t0 + timedelta(seconds=60))
+        out = self.result()
+        self.assertRegex(other_runs(out.stdout), r"(?m)^== run ")
+        self.assertIn("warning: unreadable lines in Codex records: 2\n", out.stderr)
+
+    def test_load_runs_marks_groups_being_written_up_to_five_minutes(self):
+        # D6: 回の分からない .jsonl の記録の組は、更新時刻が基準の時刻の 5 分前と同じか、それより後（未来も）なら書きかけの組。
+        module = self.load_module()
+        now_ns = time.time_ns()
+        path = self.put_record("rollout-2026-11-28T09-00-00-w.jsonl", b"")
+        cases = [(now_ns - 300 * 10**9, 1, 0), (now_ns - 300 * 10**9 - 1, 0, 1), (now_ns + 60 * 10**9, 1, 0)]
+        for mtime, in_progress, unknown in cases:
+            with self.subTest(offset_ns=mtime - now_ns):
+                os.utime(path, ns=(mtime, mtime))
+                _, notes = module.load_runs(self.codex_home, self.top, BRANCH, now_ns=now_ns)
+                self.assertEqual((notes["in_progress"], notes["unknown_groups"]), (in_progress, unknown))
+
+    def test_load_runs_never_treats_zst_records_as_being_written(self):
+        # D5: .jsonl.zst の記録だけの組は、今更新したものでも書きかけの組にしない。
+        module = self.load_module()
+        self.put_record("rollout-2026-11-28T09-00-00-z.jsonl.zst", b"not zstd")
+        _, notes = module.load_runs(self.codex_home, self.top, BRANCH)
+        self.assertEqual((notes["unknown_groups"], notes["in_progress"]), (1, 0))
+
+    def test_load_runs_lists_paths_of_unknown_groups_in_order(self):
+        # 分からない組の記録のパスは、組によらず、相対パスの文字列の順に並べる。rollout-x.jsonl と rollout-x.jsonl.zst は
+        # 1 つの組で、rollout-x.jsonl.jsonl は別の組。
+        module = self.load_module()
+        for name in ("rollout-x.jsonl.zst", "rollout-x.jsonl.jsonl", "rollout-x.jsonl"):
+            self.put_record(name, b"not zstd" if name.endswith(".zst") else b"", age=600)
+        _, notes = module.load_runs(self.codex_home, self.top, BRANCH)
+        self.assertEqual(notes["unknown_groups"], 2)
+        self.assertEqual(notes["unknown_paths"], [f"2026/11/28/rollout-x.jsonl{suffix}" for suffix in ("", ".jsonl", ".zst")])
+
+    def test_record_groups_prefers_groups_being_written(self):
+        # 組の状態は表の上の行から照合する。書きかけの .jsonl の記録を含む組は、zstd を起動できずに読めなかった記録を含んでも、
+        # 書きかけの組にする。
+        module = self.load_module()
+        now_ns = time.time_ns()
+        jsonl = self.put_record("rollout-y.jsonl", b"")
+        zst = self.put_record("rollout-y.jsonl.zst", b"x")
+        self.assertEqual(module.record_groups([jsonl, zst], set(), {zst}, self.codex_home / "sessions", now_ns),
+                         (0, [], 1, 0))
+
+    def test_result_excuses_copies_of_a_known_run(self):
+        # T9: 回の分かる記録と同じ組の、読めないコピーは、分からない組にしない。
+        def broken_zst_copy():
+            sid = self.write_session("2026-11-28T10:00:00.000Z", "MSG")
+            path = next(self.sessions.glob(f"rollout-*-{sid}-*.jsonl"))
+            self.put_record(path.name + ".zst", b"not zstd", age=600)
+
+        def empty_jsonl_copy():
+            sid = self.write_session("2026-11-28T10:00:00.000Z", "MSG", zst=True)
+            path = next(self.sessions.glob(f"rollout-*-{sid}-*.jsonl.zst"))
+            self.put_record(path.name[:-len(".zst")], b"", age=600)
+
+        for case, write in {"a broken .zst copy": broken_zst_copy, "an empty .jsonl copy": empty_jsonl_copy}.items():
+            with self.subTest(case=case):
+                try:
+                    write()
+                    out = self.result()
+                    self.assertIn("codex runs on this branch: 1 of 5\n", out.stdout)
+                    self.assertNotRegex(out.stderr, r"(?m)^warning:")
+                finally:
+                    self.clear()
+
+    def test_result_counts_groups_not_files(self):
+        # D4: 回の分からない記録は、組で数える。パスの行は記録ごとに、相対パスの文字列の順に出す。
+        self.put_record("rollout-2026-11-28T09-00-00-x.jsonl", b"", age=600)
+        self.put_record("rollout-2026-11-28T09-00-00-x.jsonl.zst", b"not zstd")
+        out = self.result()
+        self.assertIn(W2.format(1) + "\n"
+                      "warning:   2026/11/28/rollout-2026-11-28T09-00-00-x.jsonl\n"
+                      "warning:   2026/11/28/rollout-2026-11-28T09-00-00-x.jsonl.zst\n", out.stderr)
+
+    def test_result_lists_records_without_a_run(self):
+        # 分からない組があっても、result の標準出力の形は変えず、警告の行とパスを標準エラーに出す。
+        self.put_record("rollout-2026-11-28T09-00-00-none.jsonl", b"", age=600)
+        out = self.result()
+        self.assertEqual(out.stdout, f"{NO_HANDOFF}\nother runs:\n{NO_OTHERS}\ncodex runs on this branch: 0 of 5\n")
+        self.assertIn(W2.format(1) + "\n", out.stderr)
+        self.assertIn("warning:   2026/11/28/rollout-2026-11-28T09-00-00-none.jsonl\n", out.stderr)
+
+    def challenge_result(self, write):
+        """challenge の受け渡しを始め、write(ts) で記録を書き、結果のファイル C-MSG で終えて、result の出力を返す。"""
+        t0 = self.start_handoff(mode="challenge")
+        write(iso(t0 + timedelta(seconds=1)))
+        self.finish_handoff("challenge", "C-MSG", mtime=t0 + timedelta(seconds=60))
+        return self.result()
+
+    def copies(self, jsonl_agent, zst_agent):
+        """同じ id の .jsonl と .jsonl.zst の記録（最終メッセージはどちらも C-MSG）を書く関数を返す。"""
+        def write(ts):
+            self.write_session(ts, "C-MSG", sid="01a22251-copy", agent=jsonl_agent)
+            self.write_session(ts, "C-MSG", sid="01a22251-copy", agent=zst_agent, zst=True)
+        return write
+
+    def test_result_does_not_judge_disagreeing_copies(self):
+        # C5: 同じ id のコピーの最後のエージェントのメッセージが食い違えば、今回の受け渡しの回と判定しない（D7）。
+        out = self.challenge_result(self.copies("C-MSG", "OTHER"))
+        self.assertIn("| C-MSG\n", other_runs(out.stdout))
+
+    def test_result_treats_a_missing_agent_message_as_a_value(self):
+        # D7: AgentMessage の行がないことも 1 つの値として比べ、文のあるコピーと食い違うとみなす。
+        out = self.challenge_result(self.copies(None, "C-MSG"))
+        self.assertIn("| C-MSG\n", other_runs(out.stdout))
+
+    def test_result_ignores_agent_messages_before_an_unreadable_line(self):
+        # C6: 最後の AgentMessage の行が途中で切れた記録は、前の AgentMessage の行の文で判定しない（完全に読めた記録でない）。
+        truncated = agent_event([{"type": "Text", "text": "LATER"}])[:-5] + "\n"
+        out = self.challenge_result(lambda ts: self.write_session(ts, "C-MSG", extra=(truncated,)))
+        self.assertIn("| C-MSG\n", other_runs(out.stdout))
+
+    def test_result_judges_agreeing_copies(self):
+        # 完全に読めたコピーの文がすべて同じなら、今と同じく今回の受け渡しの回と判定する。
+        out = self.challenge_result(self.copies("C-MSG", "C-MSG"))
+        self.assertIn("this handoff:\n== challenge (result file)\n| C-MSG\n", out.stdout)
+        self.assertEqual(other_runs(out.stdout), f"{NO_OTHERS}\n")
+
+    def test_warn_records_prints_every_warning_in_order(self):
+        # 分からない組の行とパスの行は最後に出す。パスの行が多くても、ほかの件数の行が先に読めるようにする。
+        module = self.load_module()
+        notes = {"bad_lines": 1, "unknown_groups": 1, "unknown_paths": ["2026/11/28/a.jsonl", "2026/11/28/a.jsonl.zst"],
+                 "in_progress": 2, "partial": 3, "no_zstd": 5}
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            module.warn_records(notes, hidden=4)
+        self.assertEqual(err.getvalue().splitlines(), [
+            "warning: unreadable lines in Codex records: 1",
+            WZ.format(5),
+            W3.format(2),
+            "warning: Codex records that could only be partly decompressed: 3",
+            "warning: Codex runs on this branch with an unreadable start time, left out of both sections: 4",
+            W2.format(1),
+            "warning:   2026/11/28/a.jsonl",
+            "warning:   2026/11/28/a.jsonl.zst",
+        ])
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            module.warn_records({"bad_lines": 0, "unknown_groups": 0, "unknown_paths": [], "in_progress": 0,
+                                 "partial": 0, "no_zstd": 0}, hidden=0)
+        self.assertEqual(err.getvalue(), "")
 
     def result(self):
         out = self.run_script("result")
@@ -1222,7 +1554,7 @@ class ResultTest(Base):
         for case, (kw, expected) in cases.items():
             with self.subTest(case=case):
                 sid = self.write_session("2026-11-28T10:00:00.000Z", "FINAL", **kw)
-                record, _, _ = module.read_record(next(self.sessions.glob(f"rollout-*-{sid}-*.jsonl")))
+                record, _, _, _ = module.read_record(next(self.sessions.glob(f"rollout-*-{sid}-*.jsonl")))
                 self.assertEqual(record["agent"], expected)
 
 
@@ -1378,9 +1710,116 @@ class PrepareTest(Base):
         (self.sessions / "rollout-2026-11-28T11-00-00-bad.jsonl.zst").write_bytes(b"not zstd")
         out = self.run_script("prepare", "review")
         self.assertEqual(out.returncode, 3)
-        self.assertIn("could not be identified", out.stdout)
+        self.assertIn(L1.format(1, 0) + "\n", out.stdout)
         self.assertNotIn("command:", out.stdout)
         self.assertEqual(self.run_script("prepare", "review", "--over-limit").returncode, 0)
+
+    def test_prepare_stops_on_records_without_a_run(self):
+        # 回の分からない記録だけの組（5 分より前に更新）は、記録の cwd とブランチによらず、prepare を終了コード 3 で終わらせる。
+        # どの session_meta の行も、このブランチの cwd と git.branch を持たない。ただし 5 つ目の 2 行目は持つ。
+        name = "rollout-2026-11-28T09-00-00-none.jsonl"
+        mine = {"id": "01a22251-late", "source": "exec", "cwd": self.top, "timestamp": "2026-11-28T09:00:00.000Z",
+                "git": {"branch": BRANCH, "commit_hash": COMMIT}}
+
+        def meta(payload):
+            return json.dumps({"timestamp": "2026-11-28T09:00:00.000Z", "type": "session_meta", "payload": payload}) + "\n"
+
+        complete = json.dumps({"type": "event_msg", "payload": {"type": "task_complete", "last_agent_message": "X"}})
+        cases = {
+            "empty": b"",
+            "blank lines": b"  \n\n",
+            "a null id": meta({"id": None, "source": "exec"}).encode(),
+            "no session_meta line": (agent_event([{"type": "Text", "text": "X"}]) + complete + "\n").encode(),
+            "a numeric id before a string id": (meta({"id": 1, "source": "exec"}) + meta(mine)).encode(),
+        }
+        for case, data in cases.items():
+            with self.subTest(case=case):
+                path = self.put_record(name, data, age=600)
+                out = self.run_script("prepare", "review")
+                self.assertEqual(out.returncode, 3, out.stderr)
+                self.assertIn(L1.format(1, 0) + "\n", out.stdout)
+                self.assertNotIn("command:", out.stdout)
+                self.assertIn(W2.format(1) + "\n", out.stderr)
+                self.assertIn(f"warning:   2026/11/28/{name}\n", out.stderr)
+                path.unlink()
+
+    def test_prepare_prefers_unknown_groups_to_the_run_count(self):
+        # 回数が上限に届いていても、分からない組があれば、limit: の行は分からない組の数と回数を出す。
+        for i in range(5):
+            self.write_session(f"2026-11-28T0{i}:00:00.000Z", f"RUN-{i}")
+        self.put_record("rollout-2026-11-28T09-00-00-none.jsonl", b"", age=600)
+        out = self.run_script("prepare", "review")
+        self.assertEqual(out.returncode, 3, out.stderr)
+        self.assertIn(L1.format(1, 5) + "\n", out.stdout)
+        self.assertNotIn("limit: codex runs on this branch:", out.stdout)
+
+    def test_prepare_stops_when_zstd_cannot_start(self):
+        # D13: zstd を起動できずに読めなかった組があれば、回数が確かでないので終了コード 3 で終わる。記録の移動や削除は案内しない。
+        self.put_record("rollout-2026-11-20T09-00-00-old.jsonl.zst", b"x", age=8 * 86400)
+        out = self.run_script("prepare", "review", env=dict(self.env, PATH=self.path_without_zstd()))
+        self.assertEqual(out.returncode, 3, out.stderr)
+        self.assertIn(L2.format(1, 0) + "\n", out.stdout)
+        self.assertNotIn("limit: codex runs on this branch:", out.stdout)
+        self.assertIn(WZ.format(1) + "\n", out.stderr)
+        self.assertNotIn("identify no run", out.stdout + out.stderr)
+        self.assertNotIn("command:", out.stdout)
+
+    def test_prepare_lists_both_limit_lines(self):
+        # 分からない組と、zstd で読めなかった組の両方があれば、L1・L2 の順に両方の limit: の行を出す。
+        self.put_record("rollout-2026-11-28T09-00-00-none.jsonl", b"", age=600)
+        self.put_record("rollout-2026-11-20T09-00-00-old.jsonl.zst", b"x", age=8 * 86400)
+        out = self.run_script("prepare", "review", env=dict(self.env, PATH=self.path_without_zstd()))
+        self.assertEqual(out.returncode, 3, out.stderr)
+        self.assertIn(L1.format(1, 0) + "\n" + L2.format(1, 0) + "\nAsk the user before running more.", out.stdout)
+
+    def test_prepare_warns_on_records_being_written(self):
+        # 5 分以内に更新した .jsonl の記録だけの組は、書きかけの組で、prepare を止めずに警告の行を出す（D6）。
+        self.put_record("rollout-2026-11-28T09-00-00-new.jsonl", b"")
+        out = self.run_script("prepare", "review")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("command:", out.stdout)
+        self.assertIn(W3.format(1) + "\n", out.stderr)
+
+    def merged_prepare(self, *args):
+        """prepare を、標準出力と標準エラーを 1 つのパイプにまとめて動かし、(終了コード, 出力) を返す（Claude Code の Bash
+        ツールの読み方）。"""
+        out = subprocess.run([sys.executable, "-I", str(SCRIPT), "prepare", *args], cwd=self.repo, env=self.env,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False, timeout=30)
+        return out.returncode, out.stdout
+
+    def test_prepare_writes_warnings_after_the_output(self):
+        # まとめた出力でも、警告は標準出力の後の行に出る。成功したときは、渡すコマンドの行（command: の次の行）の後。警告が
+        # その行の末尾につながると、人間に渡すコマンドが壊れる。終了コード 3 のときは、limit: の行と確認の文の後。
+        path = self.put_record("rollout-2026-11-28T09-00-00-new.jsonl", b"")
+        code, out = self.merged_prepare("review")
+        self.assertEqual(code, 0, out)
+        lines = out.splitlines()
+        self.assertEqual(lines[lines.index("command:") + 2:], [W3.format(1)], out)
+        path.unlink()
+        self.put_record("rollout-2026-11-28T09-00-00-none.jsonl", b"", age=600)
+        code, out = self.merged_prepare("review")
+        self.assertEqual(code, 3, out)
+        self.assertEqual(out, L1.format(1, 0) + "\nAsk the user before running more. Nothing was prepared.\n"
+                         + W2.format(1) + "\nwarning:   2026/11/28/rollout-2026-11-28T09-00-00-none.jsonl\n")
+
+    def test_prepare_over_limit_still_lists_records_without_a_run(self):
+        # --over-limit は終了コード 3 の判定を外すが、分からない組の警告の行とパスは出す。
+        self.put_record("rollout-2026-11-28T09-00-00-none.jsonl", b"", age=600)
+        out = self.run_script("prepare", "review", "--over-limit")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("command:", out.stdout)
+        self.assertNotIn("limit:", out.stdout)
+        self.assertIn(W2.format(1) + "\n", out.stderr)
+        self.assertIn("warning:   2026/11/28/rollout-2026-11-28T09-00-00-none.jsonl\n", out.stderr)
+
+    def test_prepare_escapes_record_paths(self):
+        # D12: 分からない組のパスの行は、visible() で 1 行に収める（名前の改行で偽の行を作らせない）。
+        self.put_record("rollout-a\nb.jsonl", b"", age=600)
+        out = self.run_script("prepare", "review")
+        self.assertEqual(out.returncode, 3, out.stderr)
+        lines = out.stderr.splitlines()
+        self.assertIn("warning:   2026/11/28/rollout-a\\x0ab.jsonl", lines)
+        self.assertNotIn("b.jsonl", lines)
 
     def test_prepare_ignores_corrupt_lines_of_identified_records(self):
         # 別のプロジェクトの記録の本文の壊れた行では止めない（どの実行かは分かっている）。
