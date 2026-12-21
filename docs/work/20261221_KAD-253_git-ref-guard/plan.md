@@ -395,19 +395,19 @@ git commit  # feat(KAD-253): add the git-side branch check and its tests
 **受け渡し（Interfaces）:**
 - 受け取るもの（Consumes）: Task 1 の `cc-git.gitconfig` と `cc-git-branch-check.sh`。
 
-- [ ] **Step 1: フックが ref を更新しないことを確認し、テスト用の設定を作る**
+- [x] **Step 1: フックが ref を更新しないことを確認し、テスト用の設定を作る**
 
 実行（Run）: `git grep -n -w git -- 'claude/hooks/*.sh'`。期待する結果（Expected）: 出た行の git のコマンドが、どれも ref を更新しない（`rev-parse`・`symbolic-ref --short`・`config --get` など）。ref を更新するものがあれば、Claude は中断して人間に聞く。結果を test-report に記録する。
 
 Task 1 のテストと同じ置き換えで、`$TMPDIR/claude-git-test.gitconfig` を作る。
 
-- [ ] **Step 2: 既存のテストを、この層を有効にして動かす**
+- [x] **Step 2: 既存のテストを、この層を有効にして動かす**
 
 `GIT_CONFIG_SYSTEM=$TMPDIR/claude-git-test.gitconfig` を付けて、CLAUDE.md の規約が挙げるフックのテスト（`claude/hooks/tests/` のすべて）、ラッパーのテスト（`test-cc-safe-push.py`・`test-cc-safe-pr.py`・`test-cc-crit.py`・`test-cc-tf-check.py`・`test-cc-tf-runner.py`）、`test-codex-handoff.py`、`bin/test-check-local.py`、`.github/scripts/test-check-repo.py` を動かす。P8 の 7 つのテストを含む。
 
 期待する結果（Expected）: どれも、この層を有効にしないときと同じ結果になる。違いが出たら、Claude は中断して人間に聞く。違いが D3 の範囲の外（対象のリポジトリでないリポジトリでの失敗）なら、設計を直すかを決める必要があるためである。
 
-- [ ] **Step 3: 結果を test-report に記録する**
+- [x] **Step 3: 結果を test-report に記録する**
 
 テストのファイルごとに、件数と、有効にしないときとの違いと、有効にしたとき・しないときの実行時間を書く。`test-codex-handoff.py` の `GIT_CONFIG_NOSYSTEM=0` のテストの結果も書く。
 

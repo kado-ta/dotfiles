@@ -547,6 +547,58 @@ Step 7（履歴の長いリポジトリと KAD-241 の残る形）:
 
 - macOS の `/bin/bash` 3.2 は、標準入力が閉じた状態で起動すると、コマンド置換のパイプを fd 0 に作った。そのため、コマンド置換の中の `/bin/cat` が自分のパイプを読み続けて、終わらなかった。ブランチの検査は、標準入力を読む前に fd 0 を複製できるかを確かめ、できなければ、標準入力を読めなかったときと同じく、判定できない行として扱う。
 
+<a name="task-2"></a>
+
+## Task 2 の実測
+
+2026-12-21 に、Claude（Task 2 を実行したサブエージェント）が、Claude の sandbox の中で実行した。git は Homebrew の 2.56.1、bash は 3.2.57、`/usr/bin/python3` は 3.9.6、PATH の `python3` は 3.15.3 である。コードは変えていない。テスト用の設定（`$TMPDIR/claude-git-test.gitconfig`）は、`claude/bin/cc-git.gitconfig` のコピーで、ブランチの検査のパスだけをこの worktree のブランチの検査に置き換えた。置き換えたパスはファイルに 1 回だけ出た。
+
+Step 1（フックの git のコマンド）:
+
+- Claude は `git grep -n -w git -- 'claude/hooks/*.sh'` を実行し、`claude/hooks/tests/` の下を除くフックの行を読んだ。
+- フックが実行する git は、`gh-read-token.sh` の `config --get remote.origin.url`、`protect-main-branch.sh` の `--list-cmds=builtins`・`config --get-regexp '^alias\.'`・`symbolic-ref -q HEAD`・`--version` だった。`ask-shared-tree-git.sh` は、git のコマンドを実行せず、入力の文字列と `.git` の有無を調べるだけだった。
+- ref を更新する git のコマンドは、フックになかった。
+
+Step 2・3（既存のテスト）:
+
+- 有効にしないときと有効にするときで、同じ順に 1 回ずつ、順に実行した。有効にするときは `GIT_CONFIG_SYSTEM=$TMPDIR/claude-git-test.gitconfig` を付けた。
+- どのファイルも、終了コードは両方 0 で、FAIL と ERROR は 0 件だった。件数の違いはなかった。
+
+| テストのファイル | 件数（有効にしない） | 件数（有効にする） | 違い | 時間（有効にしない） | 時間（有効にする） |
+| --- | --- | --- | --- | --- | --- |
+| `test-ask-gh-pr-write.sh` | 100 | 100 | なし | 8 秒 | 7 秒 |
+| `test-ask-shared-tree-git.sh` | 112（SKIP 1） | 112（SKIP 1） | なし | 11 秒 | 10 秒 |
+| `test-cc-git-branch-check.sh` | 102 | 102 | なし | 69 秒 | 72 秒 |
+| `test-check-vault-note.sh` | 27（SKIP 1） | 27（SKIP 1） | なし | 2 秒 | 3 秒 |
+| `test-compact-language.sh` | 22 | 22 | なし | 1 秒 | 1 秒 |
+| `test-gh-read-token.sh` | 78 | 78 | なし | 4 秒 | 5 秒 |
+| `test-guard-additional-dirs.sh` | 17 | 17 | なし | 1 秒 | 0 秒 |
+| `test-guard-connector-mcp.sh` | 522 | 522 | なし | 87 秒 | 91 秒 |
+| `test-guard-playwright-mcp.sh` | 51 | 51 | なし | 4 秒 | 4 秒 |
+| `test-protect-main-branch.sh` | 244 | 244 | なし | 48 秒 | 47 秒 |
+| `test-validate-command.sh` | 40 | 40 | なし | 2 秒 | 2 秒 |
+| `test-cc-crit-profile.py` | 0（SKIP 1） | 0（SKIP 1） | なし | 1 秒 | 0 秒 |
+| `test-cc-crit.py` | 240 | 240 | なし | 180 秒 | 255 秒 |
+| `test-cc-safe-pr.py` | 88 | 88 | なし | 27 秒 | 47 秒 |
+| `test-cc-safe-push.py` | 87 | 87 | なし | 19 秒 | 53 秒 |
+| `test-cc-tf-check.py` | 72 | 72 | なし | 44 秒 | 43 秒 |
+| `test-cc-tf-profile.py` | 1（SKIP 1） | 1（SKIP 1） | なし | 1 秒 | 1 秒 |
+| `test-cc-tf-runner.py` | 52 | 52 | なし | 28 秒 | 26 秒 |
+| `test-codex-handoff.py` | 197 | 197 | なし | 123 秒 | 122 秒 |
+| `test-judge-gh-api.py` | 42 | 42 | なし | 1 秒 | 1 秒 |
+| `bin/test-check-local.py` | 51 | 51 | なし | 7 秒 | 7 秒 |
+| `.github/scripts/test-check-repo.py` | 399 | 399 | なし | 320 秒 | 351 秒 |
+
+- 実行時間は、有効にするときのほうが長いファイルがあった。差が大きいのは `test-cc-safe-push.py`（19 秒から 53 秒）、`test-cc-safe-pr.py`（27 秒から 47 秒）、`test-cc-crit.py`（180 秒から 255 秒）である。1 回ずつの実行なので、ばらつきと区別していない。
+- SKIP は、どちらの条件でも同じ 4 ファイルで同じ数だった（`test-ask-shared-tree-git.sh`、`test-check-vault-note.sh`、`test-cc-crit-profile.py`、`test-cc-tf-profile.py`）。
+- P8 の 7 つのテスト（`test-cc-safe-push.py`・`test-cc-safe-pr.py`・`test-protect-main-branch.sh`・`test-cc-crit.py`・`test-codex-handoff.py`・`test-ask-shared-tree-git.sh`・`test-ask-gh-pr-write.sh`）は、すべて両方の条件で通った。
+- `test-cc-git-branch-check.sh` は Task 1 のテストで、テスト自身が設定を作るので、有効にするときと同じ結果になる。
+
+`test-codex-handoff.py` の `GIT_CONFIG_NOSYSTEM=0` のテスト:
+
+- テストの名前は `test_fetch_base_environment` である。このテストは、環境に `GIT_CONFIG_NOSYSTEM=0` を渡して `fetch` を実行し、テストが差し込んだ git が受け取った値を記録する。比べる値は `GIT_CONFIG_NOSYSTEM=1` である。
+- 結果は、有効にしないときも有効にするときも、通った。テストが比べる値は、コードが子の git に渡す環境の値であり、外側の `GIT_CONFIG_SYSTEM` は比べる値に入らない。
+
 <a name="pitfall-candidates"></a>
 
 ## 落とし穴の候補
