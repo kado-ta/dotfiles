@@ -308,6 +308,38 @@ created: 2026-12-21
 - Claude Code 本体が起動する git と、statusLine のコマンドに `env` が届くかは、読んだ範囲に書かれていなかった。
 - ドキュメントの多くは、Claude Code のバージョンを示していない。2.1.353 での動きは実測していない。
 
+<a name="claude-measurements-5"></a>
+
+## 影響の確認の実測
+
+2026-12-21 に、plan の承認の後、人間が `/pstack:blast-radius` を実行し、Claude が変更の外への影響を調べた。git は Homebrew の 2.56.1 と Apple の 2.54.0（Apple Git-157）、Claude Code は 2.1.353 で、Claude の sandbox の中で実測した。ブランチの検査はまだないので、時間の計測には、標準入力を読んで 0 で終わるだけの hook を使った。
+
+設定の読み方:
+
+- Homebrew の git は、`GIT_CONFIG_SYSTEM` がないときは `/opt/homebrew/etc/gitconfig`（`credential.helper=osxkeychain`）を読み、あるときは指したファイルだけを読んだ。
+- Apple の git は、`GIT_CONFIG_SYSTEM` がない・ファイルを指す・`/dev/null` を指すのどれでも、Command Line Tools の中のファイルから `credential.helper=osxkeychain` と `init.defaultbranch=main` を、scope が `unknown` の行として読んだ（設計書の P12 と同じ）。
+- `/usr/bin/git config --system --list --show-origin` は、`fatal: unable to read config file '/etc/gitconfig'` を出し、Command Line Tools のファイルの行を出さなかった。
+- Claude Code の sandbox が渡す command line の設定（`safe.directory`・github.com の credential helper・proxy の設定）は、`GIT_CONFIG_SYSTEM` がない・ファイルを指す・`/dev/null` を指すのどれでも同じだった。
+- `GIT_CONFIG_SYSTEM` に構文の誤りのあるファイルを渡すと、`git commit` は両方の git で終了コード 128 で終わり、HEAD は変わらなかった。
+
+ref の更新の費用（何もしない hook）:
+
+| 操作 | hook なし | `hook.<名前>.command` が `/bin/bash -p <パス>` | `hook.<名前>.command` が実行権限のあるスクリプトのパス |
+| --- | --- | --- | --- |
+| `git commit` を 30 回（2.56.1） | 0.59 秒 | 6.66 秒 | 3.61 秒 |
+| `git commit` を 30 回（2.54.0） | 0.88 秒 | 6.47 秒 | 4.34 秒 |
+| 200 コミットの `rebase --force-rebase`（2.56.1） | 0.98 秒 | 150.2 秒 | 計測していない |
+| 200 コミットの `rebase --force-rebase`（2.54.0） | 1.08 秒 | 89.2 秒 | 計測していない |
+
+- 2.56.1 の 20 コミットの `rebase --force-rebase` は 6.99 秒で、hook は 432 回起動した。段階ごとの回数は、`preparing`・`prepared`・`committed` が 124 回ずつ、`aborted` が 60 回だった。`git commit` の 1 回では、hook は 7 回起動した。
+- 同じ sandbox の中で、`/usr/bin/true` の 1 回の起動は約 4.5 ミリ秒、`/bin/bash -p` で hook のスクリプトを直接起動すると 1 回約 9 ミリ秒だった。
+- `/bin/bash -p <パス>` の形が遅いのは、git が空白を含むコマンドを `sh -c` で起動し、プロセスを 1 つ多く起動するためと推測する。git のソースでは確認していない。
+
+ほかに確認したこと:
+
+- root 所有の 5 つのラッパー（`cc-safe-push`・`cc-safe-pr`・`cc-crit`・`cc-tf-check`・`cc-tf-runner`）は、1 行目が `#!/usr/bin/env -i` で、環境を引き継がない。そのため、`env` の `GIT_CONFIG_SYSTEM` は、ラッパーが起動する git に届かない。
+- Claude Code のプラグインのマーケットプレイスのクローン（5 つ）は、どれも HEAD が detached で、reflog は clone と、コミットのチェックアウトだけだった。固定したコミットへの切り替えは HEAD の行だけを更新するので、ブランチの検査はブロックしない。
+
 <a name="pitfall-candidates"></a>
 
 ## 落とし穴の候補
@@ -337,6 +369,8 @@ created: 2026-12-21
 | 2026-12-21 | G | 一部 | 拒否の stub で否定テストの前提を確認するときは、準備の操作を検査なしで行い、stub は確認する段階でだけ拒否する。準備の失敗と、確認する操作の失敗を分けて出す | [Codex の challenge（4 回目）](#codex-challenge-4) の T欠01 | PITFALLS.md |
 | 2026-12-21 | E | 一部 | sandbox の外で、インストールしたファイルを実際に動かす確認は、中身・所有者・権限の確認がすべて一致したときだけ動かす | [Codex の challenge（4 回目）](#codex-challenge-4) の L欠05 | PITFALLS.md |
 | 2026-12-21 | D | 一部 | 新しい項目を加える PR の取り込みを前提にする確認は、その項目の行が 1 行以上出たことも条件にする。行がないと「すべて OK」と読める | [Codex の challenge（4 回目）](#codex-challenge-4) の L欠08 | PITFALLS.md |
+| 2026-12-21 | G | 一部 | 呼び出しのたびに起動する検査は、1 回の大きな入力の時間だけでなく、多数の小さな呼び出し（rebase など）の合計の時間も計測する。検査の対象でない場所でも起動するなら、そこでの時間も計測する | [影響の確認の実測](#claude-measurements-5) | PITFALLS.md |
+| 2026-12-21 | H | 防げた | 確認のコマンドを plan に書くときは、そのコマンドが、期待する結果を確認できる出力を実際に出すかを、書く前に一度動かして確認する | [影響の確認の実測](#claude-measurements-5) の `--system` の一覧 | 戻さない |
 | 2026-12-21 | B | 一部 | 名前の比較で別の名前とみなすものが、ファイルシステムでは同じファイルになりうる。名前を比べる検査では、名前のすべての要素について、ASCII 以外の文字の扱いを決める | Crit での plan のレビュー（2026-12-21）。詳細は Linear の KAD-253 | PITFALLS.md |
 | 2026-12-21 | D | 一部 | 2 つのファイルを順に置き換える更新は、一式としては原子的でない。意味が変わる更新は、新しい名前のファイルを並べて置き、参照する側を最後に切り替える | [Codex の challenge（4 回目）](#codex-challenge-4) の R7 | PITFALLS.md |
 | 2026-12-21 | D | 防げた | root でコピーするファイルは、一時ファイルに書いてから名前を変える。導入の確認は、ファイルの照合だけでなく、実際の経路で 1 回動かす | [Codex の challenge（3 回目）](#codex-challenge-3) の F12・F13 | PITFALLS.md |

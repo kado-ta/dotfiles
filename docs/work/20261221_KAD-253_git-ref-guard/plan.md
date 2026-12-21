@@ -63,6 +63,11 @@ created: 2026-12-21
 
 人間は、2026-12-21 に、Crit での plan のレビューの 5 ラウンド目でこの plan を承認した。PD1〜PD5 は、下のとおりに決まった。
 
+承認の後、人間が `/pstack:blast-radius` を実行し、Claude が変更の外への影響を調べた（[影響の確認の実測](test-report.md#claude-measurements-5)）。人間は、2026-12-21 に、その結果から次の 2 つを決めた。
+
+- 次の 4 つを plan に加える: [Task 0](#task-0) の Step 1 の `--show-scope` の一覧、[Task 1](#task-1) の Step 6 の ref の更新の費用の計測、[Task 2](#task-2) の実行時間の記録、[Task 4](#task-4) の Step 3 の費用の記述。
+- ブランチの検査の起動の費用を受容し、文書に書く（[受容するリスク](#accepted-risks)）。
+
 - <a name="pd1"></a>PD1（Q4）: 人間は、2026-12-21 の Crit のレビューで、PD1 を採ると決めた。判定の規則の 9 行目の「ネットワーク上のリモート追跡ブランチ」に、同じ更新のまとまりの中の、ネットワーク上のリモート追跡ブランチの行の新しい値を加える。PD1 の値は、既にある ref をネットワーク上のリモート追跡ブランチとするのと同じ規則（取り込み先の照合）で選ぶ。その行が実際に適用されるかと、その値をネットワークから取り込んだかは確認しない。そのため、PD1 で信用する範囲は、既にあるネットワーク上のリモート追跡ブランチと同じである。PD1 は 7 行目（対象のリポジトリの判定）を変えない。ネットワーク上のリモート追跡ブランチがまだないリポジトリは、PD1 によらず 7 行目で通る。Claude は、採ることを推奨する。対象のリポジトリで `git fetch origin main:main` が通るためである。同じ更新のまとまりで、ネットワーク上のリモート追跡ブランチをローカルのコミットに書き換える更新も通るが、これは N1 のリモート追跡ブランチのわざとの書き換えに該当する。採らない場合は、[Task 1](#task-1) の Step 3 からこの規則を除き、ブロックするときの文に `git pull --ff-only` の案内を加える。テストは、`fetch origin main:main` の期待をブロックに変え、`same transaction, local remote` と、Step 5 の PD1 の 2 つの改変版を除く。
 - <a name="pd2"></a>PD2: 人間は、2026-12-21 の Crit のレビューで、PD2 を採ると決めた。`check-local` の 3 つ目の確認（インストールしたファイルを実際の git で 1 回動かすこと）は、設計書の「PATH で最初に見つかる git」ではなく、決まった場所の git（`/opt/homebrew/bin/git`・`/usr/local/bin/git`・`/usr/bin/git` のうち、実行できるファイルがあるものすべて）で行う。`bin/check-local.py` は sandbox の外で動き、PATH から道具を探さない決まり（docstring の 9 行目）があり、PATH には sandbox から書ける場所が入りうるためである。この Mac の Claude の PATH の git は `/opt/homebrew/bin/git` だった。もう 1 台の Mac は [Task 0](#task-0) で確認する。Claude は、この変更を推奨する。
 - <a name="pd3"></a>PD3: 人間は、2026-12-21 の Crit のレビューで、PD3 を採ると決めた。ネットワーク上のリモートを、URL の形の許可リストで判定する。設計書は、ローカルのパスの形（絶対パス・相対パス・`file://`）を除き、残りをすべてネットワーク上とする。PD3 は逆に、ネットワーク上とする URL の形を下の 3・4 に挙げ、挙げていない形はすべてネットワーク上としない。並べる順は、git が transport を選ぶ順に合わせる。リモートに `remote.<名前>.vcs` があれば、そのリモートはネットワーク上のリモートでないとする。URL は、1 つずつ次の順に判定する。下の「スキームの文字の並び」は、英数字で始まり、英数字・`+`・`-`・`.` が続く文字列である。
@@ -177,11 +182,12 @@ claude --version; command -v git; git --version; /usr/bin/git --version
 /opt/homebrew/bin/git config --system --list --show-origin
 /usr/local/bin/git config --system --list --show-origin
 /usr/bin/git config --system --list --show-origin
+(cd / && HOME="$(mktemp -d)" GIT_CONFIG_GLOBAL=/dev/null /usr/bin/git config --list --show-origin --show-scope)
 /bin/ls -l /etc/gitconfig
 /bin/ls -lde /usr/local /usr/local/etc /usr/local/libexec
 ```
 
-期待する結果（Expected）: `command -v git` が [PD2](#pd2) の一覧のどれかを返す。ある git（`/usr/local/bin/git` はないことがある）が、どれも 2.54.0 以上である。Homebrew の git（`/opt/homebrew/bin/git` か `/usr/local/bin/git`）のシステムの設定が `credential.helper=osxkeychain` だけである。Apple の git の設定は、Command Line Tools の中のファイルだけから読まれる（[Claude の実測（3 回目）](test-report.md#claude-measurements-3) の F3）。`/etc/gitconfig` がない。`/usr/local` が root の所有で、グループとその他が書けず、ACL がない。`/usr/local/etc` と `/usr/local/libexec` は、あれば同じ条件を満たす。なければ、[Task 4](#task-4) のインストールのブロックが作る。どれかが違えば、Claude は中断して人間に聞く（Q2・Q3）。
+期待する結果（Expected）: `command -v git` が [PD2](#pd2) の一覧のどれかを返す。ある git（`/usr/local/bin/git` はないことがある）が、どれも 2.54.0 以上である。Homebrew の git（`/opt/homebrew/bin/git` か `/usr/local/bin/git`）のシステムの設定が `credential.helper=osxkeychain` だけである。Apple の git の設定は、Command Line Tools の中のファイルだけから読まれる（[Claude の実測（3 回目）](test-report.md#claude-measurements-3) の F3）。これは、`--show-scope` の一覧に出る行が、どれも scope が `unknown` で、ファイルが `/Library/Developer/CommandLineTools/` の下にあることで確認する。`--system` の一覧は `/etc/gitconfig` だけを見て、Command Line Tools のファイルを出さないので、この確認には使えない（[影響の確認の実測](test-report.md#claude-measurements-5)）。`/etc/gitconfig` がない。`/usr/local` が root の所有で、グループとその他が書けず、ACL がない。`/usr/local/etc` と `/usr/local/libexec` は、あれば同じ条件を満たす。なければ、[Task 4](#task-4) のインストールのブロックが作る。どれかが違えば、Claude は中断して人間に聞く（Q2・Q3）。
 
 - [ ] **Step 2: IDE の統合ターミナルと `!` を人間に頼む**
 
@@ -355,6 +361,13 @@ claude --version; command -v git; git --version; /usr/bin/git --version
 
 直接起動で、保護するブランチでない ref の行を 10,000 行、標準入力に渡す。計測した時間を test-report に記録する。期待する結果（Expected）: 5 秒以内に 0 で終わる。この計測は、git を起動しない、ブランチの検査の読み方だけの時間である。5 秒を超えたら、Claude は読み方を直す。
 
+同じ Step で、ref の更新のたびにかかる時間も計測する。git は、ブランチの検査を、すべてのリポジトリで、ref の更新のまとまりごとに 3 回起動するので、この時間は、作業ブランチへのコミットにも、対象のリポジトリでないリポジトリにもかかる。対象のリポジトリ（origin が `ssh://example.invalid/x.git` で、`refs/remotes/origin/main` がある一時リポジトリ）の作業ブランチで、次の 2 つを、テスト用の設定ありと `GIT_CONFIG_SYSTEM=/dev/null` で、両方の git で計り、test-report に記録する。
+
+- `git commit --allow-empty` を 30 回続けて行う時間
+- 50 コミットの作業ブランチを `git rebase --force-rebase main` する時間
+
+期待する結果（Expected）: 記録だけをする。人間は、この費用を受容した（[受容するリスク](#accepted-risks)）。ただし、テスト用の設定ありの `git commit` の 1 回あたりの時間が、何もしない hook で計った約 0.22 秒（[影響の確認の実測](test-report.md#claude-measurements-5)）の 2 倍を超えたら、Claude は人間に伝える。ブランチの検査が、判定の対象の行のない更新で git を起動しているなど、設計と違う動きをしている見込みがあるためである。
+
 - [ ] **Step 7: 履歴の長いリポジトリと KAD-241 の残る形で確認する**
 
 このリポジトリを `$TMPDIR` にローカルの clone で作り、origin の URL を `ssh://example.invalid/<名前>` に変え、`refs/remotes/origin/main` を残したまま、テスト用の設定で main にコミットする。期待する結果（Expected）: 5 秒以内にブロックされる。かかった時間を test-report に記録する。この計測は、7 行目と 9 行目の git の時間を含む。5 秒を超えたら、Claude は人間に伝え、読み方を直すかを聞く。Step 6 と違って人間に聞くのは、git の時間を短くするには、9 行目の調べ方（設計書の D7）を変える必要があるかもしれないためである。
@@ -394,7 +407,7 @@ Task 1 のテストと同じ置き換えで、`$TMPDIR/claude-git-test.gitconfig
 
 - [ ] **Step 3: 結果を test-report に記録する**
 
-テストのファイルごとに、件数と、有効にしないときとの違いを書く。`test-codex-handoff.py` の `GIT_CONFIG_NOSYSTEM=0` のテストの結果も書く。
+テストのファイルごとに、件数と、有効にしないときとの違いと、有効にしたとき・しないときの実行時間を書く。`test-codex-handoff.py` の `GIT_CONFIG_NOSYSTEM=0` のテストの結果も書く。
 
 <a name="task-3"></a>
 
@@ -508,7 +521,7 @@ git commit  # feat(KAD-253): check the installed branch check in check-local
 
 - [ ] **Step 3: `.claude/rules/CLAUDE_CONFIG.md` に `claude-git` のセクションを書く**
 
-設計の理由（`GIT_CONFIG_SYSTEM` を使う理由、設定による登録、root の所有、include を持たないこと、C6・C7、N1、導入の順序）を短く書き、[design.md](design.md) と Linear の KAD-253 を指す。PR 2 を取り込むまで、この層が効かないことも書く。
+設計の理由（`GIT_CONFIG_SYSTEM` を使う理由、設定による登録、root の所有、include を持たないこと、C6・C7、N1、導入の順序）を短く書き、[design.md](design.md) と Linear の KAD-253 を指す。PR 2 を取り込むまで、この層が効かないことも書く。ブランチの検査が、すべてのリポジトリで ref の更新のまとまりごとに 3 回起動し、Claude が起動する git の `commit`・`rebase` などが遅くなることも、Task 1 の Step 6 で計った値と一緒に書く。
 
 - [ ] **Step 4: 落とし穴の候補を PITFALLS.md に戻す**
 
@@ -761,6 +774,10 @@ Mac ごとの結果を test-report に書き、Linear の KAD-253 を更新す�
 
 - PD3 は、設計書のネットワーク上のリモートの定義を狭める決定である。許可リストの外の形のリモートの 2 つの影響（[PD3](#pd3)）を受容した。人間は、AWS CodeCommit と Mercurial を使う予定がないと述べた。
 - PD4 の 3 つの入口は、`env` が届くかを実測しない（[PD4](#pd4)）。
+
+人間が 2026-12-21 に、plan の承認の後の影響の確認の結果を受けて受容したもの:
+
+- ブランチの検査は、すべてのリポジトリで、ref の更新のまとまりごとに 3 回起動する。何もしない hook でも、Claude の sandbox の中で、`git commit` の 1 回が約 0.02 秒から約 0.22 秒に、200 コミットの rebase が約 1 秒から 89〜150 秒になった（[影響の確認の実測](test-report.md#claude-measurements-5)）。人間は、この費用を受容し、`CLAUDE_CONFIG.md` に書くと決めた。登録を実行権限のあるスクリプトのパスにして費用を約 40% 減らす案は、ファイルの権限と登録の形を変えるので採らなかった。
 
 <a name="risk-candidates"></a>
 
