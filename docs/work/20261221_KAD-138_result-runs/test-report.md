@@ -169,6 +169,15 @@ Claude は、Task 1 の起点のコミット `0715211` のスクリプトと、�
 
 変更の後の中央値は起点のコミットより短く、plan の Step 6 の期待を満たした。差は 0.14 秒（約 3%）で、2 つの値の範囲は 4.83 秒で重なる。Claude は、差が小さいのは、記録の約 76% を占める `.jsonl.zst` の記録を今と同じく全部読む（P8）ためと考えている。これは推測で、時間の内訳は計測していない。
 
+<a name="task-2"></a>
+
+## Task 2: 貼るコマンドの Codex が結果のファイルを書く
+
+- 日付: 2026-12-21。
+- 実装の前: `/usr/bin/python3 -B claude/hooks/tests/test-codex-handoff.py` では、210 件のうち 46 件が失敗し、2 件がエラーになった。`RESULT_NAMES` がないこと、貼るコマンドが `codex review` のままであること、テストの偽の Codex が古い形の呼び出しを受け付けず、目印に `exit=99` が書かれたことによる。plan の Step 2 の期待のとおりだった。
+- 実装の後: 同じコマンドで、210 件のすべてが通った。
+- `python3 -B .github/scripts/check-repo.py` は終了コード 0 だった。このとき実行した検査で記録が残っているのは `check-repo.py` だけである。5 つの検査のすべては、[Task 5 の確認](#task-5) で、ブランチの全体に対して実行した。
+
 <a name="task-3"></a>
 
 ## Task 3: 今回の結果を結果のファイルから出す
@@ -218,6 +227,29 @@ Claude は、Task 1 と同じ方法で、30 のコピーで `ResultTest` を動�
 | `handoff_period` の作成時刻がないときに、`st_mtime` を使う | `test_handoff_period_without_a_birthtime` | 失敗した | 1 |
 
 候補の回の merge-base のコピーは、1 回目は、f 文字列の中に二重引用符の式を書いたので、Python 3.9 で構文エラーになり、`ResultTest` のほぼすべてが失敗した。Claude は、30 のコピーを `compile` に通し、構文エラーはこのコピーだけであることを確認した。式を単一引用符に直したコピーで動かし直した結果を、表に書いた。
+
+Task 3 のコミットの前に、5 つの検査（`python3 -B .github/scripts/check-repo.py`、`python3 -B .github/scripts/test-check-repo.py`、shellcheck、`actionlint`、`zizmor --offline .`）を実行した。どれも終了コード 0 で、`test-check-repo.py` は 399 件のすべてが通った。
+
+<a name="task-4"></a>
+
+## Task 4: SKILL.md・CLAUDE_CONFIG.md・SKILL_INVENTORY.md
+
+- 日付: 2026-12-21。
+- plan の Step 3 の 1 つ目のコマンド（`git grep -n -E 'since:|codex review' -- …`）は、期待した 3 行（SKILL.md の回数の説明の行、手動の手順のコマンドの行、停止の例の行）のほかに、次の 3 行も出した。Claude は、どれも直す対象ではないと判断して残した。
+  - `.claude/rules/CLAUDE_CONFIG.md` の、KAD-142 で `codex review` を実測した事実の文。Claude は、`codex exec review` では実測していないこと（design の A5）を書き足した。
+  - `claude/SKILL_INVENTORY.md` の 2 行。どちらも、`/codex-handoff` の行ではなく、Codex の CLI を直接使う用法を指す。
+- plan の Step 3 の 2 つ目のコマンド（`man pgrep | col -b | grep -n -i 'regular expression'`）は、何も出さなかった。man ページは「extended regular」と「expressions」を 2 つの行に分けて書くためである。Claude は、man ページを保存して読み、95〜96 行目に、パターンを拡張正規表現として使うと書かれていることを確認した。そのため、停止の例は P16 の `pkill -TERM -f 'codex (exec )?review'` の 1 つにした。確認した OS は Darwin 25.6.0 で、Claude Code のセッションの環境情報から読んだ（`sw_vers` はフックに拒否された）。
+- コミットの前の 5 つの検査は、どれも終了コード 0 で、`test-check-repo.py` は 399 件のすべてが通った。
+
+<a name="task-5"></a>
+
+## Task 5: 確認の結果
+
+- 日付: 2026-12-21。
+- `/bin/ls /opt/homebrew/Caskroom/codex` は `0.179.0` を出した。[Task 0](#task-0) の Step 1 で控えた一覧と同じだった。この一覧は、人間が通常のターミナルで動かす Codex のバージョンの代わりに見るもので、同じとは限らない。
+- テストの件数: `/usr/bin/python3 -B claude/hooks/tests/test-codex-handoff.py` は、Task 1 の後に 204 件、Task 2 の後に 210 件、Task 3 の後に 234 件で、どれも全件が通った。
+- 5 つの検査: Task 5 のコミットの前に、ブランチの全体に対して実行した。`check-repo.py`・shellcheck・`actionlint`・`zizmor --offline .` は終了コード 0 で、`test-check-repo.py` は 399 件のすべてが通った。`check-repo.py` の `security-plan` の検査（落とし穴リストの項目の数と根拠の数）も PASS だった。
+- 落とし穴リスト: Claude は、[落とし穴の候補](#pitfall-candidates)のうち戻し先が PITFALLS.md の 13 行を、落とし穴リストの既存の 8 つの項目と、「前提の実測で確認すること」の前文に戻した。項目の数は 50 で上限なので、新しい項目は作っていない。根拠が 4 つになった項目では、最も古い根拠を外した。同じ日付の根拠が並ぶ項目では、作業ディレクトリが最初にコミットされた日時で古さを決めた。
 
 <a name="pitfall-candidates"></a>
 
