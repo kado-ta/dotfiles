@@ -716,7 +716,7 @@ F1（plan との違い）: plan の Task 3 は、`check_claude_git_run` が一�
 
 ## /review の指摘の修正
 
-2026-12-22 に、Claude（`/review` の指摘を直したサブエージェント）が、`/review --deep`（2026-12-21）の指摘のうち、人間が採ると決めたものを直した。作業は Claude の sandbox の中で行った。git は Homebrew の 2.56.1 と Apple の 2.54.0（Apple Git-157）、bash は `/bin/bash` の 3.2.57 で、`check-repo.py` は PATH の `python3` の 3.15.3 で動かした。
+2026-12-22 に、Claude（`/review` の指摘を直したサブエージェント）が、2026-12-21 に始めた `/review --deep` の指摘のうち、人間が採ると決めたものを直した。作業は Claude の sandbox の中で行った。git は Homebrew の 2.56.1 と Apple の 2.54.0（Apple Git-157）、bash は `/bin/bash` の 3.2.57 で、`check-repo.py` は PATH の `python3` の 3.15.3 で動かした。
 
 <a name="review-fix-destinations"></a>
 
@@ -843,7 +843,7 @@ Claude は、次の 8 件のテストを、ブランチの検査を変える前�
 | `untrusted tracking only: <形>`（3 件） | 判定の変更 | 保護するブランチ |
 | `untrusted tracking only: fast-forward to origin/main (accepted overreach)` | 判定の変更による効きすぎ。ブロックされる側の期待として書く | 保護するブランチ |
 | `untrusted tracking only: create main` | `git rev-list` の `--not` の後に値がないときも、判定できること | 保護するブランチ |
-| `untrusted tracking only: <形>: commit on work branch`（3 件） | 判定の変更の効きすぎの確認 | 通る |
+| `untrusted tracking only: <形>: commit on work branch`（3 件） | 作業ブランチへのコミットが通ること。判定の対象の行がないので、7 行目より前で通る | 通る |
 
 - ネットワーク上のリモートがあり、リモート追跡ブランチがないリポジトリで更新が通ることは、既存の `non-target repository: network remote without fetch` と `non-ASCII local destination outside target: network remote without tracking branch` で確かめる。Claude は、このテストを変えていない。
 
@@ -868,6 +868,37 @@ Claude は、次の 8 件のテストを、ブランチの検査を変える前�
 | --- | --- |
 | `bash claude/hooks/tests/test-cc-git-branch-check.sh` | `pass=133 fail=0 setup-fail=0`（2.56.1） |
 | `GIT=/usr/bin/git bash claude/hooks/tests/test-cc-git-branch-check.sh` | `pass=133 fail=0 setup-fail=0`（2.54.0） |
+| `git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' \| xargs -0 shellcheck -S warning` | 終了コード 0。50 個のファイル |
+| `python3 -B .github/scripts/check-repo.py` | 終了コード 0。37 個の検査がすべて PASS |
+
+<a name="review-fix-target-review"></a>
+
+### 判定の変更のレビューの指摘の修正
+
+2026-12-22 に、Claude（`/review` の指摘を直したサブエージェント）が、[対象のリポジトリの判定の変更](#review-fix-target) の範囲のレビューの指摘のうち、人間が採ると決めたものを直した。ブランチの検査は変えていない。
+
+作業ブランチへのコミットの 3 件のテストは、判定の対象の行がないので 7 行目より前で通り、判定の変更で変えた経路を通らない。そのため、Claude は、次の 3 件のテストを `claude/hooks/tests/test-cc-git-branch-check.sh` に加えた。名前の `<形>` は、`case-folded`・`shared`・`non-ASCII` の 3 つである。
+
+| テストの名前 | 確かめること | 期待する結果 |
+| --- | --- | --- |
+| `untrusted tracking only: <形>: rewind main to an ancestor`（3 件） | ネットワーク上のリモート追跡ブランチが 1 つもない対象のリポジトリで、main をローカルにだけあるコミットから祖先へ巻き戻す更新が通ること。9 行目の `--not` の側は、main の今の値だけである | 通る |
+
+テスト: 両方の git で `pass=136 fail=0 setup-fail=0` だった。
+
+改変版: Claude は、9 行目で、ネットワーク上のリモート追跡ブランチが 1 つもなければ、その行の ref の今の値も `--not` の側に渡さないコピーを `$TMPDIR` に置き、Homebrew の git でテストのスクリプトに渡した。FAIL したのは、加えた 3 件で、どれも終了コード 128 で終わった。SETUP-FAIL は 0 件だった。同じ実行で、[対象のリポジトリの判定の変更](#review-fix-target) の改変版のうち、ブランチの検査の 1 か所を置き換えた 4 つも動かし直し、FAIL したテストは前の表と同じだった。
+
+効きすぎの範囲: Claude は、使い捨てのリポジトリで、ネットワーク上のリモート追跡ブランチが 1 つもない対象のリポジトリの 3 つの形を作り、両方の git で、ブランチの検査を登録した設定で次を実測した。
+
+- `git pull --ff-only` は、3 つの形のすべてでブロックされ、main は変わらなかった。
+- `git fetch <リモート> main:main` は、`case-folded` と `shared` の形でブロックされ、main は変わらなかった。`non-ASCII` の形では通り、main は進んだ。同じ更新のまとまりのリモート追跡ブランチの行が、[PD1](plan.md#pd1) の値に加わるためである。
+- main を 1 つ前のコミットへ巻き戻す `git update-ref` は、3 つの形のすべてで通った。
+
+検査（この修正の後）:
+
+| コマンド | 結果 |
+| --- | --- |
+| `bash claude/hooks/tests/test-cc-git-branch-check.sh` | `pass=136 fail=0 setup-fail=0`（2.56.1） |
+| `GIT=/usr/bin/git bash claude/hooks/tests/test-cc-git-branch-check.sh` | `pass=136 fail=0 setup-fail=0`（2.54.0） |
 | `git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' \| xargs -0 shellcheck -S warning` | 終了コード 0。50 個のファイル |
 | `python3 -B .github/scripts/check-repo.py` | 終了コード 0。37 個の検査がすべて PASS |
 

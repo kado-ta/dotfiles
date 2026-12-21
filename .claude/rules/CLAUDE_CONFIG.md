@@ -75,7 +75,7 @@ push のレビュー（依頼 `{"push": …}`）では、cc-crit が承認の記
 
   同じ日に、Claude がこのリポジトリのテストを、テスト用の設定を有効にしないときとするときで 1 回ずつ動かすと、git を多く使うテストの時間が延びた。`test-cc-safe-push.py` は 19 秒から 53 秒に、`test-cc-safe-pr.py` は 27 秒から 47 秒に、`test-cc-crit.py` は 180 秒から 255 秒になった。git は Homebrew の 2.56.1 である。
 
-  上の計測では、50 コミットの rebase が約 25 秒で、1 コミットあたり約 0.5 秒である。そのため、約 240 コミットを書き換える rebase は、Bash ツールの既定の制限時間（120 秒）を超えうる。2 つ目の PR の後、Claude は、多くのコミットを書き換える操作（rebase・範囲の cherry-pick・am）では、Bash ツールの timeout を延ばすか、バックグラウンドで動かす。制限時間が切れて git が途中で止まったら、Claude は自分で戻さず、作業ツリーで `git status` を実行して、結果を人間に伝える。
+  上の計測では、50 コミットの rebase が約 25 秒で、1 コミットあたり約 0.5 秒である。plan の承認の後の影響の確認では、何もしない hook を登録した設定で、200 コミットの rebase が 89.2〜150.2 秒かかった（test-report の[影響の確認の実測](../../docs/work/20261221_KAD-253_git-ref-guard/test-report.md#claude-measurements-5)）。遅い方の値は 1 コミットあたり約 0.75 秒なので、約 160 コミットを書き換える rebase でも、Bash ツールの既定の制限時間（120 秒）を超えうる。2 つ目の PR の後、Claude は、多くのコミットを書き換える操作（rebase・範囲の cherry-pick・am）では、Bash ツールの timeout を延ばすか、バックグラウンドで動かす。制限時間が切れて git が途中で止まったら、Claude は自分で戻さず、作業ツリーで `git status` を実行して、結果を人間に伝える。
 
 計測の記録は、test-report の [Task 1 の実測](../../docs/work/20261221_KAD-253_git-ref-guard/test-report.md#task-1) の Step 6 と、[Task 2 の実測](../../docs/work/20261221_KAD-253_git-ref-guard/test-report.md#task-2) にある。設計は [design](../../docs/work/20261221_KAD-253_git-ref-guard/design.md) と [plan](../../docs/work/20261221_KAD-253_git-ref-guard/plan.md) を参照する。この層で扱わない経路と、受容したリスクは、Linear の KAD-253 に記録している。
 

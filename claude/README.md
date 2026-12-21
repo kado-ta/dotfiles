@@ -1618,10 +1618,10 @@ Claude 用の git の設定は、ブランチの検査を `/bin/bash -p <イン�
 2. 人間は、1 と同じシェルで、sudo を使う前に、書き込み先の親のディレクトリを確認する。sudo で書いた後に 5 で問題を見つけても、root の書き込みは戻せないためである。
 
    ```sh
-   /bin/ls -lde /usr/local /usr/local/libexec /usr/local/etc
+   /bin/ls -lde /usr/local /usr/local/libexec /usr/local/etc /usr/local/libexec/claude-git /usr/local/etc/claude-git
    ```
 
-   `/usr/local/libexec/claude-git` と `/usr/local/etc/claude-git` があれば、`ls` の引数に加えて同じ条件で確認する。どの行も、5 と同じ条件（所有者が `root`、グループとほかのアカウントが書けない権限、権限の後ろに `+` を出さない）を満たす。この 2 つのディレクトリがないときの `No such file or directory` は、問題ない。条件を満たさない行があれば、人間は、この後に進まず、中断する。
+   どの行も、5 と同じ条件（所有者が `root`、グループとほかのアカウントが書けない権限、権限の後ろに `+` を出さない）を満たす。`/usr/local/libexec/claude-git` と `/usr/local/etc/claude-git` がないときの `No such file or directory` は、問題ない。条件を満たさない行があれば、人間は、この後に進まず、中断する。
 
    確認の後、人間は、次のブロックを貼る。ブロックは、ブランチの検査を先に、Claude 用の git の設定を後にインストールする。どちらのファイルも、インストール先と同じディレクトリの一時ファイル（名前が `.` で始まり `.new` で終わるファイル）に書いてから、名前を変えて置く。ほかのプロセスに、書き換えの途中のファイルを読ませないためである。Claude 用の git の設定を後に置くのは、Claude 用の git の設定があってブランチの検査がないと、Claude 用の git の設定を読む git の ref の更新が、作業ブランチでもすべて失敗するためである。
 

@@ -927,7 +927,8 @@ mk_untrusted_only() {
   esac
 }
 # 信用するリモート追跡ブランチがない対象のリポジトリで、main をローカルにだけあるコミットへ進める更新は
-# ブロックされ、作業ブランチへのコミットは通る
+# ブロックされ、作業ブランチへのコミットと、main を祖先へ巻き戻す更新は通る。作業ブランチへのコミットは
+# 7 行目より前で通るので、巻き戻しで、--not の側が main の今の値だけのときに 9 行目が通すことを確かめる
 t_untrusted_only() {
   local label name w
   for label in case-folded shared non-ASCII; do
@@ -938,6 +939,8 @@ t_untrusted_only() {
     expect_block "$name" "$w" refs/heads/main "$(first_protected main)" update-ref refs/heads/main "$LOCAL"
     sg -C "$w" switch -q -c work "$BASE" || { sf "$name: commit on work branch"; continue; }
     expect_pass "$name: commit on work branch" "$w" "refs/heads/work^=$BASE" commit -q --allow-empty -m x
+    sg -C "$w" update-ref refs/heads/main "$LOCAL" || { sf "$name: rewind main to an ancestor"; continue; }
+    expect_pass "$name: rewind main to an ancestor" "$w" "refs/heads/main=$BASE" update-ref refs/heads/main "$BASE"
   done
 }
 # 効きすぎ（受け入れた期待）: 信用するリモート追跡ブランチがない対象のリポジトリでは、refs/remotes/origin/main に
