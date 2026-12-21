@@ -169,6 +169,56 @@ Claude は、Task 1 の起点のコミット `0715211` のスクリプトと、�
 
 変更の後の中央値は起点のコミットより短く、plan の Step 6 の期待を満たした。差は 0.14 秒（約 3%）で、2 つの値の範囲は 4.83 秒で重なる。Claude は、差が小さいのは、記録の約 76% を占める `.jsonl.zst` の記録を今と同じく全部読む（P8）ためと考えている。これは推測で、時間の内訳は計測していない。
 
+<a name="task-3"></a>
+
+## Task 3: 今回の結果を結果のファイルから出す
+
+- 日付: 2026-12-21。
+- 実装の前: `/usr/bin/python3 -B claude/hooks/tests/test-codex-handoff.py ResultTest` では、70 件のうち 34 件が失敗し、11 件がエラーになった。追加したテストと書き換えた 4 つのテストが、`this handoff:` などの行がないこと、`read_result`・`handoff_period` がないこと、`read_record` の返す辞書に `"agent"` がないことで失敗した。plan の Step 2 の期待のとおりだった。
+- 実装の後: `/usr/bin/python3 -B claude/hooks/tests/test-codex-handoff.py` では、234 件のすべてが通った。`WaitTest` も通った。
+- 受け渡しの期間の終わりは、目印の `st_mtime_ns` を、Python の `datetime` の分解能のマイクロ秒に切り捨てた時刻にした。Codex の記録の時刻はミリ秒の倍数なので、P3 の「切り捨てない」と比べた結果は変わらない。
+
+<a name="task-3-mutants"></a>
+
+### 防御を削除したコピー
+
+Claude は、Task 1 と同じ方法で、30 のコピーで `ResultTest` を動かした。30 のコピーのすべてで、失敗するはずのテストが失敗した。失敗の数は、unittest が出した失敗とエラーの数で、subTest の失敗を含む。
+
+| 削除した防御 | 失敗するはずのテスト | 結果 | `ResultTest` の失敗の数 |
+| --- | --- | --- | --- |
+| `read_result` の `O_NOFOLLOW` | `test_result_does_not_follow_a_symlinked_result_file` | 失敗した | 1 |
+| `read_result` の `O_NONBLOCK` | `test_result_does_not_wait_for_a_fifo_result_file` | 制限時間を超えてエラーになった | 1 |
+| `read_result` の通常のファイルかの確認 | `test_read_result_rejects_non_regular_files` | 失敗した | 1 |
+| `read_result` の `fstat` と読み取りの `OSError` の扱い | `test_read_result_survives_read_errors` | 2 つの subTest がエラーになった | 2 |
+| 完全一致を、比べる文字列が最後のエージェントのメッセージに含まれるかの判定にする | `test_result_rejects_inexact_matches` | 失敗した | 1 |
+| 完全一致を、最後のエージェントのメッセージが比べる文字列で始まるかの判定にする | 同上 | 失敗した | 1 |
+| 完全一致を、最後のエージェントのメッセージが比べる文字列で終わるかの判定にする | 同上 | 失敗した | 1 |
+| 完全一致を、最後のエージェントのメッセージが比べる文字列に含まれるかの判定にする | 同上 | 失敗した | 1 |
+| 完全一致を、比べる文字列が最後のエージェントのメッセージで始まるかの判定にする | 同上 | 失敗した | 1 |
+| 完全一致を、比べる文字列が最後のエージェントのメッセージで終わるかの判定にする | 同上 | 失敗した | 1 |
+| 比べる前に、両方の末尾の改行を除く | 同上 | 失敗した | 1 |
+| 比べる相手を、`agent_message` から `message` に変える | `test_result_judges_by_the_last_agent_message` | 失敗した | 1 |
+| review の回の `agent_message` に、子の記録の値を入れる | 同上 | 失敗した | 10 |
+| `read_record` が最初の AgentMessage を使う | `test_read_record_reads_the_last_agent_message` | `two agent messages` の subTest が失敗した | 1 |
+| `read_record` が、最初の部分の `text` だけを使う | 同上 | `two Text parts` の subTest が失敗した | 1 |
+| `read_record` が、Text でない部分と文字列でない `text` を飛ばして連結する | 同上 | 2 つの subTest が失敗した | 2 |
+| 回の種類の比較 | `test_result_judges_only_the_same_kind` | 失敗した | 2 |
+| 受け渡しの期間の比較 | `test_result_judges_only_runs_in_the_period` | 失敗した | 2 |
+| 完了した目印の確認（P17） | `test_result_hides_a_stale_result_after_a_failed_rerun` | 失敗した | 1 |
+| 有効な目印の確認（目印があれば期間を閉じる） | `test_result_ignores_invalid_markers` | 失敗した | 1 |
+| 判定した回ではなく、候補の回の merge-base を使う | `test_result_does_not_take_a_merge_base_from_an_unmatched_run`・`test_result_keeps_concurrent_runs_out_of_this_handoff` | どちらも失敗した | 9 |
+| 結果のファイルの行の接頭辞の `\| ` | `test_result_escapes_the_result_file` | 失敗した | 16 |
+| 結果のファイルの行の `visible()` | 同上 | 失敗した | 1 |
+| `valid_state` のモードの条件 | `test_result_state_conditions_match_wait` | `unknown mode` の subTest が失敗した | 1 |
+| `valid_state` の目印の名前の一覧の条件 | 同上 | `markers of another mode` の subTest が失敗した | 1 |
+| `valid_state` の nonce の条件 | 同上 | `malformed nonce` の subTest が失敗した | 1 |
+| `valid_state` の作業ツリーの条件 | 同上 | `another work tree` の subTest が失敗した | 1 |
+| `valid_state` のブランチの条件 | 同上 | `another branch` の subTest が失敗した | 2 |
+| UTF-8 の厳密な解釈を、置き換え文字の解釈にする | `test_result_does_not_match_an_undecodable_result_file` | 失敗した | 1 |
+| `handoff_period` の作成時刻がないときに、`st_mtime` を使う | `test_handoff_period_without_a_birthtime` | 失敗した | 1 |
+
+候補の回の merge-base のコピーは、1 回目は、f 文字列の中に二重引用符の式を書いたので、Python 3.9 で構文エラーになり、`ResultTest` のほぼすべてが失敗した。Claude は、30 のコピーを `compile` に通し、構文エラーはこのコピーだけであることを確認した。式を単一引用符に直したコピーで動かし直した結果を、表に書いた。
+
 <a name="pitfall-candidates"></a>
 
 ## 落とし穴の候補
@@ -187,3 +237,4 @@ Claude は、Task 1 の起点のコミット `0715211` のスクリプトと、�
 | 2026-12-21 | F | 防げた | 外部のプログラムが出力のファイルに書く文と比べるときは、記録のどの項目と同じ出どころかを、出力を書く関数のソースで確認してから比べる相手を決める（似た項目を推測で選ばない） | [Task 0 の前提の結果](#task-0-premises) の A3 | PITFALLS.md |
 | 2026-12-21 | H | 防げた | 実測の期待は、設計に書いた外部の挙動（ファイルを開く時期・書く時期）から導き、設計と食い違わないかを確認してから書く | [plan の期待の誤り](#task-0-step4) | PITFALLS.md |
 | 2026-12-21 | D | 一部 | 外部のプログラムが出力のファイルを書き直す方法（中身を消す時期）をソースで確認し、再実行の途中で読んだときの扱いを決める | [ソースで確認したこと](#task-0-source) | PITFALLS.md |
+| 2026-12-21 | G | 一部 | 防御を削除したコピーは、テストの前に構文を確認する。構文エラーで全件が失敗すると、期待したテストの失敗と見分けられない | [Task 3 の防御を削除したコピー](#task-3-mutants) | PITFALLS.md |

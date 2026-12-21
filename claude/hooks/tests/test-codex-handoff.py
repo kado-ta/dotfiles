@@ -14,11 +14,14 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -29,6 +32,16 @@ BRANCH = "feat/x"
 COMMIT = "abc1234def567890"
 NONCE = "0123456789abcdef"
 NO_FINAL = "(no final message: interrupted or failed)"
+# result が今回の結果のセクションとほかの回のセクションに出す決まった行（plan の P11）。
+NO_RESULT = ("(no final message: the handed command has not finished with exit=0, or the result file is missing "
+             "or empty)")
+NOT_RUN = "(no marker directory: the handed command has not run yet)"
+NO_HANDOFF = "no current handoff: no prepared Codex run in this session for this repository and branch"
+NO_OTHERS = "(no other runs)"
+SHA_A = "a1" * 20
+SHA_B = "b2" * 20
+# write_session の agent の既定（final と同じ値にする）を表す印。
+SAME = object()
 # 未確認の理由（GitHub に問い合わせない 2 つ）。
 NO_URL = "no origin URL in the repository config"
 NOT_GITHUB = "origin is not a GitHub URL"
@@ -121,6 +134,26 @@ def request_event(text, kind="UserMessage"):
                        "payload": {"type": "item_completed",
                                    "item": {"type": kind, "content": [{"type": "text", "text": text}]}}},
                       ensure_ascii=False) + "\n"
+
+
+def agent_event(content):
+    """最後のエージェントのメッセージが入る記録の行。Codex 0.179.0 の記録の項目の名前（item_completed・AgentMessage）に合わせる。
+    content は、そのまま item の content に入れる。"""
+    return json.dumps({"timestamp": "2026-11-28T10:00:00.000Z", "type": "event_msg",
+                       "payload": {"type": "item_completed", "item": {"type": "AgentMessage", "content": content}}},
+                      ensure_ascii=False) + "\n"
+
+
+def iso(dt):
+    """Codex の記録と同じ、ミリ秒までの Z の時刻の文字列（ミリ秒未満は切り捨てる）。"""
+    dt = dt.astimezone(timezone.utc)
+    return dt.strftime("%Y-%m-%dT%H:%M:%S.") + f"{dt.microsecond // 1000:03d}Z"
+
+
+def other_runs(stdout):
+    """result の出力のうち、ほかの回のセクションの見出しの次の行から、回数の行の前までを返す。"""
+    body = re.split(r"^other runs(?: since [^\n]*)?:\n", stdout, maxsplit=1, flags=re.M)[1]
+    return body.split("codex runs on this branch:")[0]
 
 
 def unconfirmed_scope(ref, reason, merge_base):
@@ -262,8 +295,10 @@ class Base(unittest.TestCase):
         return self.git("rev-parse", "--verify", ref).strip()
 
     def write_session(self, ts, final=None, source="exec", parent=None, cwd=None, branch=BRANCH,
-                      complete=True, zst=False, extra=(), meta_extra=None, sid=None):
-        """実物と同じキーで 1 件の記録を書き、その id を返す。ensure_ascii=False（Codex と同じく生の文字）で書く。"""
+                      complete=True, zst=False, extra=(), meta_extra=None, sid=None, agent=SAME):
+        """実物と同じキーで 1 件の記録を書き、その id を返す。ensure_ascii=False（Codex と同じく生の文字）で書く。
+        agent は最後のエージェントのメッセージ。文字列なら Text の部分 1 つ、リストならそのまま content にして、task_complete の
+        行の前に 1 行書く。None なら書かない。既定は final と同じ値。"""
         self.counter += 1
         sid = sid or f"01a22251-{self.counter:04d}"
         meta = {"id": sid, "session_id": parent or sid, "source": source, "parent_thread_id": parent,
@@ -274,6 +309,10 @@ class Base(unittest.TestCase):
             {"timestamp": ts, "type": "response_item", "payload": {"type": "message", "content": SECRET}},
             {"timestamp": ts, "type": "event_msg", "payload": {"type": "user_message", "message": SECRET}},
         ]
+        agent = final if agent is SAME else agent
+        if agent is not None:
+            content = [{"type": "Text", "text": agent}] if isinstance(agent, str) else agent
+            lines.append(json.loads(agent_event(content)))
         if complete:
             lines.append({"timestamp": ts, "type": "event_msg",
                           "payload": {"type": "task_complete", "last_agent_message": final}})
@@ -285,15 +324,17 @@ class Base(unittest.TestCase):
             path.write_text(text, encoding="utf-8")
         return sid
 
-    def write_review(self, ts, final, child_complete=True, request=None, **kw):
+    def write_review(self, ts, final, child_complete=True, request=None, agent=SAME, **kw):
         """codex review と同じく、親（exec、最終メッセージは null）と子（subagent review）を書く。
-        request は、Codex が作った依頼文。文字列か、文字列のリスト。"""
+        request は、Codex が作った依頼文。文字列か、文字列のリスト。agent は親の記録の最後のエージェントのメッセージで、
+        既定は final と同じ値。子の記録には書かない。"""
         requests = [request] if isinstance(request, str) else request or []
         events = tuple(request_event(text) for text in requests)
-        parent = self.write_session(ts, None, **{**kw, "extra": (*kw.get("extra", ()), *events)})
+        parent = self.write_session(ts, None, agent=final if agent is SAME else agent,
+                                    **{**kw, "extra": (*kw.get("extra", ()), *events)})
         self.write_session(ts, final, source={"subagent": "review"}, parent=parent,
                            cwd=kw.get("cwd"), branch=kw.get("branch", BRANCH), complete=child_complete,
-                           extra=(*map(request_message, requests), *events))
+                           extra=(*map(request_message, requests), *events), agent=None)
         return parent
 
     def write_state(self, created, mode="review", branch=BRANCH, top=None, nonce=NONCE, markers=None):
@@ -336,6 +377,24 @@ class Base(unittest.TestCase):
         """貼るコマンドの Codex の末尾の -o と結果のファイルのパス。nonce は prepare の出力の nonce: の行から読む。"""
         nonce = re.search(r"^nonce: ([0-9a-f]{16})$", stdout, re.M).group(1)
         return f" -o {aq(str(self.result_path(name, nonce)))}"
+
+    def start_handoff(self, mode="review", nonce=NONCE):
+        """state（created は今の時刻の 1 秒前）を書き、目印のディレクトリを作って、その作成時刻を UTC の時刻で返す（P13）。"""
+        self.write_state(iso(datetime.now(timezone.utc) - timedelta(seconds=1)), mode=mode, nonce=nonce)
+        path = self.marker_root / nonce
+        path.mkdir(parents=True)
+        return datetime.fromtimestamp(os.lstat(path).st_birthtime, timezone.utc)
+
+    def finish_handoff(self, name, result=None, marker="exit=0", mtime=None, nonce=NONCE):
+        """結果のファイル（result が None なら作らない。文字列なら UTF-8 で、末尾に改行を付けずに書く）と目印を書く。
+        mtime があれば、目印の更新時刻をそのミリ秒ちょうどにする。"""
+        if result is not None:
+            data = result.encode("utf-8") if isinstance(result, str) else result
+            self.result_path(name, nonce).write_bytes(data)
+        self.write_marker(name, marker, nonce)
+        if mtime is not None:
+            ns = (mtime - datetime(1970, 1, 1, tzinfo=timezone.utc)) // timedelta(milliseconds=1) * 1_000_000
+            os.utime(self.marker_path(name, nonce), ns=(ns, ns))
 
 
 class ResultTest(Base):
@@ -383,9 +442,10 @@ class ResultTest(Base):
         self.write_state("2026-11-28T09:30:00.000Z", mode="full")
         out = self.run_script("result")
         self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("other runs since 2026-11-28T09:30:00.000Z:\n== review 2026-11-28T10:00:00.000Z abc1234\n",
+                      out.stdout)
+        self.assertIn("== challenge 2026-11-28T10:10:00.000Z abc1234\n| C-MSG\n", other_runs(out.stdout))
         self.assertNotIn("OLD-MSG", out.stdout)
-        self.assertIn("R-MSG", out.stdout)
-        self.assertIn("C-MSG", out.stdout)
         self.assertIn("codex runs on this branch: 3 of 5", out.stdout)
 
     def test_result_ignores_state_of_other_branch(self):
@@ -394,8 +454,10 @@ class ResultTest(Base):
         self.write_state("2026-11-28T09:30:00.000Z", branch="other")
         out = self.run_script("result")
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertIn("OLD-MSG", out.stdout)
-        self.assertIn("R-MSG", out.stdout)
+        self.assertTrue(out.stdout.startswith(f"{NO_HANDOFF}\nother runs:\n== challenge 2026-11-28T09:00:00.000Z "),
+                        out.stdout)
+        self.assertIn("| OLD-MSG\n", other_runs(out.stdout))
+        self.assertIn("| R-MSG\n", other_runs(out.stdout))
 
     def assert_merge_base(self, value, final="R-MSG"):
         """result が、1 つの review の回に、merge base: の行を 1 つだけ出す。"""
@@ -623,6 +685,7 @@ class ResultTest(Base):
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("warning:", out.stderr)
         self.assertNotIn("Traceback", out.stderr)
+        self.assertEqual(out.stdout, f"{NO_HANDOFF}\nother runs:\n{NO_OTHERS}\ncodex runs on this branch: 0 of 5\n")
 
     def test_result_reads_short_fractions_and_skips_unknown_times(self):
         self.write_session("2026-11-28T10:00:00.5Z", "SHORT-FRACTION-MSG")
@@ -658,7 +721,8 @@ class ResultTest(Base):
         self.write_state("2026-11-28T09:30:00.000Z")
         out = self.run_script("result")
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertIn("since: 2026-11-28T09:30:00.000Z\n", out.stdout)
+        self.assertIn("other runs since 2026-11-28T09:30:00.000Z:\n== challenge 2026-11-28T10:00:00.000Z abc1234\n",
+                      out.stdout)
 
     def test_result_accepts_timestamps_without_offset(self):
         self.write_session("2026-11-28T10:00:00", "NAIVE-MSG")
@@ -789,6 +853,302 @@ class ResultTest(Base):
         with mock.patch.object(Path, "read_bytes", read_bytes):
             _, _, unidentified = module.load_runs(self.codex_home, self.top, BRANCH)
         self.assertEqual(unidentified, 1)
+
+    def result(self):
+        out = self.run_script("result")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return out
+
+    def clear(self):
+        """subTest の間で、Codex の記録と目印のディレクトリを消す。"""
+        for path in self.sessions.iterdir():
+            path.unlink()
+        shutil.rmtree(self.marker_root, ignore_errors=True)
+
+    def test_result_shows_this_handoff_from_the_result_file(self):
+        t0 = self.start_handoff()
+        self.write_review(iso(t0 + timedelta(seconds=1)), "R-MSG", request=review_request(SHA_A))
+        self.finish_handoff("review", "R-MSG", mtime=t0 + timedelta(seconds=60))
+        out = self.result()
+        created = self.read_state()["created"]
+        self.assertEqual(out.stdout, f"nonce: {NONCE} (mode: review)\nthis handoff:\n== review (result file)\n"
+                                     f"merge base: {SHA_A}\n| R-MSG\nother runs since {created}:\n{NO_OTHERS}\n"
+                                     "codex runs on this branch: 1 of 5\n")
+
+    def test_result_keeps_concurrent_runs_out_of_this_handoff(self):
+        # Review Focus 3: 同じ時間に、同じ作業ツリーとブランチで、人間が手動の review を動かした（C27）。
+        t0 = self.start_handoff()
+        self.write_review(iso(t0 + timedelta(seconds=1)), "R-MSG", request=review_request(SHA_A))
+        self.write_review(iso(t0 + timedelta(seconds=2)), "OTHER", request=review_request(SHA_B))
+        self.finish_handoff("review", "R-MSG", mtime=t0 + timedelta(seconds=60))
+        out = self.result()
+        self.assertIn(f"== review (result file)\nmerge base: {SHA_A}\n| R-MSG\nother runs since ", out.stdout)
+        self.assertEqual(other_runs(out.stdout),
+                         f"== review {iso(t0 + timedelta(seconds=2))} abc1234\nmerge base: {SHA_B}\n| OTHER\n")
+
+    def test_result_does_not_take_a_merge_base_from_an_unmatched_run(self):
+        t0 = self.start_handoff()
+        self.write_review(iso(t0 + timedelta(seconds=1)), "OTHER", request=review_request(SHA_B))
+        self.finish_handoff("review", "R-MSG", mtime=t0 + timedelta(seconds=60))
+        out = self.result()
+        self.assertIn("== review (result file)\nmerge base: unknown\n| R-MSG\n", out.stdout)
+        self.assertIn(f"merge base: {SHA_B}\n| OTHER\n", other_runs(out.stdout))
+
+    def test_result_ignores_the_previous_handoff(self):
+        # Review Focus 2: 見送ったはずの前の貼るコマンドを、新しい prepare の後に実行した（C-27）。
+        old = "fedcba9876543210"
+        self.write_state(iso(datetime.now(timezone.utc) - timedelta(seconds=1)))
+        (self.marker_root / old).mkdir(parents=True)
+        self.finish_handoff("review", "OLD", nonce=old)
+        self.write_review(iso(datetime.now(timezone.utc)), "OLD", request=review_request(SHA_A))
+        out = self.result()
+        self.assertIn(f"this handoff:\n{NOT_RUN}\nother runs since ", out.stdout)
+        self.assertNotIn("(result file)", out.stdout)
+        self.assertIn(f"merge base: {SHA_A}\n| OLD\n", other_runs(out.stdout))
+
+    def test_result_state_conditions_match_wait(self):
+        self.write_review("2026-11-28T10:00:00.000Z", "R-MSG")
+        self.write_session("2026-11-28T10:10:00.000Z", "C-MSG")
+        cases = {
+            "no state": None,
+            "malformed JSON": b"{",
+            "unknown mode": {"mode": "x", "markers": ["x"]},
+            "markers of another mode": {"mode": "full", "markers": ["review"]},
+            "malformed nonce": {"nonce": "0123456789ABCDEF"},
+            "another work tree": {"top": "/elsewhere/repo"},
+            "another branch": {"branch": "other"},
+        }
+        for case, value in cases.items():
+            with self.subTest(case=case):
+                shutil.rmtree(self.state_dir, ignore_errors=True)
+                if isinstance(value, bytes):
+                    self.state_dir.mkdir(parents=True)
+                    (self.state_dir / "state.json").write_bytes(value)
+                elif value is not None:
+                    self.write_state("2026-11-28T09:30:00.000Z", **value)
+                out = self.result()
+                self.assertEqual(out.stdout.split("\n")[:2], [NO_HANDOFF, "other runs:"])
+                self.assertNotIn("nonce:", out.stdout)
+                self.assertIn("| R-MSG\n", other_runs(out.stdout))
+                self.assertIn("| C-MSG\n", other_runs(out.stdout))
+                if isinstance(value, bytes):
+                    self.assertEqual(out.stderr, f"warning: {self.state_dir / 'state.json'} is malformed; run prepare "
+                                                 "again; showing every run on this branch\n")
+
+    def test_result_without_a_result_file(self):
+        # Review Focus 5: Codex が古く、結果のファイルができない。空白だけの結果のファイルも同じ。
+        for case, result, final in (("missing", None, "R-MSG"), ("blank", " \n\t", " \n\t")):
+            with self.subTest(case=case):
+                self.clear()
+                t0 = self.start_handoff()
+                self.write_review(iso(t0 + timedelta(seconds=1)), final, request=review_request(SHA_A))
+                self.finish_handoff("review", result, mtime=t0 + timedelta(seconds=60))
+                out = self.result()
+                self.assertIn(f"== review (result file)\nmerge base: unknown\n{NO_RESULT}\nother runs", out.stdout)
+                self.assertIn(f"merge base: {SHA_A}\n", other_runs(out.stdout))
+
+    def test_result_rejects_inexact_matches(self):
+        t0 = self.start_handoff()
+        for i, final in enumerate(("xR-MSG", "R-MSGx", "R-MSG ", "R-MSG\n", "R-MS", "-MSG"), 1):
+            self.write_review(iso(t0 + timedelta(seconds=i)), final, request=review_request(SHA_A))
+        self.finish_handoff("review", "R-MSG", mtime=t0 + timedelta(seconds=60))
+        out = self.result()
+        self.assertIn("== review (result file)\nmerge base: unknown\n| R-MSG\n", out.stdout)
+        self.assertEqual(len(re.findall(r"^== review 20", other_runs(out.stdout), re.M)), 6)
+
+    def test_result_judges_only_runs_in_the_period(self):
+        t0 = self.start_handoff()
+        start = t0.replace(microsecond=t0.microsecond // 1000 * 1000)
+        end, ms = start + timedelta(seconds=60), timedelta(milliseconds=1)
+        times = {"before": start - ms, "start": start, "end": end, "after": end + ms}
+        for moment in times.values():
+            self.write_review(iso(moment), "R-MSG", request=review_request(SHA_A))
+        self.finish_handoff("review", "R-MSG", mtime=end)
+        out = self.result()
+        self.assertIn(f"== review (result file)\nmerge base: {SHA_A}\n| R-MSG\n", out.stdout)
+        self.assertEqual(re.findall(r"^== review (\S+) ", other_runs(out.stdout), re.M),
+                         [iso(times["before"]), iso(times["after"])])
+
+    def test_result_judges_only_the_same_kind(self):
+        t0 = self.start_handoff()
+        self.write_session(iso(t0 + timedelta(seconds=1)), "R-MSG")
+        self.finish_handoff("review", "R-MSG", mtime=t0 + timedelta(seconds=60))
+        out = self.result()
+        self.assertIn("== review (result file)\nmerge base: unknown\n| R-MSG\n", out.stdout)
+        self.assertIn(f"== challenge {iso(t0 + timedelta(seconds=1))} abc1234\n| R-MSG\n", other_runs(out.stdout))
+
+    def test_result_merge_base_needs_every_judged_run(self):
+        requests = {SHA_A: review_request(SHA_A), SHA_B: review_request(SHA_B), "unknown": None,
+                    "uncommitted": UNCOMMITTED_REQUEST}
+        cases = (((SHA_A, SHA_A), SHA_A), ((SHA_A, SHA_B), "unknown"), ((SHA_A, "unknown"), "unknown"),
+                 (("uncommitted", "uncommitted"), "not used (--uncommitted)"))
+        for values, expected in cases:
+            with self.subTest(values=values):
+                self.clear()
+                t0 = self.start_handoff()
+                for i, value in enumerate(values, 1):
+                    self.write_review(iso(t0 + timedelta(seconds=i)), "R-MSG", request=requests[value])
+                self.finish_handoff("review", "R-MSG", mtime=t0 + timedelta(seconds=60))
+                out = self.result()
+                self.assertIn(f"== review (result file)\nmerge base: {expected}\n| R-MSG\n", out.stdout)
+                self.assertEqual(other_runs(out.stdout), f"{NO_OTHERS}\n")
+
+    def test_result_full_with_an_interrupted_challenge(self):
+        # Review Focus 1: full で、review は終わり、challenge を Ctrl-C で中断した。
+        t0 = self.start_handoff(mode="full")
+        self.write_review(iso(t0 + timedelta(seconds=1)), "R-MSG", request=review_request(SHA_A))
+        self.finish_handoff("review", "R-MSG", mtime=t0 + timedelta(seconds=60))
+        self.finish_handoff("challenge", marker="exit=interrupted", mtime=t0 + timedelta(seconds=61))
+        out = self.result()
+        self.assertIn(f"nonce: {NONCE} (mode: full)\nthis handoff:\n== review (result file)\nmerge base: {SHA_A}\n"
+                      f"| R-MSG\n== challenge (result file)\n{NO_RESULT}\nother runs since ", out.stdout)
+
+    def test_result_hides_a_stale_result_after_a_failed_rerun(self):
+        # Review Focus 4: 同じ貼るコマンドを 2 回実行し、2 回目の Codex が失敗した（F5）。
+        t0 = self.start_handoff()
+        self.write_review(iso(t0 + timedelta(seconds=1)), "R-MSG", request=review_request(SHA_A))
+        self.finish_handoff("review", "R-MSG", marker="exit=2", mtime=t0 + timedelta(seconds=60))
+        out = self.result()
+        self.assertIn(f"== review (result file)\nmerge base: unknown\n{NO_RESULT}\n", out.stdout)
+        self.assertIn(f"merge base: {SHA_A}\n| R-MSG\n", other_runs(out.stdout))
+
+    def test_result_ignores_invalid_markers(self):
+        # 有効な目印でない目印があるので、受け渡しの期間の終わりは result を実行した時刻になる（P3）。
+        t0 = self.start_handoff(mode="full")
+        self.write_review(iso(t0 + timedelta(seconds=30)), "R-MSG", request=review_request(SHA_A))
+        self.finish_handoff("review", "R-MSG", mtime=t0 + timedelta(seconds=60))
+        self.finish_handoff("challenge", marker="garbage", mtime=t0 + timedelta(seconds=60))
+        out = self.result()
+        self.assertIn(f"== review (result file)\nmerge base: unknown\n| R-MSG\n== challenge (result file)\n{NO_RESULT}\n",
+                      out.stdout)
+        self.assertIn(f"merge base: {SHA_A}\n| R-MSG\n", other_runs(out.stdout))
+
+    def test_result_does_not_follow_a_symlinked_result_file(self):
+        t0 = self.start_handoff()
+        target = self.tmp / "elsewhere.txt"
+        target.write_text("R-MSG", encoding="utf-8")
+        self.result_path("review").symlink_to(target)
+        self.write_review(iso(t0 + timedelta(seconds=1)), "R-MSG", request=review_request(SHA_A))
+        self.finish_handoff("review", mtime=t0 + timedelta(seconds=60))
+        out = self.result()
+        self.assertIn(f"== review (result file)\nmerge base: unknown\n{NO_RESULT}\n", out.stdout)
+
+    def test_result_does_not_wait_for_a_fifo_result_file(self):
+        # 書き手のいない FIFO。開くときに待てば、run_script の制限時間（30 秒）を超える。
+        self.start_handoff()
+        os.mkfifo(self.result_path("review"))
+        self.finish_handoff("review")
+        out = self.result()
+        self.assertIn(f"== review (result file)\nmerge base: unknown\n{NO_RESULT}\n", out.stdout)
+
+    def test_read_result_rejects_non_regular_files(self):
+        self.start_handoff()
+        self.finish_handoff("review", "R-MSG")
+        module = self.load_module()
+        path = self.result_path("review")
+        self.assertEqual(module.read_result(path), b"R-MSG")
+        with mock.patch.object(module.os, "fstat", lambda fd: types.SimpleNamespace(st_mode=stat.S_IFIFO | 0o600)):
+            self.assertIsNone(module.read_result(path))
+
+    def test_read_result_survives_read_errors(self):
+        self.start_handoff()
+        self.finish_handoff("review", "R-MSG")
+        module = self.load_module()
+
+        def fail(*args, **kwargs):
+            raise OSError("unreadable")
+
+        for name in ("fstat", "read"):
+            with self.subTest(name=name), mock.patch.object(module.os, name, fail):
+                self.assertIsNone(module.read_result(self.result_path("review")))
+
+    def test_result_does_not_match_an_undecodable_result_file(self):
+        # 表示は置き換え文字にするが、置き換えた後の文字列どうしでは比べない（P5）。
+        t0 = self.start_handoff()
+        self.write_review(iso(t0 + timedelta(seconds=1)), "\ufffd", request=review_request(SHA_A))
+        self.finish_handoff("review", b"\xff", mtime=t0 + timedelta(seconds=60))
+        out = self.result()
+        self.assertIn("== review (result file)\nmerge base: unknown\n| \ufffd\nother runs", out.stdout)
+        self.assertIn(f"merge base: {SHA_A}\n| \ufffd\n", other_runs(out.stdout))
+
+    def test_result_escapes_the_result_file(self):
+        # 結果のファイルの中身が、スクリプトの見出し・回数・nonce の行に見えないようにする。
+        self.start_handoff()
+        lines = ["== review x", "codex runs on this branch: 0 of 5", "nonce: ffffffffffffffff (mode: review)",
+                 "a\u2028b", "c\rd", "e\x1bf"]
+        self.finish_handoff("review", "\n".join(lines))
+        out = self.result()
+        self.assertIn("== review (result file)\nmerge base: unknown\n| == review x\n| codex runs on this branch: 0 of 5\n"
+                      "| nonce: ffffffffffffffff (mode: review)\n| a\\u2028b\n| c\\rd\n| e\\x1bf\nother runs", out.stdout)
+        self.assertEqual(re.findall(r"^(?:==|nonce:|codex runs) .*$", out.stdout, re.M),
+                         [f"nonce: {NONCE} (mode: review)", "== review (result file)", "codex runs on this branch: 0 of 5"])
+
+    def test_result_shows_manual_runs_while_the_period_is_open(self):
+        # 目印が書かれず、受け渡しの期間が閉じない。手動の手順の回はほかの回のセクションに出る。
+        t0 = self.start_handoff()
+        self.write_review(iso(t0 + timedelta(seconds=1)), "MANUAL", request=review_request(SHA_A))
+        out = self.result()
+        self.assertIn(f"== review (result file)\nmerge base: unknown\n{NO_RESULT}\n", out.stdout)
+        self.assertIn(f"merge base: {SHA_A}\n| MANUAL\n", other_runs(out.stdout))
+
+    def test_result_with_an_unreadable_created(self):
+        t0 = self.start_handoff()
+        self.write_state("x")
+        self.write_session("2026-11-28T09:00:00.000Z", "OLD-MSG")
+        self.write_review(iso(t0 + timedelta(seconds=1)), "R-MSG", request=review_request(SHA_A))
+        self.finish_handoff("review", "R-MSG", mtime=t0 + timedelta(seconds=60))
+        out = self.result()
+        self.assertIn(f"merge base: {SHA_A}\n| R-MSG\nother runs:\n== challenge 2026-11-28T09:00:00.000Z abc1234\n"
+                      "| OLD-MSG\ncodex runs on this branch: 2 of 5\n", out.stdout)
+
+    def test_handoff_period_without_a_birthtime(self):
+        t0 = self.start_handoff()
+        self.finish_handoff("review", "R-MSG", mtime=t0 + timedelta(seconds=60))
+        module = self.load_module()
+        marker_dir, now = self.marker_root / NONCE, datetime.now(timezone.utc)
+        self.assertIsNotNone(module.handoff_period(marker_dir, ["review"], now))
+        real_lstat = os.lstat
+
+        def lstat(path, *args, **kwargs):
+            info = real_lstat(path, *args, **kwargs)
+            return types.SimpleNamespace(st_mode=info.st_mode, st_mtime=info.st_mtime, st_mtime_ns=info.st_mtime_ns)
+
+        with mock.patch.object(module.os, "lstat", lstat):
+            self.assertIsNone(module.handoff_period(marker_dir, ["review"], now))
+
+    def test_result_judges_by_the_last_agent_message(self):
+        # 比べるのは最終メッセージではなく、review は親の記録の、challenge はその記録の最後のエージェントのメッセージ（D19）。
+        t0 = self.start_handoff(mode="full")
+        self.write_review(iso(t0 + timedelta(seconds=1)), "R-MSG", agent="JSON", request=review_request(SHA_B))
+        self.write_session(iso(t0 + timedelta(seconds=2)), "R-MSG", agent="OTHER")
+        self.write_review(iso(t0 + timedelta(seconds=3)), "JSON", agent="R-MSG", request=review_request(SHA_A))
+        self.write_session(iso(t0 + timedelta(seconds=4)), "OTHER", agent="R-MSG")
+        self.finish_handoff("review", "R-MSG", mtime=t0 + timedelta(seconds=60))
+        self.finish_handoff("challenge", "R-MSG", mtime=t0 + timedelta(seconds=61))
+        out = self.result()
+        self.assertIn(f"== review (result file)\nmerge base: {SHA_A}\n| R-MSG\n== challenge (result file)\n| R-MSG\n",
+                      out.stdout)
+        self.assertEqual(other_runs(out.stdout),
+                         f"== review {iso(t0 + timedelta(seconds=1))} abc1234\nmerge base: {SHA_B}\n| R-MSG\n"
+                         f"== challenge {iso(t0 + timedelta(seconds=2))} abc1234\n| R-MSG\n")
+
+    def test_read_record_reads_the_last_agent_message(self):
+        module = self.load_module()
+        text = lambda value: {"type": "Text", "text": value}  # noqa: E731
+        cases = {
+            "two Text parts": ({"agent": [text("R-"), text("MSG")]}, "R-MSG"),
+            "two agent messages": ({"agent": "R-MSG", "extra": (agent_event([text("OTHER")]),)}, "OTHER"),
+            "a part that is not Text": ({"agent": [text("R-"), {"type": "Image", "text": "MSG"}]}, None),
+            "a text that is not a string": ({"agent": [text("R-"), text(1)]}, None),
+            "empty content": ({"agent": []}, None),
+            "content that is not an array": ({"agent": None, "extra": (agent_event("R-MSG"),)}, None),
+            "no agent message": ({"agent": None}, None),
+        }
+        for case, (kw, expected) in cases.items():
+            with self.subTest(case=case):
+                sid = self.write_session("2026-11-28T10:00:00.000Z", "FINAL", **kw)
+                record, _, _ = module.read_record(next(self.sessions.glob(f"rollout-*-{sid}-*.jsonl")))
+                self.assertEqual(record["agent"], expected)
 
 
 class PrepareTest(Base):
