@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-21
 ---
 
@@ -303,3 +303,40 @@ Codex の 4 回目の指摘を直した後に、Claude が、コミット `670f9
   - ブロックするときの文に出す語。中身は 3 つの語の大文字と小文字の組み合わせに限られ、評価もされない。
   - C ロケールにしたことで、`sf devops` の許可の記号の照合が緩むか。照合はバイト単位になり、見落としていた記号を検出する向きの変更である。
 - 呼び出し元から受け継ぐ環境の経路は、この作業の範囲の外として、Linear の KAD-278 に記録している。
+
+<a name="post-merge"></a>
+
+## マージの後の確認
+
+PR 357 は、2026-12-21 に main にマージされた。マージコミットは `e69e952` である。Claude は、2026-12-22 に、plan の「人間が sandbox の外で行う手順」のマージの後の行と、[導入する順序と戻す順序](plan.md#security-rollout)の確認と、plan の「実装の後」の 5・6 の結果を、このセクションに記録した。
+
+- Claude Code のバージョン: `claude --version` は `2.1.353 (Claude Code)` を出した。
+- この Mac の `~/dotfiles`: 人間が pull した後、ブランチは `main`、HEAD は `f8bb8d5` だった。この HEAD は origin の main と同じで、マージコミット `e69e952` を含む。`e69e952` から `f8bb8d5` までに、このフックとテストのスクリプトは変わっていない。
+
+<a name="post-merge-this-mac"></a>
+
+### この Mac の手順の結果
+
+| 手順 | 行う者 | 結果 |
+| --- | --- | --- |
+| main の pull | 人間 | 済んだ。人間は、2026-12-21 に、PR のマージと pull が済んだと答えた |
+| `mise run local:check` | 人間 | 済んだ。人間は、2026-12-22 に、違いはなかったと答えた |
+| 確認 1: origin の main のこのフックと `~/.claude/hooks/validate-command.sh` を `cmp` で比べる | Claude | 差はなかった。`~/.claude/hooks` は `~/dotfiles/claude/hooks` へのリンクだった |
+| 確認 2: main のチェックアウトのテストのスクリプトを、`~/.claude/hooks/validate-command.sh` を第 1 引数にして実行する | Claude | `pass=109 fail=0` だった。テストのスクリプトは、origin の main と `cmp` で一致した |
+| 確認 3: Bash のツールで `sw_vers -productVersion` と `echo PROD` を 1 つずつ呼ぶ | Claude | 前者は `26.7.4` を出して動いた。後者は、本番の判定の文と `The command contains "PROD".` の文でブロックされた |
+
+Claude は、確認 1〜3 を、2026-12-21 のマージの直後にも、origin の main が `e69e952` のときに行った。結果は上の表と同じで、KAD-257 のコメントに記録した。
+
+<a name="post-merge-linear"></a>
+
+### Linear に書いたこと
+
+- plan の「実装の後」の 5: Claude は、確認 1〜3 の結果を KAD-257 のコメントに書いた。
+- plan の「実装の後」の 6: Claude は、KAD-255 のコメントに、このフックの grep の失敗の扱いをこの作業で直したことを書いた。KAD-255 の CVSS の基本値について、人間は、2026-12-22 に、付け直さずに 2.3 のままにすると決めた。Claude は、その根拠を KAD-255 のコメントに追記した。
+
+<a name="post-merge-follow-up"></a>
+
+### 後の作業
+
+- ほかの Mac の手順（main の pull、`mise run local:check`、確認 1〜3）は、人間が、2026-12-22 に、後続のタスクに分けると決めた。Claude は、KAD-282 を作った。
+- 作業の中で見つけた、変更の前からある文書の食い違いは、人間が、2026-12-22 に、2 つの Issue に分けると決めた。このフックの説明の食い違い 3 つは KAD-280、公開の文書の書き方は KAD-281 である。
