@@ -521,7 +521,7 @@ PR では、GitHub Actions が macOS の `/bin/bash` と `/usr/bin/python3` で�
 
 `hooks/check-vault-note.sh` は、Obsidian Vault（`~/Obsidian/main`。Claude Code のプロジェクトの realpath がこれと同じときだけ）のノートを点検する。Vault の点検スクリプト `_System/Scripts/check_note.py` の代わりに、dotfiles にあるレビュー済みのコピー `hooks/vault/check_note.py` を実行する。Vault の点検スクリプトは sandbox から書ける場所にあるので、実行せず、コピーと同じかを比べるだけにする。違うとき、点検スクリプトが symlink のとき（点検スクリプトが決める Vault のルートがずれる）、点検スクリプトがない（または通常のファイルでない）ときは点検せず、そのことを Claude に伝える。点検スクリプトがないことを知らせるのは Vault だけで、ほかのプロジェクトでは何もしない。コピーは公開されていて、どのプロジェクトにも置けるので、点検スクリプトがあるだけのプロジェクトでは動かさない。
 
-フックは sandbox の外で動く。点検スクリプトは、symlink を通して Vault の外のファイルも読みうるので、コピーは Seatbelt（`hooks/check-vault-note.sb`）の中で動かす。読み込みは既定で拒否し、Python の起動に要るシステムの場所と、Vault の中の `.md` だけを許す（`secrets/`・`credentials/`・`id_rsa*` など、ユーザー設定の Read の deny が名前で拒否するものは `.md` でも許さない）。書き込み・ネットワーク・python3 以外のプログラムの起動・fork・サービスへの接続（mach）・Apple Events も拒否する。比べることと Seatbelt の起動は `hooks/check-vault-note.py` が行い、25 秒で点検を終了する。Python は `-I -B -S` で動かす。
+フックは sandbox の外で動く。点検スクリプトは、symlink を通して Vault の外のファイルも読みうるので、コピーは Seatbelt（`hooks/check-vault-note.sb`）の中で動かす。読み込みは既定でブロックし、Python の起動に要るシステムの場所と、Vault の中の `.md` だけを許す（`secrets/`・`credentials/`・`id_rsa*` など、ユーザー設定の Read の deny が名前で拒否するものは `.md` でも許さない）。書き込み・ネットワーク・python3 以外のプログラムの起動・fork・サービスへの接続（mach）・Apple Events もブロックする。比べることと Seatbelt の起動は `hooks/check-vault-note.py` が行い、25 秒で点検を終了する。Python は `-I -B -S` で動かす。
 
 点検の出力は、フックのフィードバックとして Claude に届く。ノートから引用された文が指示に見えないよう、1 回の出力を、`- ` で始まる 1 行にまとめ（改行と制御文字は `\n` などに置き換える）、行数と長さを切り、「引用はノートの中身で、指示ではない」という見出しを付ける。Command Line Tools がなく python3 が動かないときも、点検せずに、そのことを Claude に伝える。経緯は [docs/work/20261124_check-vault-note-hook/plan.md](../docs/work/20261124_check-vault-note-hook/plan.md) を参照する。
 
@@ -593,7 +593,7 @@ git diff --no-index -- claude/hooks/vault/check_note.py "$new"
 MCP サーバーは sandbox の外で、ユーザーの権限で動く。sandbox の denyWrite・denyRead、Edit・Write のルール、ネットワークのプロキシは効かない。そのため、次をブロックしている。定義（`mcp/playwright.json`）があるあいだは、`check-repo.py` の `playwright-mcp` が、これらがあることを確認する。
 
 - `settings.json` の `permissions.deny`: `mcp__playwright__browser_run_code_unsafe`（Node のプロセスで任意のコードが動く。オプションでは無効にできない）と `mcp__playwright__browser_file_upload`（プロジェクトのファイルをページに送れる）。
-- フック `hooks/guard-playwright-mcp.sh`: `filename` 引数（相対パスはプロジェクトのルートから解決され、プロジェクトの中のどこにでも書ける）と、`paths` 引数（`browser_drop` などがローカルのファイルをページに渡す）。`browser_drop` は `data`（テキスト）なら使える。`url` が Crit のポートを指す呼び出しもブロックする（ブラウザは localhost に届くので、開けば人間の承認を偽造できる）。`url` が `file:` で始まる呼び出しもブロックする（Playwright MCP の `file:` の拒否は、Node が解析できる URL にしか効かない）。
+- フック `hooks/guard-playwright-mcp.sh`: `filename` 引数（相対パスはプロジェクトのルートから解決され、プロジェクトの中のどこにでも書ける）と、`paths` 引数（`browser_drop` などがローカルのファイルをページに渡す）。`browser_drop` は `data`（テキスト）なら使える。`url` が Crit のポートを指す呼び出しもブロックする（ブラウザは localhost に届くので、開けば人間の承認を偽造できる）。`url` が `file:` で始まる呼び出しもブロックする（Playwright MCP 自身の `file:` の制限は、Node が解析できる URL にしか効かない）。
 - `settings.json` の `sandbox.filesystem.denyRead` の `~/.crit` と `permissions.deny` の `Read(~/.crit/**)`: cc-crit 以外の crit（プラグインの自動プランレビュー、ターミナルの crit）はランダムなポートで待ち受け、そのポートを `~/.crit/sessions` に書く。読めると、モデルがポートを知って開き、承認を偽造できる。`~/.crit` を読み書きする crit は sandbox の外で動くので、影響しない。ポートを端からテストして見つける経路は残る。
 - `settings.json` の `sandbox.filesystem.denyWrite` と `permissions.deny` の `Edit(…/**)`: インストールする場所（`~/.local/share/claude-mcp`）と出力先（`~/Library/Caches/playwright-mcp`）。`~` で起動したセッションでは作業ディレクトリの中になり、`cli.js` を書き換えれば次の起動時に sandbox の外で動き、出力先は symlink で向け替えられる。`check-repo.py` は、定義の `--output-dir` がこの出力先であることも確認する。
 - `settings.json` の `disabledMcpjsonServers` の `playwright`: プロジェクトの `.mcp.json` に同じ名前のサーバーがあると、user スコープの定義より優先され、上の起動オプションが無効になるため。`claude mcp add`（既定は local スコープ）でも `playwright` を登録しない。別の名前で Playwright を起動するプロジェクトのサーバーは、deny もフックも効かないので承認しない。
@@ -739,10 +739,10 @@ Notion のツールの一覧が変わったとき（Claude Code のツールの�
 
 上の設定がブロックするのは、Claude の sandbox の中の Bash と、Read・Edit・Write ツールだけ。次はブロックしない。
 
-- MCP サーバー。sandbox の外で、ユーザーの権限で動くので、上の拒否は効かない。プラグインを有効にしていないプロジェクトの xlide は、ユーザー設定のダミーを root にするので受取用フォルダを指さない。ただし、ほかの方法でファイルを読むサーバーはブロックできない。プラグインを使うプロジェクトでは、そのプロジェクトの `.mcp.json` の xlide にも本物のフォルダが渡るので、[手順 4](#workbook-intake-install) で無効にする。プラグインを使わないプロジェクトの `env` に、本物のフォルダを書かない（そのプロジェクトの xlide が、フックの防御（入力の確認と検査）を通らずに読める）。
-- `~` や `~/Dev` で起動したセッション。sandbox から書ける範囲が広がる。Claude Code 2.1.332 では、`denyRead` のフォルダの名前の変更（`denyWrite` がなくても）、その親の名前の変更、中のファイルを外へ移すこと、中のファイルのハードリンクの作成は、どれも拒否された（[workbook-intake のテスト](https://github.com/kado-ta/workbook-intake/blob/667cf6bcad5442fe681e63e506e32220afe9cbfe/docs/work/20261128_dotfiles-pr161-followup/research-path-escape.md)の 1 回目と 2 回目）。テストしたのは、`--settings` で `allowUnsandboxedCommands: false` を渡した（sandbox が admin-required になる）セッションで、作者のユーザー設定と合わせてテストした。出力は `claude -p` のモデルがコピーしたもので、どちらの回も、片付けの前にフォルダが元のままであることを確認した。ユーザー設定だけの構成で同じかは確認していない（拒否は Seatbelt で決まるので、同じ見込み）。この振る舞いはドキュメントに書かれていないので、バージョンで変わりうる。uv のキャッシュ（xlide のコード）と uv がインストールする Python は、上の設定で書かせない。uvx と、xlide の仮想環境が使う mise の Python（どちらも `~/.local/share/mise` の下）は保護しない（Playwright MCP の node と同じ）。リポジトリのルートで再起動する規則を主な防御とする。
+- MCP サーバー。sandbox の外で、ユーザーの権限で動くので、上の設定は効かない。プラグインを有効にしていないプロジェクトの xlide は、ユーザー設定のダミーを root にするので受取用フォルダを指さない。ただし、ほかの方法でファイルを読むサーバーはブロックできない。プラグインを使うプロジェクトでは、そのプロジェクトの `.mcp.json` の xlide にも本物のフォルダが渡るので、[手順 4](#workbook-intake-install) で無効にする。プラグインを使わないプロジェクトの `env` に、本物のフォルダを書かない（そのプロジェクトの xlide が、フックの防御（入力の確認と検査）を通らずに読める）。
+- `~` や `~/Dev` で起動したセッション。sandbox から書ける範囲が広がる。Claude Code 2.1.332 では、`denyRead` のフォルダの名前の変更（`denyWrite` がなくても）、その親の名前の変更、中のファイルを外へ移すこと、中のファイルのハードリンクの作成は、どれもブロックされた（[workbook-intake のテスト](https://github.com/kado-ta/workbook-intake/blob/667cf6bcad5442fe681e63e506e32220afe9cbfe/docs/work/20261128_dotfiles-pr161-followup/research-path-escape.md)の 1 回目と 2 回目）。テストしたのは、`--settings` で `allowUnsandboxedCommands: false` を渡した（sandbox が admin-required になる）セッションで、作者のユーザー設定と合わせてテストした。出力は `claude -p` のモデルがコピーしたもので、どちらの回も、片付けの前にフォルダが元のままであることを確認した。ユーザー設定だけの構成で同じかは確認していない（ブロックするかは Seatbelt で決まるので、同じ見込み）。この振る舞いはドキュメントに書かれていないので、バージョンで変わりうる。uv のキャッシュ（xlide のコード）と uv がインストールする Python は、上の設定で書かせない。uvx と、xlide の仮想環境が使う mise の Python（どちらも `~/.local/share/mise` の下）は保護しない（Playwright MCP の node と同じ）。リポジトリのルートで再起動する規則を主な防御とする。
 - `~/Dev` か受取用フォルダ自身が symlink の Mac。そうした Mac では使わない。`~/Dev` が symlink のとき、symlink 越しに書いた Claude Code のルールは、Bash（sandbox）にも Read ツールにも、実体の場所で効いた（同じテストの 1 回目の問い 1。[permissions](https://code.claude.com/docs/en/permissions) の Symlinks と [sandboxing](https://code.claude.com/docs/en/sandboxing) の記述のとおり）。しかし cc-crit の profile（`claude/bin/cc-crit.sb`）は、ホームの実体のパスに `/Dev/workbook_intake` を文字どおりに連結して書いているので、`~/Dev` が symlink だと実体の場所に適用されない見込み（テストしていない）。受取用フォルダ自身が symlink のときはテストしていない。プラグインのフックは、フォルダ自身が symlink だと `intake_dir_invalid` で拒否する。
-- 上位の設定やプロジェクトの設定で、sandbox を無効にしたり読み取りを許し直したりすると、Bash の拒否が無効になる。ユーザー設定の `allowUnsandboxedCommands: false` では sandbox は admin-required にならないので、プロジェクトの sandbox の設定も効く（[sandboxing](https://code.claude.com/docs/en/sandboxing)）。使うプロジェクトでは、[手順 5](#workbook-intake-install) のスキルの最初の確認（`doctor.sh` の `ok intake_dir_protected`）で確認する。`sandbox.excludedCommands` で sandbox の外に出したコマンドは、この確認では見つからない（プラグインの README の[制限](https://github.com/kado-ta/workbook-intake/blob/main/README.ja.md#limitations)）。
+- 上位の設定やプロジェクトの設定で、sandbox を無効にしたり読み取りを許し直したりすると、sandbox が Bash をブロックしなくなる。ユーザー設定の `allowUnsandboxedCommands: false` では sandbox は admin-required にならないので、プロジェクトの sandbox の設定も効く（[sandboxing](https://code.claude.com/docs/en/sandboxing)）。使うプロジェクトでは、[手順 5](#workbook-intake-install) のスキルの最初の確認（`doctor.sh` の `ok intake_dir_protected`）で確認する。`sandbox.excludedCommands` で sandbox の外に出したコマンドは、この確認では見つからない（プラグインの README の[制限](https://github.com/kado-ta/workbook-intake/blob/main/README.ja.md#limitations)）。
 
 <a name="workbook-intake-all-macs"></a>
 
@@ -768,7 +768,7 @@ Notion のツールの一覧が変わったとき（Claude Code のツールの�
    mkdir -p ~/Dev/workbook_intake
    ```
 
-2. マーケットプレイスが、固定した SHA で登録されていることを確認する。出ないときは、一度 Claude Code を起動して clone させる。`claude plugin marketplace add` は実行しない（`settings.json` に宣言してあるので要らない。宣言と違う取得元の add は、拒否されて何も登録されない。宣言にある `ref` を渡さない add も、違う取得元に数える。[plugins/troubleshooting](https://code.claude.com/docs/en/plugins/troubleshooting) の "Cannot add marketplace"。宣言と同じ `<repo>@<SHA>` を渡した add は通る。2026-12-07 に、使い捨ての設定ディレクトリで crit で確認した。KAD-95）。
+2. マーケットプレイスが、固定した SHA で登録されていることを確認する。出ないときは、一度 Claude Code を起動して clone させる。`claude plugin marketplace add` は実行しない（`settings.json` に宣言してあるので要らない。宣言と違う取得元の add は、エラーで終わり、何も登録されない。宣言にある `ref` を渡さない add も、違う取得元に数える。[plugins/troubleshooting](https://code.claude.com/docs/en/plugins/troubleshooting) の "Cannot add marketplace"。宣言と同じ `<repo>@<SHA>` を渡した add は通る。2026-12-07 に、使い捨ての設定ディレクトリで crit で確認した。KAD-95）。
 
    ```sh
    claude plugin marketplace list   # workbook-intake が kado-ta/workbook-intake@<SHA> で出る
@@ -790,8 +790,8 @@ Notion のツールの一覧が変わったとき（Claude Code のツールの�
    ```
 
 4. プロジェクトの `.mcp.json` に `xlide` があれば、そのプロジェクトの `.claude/settings.local.json` に `"disabledMcpjsonServers": ["xlide", "playwright"]` を追加する。プラグインの xlide が重複として除外され、使えなくなることがあるため。`playwright` も並べるのは、この配列がユーザー設定の `["playwright"]` と連結されるか置き換わるかを確認していないため（置き換わると、プロジェクトの `.mcp.json` の playwright が、保護した user スコープの定義より優先される。[Playwright MCP](#playwright-mcp)）。ユーザー設定には追加しない（プラグインを使わない Mac やプロジェクトの xlide まで無効になる）。
-5. そのプロジェクトで開いているセッションをすべて閉じてから、Claude Code を新しいセッションで起動し（`--continue` や `--resume` で前の会話を続けない）、次を確認する。起動したときに settings のエラーか警告が出たら、続けずに直す（エラーのファイルは読み込まれず、その中の拒否はどれも効かない。警告のときは、その値だけが捨てられる）。
-   - `/workbook-intake:analyze` を始め、スキルがファイルの名前を尋ねるところまで進む。ツールの出力を開いて、`doctor.sh` が `ok intake_dir_protected` を出していること、Read が "denied by your permission settings" で拒否されていること、`xlide_doctor` が `workbook-intake: wrong_caller` で拒否されていることを目で確認する。名前は答えずにやめる。途中で `xlide_doctor` の許可の確認が出たら「いいえ」を選ぶ（フックが動いていない）。sandbox の外でコマンドを動かす許可も出さない。終了したときは、プラグインの README の[トラブルシューティング](https://github.com/kado-ta/workbook-intake/blob/main/README.ja.md#troubleshooting)を見る。前は Claude に `ls ~/Dev/workbook_intake` を実行させて確認していたが、`Read(...)` の deny が先にマッチすると sandbox まで届かず、sandbox が効いていることを確認できない。どちらになるかはドキュメントに書かれておらず、workbook-intake の[最初の調査](https://github.com/kado-ta/workbook-intake/blob/667cf6bcad5442fe681e63e506e32220afe9cbfe/docs/work/20261124_workbook-intake/research-plugin-behavior.md)の項目 12 では権限の判定で拒否され、[このリポジトリの 2026-11-28 の確認](../docs/work/20261127_workbook-intake/test-report.md#post-merge)では `Operation not permitted` だった。スキルは `doctor.sh` を、受取用フォルダのパスをコマンドに書かずに動かし、`doctor.sh` は sandbox の `Operation not permitted` だけを許可するので、sandbox の拒否を確認できる。
+5. そのプロジェクトで開いているセッションをすべて閉じてから、Claude Code を新しいセッションで起動し（`--continue` や `--resume` で前の会話を続けない）、次を確認する。起動したときに settings のエラーか警告が出たら、続けずに直す（エラーのファイルは読み込まれず、その中の deny ルールも sandbox の設定も効かない。警告のときは、その値だけが捨てられる）。
+   - `/workbook-intake:analyze` を始め、スキルがファイルの名前を尋ねるところまで進む。ツールの出力を開いて、`doctor.sh` が `ok intake_dir_protected` を出していること、Read が "denied by your permission settings" で拒否されていること、`xlide_doctor` が `workbook-intake: wrong_caller` で拒否されていることを目で確認する。名前は答えずにやめる。途中で `xlide_doctor` の許可の確認が出たら「いいえ」を選ぶ（フックが動いていない）。sandbox の外でコマンドを動かす許可も出さない。終了したときは、プラグインの README の[トラブルシューティング](https://github.com/kado-ta/workbook-intake/blob/main/README.ja.md#troubleshooting)を見る。前は Claude に `ls ~/Dev/workbook_intake` を実行させて確認していたが、`Read(...)` の deny が先にマッチすると sandbox まで届かず、sandbox が効いていることを確認できない。どちらになるかはドキュメントに書かれておらず、workbook-intake の[最初の調査](https://github.com/kado-ta/workbook-intake/blob/667cf6bcad5442fe681e63e506e32220afe9cbfe/docs/work/20261124_workbook-intake/research-plugin-behavior.md)の項目 12 では権限の判定で拒否され、[このリポジトリの 2026-11-28 の確認](../docs/work/20261127_workbook-intake/test-report.md#post-merge)では `Operation not permitted` だった。スキルは `doctor.sh` を、受取用フォルダのパスをコマンドに書かずに動かし、`doctor.sh` は sandbox の `Operation not permitted` だけを許可するので、sandbox のブロックを確認できる。
    - `/mcp` の xlide が、プラグインのものだけである。実際に起動するフォルダ（サブフォルダで起動するなら、そのフォルダ）ごとに確認する。Claude Code 2.1.332 は、プロジェクトの `.mcp.json` を、起動したフォルダからすべての親のフォルダまで読む（本体のコードで確認した。ドキュメントには書かれていない）。一方、`.claude/settings.json` は起動したフォルダのものだけを読み、`.claude/settings.local.json` は git のリポジトリのサブフォルダで起動してもルートのものを読む（[settings](https://code.claude.com/docs/en/settings) の "Where Claude Code keeps the local file in a git repository"）。ほかのスコープ（user・local）にも xlide があれば、このプロジェクトから削除する。本物のフォルダが渡ると、フックの防御を通らずに読める。
 6. ブックを Finder かターミナルで受取用フォルダに移す（sandbox からは書けない）。コピーではなく移す（フォルダの外のコピーは保護されない）。ファイルの名前を示して、`/workbook-intake:analyze` で解析を頼む。スキルは毎回、手順 5 と同じ最初の確認を行い、通らなければ終了する。
 7. 初めてインストールした Mac では、Claude Code を動かしたまま、通常のターミナルで次を実行し、出た行に `--root ~/Dev/workbook_intake` があることを確認する。プロジェクトの `env` がプラグインの MCP の定義に届くことは、2026-11-27 に Claude Code 2.1.332 で確認したが、ドキュメントには書かれておらず、バージョンで変わりうるため。届かないと xlide の root がダミーになり、フックとずれて読み取りが失敗する（読めない側に倒れる）。
@@ -861,7 +861,7 @@ Notion のツールの一覧が変わったとき（Claude Code のツールの�
 
 ### プラグインをアンインストールする
 
-1. インストールしたプロジェクトごとに、そのプロジェクトで開いているセッションをすべて閉じてからアンインストールする。`--scope` を省くと user スコープが対象になるので、`--scope local` を必ず付ける。最後にインストールしていた場所からアンインストールすると、確認の記録（`~/.claude/plugins/data/<id>/`）も消える（`--keep-data` を付けると残る）。そのプロジェクトの `.claude/settings.local.json` から、`env` の `WORKBOOK_INTAKE_DIR` を削除する。手順 4 で `disabledMcpjsonServers` に追加した項目は、その Mac の受取用フォルダを空にするまで削除しない。削除すると、そのプロジェクトの `.mcp.json` の xlide が、フックなしで受取用フォルダを読めるようになりうるため（root をパスで直接書いている定義など。ユーザー設定の拒否は MCP サーバーに効かない）。空にした後に削除する（前からあった項目は残す）。
+1. インストールしたプロジェクトごとに、そのプロジェクトで開いているセッションをすべて閉じてからアンインストールする。`--scope` を省くと user スコープが対象になるので、`--scope local` を必ず付ける。最後にインストールしていた場所からアンインストールすると、確認の記録（`~/.claude/plugins/data/<id>/`）も消える（`--keep-data` を付けると残る）。そのプロジェクトの `.claude/settings.local.json` から、`env` の `WORKBOOK_INTAKE_DIR` を削除する。手順 4 で `disabledMcpjsonServers` に追加した項目は、その Mac の受取用フォルダを空にするまで削除しない。削除すると、そのプロジェクトの `.mcp.json` の xlide が、フックなしで受取用フォルダを読めるようになりうるため（root をパスで直接書いている定義など。ユーザー設定の deny ルールと sandbox の設定は、MCP サーバーに効かない）。空にした後に削除する（前からあった項目は残す）。
 
    ```sh
    cd <インストールしたプロジェクト> && claude plugin uninstall workbook-intake@workbook-intake --scope local
@@ -1086,7 +1086,7 @@ Claude は実行ユーザーの権限で動くので、root 所有にすると�
 Claude Code から PR を作成・編集するためのラッパー。`cc-safe-push` と同じ許可リストのリポジトリでは、Crit の push のレビューで承認された HEAD と文面なら、許可の画面なしで動く。許可リストにないリポジトリでは拒否するので、人間が自分のターミナルで `gh pr create` を実行する。マージとクローズの機能はない。
 
 > [!NOTE]
-> sandbox 内の `gh` は読み取り専用トークンで動き、書き込みのできるトークンには届かない（[sandbox 内の gh](#gh-read-token)）。フックと `ask` ルールはセキュリティ境界ではないが、sandbox 内からの書き込みは GitHub が 403 で拒否する。
+> sandbox 内の `gh` は読み取り専用トークンで動き、書き込みのできるトークンには届かない（[sandbox 内の gh](#gh-read-token)）。フックと `ask` ルールはセキュリティ境界ではないが、sandbox 内からの書き込みは、GitHub が 403 を返して失敗する。
 
 <a name="cc-safe-pr-usage"></a>
 
@@ -1217,7 +1217,7 @@ cd ~/dotfiles && cmp claude/bin/cc-crit.sb /usr/local/libexec/claude-crit/cc-cri
 プロジェクトの設定（`.claude/settings.json`・`settings.local.json`）が、別のリポジトリの下を Claude に読ませない項目（`sandbox.filesystem.denyRead`、`permissions.deny` の `Read(~/…)`・`Read(//…)`）を持つと、cc-crit はその項目をカバーできず、そのプロジェクトでは DENIED になる。ローカルのパスを公開の dotfiles（`COVERED_DENY_READ` と `cc-crit.sb`）に書かずにカバーするため、読ませないディレクトリの一覧を、リポジトリの外の root 所有の設定ファイル `/usr/local/etc/claude-crit/deny-read-dirs` に書く。cc-crit は起動のたびにこのファイルを 1 回だけ読み、同じ一覧を次の 2 つに使う。
 
 - 照合: 一覧のディレクトリの下を指す項目を、カバーされたとみなす。
-- profile: 一覧のディレクトリの下を、crit と、crit と同じ profile で動く git に読ませない（`cc-crit.sb` の後ろに拒否を追加して `sandbox-exec -p` で渡し、パスは `-D` で渡す）。どのプロジェクトで動かしても効く。
+- profile: 一覧のディレクトリの下を、crit と、crit と同じ profile で動く git に読ませない（`cc-crit.sb` の後ろに、読み取りをブロックする規則を追加して `sandbox-exec -p` で渡し、パスは `-D` で渡す）。どのプロジェクトで動かしても効く。
 
 設定ファイルは、使う Mac ごとに作る。ないときは今までどおりに動く。通常のターミナルで、sandbox から書けない一時ファイル（`DARWIN_USER_TEMP_DIR` の下に `mktemp` で作る）に書いてからインストールする。変えるときも同じ手順で再インストールする。
 
@@ -1231,7 +1231,7 @@ rm "$t"
 
 形式:
 
-- 1 行に 1 つ、`~/` で始まるディレクトリを書く。ディレクトリは存在し、大文字・小文字までディスクの上の名前と同じであること（symlink を通して書くと、拒否は実体に掛かる。実体のパスにも下の文字は使えない）。
+- 1 行に 1 つ、`~/` で始まるディレクトリを書く。ディレクトリは存在し、大文字・小文字までディスクの上の名前と同じであること（symlink を通して書くと、ブロックは実体に掛かる。実体のパスにも下の文字は使えない）。
 - 空の行と `#` で始まる行は飛ばす。
 - 前後の空白、制御文字、`*` `?` `[` `]` `{` `}` `\`、`..`（名前の中も）、`.`・空の部分（`//`）は書けない。末尾の `/` は 1 つまでよい。
 - 256 件まで。
@@ -1246,11 +1246,11 @@ rm "$t"
 - 読ませないリポジトリを追加するときは、プロジェクトの設定と設定ファイルの 2 か所に書く。プロジェクトの項目だけを追加すると、カバーできない項目として DENIED になる。DENIED の文には、設定ファイルの場所と、追加すればカバーできるディレクトリの候補が出る。
 - 照合するのは、`denyRead` の `~/`・`/` で始まる項目と、プロジェクトの `Read(~/…)`・`Read(//…)` のうちリポジトリの外を指すもの（途中の symlink は実体で判定する）。リポジトリの中を指す相対の形（`Read(/x/**)`・`Read(./x)` など）は照合しない。`..` を含む項目、`Read(~)` のように `~/` で始まらない `~` の形、一覧の外を指す汎用の形（`Read(~/.ssh/**)` など）は DENIED になる。一覧の下に見えても、途中の symlink が一覧の外を指す項目も DENIED になる。ユーザー設定の `Read(...)` は照合しない。
 - `claude -w` の worktree では、リポジトリ自身の本体（worktree の外）を絶対形で指す `Read(...)` はカバーできず、DENIED になる（本体を一覧に書くと worktree と重なる）。そうした項目は相対の形で書く。
-- cc-crit が照合するのは、git の toplevel（worktree ならそのルート）の `.claude/settings.json` と `settings.local.json`。Claude Code は、共有の設定をセッションを始めたディレクトリから、worktree の local の設定を本体の checkout から読むので、そこにだけ書いた項目は照合しない（Linear の KAD-85）。読ませないリポジトリは、一覧にも書けば、どの設定に書かれていても crit から拒否される。
+- cc-crit が照合するのは、git の toplevel（worktree ならそのルート）の `.claude/settings.json` と `settings.local.json`。Claude Code は、共有の設定をセッションを始めたディレクトリから、worktree の local の設定を本体の checkout から読むので、そこにだけ書いた項目は照合しない（Linear の KAD-85）。読ませないリポジトリは、一覧にも書けば、どの設定に書かれていても crit からブロックされる。
 - 一覧のディレクトリが無くなるか、名前の大文字・小文字が変わると、その Mac ではすべてのリポジトリで cc-crit が DENIED になる（push のレビューも開けない）。リポジトリを削除するか名前を変えるときは、先に設定ファイルから行を削除する。
 - 設定ファイルを変えると、次の cc-crit の起動から効く。動いている daemon（開いたままのレビュー）は前の profile のままで、cc-crit はそれに接続する（照合は新しい一覧で通る）。[更新するとき](#cc-crit-update)のとおり停止してから開き直す。
 
-確認方法: `mise run crit:profile-test`（一覧の拒否は偽の HOME の下のディレクトリでテストする）と、対象のプロジェクトで `/crit-review` を開いて DENIED にならないこと。
+確認方法: `mise run crit:profile-test`（一覧のブロックは偽の HOME の下のディレクトリでテストする）と、対象のプロジェクトで `/crit-review` を開いて DENIED にならないこと。
 
 <a name="cc-crit-update"></a>
 
@@ -1303,7 +1303,7 @@ Claude は、次の順で Terraform の検査を実行する。
 
 1. Claude は、作業ツリーの構成のディレクトリで `terraform init -backend=false -input=false` を済ませる。backend を初期化しないのは、検査に state が要らず、backend の資格情報を使わないためである。CLI 設定と環境変数で、plugin cache（`plugin_cache_dir`・`TF_PLUGIN_CACHE_DIR`）と filesystem mirror（`provider_installation` の `filesystem_mirror`）を使わない。init が provider の置き場所（`.terraform/providers` の下）を symlink で作ると、ラッパーが中止するためである。init は、provider を Terraform の registry（`registry.terraform.io`）と、provider ごとの取得先から取得する。HashiCorp の provider の取得先は `releases.hashicorp.com` である。そのため、Claude は、sandbox の中のこの init の呼び出しにだけ、その通信先への通信の許可を求める。auto mode では、Claude は、Bash ツールの `allowed_domains` に通信先を書く。Claude は、`sandbox.network.allowedDomains` に通信先を追加しない。追加すると、ほかの Bash の呼び出しも、その通信先に通信できるためである。
 2. Claude は、検査する変更をコミットする。ラッパーが検査するのは HEAD のコミットの構成のディレクトリで、作業ツリーの未コミットの変更は検査しない。provider だけは、作業ツリーの provider の置き場所から読む。構成のディレクトリの `.terraform.lock.hcl` もコミットする。ロックファイルの各 provider のブロックには、`h1:` で始まるハッシュが 1 つ以上要る。
-3. Claude は、作業ツリーの最上位をカレントディレクトリにして、Bash ツールで次のコマンドを実行する。ほかのコマンドと連結せず、コマンドライン引数を付けず、`run_in_background: true` を付ける。ラッパーの時間の上限は 580 秒で、Bash ツールの既定の時間の上限（120 秒）を超えうるためである。
+3. Claude は、作業ツリーの最上位をカレントディレクトリにして、Bash ツールで次のコマンドを実行する。ほかのコマンドと連結せず、コマンドの引数を付けず、`run_in_background: true` を付ける。ラッパーの時間の上限は 580 秒で、Bash ツールの既定の時間の上限（120 秒）を超えうるためである。
 
    ```sh
    /usr/local/libexec/claude-tf/cc-tf-check
@@ -1473,7 +1473,7 @@ Claude は、次の順で Terraform の検査を実行する。
    ```
 
 6. 人間は、`mise run tf:profile-test` を実行し、すべてのテストが OK になることを確認する。このタスクは、インストールした検査の profile と terraform を試し、スキップを失敗として数える。Claude Code の sandbox の中では `sandbox-exec` を入れ子にできないので、通常のターミナルで実行する。
-7. 人間は、sudoers の 1 行を、`DARWIN_USER_TEMP_DIR` の下の一時のファイルに書き、`visudo -cf` で確認してからインストールする。インストールの後に、`visudo -c` で sudoers の全体を確認し、`sudo -u _tfcheck /usr/bin/id` で検査用アカウントの主グループが `_tfcheck` であることを確認する。1 行の末尾の `""` は、コマンドライン引数を 1 つも許可しない書き方である。ランナーを `sudo` で起動できるようになるのは、この手順の後だけである。
+7. 人間は、sudoers の 1 行を、`DARWIN_USER_TEMP_DIR` の下の一時のファイルに書き、`visudo -cf` で確認してからインストールする。インストールの後に、`visudo -c` で sudoers の全体を確認し、`sudo -u _tfcheck /usr/bin/id` で検査用アカウントの主グループが `_tfcheck` であることを確認する。1 行の末尾の `""` は、引数を 1 つも許可しない書き方である。ランナーを `sudo` で起動できるようになるのは、この手順の後だけである。
 
    ```sh
    t=$(mktemp "$(getconf DARWIN_USER_TEMP_DIR)claude-tf-sudoers.XXXXXX")
