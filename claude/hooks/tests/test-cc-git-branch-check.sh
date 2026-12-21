@@ -286,15 +286,15 @@ direct() {
   D_OUT=$(<"$T/d-out")
   D_ERR=$(<"$T/d-err")
 }
-# judge_direct <name> <rc> <err>: 終了コードを比べ、標準出力が空であることを確かめる。
-# ブロックする確認（<rc> が 0 でない）では、標準エラーの全体も比べる。通る確認は、終了コードで行う
+# judge_direct <name> <rc> <err>: 終了コードを比べ、標準出力が空で、標準エラーの全体が <err> と同じかを確かめる。
+# 通る確認の <err> は空にする（ブランチの検査は、ブロックするときだけ標準エラーに出す）
 judge_direct() {
   if [ "$D_RC" != "$2" ]; then
     ng "$1" "exit $D_RC, want $2"
     show "$D_ERR"
   elif [ -n "$D_OUT" ]; then
     ng "$1" "stdout is not empty"
-  elif [ "$2" != 0 ] && [ "$D_ERR" != "$3" ]; then
+  elif [ "$D_ERR" != "$3" ]; then
     ng "$1" "stderr differs"
     show "$D_ERR"
   else
@@ -720,7 +720,7 @@ t_merge_no_ff() {
 t_pull_rebase() {
   local name='pull --rebase on main'
   newdir
-  mk_target && commit_file "$D/w" l 1 && advance_origin r 1 || { sf "$name"; return; }
+  mk_target && add_tracking "$D/w" second && commit_file "$D/w" l 1 && advance_origin r 1 || { sf "$name"; return; }
   MUST='git status'
   expect_block "$name" "$D/w" refs/heads/main "$(first_protected main)" pull -q --rebase
   MUST=
@@ -772,6 +772,18 @@ t_refspec_outside_remotes() {
   mk_neg "$D/w" && sg -C "$D/w" config remote.origin.fetch '+refs/heads/*:refs/x/*' && mk_local "$D/w" &&
     sg -C "$D/w" update-ref refs/x/main "$LOCAL" || { sf "$name"; return; }
   expect_block "$name" "$D/w" refs/heads/main "$(first_protected main)" update-ref refs/heads/main refs/x/main
+}
+
+# PD1 の候補は refs/remotes/ の下の行だけ。ネットワーク上のリモートの取り込み先でも、refs/remotes/ の外の行の
+# 新しい値は、同じ更新のまとまりの保護するブランチの行を通す理由にならない
+t_pd1_outside_remotes() {
+  local name='PD1 outside refs/remotes'
+  newdir
+  mk_neg "$D/w" && sg -C "$D/w" config remote.origin.fetch '+refs/heads/*:refs/x/*' && mk_local "$D/w" ||
+    { sf "$name"; return; }
+  TG_IN="start${NL}update refs/heads/main $LOCAL${NL}update refs/x/main $LOCAL${NL}commit$NL"
+  expect_block "$name" "$D/w" "refs/heads/main refs/x/main" "$(first_protected main)" update-ref --stdin
+  TG_IN=
 }
 
 t_shared_destination() {
@@ -1051,6 +1063,7 @@ t_rebase_abort_moved
 t_local_path_remote
 t_fetch_local_path
 t_refspec_outside_remotes
+t_pd1_outside_remotes
 t_shared_destination
 t_url_forms
 t_global_only_remote
