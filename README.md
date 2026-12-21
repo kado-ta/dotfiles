@@ -72,7 +72,7 @@ Finder で `init.command` をダブルクリックする（ターミナルから
 4. **cc-safe-push**: Claude Code からの push に必要。`sudo` でインストールする。1Password の SSH Agent と、`~/.ssh/known_hosts` の github.com などの前提もリンク先にある（[claude/README.md](claude/README.md#cc-safe-push-install)）。
 5. **cc-safe-pr**: Claude Code からの PR の作成・編集に必要。4 の後に `sudo` でインストールする。`gh auth login` の認証を使う（[claude/README.md](claude/README.md#cc-safe-pr-install)）。
 6. **cc-crit**: Claude Code から Crit のレビュー（push の承認も）を開くのに必要。4・5 の後に、profile を先にして `sudo` でインストールし、`cmp` と `mise run crit:profile-test` まで行う（[claude/README.md](claude/README.md#cc-crit-install)）。
-7. **sandbox の中の gh の読み取りトークン**: owner ごとの読み取り専用トークンを `~/.config/cc-gh-read/` に置く。置かないと、sandbox の中の `gh` と git は private リポジトリを読めない（[claude/README.md](claude/README.md#gh-read-token-setup)）。
+7. **sandbox の中の gh の読み取り専用トークン**: owner ごとの読み取り専用トークンを `~/.config/cc-gh-read/` に置く。置かないと、sandbox の中の `gh` と git は private リポジトリを読めない（[claude/README.md](claude/README.md#gh-read-token-setup)）。
 8. **固定したプラグインの確認**: `claude/setup.sh` はサードパーティのマーケットプレイスのプラグイン（crit など）をインストールせず、セッションの開始の後に Claude Code がインストールする見込み。`claude --version` が 2.1.341 以上であることと、`settings.json` で固定したコミットでインストールされたことを確認する。確認が終わるまで、普段の作業に使わない（[claude/README.md](claude/README.md#marketplace-pins-verify)）。
 9. **workbook-intake の受取用フォルダ**: `~/Dev/workbook_intake` をほかの用途に使っていないことを確認する。使っていると、その中を Claude から読み書きできなくなる。プラグインを使う Mac では、続けて使うプロジェクトでインストールする（[claude/README.md](claude/README.md#workbook-intake-all-macs)）。
 10. **gcloud のログイン**: `setup.command` が `gcloud-cli` をインストールするが、ログイン（`gcloud auth login`）は 6 の後に行う。Claude と cc-crit の crit から読ませないのは既定の設定の場所 `~/.config/gcloud` だけなので、ログインの前に、`CLOUDSDK_CONFIG` が設定されていないことと、`~/.config` と `~/.config/gcloud` が symlink でない実ディレクトリであることを確認する。
