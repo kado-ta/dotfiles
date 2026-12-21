@@ -89,7 +89,14 @@ esac
 printf '%s\n' "${content//"$INSTALLED"/$CHECK}" >"$CFG"
 
 # 環境を分離する。システムの設定は、準備の git では /dev/null、確認する git ではテスト用の設定にする
-unset GIT_CONFIG_NOSYSTEM GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_DIR GIT_WORK_TREE GIT_CONFIG
+unset GIT_CONFIG_NOSYSTEM GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_DIR GIT_WORK_TREE GIT_CONFIG GIT_DEFAULT_REF_FORMAT
+# テストする git がリポジトリに結び付ける環境変数（GIT_INDEX_FILE・GIT_OBJECT_DIRECTORY など）も外す
+local_env=$("$GIT_ABS" rev-parse --local-env-vars) || {
+  sf "test environment" "git rev-parse --local-env-vars failed"
+  finish
+}
+# shellcheck disable=SC2086 # 1 行に 1 つずつの変数の名前を、分けて unset に渡す
+unset $local_env
 mkdir -p "$T/home" "$T/gitbin"
 export HOME=$T/home GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
@@ -1011,6 +1018,48 @@ t_fake_failures() {
   fake_unknown 'git failure' 'case "$1 $2" in "remote get-url") exit 3 ;; esac'
   fake_unknown 'unreadable current value' 'case "$1 $2" in "show-ref --exists") exit 0 ;; "show-ref --verify") exit 3 ;; esac'
   fake_unknown 'rev-list failure' 'case "$1" in rev-list) /bin/cat >/dev/null; exit 3 ;; esac'
+  fake_unknown 'is-bare-repository failure' 'case "$1 $2" in "rev-parse --is-bare-repository") exit 3 ;; esac'
+  fake_unknown 'is-bare-repository output' \
+    'case "$1 $2" in "rev-parse --is-bare-repository") echo maybe; exit 0 ;; esac'
+  fake_unknown 'remote list failure' 'case "$*" in remote) exit 3 ;; esac'
+  # --all だけの get-url は本物の git に渡し、その後の --push の get-url だけを失敗させる
+  fake_unknown 'push URL failure' 'case "$1 $2 $3" in "remote get-url --push") exit 3 ;; esac'
+  fake_unknown 'vcs config failure' 'case "$1 $2 $3" in "config --get-all remote."*.vcs) exit 3 ;; esac'
+  fake_unknown 'fetch config failure' 'case "$1 $2 $3" in "config --get-all remote."*.fetch) exit 3 ;; esac'
+  fake_unknown 'for-each-ref failure' 'case "$1" in for-each-ref) exit 3 ;; esac'
+  fake_unknown 'show-ref --exists exit 1' 'case "$1 $2" in "show-ref --exists") exit 1 ;; esac'
+}
+
+# - で始まる名前のリモートは、git remote get-url がオプションと読むので、判定できない
+t_dash_remote_name() {
+  local name='remote name starting with -'
+  newdir
+  mk_neg "$D/w" && sg -C "$D/w" config remote.-x.url ssh://example.invalid/x.git || { sf "$name"; return; }
+  expect_block "$name" "$D/w" refs/heads/main "$FIRST_UNKNOWN" commit -q --allow-empty -m x
+}
+
+# ネットワーク上のリモートの取り込み先の名前の symref は、ネットワーク上のリモート追跡ブランチとして使わない
+t_symref_tracking() {
+  local name='symref remote-tracking branch'
+  newdir
+  mk_neg "$D/w" && sg -C "$D/w" remote add loc "$D/loc.git" && mk_local "$D/w" &&
+    sg -C "$D/w" update-ref refs/remotes/loc/main "$LOCAL" &&
+    sg -C "$D/w" symbolic-ref refs/remotes/origin/x refs/remotes/loc/main || { sf "$name"; return; }
+  expect_block "$name" "$D/w" refs/heads/main "$(first_protected main)" update-ref refs/heads/main "$LOCAL"
+}
+
+# 一覧のスキームの URL のリモートは、ネットワーク上のリモート。そのリモート追跡ブランチだけを持つリポジトリは
+# 対象のリポジトリなので、main へのコミットがブロックされる。テストはネットワークに接続しない
+t_network_schemes() {
+  local scheme w
+  for scheme in https http git git+ssh ssh+git; do
+    newdir
+    w=$D/w
+    mk_repo "$w" && sg -C "$w" remote add origin "$scheme://example.invalid/x.git" &&
+      sg -C "$w" update-ref refs/remotes/origin/main "$BASE" || { sf "network URL scheme: $scheme"; continue; }
+    expect_block "network URL scheme: $scheme" "$w" refs/heads/main "$(first_protected main)" \
+      commit -q --allow-empty -m x
+  done
 }
 
 t_two_wildcards() {
@@ -1154,6 +1203,9 @@ t_replace_ref
 t_symref_to_main
 t_direct_unknown
 t_fake_failures
+t_dash_remote_name
+t_symref_tracking
+t_network_schemes
 t_two_wildcards
 t_get_url_exit_2_network
 t_blocking_line_order

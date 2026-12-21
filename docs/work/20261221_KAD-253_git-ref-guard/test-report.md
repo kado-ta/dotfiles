@@ -769,6 +769,67 @@ Claude は、次の 8 件のテストを、ブランチの検査を変える前�
 | `git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' \| xargs -0 shellcheck -S warning` | 終了コード 0。50 個のファイル |
 | `python3 -B .github/scripts/check-repo.py` | 終了コード 0。37 個の検査がすべて PASS |
 
+<a name="review-fix-tests"></a>
+
+### テストの追加
+
+Claude は、ブランチの検査を変えずに、`claude/hooks/tests/test-cc-git-branch-check.sh` に次のテストを加えた。
+
+- T1: 判定できないときの分岐のうち、テストのなかった 9 つ。8 つは、既存の `fake_unknown`（PATH の先頭の偽の git の下でブランチの検査を直接起動し、ローカルにだけあるコミットで main を進める行を渡す）で確かめる。`-` で始まる名前のリモートは、`remote.-x.url` を設定した対象のリポジトリで、テスト用の設定の git で main にコミットして確かめる。
+- T2: ローカルのパスのリモートの `refs/remotes/loc/main`（ローカルにだけあるコミット）を指す symref `refs/remotes/origin/x` があっても、main をそのコミットへ進める更新がブロックされる。
+- T3: `https`・`http`・`git`・`git+ssh`・`ssh+git` の URL のリモートだけを持つリポジトリで、main へのコミットがブロックされる。スキームごとに 1 件で、ネットワークには接続しない。
+- T4: テストの冒頭の環境の分離で、`git rev-parse --local-env-vars` が出す変数と `GIT_DEFAULT_REF_FORMAT` も外す。変数の一覧は、テストする git で求める。
+
+| テストの名前 | 確かめる分岐 | 期待する結果 |
+| --- | --- | --- |
+| `is-bare-repository failure` | `git rev-parse --is-bare-repository` が 3 で終わる | 判定できない |
+| `is-bare-repository output` | `git rev-parse --is-bare-repository` が `maybe` を出して 0 で終わる | 判定できない |
+| `remote list failure` | `git remote` が 3 で終わる | 判定できない |
+| `push URL failure` | `git remote get-url --all` は本物の git に渡し、その後の `git remote get-url --push --all` が 3 で終わる | 判定できない |
+| `vcs config failure` | `git config --get-all remote.<名前>.vcs` が 3 で終わる | 判定できない |
+| `fetch config failure` | `git config --get-all remote.<名前>.fetch` が 3 で終わる | 判定できない |
+| `for-each-ref failure` | `git for-each-ref` が 3 で終わる | 判定できない |
+| `show-ref --exists exit 1` | `git show-ref --exists` が 1 で終わる | 判定できない |
+| `remote name starting with -` | 名前が `-` で始まるリモート | 判定できない |
+| `symref remote-tracking branch` | symref を除く分岐 | 保護するブランチ |
+| `network URL scheme`（5 件） | ネットワーク上の URL のスキームの一覧 | 保護するブランチ |
+
+テスト: 両方の git で `pass=125 fail=0 setup-fail=0` だった。
+
+改変版: Claude は、ブランチの検査の 1 か所を置き換えたコピーを `$TMPDIR` に置き、Homebrew の git でテストのスクリプトに渡した。T1 の改変版は、その分岐の `block_unknown`（`show-ref --exists` では判定できない行を数える処理）を `exit 0` にしたものである。どの改変版でも、下の表のテストが FAIL し、SETUP-FAIL は 0 件だった。
+
+| 改変版 | FAIL したテスト |
+| --- | --- |
+| T1: `git rev-parse --is-bare-repository` の失敗で通す | `is-bare-repository failure` |
+| T1: `git rev-parse --is-bare-repository` の `true`・`false` 以外の出力で通す | `is-bare-repository output` |
+| T1: `git remote` の失敗で通す | `remote list failure`・`two wildcards` |
+| T1: `git remote get-url --push --all` の 0・2 以外で通す | `push URL failure` |
+| T1: `remote.<名前>.vcs` の `git config` の 0・1 以外で通す | `vcs config failure` |
+| T1: `remote.<名前>.fetch` の `git config` の 0・1 以外で通す | `fetch config failure` |
+| T1: `git for-each-ref` の失敗で通す | `for-each-ref failure` |
+| T1: `git show-ref --exists` の 0・2 以外で通す | `show-ref --exists exit 1` |
+| T1: `-` で始まる名前のリモートで通す | `remote name starting with -` |
+| T2: symref を除かない | `symref remote-tracking branch` |
+| T3: 一覧から `https` を外す | `network URL scheme: https` |
+| T3: 一覧から `http` を外す | `network URL scheme: http` |
+| T3: 一覧から `git` を外す | `network URL scheme: git` |
+| T3: 一覧から `git+ssh` を外す | `network URL scheme: git+ssh` |
+| T3: 一覧から `ssh+git` を外す | `network URL scheme: ssh+git` |
+| T3: 一覧から `ssh` を外す（T3 のテストの外。既存のテストで確かめる） | 60 件。`commit on main` など、`ssh://` の URL のリモートで対象のリポジトリにする否定テスト |
+
+- `git remote` の失敗で通す改変版では、既存の否定テスト `two wildcards` も FAIL した。Claude が両方の git で実測すると、取り込み先に `*` が 2 つある fetch の refspec のリポジトリでは、`git remote` と `git remote get-url` が `fatal: invalid refspec` を出して 128 で終わった。そのため、`two wildcards` は、ブランチの検査の `*` が 2 つある取り込み先の分岐ではなく、`git remote` の失敗の分岐でブロックされている。Claude は、このテストとブランチの検査を変えていない。
+
+T4 の確認: Claude は、環境変数 `GIT_DEFAULT_REF_FORMAT=reftable` と `GIT_INDEX_FILE=<$TMPDIR の下のファイル>` を設定して、Homebrew の git でテストのスクリプトを動かした。T4 の前のテストのスクリプトでは、`pass=2 fail=3 setup-fail=75` だった。T4 の後は、`pass=125 fail=0 setup-fail=0` で、`GIT_INDEX_FILE` のファイルは作られなかった。
+
+検査（この修正の後）:
+
+| コマンド | 結果 |
+| --- | --- |
+| `bash claude/hooks/tests/test-cc-git-branch-check.sh` | `pass=125 fail=0 setup-fail=0`（2.56.1） |
+| `GIT=/usr/bin/git bash claude/hooks/tests/test-cc-git-branch-check.sh` | `pass=125 fail=0 setup-fail=0`（2.54.0） |
+| `git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' \| xargs -0 shellcheck -S warning` | 終了コード 0。50 個のファイル |
+| `python3 -B .github/scripts/check-repo.py` | 終了コード 0。37 個の検査がすべて PASS |
+
 <a name="pitfall-candidates"></a>
 
 ## 落とし穴の候補
