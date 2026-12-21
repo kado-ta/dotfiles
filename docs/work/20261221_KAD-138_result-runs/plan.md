@@ -8,13 +8,13 @@ created: 2026-12-21
 > [!NOTE]
 > 実装者は、`superpowers:executing-plans` か `superpowers:subagent-driven-development` で、Task を順に進める。どちらも、plan を Task ごとに実行するスキルである。前者はこのセッションで実装し、後者は Task ごとにサブエージェントが実装する。どちらを使うかは、人間が Crit で plan を承認するときに選ぶ。Step の進み具合は、チェックボックス（`- [ ]`）で記録する。
 
-**目的（Goal）:** 貼るコマンドの Codex が、最終メッセージを目印のディレクトリの結果のファイルに書く。`result` は、今回の結果を結果のファイルからだけ出す。今回の結果の `merge base:` の行には、今回の受け渡しの回と判定した回の merge-base だけを使う。スクリプトは、`.jsonl` の Codex の記録を 1 行目で選んで読む。
+**目的（Goal）:** 貼るコマンドの Codex が、最後のエージェントのメッセージを目印のディレクトリの結果のファイルに書く。`result` は、今回の結果を結果のファイルからだけ出す。今回の結果の `merge base:` の行には、今回の受け渡しの回と判定した回の merge-base だけを使う。スクリプトは、`.jsonl` の Codex の記録を 1 行目で選んで読む。
 
-**方針（Architecture）:** 貼るコマンドの review を `codex exec review` に変え、review と challenge の Codex に `-o` で結果のファイルを指定する。`result` は、出力を今回の結果のセクションとほかの回のセクションに分け、目印が `exit=0` のときだけ結果のファイルの中身を今回の結果とし、受け渡しの期間と最終メッセージの完全一致で今回の受け渡しの回を判定する。`load_runs` は、1 行目の meta で全部読む記録を選ぶ。SKILL.md は、新しい出力の読み方を書く。
+**方針（Architecture）:** 貼るコマンドの review を `codex exec review` に変え、review と challenge の Codex に `-o` で結果のファイルを指定する。`result` は、出力を今回の結果のセクションとほかの回のセクションに分け、目印が `exit=0` のときだけ結果のファイルの中身を今回の結果とし、受け渡しの期間と最後のエージェントのメッセージの完全一致で今回の受け渡しの回を判定する。`load_runs` は、1 行目の meta で全部読む記録を選ぶ。SKILL.md は、新しい出力の読み方を書く。
 
 **使うもの（Tech Stack）:** Python 3.9（`/usr/bin/python3 -I`）、unittest、zsh、Codex 0.179.0。
 
-**根拠（Spec）:** [design.md](design.md)。人間が 2026-12-21 に Crit で承認した。D16〜D18 は、その後の plan の challenge を受けて Claude が追加し、この plan と一緒に Crit で確認する。
+**根拠（Spec）:** [design.md](design.md)。人間が 2026-12-21 に Crit で承認した。D16〜D18 は、その後の plan の challenge を受けて Claude が追加し、人間が同じ日にこの plan と一緒に Crit で承認した。Task 0 の実測の後に、D13・D18 を直し、D19 を追加した。人間は、この plan と一緒に Crit で確認する。
 
 <a name="related"></a>
 
@@ -27,7 +27,7 @@ created: 2026-12-21
 
 ## 用語
 
-design の[用語](design.md#terms)の語を、同じ意味で使う。とくに、スクリプト・`prepare`・`wait`・`result`・モード・貼るコマンド・受け渡し・nonce・state・今回の受け渡し・目印のルート・目印のディレクトリ・目印・結果のファイル・受け渡しの期間・今回の受け渡しの回・今回の結果・今回の結果のセクション・ほかの回のセクション・`wait` と同じ条件・手動の手順・履歴を固定する環境変数・警告の行・`visible()`・回・Codex の記録・親の記録・子の記録・回の種類・最終メッセージ・merge-base は、design の定義のとおりである。有効な目印は、design の [5.2](design.md#design-period) の定義のとおりである。G・N・X・R・D・A の番号は design の番号である。C27・C38・C50・U14 は KAD-38 のテスト記録の指摘の番号で、C-27 は KAD-68 のテスト記録の指摘の番号である。C27 と C-27 は別の指摘である。この plan の P1〜P19 は、[決めたこと](#decisions) の番号である。F・V の番号は、[テスト記録の plan の challenge](test-report.md#plan-challenge-1) の指摘の番号である。
+design の[用語](design.md#terms)の語を、同じ意味で使う。とくに、スクリプト・`prepare`・`wait`・`result`・モード・貼るコマンド・受け渡し・nonce・state・今回の受け渡し・目印のルート・目印のディレクトリ・目印・結果のファイル・受け渡しの期間・今回の受け渡しの回・今回の結果・今回の結果のセクション・ほかの回のセクション・`wait` と同じ条件・手動の手順・履歴を固定する環境変数・警告の行・`visible()`・回・Codex の記録・親の記録・子の記録・回の種類・最終メッセージ・最後のエージェントのメッセージ・merge-base は、design の定義のとおりである。有効な目印は、design の [5.2](design.md#design-period) の定義のとおりである。G・N・X・R・D・A の番号は design の番号である。C27・C38・C50・U14 は KAD-38 のテスト記録の指摘の番号で、C-27 は KAD-68 のテスト記録の指摘の番号である。C27 と C-27 は別の指摘である。この plan の P1〜P19 は、[決めたこと](#decisions) の番号である。F・V の番号は、[テスト記録の plan の challenge](test-report.md#plan-challenge-1) の指摘の番号である。
 
 各 Task の「受け渡し（Interfaces）」の欄は、Task の間で渡す関数と値を書く欄で、用語の「受け渡し」とは別のものである。
 
@@ -121,8 +121,8 @@ design が実装者に任せたことと、plan を書くときと plan の chal
 | P3 | 受け渡しの期間の始まりは、目印のディレクトリの作成時刻を、ミリ秒の単位に切り捨てた UTC の時刻にする。終わりは、目印がすべて有効な目印なら目印の `st_mtime` のうち最も遅いもの、そうでなければ `result` が `load_runs` を呼んだ後に取った時刻にし、どちらも切り捨てない。`lstat` が失敗した目印は、有効な目印でないものとする。目印のディレクトリの `lstat` が失敗するか、ディレクトリでないか、`st_birthtime` がなければ、受け渡しの期間はなく、どの回も判定しない | Codex の記録の `timestamp` はミリ秒までの値なので、始まりをミリ秒にそろえると、design の D12 の境目の比べ方が一通りに決まる。回は目印が書かれるより前に始まるので、終わりは切り捨てなくても境目を落とさない。有効な目印だけで閉じるのは、`wait` が受け付けない目印で期間を閉じないためである（F8） |
 | P4 | 結果のファイルは、`load_state` と同じく `O_RDONLY \| O_NOFOLLOW \| O_NONBLOCK` で開き、`fstat` で通常のファイルのときだけ読む。開く・`fstat`・読むのどこで OS のエラーが出ても、読めなかったものとする。ない・空白だけ・通常のファイルでない・読めない結果のファイルは、どれも最終メッセージがないものとして扱う | design のセクション 10 の条件。どの場合も、Claude は最終メッセージがないことを人間に伝えて、Codex の出力を貼ってもらうので、分けても次にすることが変わらない。空白だけの中身を「ない」とするのは、Codex の記録の最終メッセージの扱い（`has_text`）と同じにするためである |
 | P5 | 結果のファイルが UTF-8 として読めなければ、`result` は、置き換え文字で表示し、どの回とも一致しないとする | 一致の判定を、置き換えた後の文字列どうしの比較にしない |
-| P6 | 完全一致は、結果のファイルを UTF-8 で読んだ文字列（比べる文字列）と、P7 の最終メッセージを、`==` で比べる。改行の書き換え（CRLF の変換など）はしない。Task 0 で、結果のファイルが最終メッセージの末尾に `\n` を 1 つ加えたものと分かった種類（review か challenge）だけ、結果のファイルの末尾が `\n` なら、その 1 つを除いたものを比べる文字列にする | design の 5.4 と D13。種類ごとに決めるのは、review と challenge で Codex の書き方が違いうるためである（F14） |
-| P7 | review の回で比べる最終メッセージは、Task 0 で決める。子の記録とだけ一致したら、今の `run["message"]` と比べる。親の記録とだけ一致したら、親の記録の最終メッセージと比べる。両方と一致したら、両方と比べ、どちらかと一致すれば判定する。親の記録の最終メッセージが要るときは、Task 3 で `load_runs` の review の回に `parent_message` を追加する。どちらとも一致しなければ、Task 0 で中断する | design の仮定 A3 と D18 |
+| P6 | 完全一致は、結果のファイルを UTF-8 で読んだ文字列（比べる文字列）と、P7 の最後のエージェントのメッセージを、`==` で比べる。改行の書き換え（CRLF の変換など）と、末尾の改行の除去はしない | design の 5.4 と D13。Task 0 で、Codex は review と challenge のどちらでも、最後のエージェントのメッセージを、末尾に改行を付けずに結果のファイルに書いた |
+| P7 | `read_record` は、記録の最後のエージェントのメッセージを読み、返す辞書に `"agent"` として入れる。`content` が空でない配列で、すべての部分が、`type` が `Text` で `text` が文字列のオブジェクトのときだけ、部分の `text` を区切りなしで連結した文字列にする。そうでないときと、AgentMessage の行がないときは `None` にする。`load_runs` は、同じ id のコピーのうち `has_text` で真の値を使い、回ごとに `agent_message` を持たせる。review の回は親の記録の値、challenge と run の回はその記録の値である。`judge` は、`agent_message` と比べる | design の D19。Codex 0.179.0 は、Text の部分を区切りなしで連結する（`ThreadItemPayload::from`）。部分の形が違うときに推測で連結すると、Codex が書いた文と違う文で一致しうるので、比べない |
 | P8 | `.jsonl.zst` の記録は、今と同じく全部読む。1 行目で選ぶのは `.jsonl` の記録だけにする | design のセクション 10 は、`.zst` の 1 行目の読み方を実装者に任せた。全部読めば、`.zst` の記録の回数と警告が今と同じになる（design の N3） |
 | P9 | `load_runs` は、[Task 1 の Step 3](#task-1-step-3) の手順で、全部読む記録を選ぶ。全部読んだ記録は、パスの順に、今と同じ手順でまとめる | 今と同じ回を返すためである。同じ id のコピーのうち、どのメタデータを使うかは、パスの順で決まる |
 | P10 | design の D17 の例外を、そのとおりに実装する。1 行目の meta があり、2 行目以降の読み取りで OS のエラーが出る `.jsonl` の記録が、このブランチの回でない記録なら、スクリプトは全部読まないので、どの回か分からない記録に数えない。この数は、`result` の警告と、`prepare` が終了コード 3 で止まる条件に使われているので、どちらも変わる | 1 行目の meta で、どの回の記録かは分かっているので、このブランチの回数が少なすぎることはない（F1）。人間が Crit で決める |
@@ -142,7 +142,7 @@ design が実装者に任せたことと、plan を書くときと plan の chal
 
 | ファイル | 変える内容 | Task |
 | --- | --- | --- |
-| `claude/skills/codex-handoff/scripts/codex-handoff` | Task 1: `first_meta` の追加と `load_runs` の変更。Task 2: `RESULT_NAMES` の追加、`codex review` から `codex exec review` への変更、`cmd_prepare` の `-o`。Task 3: `cmd_result` の書き直し、`cmd_wait` の条件の置き換え、`valid_state`・`handoff_period`・`read_result`・`judge`・`handoff_merge_base` と、出力の行の定数の追加。P7 で親の記録の最終メッセージが要るときは、`load_runs` の `parent_message` の追加 | 1〜3 |
+| `claude/skills/codex-handoff/scripts/codex-handoff` | Task 1: `first_meta` の追加と `load_runs` の変更。Task 2: `RESULT_NAMES` の追加、`codex review` から `codex exec review` への変更、`cmd_prepare` の `-o`。Task 3: `cmd_result` の書き直し、`cmd_wait` の条件の置き換え、`valid_state`・`handoff_period`・`read_result`・`judge`・`handoff_merge_base` と、出力の行の定数の追加。`read_record` と `load_runs` の最後のエージェントのメッセージ（P7） | 1〜3 |
 | `claude/hooks/tests/test-codex-handoff.py` | テストの補助（`codex_review`・`fetched_review`・`review_piece`・`STUB_CODEX`、受け渡しを作る補助）と、テストの追加・書き換え | 1〜3 |
 | `claude/skills/codex-handoff/SKILL.md` | 「6. 結果を読む」「手動で渡すとき」「失敗したとき」 | 4 |
 | `.claude/rules/CLAUDE_CONFIG.md` | codex-handoff のセクションと、Codex の設定ディレクトリのセクションの `codex review` の語 | 4 |
@@ -159,8 +159,8 @@ CI の設定は変えない。`ci.yaml` の `changes` ジョブは、`claude/ski
 
 | 時点 | 手順 | 理由 |
 | --- | --- | --- |
-| Task 0 | Claude が示す 2 つのコマンドを、通常のターミナルの zsh で実行し、出力（`codex --version` の結果、`session id:` の行、`exit=` の行）を貼る | Claude は Bash から Codex を実行しない |
-| Task 5 の後 | Task 0 の結果のファイルのディレクトリは、sandbox から削除できないので残る。残しても動作に影響しない。削除するときは、人間が通常のターミナルで `/bin/rm -r '<Task 0 のディレクトリ>'` を実行する | 目印のルートは sandbox から書けない |
+| Task 0 | Claude が示すコマンド（Step 2 の 2 つと、Step 3a の 1 つ）を、通常のターミナルの zsh で実行し、出力（`codex --version` の結果、`session id:` の行、`exit=` の行）を貼る | Claude は Bash から Codex を実行しない |
+| Task 5 の後 | Task 0 の結果のファイルの 2 つのディレクトリは、sandbox から削除できないので残る。残しても動作に影響しない。削除するときは、人間が通常のターミナルで `/bin/rm -r '<Task 0 のディレクトリ>'` を実行する | 目印のルートは sandbox から書けない |
 | マージの後 | この Mac では、スクリプトはリンクでマージした時点から、SKILL.md はマージの後にスキルを起動したセッションから効く。ほかの Mac では、pull の後に `codex --version` が Task 0 のバージョン以上かを確認し、下回れば `brew upgrade --cask codex` を実行する | design の仮定 A7 |
 
 push は `cc-safe-push`、PR は `cc-safe-pr`、Crit は `cc-crit` で Claude が行う。
@@ -177,7 +177,7 @@ push は `cc-safe-push`、PR は `cc-safe-pr`、Crit は `cc-crit` で Claude �
 
 | 外部の呼び出し | 使えない | 失敗・異常終了 | タイムアウト・中断 | 処理済みか不明・再試行 | 大きな入力 |
 | --- | --- | --- | --- | --- | --- |
-| 貼るコマンドの `codex exec review`・`codex exec`（通常のターミナル） | Codex がないか古い → 0 以外で終わり、目印に 0 以外が入り、結果のファイルはできない → `result` は最終メッセージがないことを示す行を出す | ターンが失敗すると、Codex は結果のファイルに書かない（design の 3.2）→ 同上 | Ctrl-C → `always` の部分が目印に `exit=interrupted` を書く → 同上 | 同じコマンドの再実行 → 同じ目印のディレクトリを使う。2 回目が失敗すると、結果のファイルには 1 回目の中身が残るが、目印が完了した目印でないので、`result` は使わない（P17）。2 回目が動いているあいだは、1 回目の目印と結果のファイルが組で残るので、`result` は 1 回目の結果を出す。2 つのタブで同時に実行したときの組は決まらない（受容する） | 結果のファイルを全部読む。中身は Codex が書き、sandbox から書けない。上限は置かない。今の `read_record` も記録を全部読む |
+| 貼るコマンドの `codex exec review`・`codex exec`（通常のターミナル） | Codex がないか古い → 0 以外で終わり、目印に 0 以外が入り、結果のファイルはできない → `result` は最終メッセージがないことを示す行を出す | ターンが失敗すると、Codex は結果のファイルに書かない（design の 3.2）→ 同上 | Ctrl-C → `always` の部分が目印に `exit=interrupted` を書く → 同上 | 同じコマンドの再実行 → 同じ目印のディレクトリを使う。Codex は、結果のファイルを開くときは中身を消さず、ターンの完了時に長さを 0 にしてから書く（design の 3.2）。2 回目が失敗すると、結果のファイルには 1 回目の中身が残るが、目印が完了した目印でないので、`result` は使わない（P17）。2 回目が動いているあいだは、1 回目の目印と結果のファイルが組で残るので、`result` は 1 回目の結果を出す。2 回目の Codex が長さを 0 にしてから書き終えるまでの間に読むと、空か途中の中身を読みうる（受容する）。2 つのタブで同時に実行したときの組は決まらない（受容する） | 結果のファイルを全部読む。中身は Codex が書き、sandbox から書けない。上限は置かない。今の `read_record` も記録を全部読む |
 | `first_meta`（`.jsonl` の 1 行目） | — | 開けない・読めない・1 行目の meta の条件を満たさない → `None` を返し、全部読む。全部読めなければ、今と同じく、どの回か分からない記録に数える | — | 1 行目を読んだ後、全部読む前に記録が変わりうる。今も、パスの一覧を作った後に読むので、同じ種類の間がある。全部読むときに開けなければ、今と同じく、どの回か分からない記録に数える。全部読まない記録は開き直さない（P10） | 1 行目を最後まで読む。1 行目には Codex の指示の文が入りうるが、今の `read_record` は全体を読んでいる |
 | 目印のディレクトリと目印の `lstat`・読み取り | `st_birthtime` がない → 受け渡しの期間はない | 失敗 → 目印のディレクトリなら、受け渡しの期間はなく、今回の結果のセクションは、貼るコマンドがまだ実行されていないことを示す行になる。目印なら、有効な目印でないものとする。中身が有効な目印でない → 受け渡しの期間を閉じず、結果のファイルを使わない | — | 読むだけ | 目印を全部読む。今の `wait` と同じ |
 | 結果のファイルを開く・読む | — | ない・通常のファイルでない・開く・`fstat`・読むのどこかで失敗 → 最終メッセージがないものとする（P4） | `O_NONBLOCK` で、FIFO でも待たない | 読むだけ | 全部読む。完全一致の比較と `visible()` は、長さに比例する時間で終わる |
@@ -202,10 +202,13 @@ Claude は 2026-12-21 に、Codex 0.179.0 のソース（GitHub の `openai/code
 
 - `codex exec` の `-o`（`--output-last-message`）は、`codex exec` の CLI の定義で `global = true` のオプションなので、`codex exec review` の後ろにも置ける。
 - `codex review` は、`codex exec` の引数から `ExecCli` を作り、`review` のサブコマンドを入れて、`codex_exec::run_main` を呼ぶ。`codex exec review` も同じ `run_main` を呼ぶ。`-c` は、どちらもトップレベルの `codex` が受け取り、`ExecCli` に渡す。
-- 結果のファイルに書く最終メッセージは、ターンの項目のうち最後の `AgentMessage` の文で、なければ最後の `Plan` の文である（人間向けの出力の処理の `final_message_from_turn_items`）。ターンが完了したときだけ書く。
-- design の [3.2](design.md#codex-facts) のほかの 2 つ（ファイルを開く時期、記録のファイル名）。
+- 結果のファイルに書く文は、ターンの項目のうち最後の `AgentMessage` の文で、なければ最後の `Plan` の文である（人間向けの出力の処理の `final_message_from_turn_items`）。`AgentMessage` の Text の部分は、区切りなしで連結する（`ThreadItemPayload::from`）。ターンが完了したときだけ書く。
+- Codex は、結果のファイルを、エージェントを始める前に中身を消さずに開き、書くときに長さを 0 にしてから書く（`codex-rs/exec-server` の `BoundOutput`）。
+- design の [3.2](design.md#codex-facts) の、記録のファイル名。
 
 残り（design の仮定 A1〜A5）は Task 0 で実測する。結果が前提を覆したら、実装者は中断する（[全体の制約](#global-constraints) の最後の項目）。`--uncommitted` の形と、fetch を前に付けた形は実測しない。`-o` は `codex exec` の共通のオプションで、fetch はシェルが Codex の前に実行するので、実行の形を増やしても、`-o` について分かることは増えないためである。
+
+2026-12-21 の Task 0 の結果: A1・A2・A4・A5 は満たし、A3 は review の回で覆った。人間は、比べる相手を最後のエージェントのメッセージにする案を選んだ（design の D19）。Claude は、Step 3a で、指摘のある review でも、結果のファイルが親の記録の最後のエージェントのメッセージと一致することを実測した（[テスト記録](test-report.md#task-0)）。
 
 <a name="security-tests"></a>
 
@@ -215,10 +218,12 @@ Claude は 2026-12-21 に、Codex 0.179.0 のソース（GitHub の `openai/code
 
 | テスト | 種類 | 期待する結果 | Task |
 | --- | --- | --- | --- |
-| `test_result_does_not_take_a_merge_base_from_an_unmatched_run` | 受け渡しの期間に始まり、最終メッセージが違う回 | 今回の結果の `merge base:` が `unknown`。その回はほかの回のセクションに出る | 3 |
-| `test_result_rejects_inexact_matches` | 最終メッセージが、比べる文字列の前の余分・後ろの余分・末尾の空白・先頭の部分・末尾の部分 | 判定しない。`merge base:` が `unknown` | 3 |
-| `test_result_judges_only_runs_in_the_period` | 同じ最終メッセージで、始まりの 1 ミリ秒前と、終わりの 1 ミリ秒後に始まった回 | 判定しない | 3 |
-| `test_result_judges_only_the_same_kind` | 同じ最終メッセージの challenge の回 | review の結果のファイルでは判定しない | 3 |
+| `test_result_does_not_take_a_merge_base_from_an_unmatched_run` | 受け渡しの期間に始まり、最後のエージェントのメッセージが違う回 | 今回の結果の `merge base:` が `unknown`。その回はほかの回のセクションに出る | 3 |
+| `test_result_rejects_inexact_matches` | 最後のエージェントのメッセージが、比べる文字列の前の余分・後ろの余分・末尾の空白・末尾の改行・先頭の部分・末尾の部分 | 判定しない。`merge base:` が `unknown` | 3 |
+| `test_result_judges_only_runs_in_the_period` | 同じ最後のエージェントのメッセージで、始まりの 1 ミリ秒前と、終わりの 1 ミリ秒後に始まった回 | 判定しない | 3 |
+| `test_result_judges_only_the_same_kind` | 同じ最後のエージェントのメッセージの challenge の回 | review の結果のファイルでは判定しない | 3 |
+| `test_result_judges_by_the_last_agent_message` | 子の記録の最終メッセージだけが比べる文字列と同じ review の回。最終メッセージだけが同じ challenge の回 | 判定しない | 3 |
+| `test_read_record_reads_the_last_agent_message` | 前の AgentMessage だけが比べる文字列と同じ記録。Text でない部分、文字列でない `text`、配列でない `content`、空の `content` の AgentMessage | `"agent"` が比べる文字列にならないか、`None` | 3 |
 | `test_result_hides_a_stale_result_after_a_failed_rerun` | 結果のファイルがあり、目印が `exit=2` | 最終メッセージがないことを示す行。判定しない | 3 |
 | `test_result_ignores_invalid_markers` | 中身が有効な目印でない目印 | 受け渡しの期間を閉じない。その目印の種類は最終メッセージがないことを示す行 | 3 |
 | `test_result_state_conditions_match_wait` | `wait` と同じ条件の 4 つ（4 つ目は作業ツリーとブランチの 2 つに分ける）を 1 つずつ崩した state、壊れた state、ない state | 今回の結果がないことを示す行。`nonce:` の行は出ない | 3 |
@@ -236,7 +241,8 @@ Claude は 2026-12-21 に、Codex 0.179.0 のソース（GitHub の `openai/code
 
 効きすぎの確認（ブロックしてはいけない入力）:
 
-- 結果のファイルと同じ最終メッセージの回が、受け渡しの期間の始まりと終わりの時刻ちょうどに始まった（design の D12、Task 3 の `test_result_judges_only_runs_in_the_period`）。
+- 結果のファイルと同じ最後のエージェントのメッセージの回が、受け渡しの期間の始まりと終わりの時刻ちょうどに始まった（design の D12、Task 3 の `test_result_judges_only_runs_in_the_period`）。
+- 親の記録の最後のエージェントのメッセージが比べる文字列と同じで、子の記録の最終メッセージが違う review の回（Task 3 の `test_result_judges_by_the_last_agent_message`）。Text の部分が 2 つで、連結すると比べる文字列と同じになる AgentMessage（Task 3 の `test_read_record_reads_the_last_agent_message`）。
 - 判定した 2 つの回の merge-base が同じ（design の D11）。どちらも `--uncommitted`（Task 3 の `test_result_merge_base_needs_every_judged_run`）。
 - 受け渡しの期間が閉じないあいだの手動の回（Task 3 の `test_result_shows_manual_runs_while_the_period_is_open`）。
 - `created` を時刻として読めない state（Task 3 の `test_result_with_an_unreadable_created`）。
@@ -252,7 +258,7 @@ Claude は 2026-12-21 に、Codex 0.179.0 のソース（GitHub の `openai/code
 
 ### 落とし穴リストとの照合
 
-- PITFALLS: 照合は使う側と同じ解釈で、末尾の改行は fullmatch で → Task 0 の Step 3 で、結果のファイルと最終メッセージの末尾を、review と challenge のそれぞれで比べる。Task 3 の一致は P6 の形にする
+- PITFALLS: 照合は使う側と同じ解釈で、末尾の改行は fullmatch で → Task 0 の Step 3・3a で、結果のファイルと記録の文を、review と challenge のそれぞれで比べた（末尾の改行はなかった）。Task 3 の一致は P6 の形にし、部分の連結は Codex と同じ形にする（P7）
 - PITFALLS: 完全一致の比較のテストに、前の余分と後ろの余分の両方を含める。判定を弱めたコピー（部分一致・前方一致・後方一致）を作る → Task 3 の `test_result_rejects_inexact_matches` と、Task 3 の防御を削除したコピーの Step
 - PITFALLS: 出力に新しい行を追加するときは、同じエスケープを通す → Task 3 の `test_result_escapes_the_result_file`
 - PITFALLS: 外部のプログラムが渡す入力の形は、本物のプログラムの出力を記録してから使う → Task 0 の Step 3。Task 3 のテストの結果のファイルは、記録した形で作る
@@ -279,9 +285,11 @@ Claude は 2026-12-21 に、Codex 0.179.0 のソース（GitHub の `openai/code
 - 変える（Modify）: `docs/work/20261221_KAD-138_result-runs/test-report.md`、`design.md`・`plan.md`（`status`）
 
 **受け渡し（Interfaces）:**
-- 渡すもの（Produces）: A1〜A5 の結果。review の回で結果のファイルと一致する最終メッセージ（親・子・両方、P7）。review と challenge のそれぞれの、結果のファイルの末尾の改行の扱い（P6）。実測した Codex のバージョン。
+- 渡すもの（Produces）: A1〜A5 の結果。結果のファイルと一致する記録の文（P7）と、末尾の改行の扱い（P6）。実測した Codex のバージョン。
 
-- [ ] **Step 1: design と plan をコミットし、使い捨てのリポジトリと出力先を決める**
+Step 1〜4 と Step 3a は、2026-12-21 に行った。Step 3 で A3 が review の回で覆ったので、実装者は中断し、Claude は人間と比べる相手を決めて（design の D19）、Step 3a を追加し、design と plan を直した。
+
+- [x] **Step 1: design と plan をコミットし、使い捨てのリポジトリと出力先を決める**
 
 Claude は、Crit で承認された design.md・plan.md の `status` を `in-progress` にし、5 つの検査を実行してから、テスト記録と一緒にコミットする（`docs(KAD-138): add the design and plan for the result runs`）。Claude は、`/bin/ls /opt/homebrew/Caskroom/codex` で、Homebrew がインストールした Codex のバージョンの一覧を控える。
 
@@ -294,7 +302,7 @@ Claude は、出力先 `<dir>` を `~/Library/Caches/codex-handoff/kad138-task0-
 
 期待する結果（Expected）: sandbox の中の `git merge-base <D> <B>` が、置き換えの ref と graft のファイルの両方を使わないと B、graft のファイルだけを使わないと A、graft のファイルを使うと R になる。
 
-- [ ] **Step 2: 人間に 2 つのコマンドを実行してもらう（A1・A2・A5）**
+- [x] **Step 2: 人間に 2 つのコマンドを実行してもらう（A1・A2・A5）**
 
 Claude は、次の 2 つのコマンドを、人間が通常のターミナルの zsh で実行する形で示す（P14）。`<B>` は B の 40 桁の SHA である。review のコマンドの 2 つの `-c` は、`RO` の値と同じである。
 
@@ -307,37 +315,43 @@ cd '<repo>' && command mkdir -p -m 700 '<dir>' && builtin print -rn -- 'Reply wi
 
 期待する結果（Expected）: どちらも `exit=0` である。A2: `<dir>/review.txt` が空でない。`<dir>/challenge.txt` も空でない。
 
-- [ ] **Step 3: 記録と結果のファイルを比べる（A1・A3・A5）**
+- [x] **Step 3: 記録と結果のファイルを比べる（A1・A3・A5）**
 
-Claude は、scratchpad の Python のスクリプトで、`~/.codex/sessions` の下から、名前に 2 つの session id を含む記録（2 つの親の記録）と、1 行目の meta の `parent_thread_id` が review の親の id の記録（子の記録）を探す。Claude は、この 3 つの記録だけを読む。
+Claude は、scratchpad の Python のスクリプトで、`~/.codex/sessions` の下から、名前に 2 つの session id を含む記録（2 つの親の記録）と、1 行目の meta の `parent_thread_id` が review の親の id の記録（子の記録）を探す。子の記録を探すために、直近 3 時間に変わった記録の 1 行目だけを読む。Claude は、この 3 つの記録だけを全部読む。
 
-Claude は、同じスクリプトで、2 つの結果のファイルのバイト列と、3 つの記録の `task_complete` の `last_agent_message` を比べる。Claude は、`load_module` と同じ方法でスクリプトを読み込み、`load_runs(Path.home() / ".codex", <repo>, "work")` の結果のうち、2 つの回だけを出す。
+Claude は、同じスクリプトで、2 つの結果のファイルのバイト列と、3 つの記録の `task_complete` の `last_agent_message` と最後のエージェントのメッセージを比べる。Claude は、`load_module` と同じ方法でスクリプトを読み込み、`load_runs(Path.home() / ".codex", <repo>, "work")` の結果のうち、2 つの回だけを出す。
 
 期待する結果（Expected）:
 - A1: review の回に、`source` が `exec` の親の記録と、`source` が `{subagent: review}` の子の記録がある。`turn_context` の行の sandbox の方針が読み取り専用である。
 - A5: 子の記録の review の依頼文の merge-base が B である。A なら置き換えの ref か同じ名前のブランチ、R なら graft のファイルが使われている。`load_runs` の review の回の `merge_base` が B の SHA で、challenge の回の `kind` が `challenge` である。
-- A3: challenge の結果のファイルが、challenge の記録の最終メッセージと一致する。review の結果のファイルが、親か子の記録の最終メッセージと一致する。種類ごとに、一致の形がそのままか、末尾に `\n` が 1 つ加わったものかを記録する。
+- A3: 結果のファイルが、review の回では親の記録の、challenge の回ではその記録の、最後のエージェントのメッセージと完全に一致する。末尾に改行が加わっているかを記録する。2026-12-21 には、最終メッセージと比べる形で行い、review の回で覆った。最後のエージェントのメッセージとは、review でも challenge でも、末尾の改行なしで完全に一致した。
 
-- [ ] **Step 4: 目印のディレクトリの作成時刻を確認する（A4）**
+- [x] **Step 3a: 指摘のある review の結果のファイルを比べる（A3）**
 
-Claude は、Step 2 の後に、sandbox の中の `/usr/bin/python3 -I` で、`<dir>` の `os.lstat` の `st_birthtime` と `st_mtime` を読む。
+Claude は、`<repo>` の作業ブランチに、誤りのある Python のファイル（平均を、個数から 1 を引いた数で割る関数）のコミットを追加し、新しい出力先 `<dir2>` を Step 1 と同じ形で決める。Claude は、Step 2 の 1 つ目のコマンドから `codex --version` を除き、出力先を `<dir2>` にした形を示し、人間は `session id:` の行と `exit=` の行を貼る。Claude は、Step 3 と同じ方法で、結果のファイルを、その回の親の記録と子の記録の最後のエージェントのメッセージと最終メッセージと比べる。
+
+期待する結果（Expected）: `exit=0` で、Codex が指摘を 1 件以上出す。結果のファイルが、親の記録の最後のエージェントのメッセージと完全に一致し、子の記録の最終メッセージとは一致しない。
+
+- [x] **Step 4: 目印のディレクトリの作成時刻を確認する（A4）**
+
+Claude は、Step 2 の後に、sandbox の中の `/usr/bin/python3 -I` で、`<dir>` と 2 つの結果のファイルの `os.lstat` の `st_birthtime` と `st_mtime` を読む。
 
 期待する結果（Expected）:
 - `st_birthtime` を読める。sandbox から書けない目印のルートの下でも読めることを示す。
 - `<dir>` の作成時刻をミリ秒に切り捨てた時刻が、review の回の session_meta の `timestamp` より前か同じである。2 回目の `mkdir -p` は作成時刻を変えていない。
-- `st_mtime` が、challenge の回の session_meta の `timestamp` より後である。challenge の結果のファイルを作ったときに、ディレクトリの更新時刻が変わったことを示す。
+- 各結果のファイルの作成時刻が、その回の session_meta の `timestamp` より前で、更新時刻が後である。Codex が、エージェントを始める前に結果のファイルを開き、ターンの終わりに書くことを示す（design の 3.2）。最初の plan は、ここで `<dir>` の更新時刻が challenge の回の始まりより後になると期待していたが、design の 3.2 と食い違う誤りだった。受け渡しの期間は、`<dir>` の更新時刻を使わない。
 
-- [ ] **Step 5: 前提が覆ったかを判定し、テスト記録に書く**
+- [x] **Step 5: 前提が覆ったかを判定し、テスト記録に書く**
 
-Claude は、Step 1〜4 の結果、`codex --version` の結果と Homebrew の一覧、P6 と P7 の決定をテスト記録に書く。A1〜A5 のどれかが覆ったら、実装者は実装に進まずに中断する。A3 で、review の結果のファイルが親とも子とも一致しなければ、design の 6.1 の撤退の条件のとおり、design を直す。
+Claude は、Step 1〜4 と Step 3a の結果、`codex --version` の結果と Homebrew の一覧をテスト記録に書く。A1〜A5 のどれかが覆ったら、実装者は実装に進まずに中断する。
 
-- [ ] **Step 6: 検査を実行してコミットする**
+- [x] **Step 6: 検査を実行してコミットする**
 
-[全体の制約](#global-constraints) の 5 つの検査を実行してから、コミットする。
+Claude は、人間が直した design と plan を Crit で承認した後に、[全体の制約](#global-constraints) の 5 つの検査を実行してから、コミットする。
 
 ```bash
-git add docs/work/20261221_KAD-138_result-runs/test-report.md
-git commit -m "docs(KAD-138): record the premise measurements"
+git add docs/work/20261221_KAD-138_result-runs/test-report.md docs/work/20261221_KAD-138_result-runs/design.md docs/work/20261221_KAD-138_result-runs/plan.md
+git commit -m "docs(KAD-138): record the premise measurements and compare with the last agent message"
 ```
 
 ### Task 1: `.jsonl` の Codex の記録を 1 行目で選んで読む（C38）
@@ -524,17 +538,19 @@ git commit -m "feat(codex-handoff): have the handed Codex write its final messag
 ### Task 3: `result` が今回の結果を結果のファイルから出す
 
 **ファイル（Files）:**
-- 変える（Modify）: `claude/skills/codex-handoff/scripts/codex-handoff`（`cmd_wait`・`cmd_result` と、新しい関数と定数）。P7 で親の記録の最終メッセージが要るときは、`load_runs` も変える。
+- 変える（Modify）: `claude/skills/codex-handoff/scripts/codex-handoff`（`cmd_wait`・`cmd_result`・`read_record`・`load_runs` と、新しい関数と定数）
 - 変える（Modify）: `docs/work/20261221_KAD-138_result-runs/test-report.md`
 - テスト（Test）: `claude/hooks/tests/test-codex-handoff.py`
 
 **受け渡し（Interfaces）:**
-- 受け取るもの（Consumes）: Task 1 の `load_runs`、Task 2 の `RESULT_NAMES`、Task 0 の P6 と P7 の決定。
+- 受け取るもの（Consumes）: Task 1 の `load_runs`、Task 2 の `RESULT_NAMES`、P6 と P7。
 - 渡すもの（Produces）:
+  - `read_record(path)` が返す辞書の `"agent"`: 最後のエージェントのメッセージの文字列か `None`（P7）。
+  - `load_runs` が返す回の `agent_message`: review の回は親の記録の、challenge と run の回はその記録の `"agent"` の値（P7）。
   - `valid_state(state: Optional[dict], ctx: dict) -> bool`: `wait` と同じ条件。`cmd_wait` もこれを使う。
   - `handoff_period(marker_dir: Path, markers: list, now: datetime) -> Optional[Tuple[datetime, datetime]]`（P3）
   - `read_result(path: Path) -> Optional[bytes]`: 通常のファイルの中身。読めなければ `None`（P4）。
-  - `judge(runs: list, kind: str, text: Optional[str], period) -> list`: 判定した回の一覧。`period` が `None` か `text` が `None` なら空の一覧を返す。
+  - `judge(runs: list, kind: str, text: Optional[str], period) -> list`: 判定した回の一覧。回の `agent_message` が `text` と `==` で等しい回だけを返す。`period` が `None` か `text` が `None` なら空の一覧を返す。
   - `handoff_merge_base(judged: list) -> str`: 判定した回の merge-base の値（SHA・`uncommitted`・`unknown` のどれか）。値の決め方は P19 のとおりで、表示の形には `cmd_result` が直す。
 
 - [ ] **Step 1: 失敗するテストを書く**
@@ -544,8 +560,10 @@ git commit -m "feat(codex-handoff): have the handed Codex write its final messag
 - `start_handoff(mode="review", nonce=NONCE) -> datetime`: `write_state` で state を書き（`created` は今の時刻の 1 秒前）、目印のディレクトリを作り、その作成時刻を UTC の時刻にして返す（P13）。
 - `finish_handoff(name, result=None, marker="exit=0", mtime=None)`: 結果のファイル（`result` が `None` なら作らない）と目印を書き、`mtime` があれば、`os.utime` の `ns` の引数で、ミリ秒ちょうどの目印の更新時刻にする。
 - `iso(dt) -> str`: Codex の記録と同じ、ミリ秒までの `Z` の時刻の文字列。
+- `write_session` に引数 `agent` を追加する。値が文字列なら、`task_complete` の行の前に、`{"type": "event_msg", "payload": {"type": "item_completed", "item": {"type": "AgentMessage", "content": [{"type": "Text", "text": <agent>}]}}}` の形の行を 1 つ書く。値がリストなら、その要素を `content` にそのまま入れる。`None` なら書かない。既定は `final` と同じ値にする。この形は、Task 0 で読んだ Codex 0.179.0 の記録の項目の名前に合わせる。
+- `write_review` に引数 `agent` を追加し、親の記録の `write_session` に渡す。既定は `final` と同じ値にする。子の記録には `agent=None` を渡す。
 
-`ResultTest` に次のテストを追加する。`<A>`・`<B>` は 40 桁の SHA、`T0` は `start_handoff` の返り値、`R-MSG` の結果のファイルは Task 0 で記録した形で書く。比べる文字列は、P6 のとおりに結果のファイルから作った文字列である。子のプロセスで `result` を動かすテストは、終了コードが 0 であることも確認する。
+`ResultTest` に次のテストを追加する。`<A>`・`<B>` は 40 桁の SHA、`T0` は `start_handoff` の返り値である。結果のファイルは、Task 0 の実測と同じく、末尾に改行を付けずに書く。比べる文字列は、P6 のとおりに結果のファイルから作った文字列である。回の「最終メッセージが X」は、`write_session` か `write_review` の `final` に X を渡し、`agent` は既定の値のままにすることを指す。子のプロセスで `result` を動かすテストは、終了コードが 0 であることも確認する。
 
 1. `test_result_shows_this_handoff_from_the_result_file`: review の回（`T0` の 1 秒後、`R-MSG`、merge-base `<A>`）と、`R-MSG` の結果のファイル、`T0` の 60 秒後の完了した目印。標準出力の全体が次と一致する。`<created>` は state の `created` の文字列である。
 
@@ -565,7 +583,7 @@ codex runs on this branch: 1 of 5
 4. `test_result_ignores_the_previous_handoff`: 前の nonce の目印のディレクトリに `OLD` の結果のファイルと目印があり、`created` の後に始まった `OLD` の review の回の記録がある。今の nonce の目印のディレクトリはない。今回の結果のセクションは `(no marker directory: the handed command has not run yet)` の 1 行だけで、`OLD` の回はほかの回のセクションに出る。
 5. `test_result_state_conditions_match_wait`: state がない、JSON として読めない、モードが `MODES` にない、目印の名前の一覧が `expected_markers` と違う、nonce が 16 桁の 16 進数でない、作業ツリーが違う、ブランチが違う、の 7 つ。どれも、最初の行が `no current handoff: no prepared Codex run in this session for this repository and branch` で、`nonce:` の行がなく、次の行が `other runs:` で、すべての回が出る。JSON として読めない state では、標準エラーに今と同じ警告の行が出る。
 6. `test_result_without_a_result_file`: 完了した目印はあり、結果のファイルがない。`merge base: unknown` と `NO_RESULT` の行を出し、受け渡しの期間の回はほかの回のセクションに出る。空白だけの結果のファイルでも同じ。
-7. `test_result_rejects_inexact_matches`: 比べる文字列が `R-MSG` で、最終メッセージが `xR-MSG`・`R-MSGx`・`R-MSG `・`R-MS`・`-MSG` の 5 つの回。どれも判定しない。
+7. `test_result_rejects_inexact_matches`: 比べる文字列が `R-MSG` で、最終メッセージが `xR-MSG`・`R-MSGx`・`R-MSG `・`R-MSG\n`・`R-MS`・`-MSG` の 6 つの回。どれも判定しない。
 8. `test_result_judges_only_runs_in_the_period`: 同じ最終メッセージの回が、`T0` をミリ秒に切り捨てた時刻の 1 ミリ秒前、その時刻ちょうど、目印の更新時刻ちょうど、その 1 ミリ秒後に始まる。判定するのは、ちょうどの 2 つだけで、ほかの 2 つはほかの回のセクションに出る。
 9. `test_result_judges_only_the_same_kind`: 最終メッセージが review の比べる文字列と同じ challenge の回だけがある。review の `merge base:` が `unknown` で、challenge の回はほかの回のセクションに出る。
 10. `test_result_merge_base_needs_every_judged_run`: 判定する 2 つの review の回の merge-base が、`<A>` と `<A>` なら `<A>`、`<A>` と `<B>` なら `unknown`、`<A>` と `unknown` なら `unknown`、`uncommitted` と `uncommitted` なら `not used (--uncommitted)`。
@@ -581,14 +599,22 @@ codex runs on this branch: 1 of 5
 20. `test_result_shows_manual_runs_while_the_period_is_open`: 目印がなく（受け渡しの期間が閉じない）、`T0` の後に手動の review の回（`MANUAL`）がある。`MANUAL` の回はほかの回のセクションに出る。
 21. `test_result_with_an_unreadable_created`: state の `created` が `x` で、ほかは `wait` と同じ条件を満たす。ほかの回のセクションの見出しが `other runs:` で、判定した回を除くすべての回が出る。
 22. `test_handoff_period_without_a_birthtime`: `load_module` で読み込み、モジュールの `os.lstat` を、`st_birthtime` のない結果を返す関数に差し替えて、`handoff_period` を呼ぶ。`None` を返す。
-23. P7 で両方と比べると決めたときだけ、`test_result_judges_by_the_parent_message`: 親の記録の最終メッセージが `R-MSG` で、子の記録の最終メッセージが違う review の回。判定する。
+23. `test_result_judges_by_the_last_agent_message`: 比べる文字列が `R-MSG` で、受け渡しの期間に次の 4 つの回がある。子の記録の最終メッセージが `R-MSG` で、親の記録の `agent` が `JSON` の review の回（`<B>`）。最終メッセージが `R-MSG` で、`agent` が `OTHER` の challenge の回。最終メッセージが `JSON` で、親の記録の `agent` が `R-MSG` の review の回（`<A>`）。最終メッセージが `OTHER` で、`agent` が `R-MSG` の challenge の回。review の `merge base:` が `<A>` で、判定するのは後ろの 2 つだけである。前の 2 つは、ほかの回のセクションに出る。`full` で、review と challenge の結果のファイルを、どちらも `R-MSG` にする。
+24. `test_read_record_reads_the_last_agent_message`: `load_module` で読み込み、`write_session` で書いた記録を `read_record` で読む。次の入力で、`"agent"` が期待する値になる。
+    - Text の部分が `R-` と `MSG` の 2 つ → `R-MSG`
+    - AgentMessage が 2 つで、前が `R-MSG`、後ろが `OTHER` → `OTHER`
+    - `content` に、`type` が `Text` でない部分がある → `None`
+    - `text` が文字列でない部分がある → `None`
+    - `content` が空の配列 → `None`
+    - `content` が配列でない → `None`
+    - AgentMessage の行がない → `None`
 
 既存のテストのうち、`test_result_since_prepare`・`test_result_prints_since`・`test_result_ignores_state_of_other_branch`・`test_result_survives_unreadable_state` は、`since:` の行の代わりに、新しい出力の形で確認するよう書き換える。state が `wait` と同じ条件を満たすときは `other runs since <created>:` の見出しと、その後ろの回の見出し、満たさないときは `NO_HANDOFF` の行と `other runs:` の見出しである。
 
 - [ ] **Step 2: テストを実行して、失敗を確認する**
 
 実行（Run）: `/usr/bin/python3 -B claude/hooks/tests/test-codex-handoff.py ResultTest`
-期待する結果（Expected）: 追加したテストと書き換えた 4 つのテストが、`this handoff:` などの行がないか、関数がないことで失敗する。
+期待する結果（Expected）: 追加したテストと書き換えた 4 つのテストが、`this handoff:` などの行がないか、関数か `"agent"` の値がないことで失敗する。
 
 <a name="task-3-step-3"></a>
 
@@ -621,6 +647,8 @@ codex runs on this branch: 1 of 5
 
 `cmd_wait` は、今の条件の式を `valid_state` に置き換える。動作と出力は変えない。
 
+`read_record` は、記録を読むときに、`type` が `event_msg` で、`payload` の `type` が `item_completed`、`payload` の `item` の `type` が `AgentMessage` の行を探し、最後の行の `content` から `"agent"` を P7 のとおりに作る。`load_runs` は、回に `agent_message` を入れる（P7）。今の `message` と `merge_base` の作り方は変えない。
+
 - [ ] **Step 4: テストを実行して、通ることを確認する**
 
 実行（Run）: `/usr/bin/python3 -B claude/hooks/tests/test-codex-handoff.py`
@@ -636,8 +664,14 @@ Claude は、スクリプトを `$TMPDIR` にコピーし、次の変更を 1 �
 | `read_result` の `O_NONBLOCK` を削除する | `test_result_does_not_wait_for_a_fifo_result_file`（制限時間を超える） |
 | `read_result` の通常のファイルかの確認を削除する | `test_read_result_rejects_non_regular_files` |
 | `read_result` の `fstat` と読み取りの `OSError` の扱いを削除する | `test_read_result_survives_read_errors` |
-| 完全一致の `==` を、比べる文字列が最終メッセージに含まれるか・最終メッセージの先頭か・末尾か、の判定に変える（3 つのコピー） | `test_result_rejects_inexact_matches` |
-| 完全一致の `==` を、最終メッセージが比べる文字列に含まれるか・比べる文字列の先頭か・末尾か、の判定に変える（3 つのコピー） | `test_result_rejects_inexact_matches` |
+| 完全一致の `==` を、比べる文字列が最後のエージェントのメッセージに含まれるか・その先頭か・末尾か、の判定に変える（3 つのコピー） | `test_result_rejects_inexact_matches` |
+| 完全一致の `==` を、最後のエージェントのメッセージが比べる文字列に含まれるか・比べる文字列の先頭か・末尾か、の判定に変える（3 つのコピー） | `test_result_rejects_inexact_matches` |
+| 比べる前に、両方の末尾の改行を除く | `test_result_rejects_inexact_matches` |
+| 比べる相手を、`agent_message` から `message`（review は子の記録の、challenge はその記録の最終メッセージ）に変える | `test_result_judges_by_the_last_agent_message` |
+| review の回の `agent_message` に、親ではなく子の記録の値を入れる | `test_result_judges_by_the_last_agent_message` |
+| `read_record` が、最後ではなく最初の AgentMessage を使う | `test_read_record_reads_the_last_agent_message` |
+| `read_record` が、Text の部分を連結せず、最初の部分の `text` だけを使う | `test_read_record_reads_the_last_agent_message` |
+| `read_record` が、Text でない部分と文字列でない `text` を飛ばして、残りを連結する | `test_read_record_reads_the_last_agent_message` |
 | 回の種類の比較を削除する | `test_result_judges_only_the_same_kind` |
 | 受け渡しの期間の比較を削除する | `test_result_judges_only_runs_in_the_period` |
 | 完了した目印の確認（P17）を削除する | `test_result_hides_a_stale_result_after_a_failed_rerun` |
@@ -732,3 +766,5 @@ design の [セクション 7](design.md#residual-risks) の R1〜R4 に加え�
 - 通常のターミナルと Claude の環境で `CODEX_HOME` が違うと、`result` は別の記録を読む（F16）。今のスクリプトと同じである。
 - 貼るコマンドは、Codex の呼び出しごとに約 130 文字長くなる。貼るコマンドの長さの上限（20000 文字）に届く challenge のプロンプトの長さが、その分だけ短くなる。
 - 同じ貼るコマンドを 2 つのタブで同時に実行したときの、目印と結果のファイルの組（F6）。
+- 同じ貼るコマンドを再実行し、2 回目の Codex が結果のファイルの長さを 0 にしてから書き終えるまでの間に `result` を実行すると、1 回目の完了した目印と、空か途中の中身の組を読む。空なら、`result` は最終メッセージがないことを示す行を出す。途中の中身なら、`result` はそれを今回の結果として出し、どの回とも一致しないので、`merge base:` に `unknown` と出す。Codex 0.179.0 のソースで分かったことで、実測はしていない。
+- Codex が結果のファイルに Plan の文を書いた回と、記録の `item_completed` の行の形が変わった回は、最後のエージェントのメッセージが結果のファイルと一致しないので、判定されない。`result` は、今回の結果の `merge base:` に `unknown` と出し、その回をほかの回のセクションに出す（design の R3）。

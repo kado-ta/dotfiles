@@ -77,6 +77,65 @@ created: 2026-12-21
 
 観点 a・b の文の指摘は、次のものを採って plan を直した。実装者がこのセッションの Claude のときの中断の伝え方、「受け渡し（Interfaces）」の欄と用語の「受け渡し」の区別、`result` の終了コードとほかの読み取りのエラーの扱い、`now` の取り方、Task 0 のコミットの名前と SHA の区別、子の記録の探し方、作成時刻の 2 つの意味、「1 行目の meta」の表記、使わない表記の「写す」、Codex の approval policy と「承認」の区別、scratchpad の定義、テスト記録の表記。観点 b の (3) の「実測」と「テスト」の区別は採らなかった。security-plan のテンプレートの「前提の実測」の語で、Task 0 は Codex の未知の挙動（親と子の出どころ、末尾の改行）を調べるためである。観点 c の、要件にできなかった箇所は、上の F・V の対応で直した。
 
+<a name="task-0"></a>
+
+## Task 0: 前提の実測
+
+- 日付: 2026-12-21。
+- Codex のバージョン: 人間が通常のターミナルで実行した `codex --version` は `codex-cli 0.179.0` だった。Claude が実行した `/bin/ls /opt/homebrew/Caskroom/codex` は `0.179.0` だった。
+- 使い捨てのリポジトリ: `$TMPDIR/kad138-task0/repo`。sandbox の中の `git merge-base` は、置き換えの ref と graft のファイルの両方を使わないと B、graft のファイルだけを使わないと A、両方を使うと R で、plan の Step 1 の期待のとおりだった。
+- 出力先: Step 2 は `~/Library/Caches/codex-handoff/kad138-task0-3a5c89f0`、Step 3a は `~/Library/Caches/codex-handoff/kad138-task0-ec44a98e`。どちらも、実行の前にないことを確認した。
+- この 3 回は使い捨てのリポジトリの回なので、このブランチの Codex の回数には数えない（plan の P14）。
+
+<a name="task-0-runs"></a>
+
+### 実行した回
+
+| Step | 種類 | session id | 終了 | 結果のファイル |
+| --- | --- | --- | --- | --- |
+| 2 | review（指摘なし） | `01a295d3-a208-7453-abea-59fdf498d8e3` | `exit=0` | `review.txt`、329 バイト |
+| 2 | challenge | `01a295d4-14a6-7d83-b0d4-6c1ba519a02d` | `exit=0` | `challenge.txt`、10 バイト |
+| 3a | review（指摘 1 件、P1） | `01a295da-cc4b-7362-8c3e-59612f1fa2d3` | `exit=0` | `review.txt`、627 バイト |
+
+Step 3a の review は、Step 2 の後に Claude が作業ブランチに追加した、平均を個数から 1 を引いた数で割る関数のコミットを読み、その関数の分母について指摘を 1 件出した。
+
+<a name="task-0-premises"></a>
+
+### 前提の結果
+
+- A1: 満たした。review の回には、`source` が `exec` の親の記録と、`source` が `{"subagent": "review"}` の子の記録があった。`turn_context` の行の sandbox の方針は `{"type": "read-only"}` だった。
+- A2: 満たした。3 つの結果のファイルは、どれも空でなかった。
+- A3: challenge の回では満たし、review の回では覆った。
+  - challenge の結果のファイル（`alpha` と `beta` の 2 行）は、記録の最終メッセージとも、記録の最後のエージェントのメッセージとも、バイト列として完全に一致した。
+  - Step 2 の review の回では、親の記録の最終メッセージは `null` で、子の記録の最終メッセージはレビューの結果の JSON だった。結果のファイルは、どちらとも一致しなかった。子の記録の JSON の `overall_explanation` の値は、結果のファイルの文を含んでいた。
+  - 同じ review の回の結果のファイルは、親の記録の最後のエージェントのメッセージ（Text の部分は 1 つ）と、完全に一致した。親の記録の、その直前の `response_item` の assistant の `output_text` も、同じ文だった。
+  - Step 3a の review の回でも、結果のファイルは、親の記録の最後のエージェントのメッセージと完全に一致し、子の記録の最終メッセージとは一致しなかった。
+  - 3 つの結果のファイルは、どれも末尾に改行がなかった。
+- A4: 満たした。sandbox の中の `/usr/bin/python3 -I` で、目印のディレクトリの `st_birthtime` を読めた。それをミリ秒に切り捨てた時刻 23:40:04.224Z（UTC）は、Step 2 の review の回の session_meta の `timestamp` 23:40:05.068Z より前だった。
+- A5: 満たした。子の記録の review の依頼文の merge-base は B だった。`load_runs` の review の回の `merge_base` は B の SHA で、challenge の回の `kind` は `challenge` だった。読めない行とどの回か分からない記録は、どちらも 0 だった。
+
+<a name="task-0-step4"></a>
+
+### plan の期待の誤り
+
+最初の plan の Step 4 は、目印のディレクトリの更新時刻が challenge の回の始まりより後になると期待していた。実測では、ディレクトリの更新時刻 23:40:33.822Z は、challenge の回の session_meta の `timestamp` 23:40:33.849Z より前だった。`challenge.txt` の作成時刻は 23:40:33.822Z、更新時刻は 23:40:40.650Z だった。Codex は、エージェントを始める前に結果のファイルを作り、ターンの終わりに書いた。この挙動は design の 3.2 と食い違わず、期待の書き方が誤っていた。受け渡しの期間は目印の更新時刻で決め、ディレクトリの更新時刻を使わないので、design には影響しない。Claude は plan の Step 4 の期待を直した。
+
+<a name="task-0-source"></a>
+
+### ソースで確認したこと
+
+Claude は、A3 が覆った後に、GitHub の `openai/codex` のタグ `rust-v0.179.0` のソースを読んだ。
+
+- `codex-rs/exec/src/event_processor_with_human_output.rs` の `final_message_from_turn_items` は、ターンの項目のうち最後の `AgentMessage` の文を使い、なければ最後の `Plan` の文を使う。`-o` のファイルには、この文が書かれる。
+- `codex-rs/app-server-protocol/src/protocol/v2/item.rs` は、`AgentMessage` の `content` の Text の部分を、区切りなしで連結する。
+- `codex-rs/exec-server/src/no_follow/` の `BoundOutput` は、`-o` のファイルを、`O_TRUNC` を付けずに開く。書くときに、通常のファイルなら長さを 0 にしてから書く。
+
+<a name="task-0-decision"></a>
+
+### 決めたこと
+
+Claude は、plan の[全体の制約](plan.md#global-constraints)のとおり実装に進まずに中断し、比べる相手を人間に聞いた。人間は 2026-12-21 に、最後のエージェントのメッセージと比べる案を選び、指摘のある review の追加の実測（Step 3a）を選んだ。Claude は、design に D19 を追加し、D13・D18・A3 を直し、plan の P6・P7・Task 0・Task 3 を直した。P6 は末尾の改行を除かない形に、P7 は最後のエージェントのメッセージで比べる形にした。
+
 <a name="pitfall-candidates"></a>
 
 ## 落とし穴の候補
@@ -92,3 +151,6 @@ created: 2026-12-21
 | 2026-12-21 | H | 防げた | 出力の形を変えるときは、古い手順書と新しいプログラム、新しい手順書と古いプログラムの両方の組み合わせで、読み手が誤らないかを確認する | F17 | PITFALLS.md |
 | 2026-12-21 | G | 防げた | 防御を削除したコピーで失敗するかは、テストの入力を決める段階で確認する（別の経路で同じ結果になる入力、出力を変えない条件を避ける） | V2・V7 | PITFALLS.md |
 | 2026-12-21 | G | 防げた | 偽のプログラムは、本物と同じ条件でだけ出力を書く | V5 | PITFALLS.md |
+| 2026-12-21 | F | 防げた | 外部のプログラムが出力のファイルに書く文と比べるときは、記録のどの項目と同じ出どころかを、出力を書く関数のソースで確認してから比べる相手を決める（似た項目を推測で選ばない） | [Task 0 の前提の結果](#task-0-premises) の A3 | PITFALLS.md |
+| 2026-12-21 | H | 防げた | 実測の期待は、設計に書いた外部の挙動（ファイルを開く時期・書く時期）から導き、設計と食い違わないかを確認してから書く | [plan の期待の誤り](#task-0-step4) | PITFALLS.md |
+| 2026-12-21 | D | 一部 | 外部のプログラムが出力のファイルを書き直す方法（中身を消す時期）をソースで確認し、再実行の途中で読んだときの扱いを決める | [ソースで確認したこと](#task-0-source) | PITFALLS.md |
