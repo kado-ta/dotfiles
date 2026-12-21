@@ -496,11 +496,11 @@ git commit  # feat(KAD-253): check the installed branch check in check-local
 **ファイル（Files）:**
 - 変える（Modify）: `claude/README.md`、`.claude/rules/CLAUDE_CONFIG.md`、`claude/skills/security-plan/PITFALLS.md`、`docs/work/20261221_KAD-253_git-ref-guard/`（design・plan・test-report）
 
-- [ ] **Step 1: 変える識別子を grep する**
+- [x] **Step 1: 変える識別子を grep する**
 
 実行（Run）: `git grep -n -i -E 'claude-git|cc-git|GIT_CONFIG_SYSTEM|wrapper-source|claude-wrappers'`。期待する結果（Expected）: 出た文書のうち、ラッパーの一覧を持つもの（「インストール元を取り出す」の 1 文目、違いが出たときの表の前の文）を、このタスクで直す。ほかに直すものがあれば、変えるファイルの表に追加する。
 
-- [ ] **Step 2: `claude/README.md` に `claude-git` のセクションを書く**
+- [x] **Step 2: `claude/README.md` に `claude-git` のセクションを書く**
 
 アンカーは `claude-git`・`claude-git-install`・`claude-git-update`・`claude-git-uninstall`。中身は次のとおり。
 
@@ -521,19 +521,19 @@ git commit  # feat(KAD-253): check the installed branch check in check-local
 - 削除: [戻す手順](#rollback-steps) の 2 と同じ順。`env.GIT_CONFIG_SYSTEM` を削除した PR を pull し、すべてのセッションを閉じた後に限る。
 - 「インストール元を取り出す」の 1 文目と手順 3 に `claude-git` を追加する。違いが出たときの表の前の文（`/usr/local/libexec/` の下のファイルに `install it again` と出たとき）に `/usr/local/etc/claude-git/gitconfig` を追加する。ブランチの検査は `/usr/local/libexec/` の下にあるので、今の文に含まれる。表の 3 行目に `claude-git-update` の手順を追加する。
 
-- [ ] **Step 3: `.claude/rules/CLAUDE_CONFIG.md` に `claude-git` のセクションを書く**
+- [x] **Step 3: `.claude/rules/CLAUDE_CONFIG.md` に `claude-git` のセクションを書く**
 
 設計の理由（`GIT_CONFIG_SYSTEM` を使う理由、設定による登録、root の所有、include を持たないこと、C6・C7、N1、導入の順序）を短く書き、[design.md](design.md) と Linear の KAD-253 を指す。PR 2 を取り込むまで、この層が効かないことも書く。ブランチの検査が、すべてのリポジトリで ref の更新のまとまりごとに 3 回起動し、Claude が起動する git の `commit`・`rebase` などが遅くなることも、Task 1 の Step 6 で計った値と一緒に書く。
 
-- [ ] **Step 4: 落とし穴の候補を PITFALLS.md に戻す**
+- [x] **Step 4: 落とし穴の候補を PITFALLS.md に戻す**
 
 test-report の [落とし穴の候補](test-report.md#pitfall-candidates) のうち、戻し先が PITFALLS.md の行を、security-plan のセクション 6 の手順で戻す。項目の数の上限（`SECURITY_PLAN_PITFALL_LIMIT`）を `check-repo.py` で確認する。
 
-- [ ] **Step 5: 検査をすべて動かす**
+- [x] **Step 5: 検査をすべて動かす**
 
 実行（Run）: CLAUDE.md の規約の、設定ファイル・シェルスクリプト・Markdown の検査（`check-repo.py`・`test-check-repo.py`・shellcheck・`actionlint`・`zizmor --offline .`）と、Task 1〜3 のテスト。期待する結果（Expected）: すべて通る。
 
-- [ ] **Step 6: コミットする**
+- [x] **Step 6: コミットする**
 
 ```bash
 git add claude/README.md .claude/rules/CLAUDE_CONFIG.md claude/skills/security-plan/PITFALLS.md docs/work/20261221_KAD-253_git-ref-guard

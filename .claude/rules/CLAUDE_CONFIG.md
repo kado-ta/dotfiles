@@ -50,6 +50,33 @@ push のレビュー（依頼 `{"push": …}`）では、cc-crit が承認の記
 
 手順は [claude/README.md](../../claude/README.md#cc-tf-check) にある。設計は [design](../../docs/work/20261217_KAD-233_tf-check-wrapper/design.md) と [plan](../../docs/work/20261217_KAD-233_tf-check-wrapper/plan.md) を参照する。この守りの外に残る経路と、受容したリスクは、Linear の KAD-233 に記録している。
 
+<a name="claude-git"></a>
+
+## Claude が起動する git のブランチの検査（claude-git）
+
+ブランチの検査（`claude/bin/cc-git-branch-check.sh` を `/usr/local/libexec/claude-git/` にインストールしたもの）は、保護するブランチ（main・master・staging）に、どのネットワーク上のリモート追跡ブランチからもたどれないコミットが入る更新を、git が ref を更新する直前にブロックする。Claude 用の git の設定（`claude/bin/cc-git.gitconfig` を `/usr/local/etc/claude-git/gitconfig` にインストールしたもの）が、ブランチの検査を git の reference-transaction の hooks として登録する。コマンドの文字列を読む今のフック（`hooks/protect-main-branch.sh`）は、1 つ目の層として変えずに残し、2 つのファイルとユーザー設定の `env.GIT_CONFIG_SYSTEM` を合わせた仕組み（以下、この層）を 2 つ目の層にする。手順は [claude/README.md](../../claude/README.md#claude-git) にある。
+
+- 効き始め: ユーザー設定の `env.GIT_CONFIG_SYSTEM` は、両方の Mac にインストールした後に、別の PR（Linear の KAD-253 の 2 つ目の PR）で追加する。その PR を取り込むまで、Claude が起動する git は Claude 用の git の設定を読まないので、この層は効かない。
+- `GIT_CONFIG_SYSTEM` を使う理由: ユーザー設定の `env` で渡すので、この層は Claude が起動する git にだけ効き、人間が起動する git の設定は変わらない。`GIT_CONFIG_GLOBAL` は、指すファイルがないと、git が `~/.gitconfig` も XDG の設定も読まなくなるので採らなかった。`GIT_CONFIG_SYSTEM` は、指すファイルがなくても、git が全体の設定とリポジトリの設定を普段どおり読む。代わりに、git は普段のシステムの設定を読まなくなるので、Claude 用の git の設定に、Homebrew の git のシステムの設定のキー（`credential.helper`）を直接書く。
+- 設定による登録: `core.hooksPath` ではなく、設定の `hook.claude-protected-branches.*` で登録する。各リポジトリの `.git/hooks` と、リポジトリの設定の `core.hooksPath`（husky など）の git の hooks がそのまま動き、リポジトリの設定の `core.hooksPath` があってもブランチの検査が動くためである。設定による登録には、git 2.54.0 以上が要る。登録するコマンドは `/bin/bash -p <パス>` の形にする。ファイルの実行ビットに頼らず、親の環境の `BASH_ENV` のファイルと export された関数を読ませないためである。
+- root の所有: Claude Code は設定の `env` の値の `~` を展開せず、2 台の Mac はホームのパスが違うので、2 つのファイルは、ホームの外の同じ絶対パスに置く。sandbox からも Edit・Write のツールからも書き換えられないよう、インストール先を root の所有にする。人間は、ラッパーと同じく、GitHub の main から取り出したファイルをインストールする。`bin/check-local.py` は、インストールしたファイルの中身・所有者・権限を照合する。照合がすべて一致したときだけ、`bin/check-local.py` は、決まった場所の git でブランチの検査を 1 回動かす。
+- include を持たない: Claude 用の git の設定は、ほかのファイルを include しない。include すると、ユーザーの権限で書けるファイルの値を、Claude が起動する git と、sandbox の外のフックが起動する git が新しく読み、登録にも影響しうるためである。全体の設定とリポジトリの設定でのわざとの上書きは、下の N1 として扱う。
+- 起動する git のコマンド（設計書の [C6](../../docs/work/20261221_KAD-253_git-ref-guard/design.md#c6)・[C7](../../docs/work/20261221_KAD-253_git-ref-guard/design.md#c7)）: ブランチの検査は、作業ツリーと index を調べる git のコマンドを起動しない。index を調べる git は、リポジトリの設定の `core.fsmonitor` のコマンドを起動するので、ブランチの検査が sandbox の外で動いたときに、sandbox から書けるリポジトリの設定のコマンドが、sandbox の外で動く経路になるためである。[cc-safe-pr](#cc-safe-pr) のラッパーが index を読まないのも、同じ理由である。ブランチの検査は、git が渡すカレントディレクトリと環境のまま git を起動し、自分でリポジトリを探さない。起動する git には、足りないオブジェクトを取得させず、置き換えの ref と grafts のファイルを使わせない。`git config` には環境変数 `GIT_CONFIG` を外して渡す。ブランチの検査は、リポジトリの設定の値を比べるだけにし、シェルで評価しない。
+- わざとの上書き（設計書の [N1](../../docs/work/20261221_KAD-253_git-ref-guard/design.md#n1)）: この層は誤操作を防ぐ仕組みで、設定と環境変数でのわざとの上書きと、リモート追跡ブランチのわざとの書き換えは防がない。テストが自分の環境を分離するために、システムの設定を読ませなくした git でも、この層は効かない。`bin/.gitconfig` に `hook` のセクションがないことは、2 つ目の PR で `check-repo.py` が確認する。
+- 導入の順序: Claude 用の git の設定があってブランチの検査がないと、Claude 用の git の設定を読む git の ref の更新が、作業ブランチでもすべて失敗する。Claude 用の git の設定がないと、`env.GIT_CONFIG_SYSTEM` があっても、この層は黙って効かず、git は普段のシステムの設定も読まない。そのため、PR を 2 つに分ける。1 つ目の PR は、2 つのファイル・テスト・手順・`bin/check-local.py` の項目を追加し、ユーザー設定を変えない。人間は、両方の Mac で、ブランチの検査を先に、Claude 用の git の設定を後にインストールし、`mise run local:check` で確認する。その後、2 つ目の PR が `env.GIT_CONFIG_SYSTEM` を追加する。戻すときは、`env.GIT_CONFIG_SYSTEM` を先に削除し、すべてのセッションを閉じてから、人間が Claude 用の git の設定、ブランチの検査の順に削除する。
+- 費用: ブランチの検査は、ブロックの対象のリポジトリ（ネットワーク上のリモート追跡ブランチを持ち、作業ツリーのあるリポジトリ）かによらず、Claude が起動する git のすべてのリポジトリで、ref の更新のまとまりごとに 3 回起動する。そのため、Claude が起動する git の `commit`・`rebase` など、ref を更新する操作が遅くなる。人間は、この費用を受容した。登録を実行権限のあるスクリプトのパスにして費用を減らす案は、ファイルの権限と登録の形を変えるので採らなかった。次の表は、2026-12-21 に Claude が sandbox の中で計測した値である。ブランチの検査を登録したテスト用の設定を使い、ブロックの対象の一時リポジトリの作業ブランチで操作した。どの値も 1 回ずつの計測で、ばらつきと区別していない。
+
+  | 操作 | git | ブランチの検査を登録した設定 | `GIT_CONFIG_SYSTEM=/dev/null` |
+  | --- | --- | --- | --- |
+  | `git commit --allow-empty` を 30 回 | Homebrew の 2.56.1 | 5.50 秒。1 回あたり 0.18 秒 | 0.66 秒 |
+  | `git commit --allow-empty` を 30 回 | Apple の 2.54.0 | 5.92 秒。1 回あたり 0.20 秒 | 0.93 秒 |
+  | 50 コミットの `git rebase --force-rebase main` | Homebrew の 2.56.1 | 25.6 秒 | 0.37 秒 |
+  | 50 コミットの `git rebase --force-rebase main` | Apple の 2.54.0 | 25.8 秒 | 0.44 秒 |
+
+  同じ日に、Claude がこのリポジトリのテストを、テスト用の設定を有効にしないときとするときで 1 回ずつ動かすと、git を多く使うテストの時間が延びた。`test-cc-safe-push.py` は 19 秒から 53 秒に、`test-cc-safe-pr.py` は 27 秒から 47 秒に、`test-cc-crit.py` は 180 秒から 255 秒になった。git は Homebrew の 2.56.1 である。
+
+計測の記録は、test-report の [Task 1 の実測](../../docs/work/20261221_KAD-253_git-ref-guard/test-report.md#task-1) の Step 6 と、[Task 2 の実測](../../docs/work/20261221_KAD-253_git-ref-guard/test-report.md#task-2) にある。設計は [design](../../docs/work/20261221_KAD-253_git-ref-guard/design.md) と [plan](../../docs/work/20261221_KAD-253_git-ref-guard/plan.md) を参照する。この層で扱わない経路と、受容したリスクは、Linear の KAD-253 に記録している。
+
 <a name="playwright-mcp"></a>
 
 ## Playwright MCP
