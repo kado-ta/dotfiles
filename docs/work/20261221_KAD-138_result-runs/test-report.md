@@ -385,7 +385,19 @@ Codex に直した後のコードをもう一度見せるかは、人間に提�
 - 日付: 2026-12-21。範囲は、起点のコミット `5d7ab3e` から `ac5124e` までの差分。
 - 方法: Claude Code の組み込みの `/security-review` の手順で、Claude は、新しいサブエージェントに、差分と CLAUDE_CONFIG.md の codex-handoff のセクションを読ませた。報告の基準は、重さが High か Medium で、確信度が 0.8 以上の指摘である。
 - 結果: 基準を満たす指摘はなかった。そのため、誤検知を除くサブエージェントは動かしていない。サブエージェントが確認した範囲は、貼るコマンドの `-o` と目印の削除の引用と書き先、結果のファイルの読み方と表示のエスケープ、sandbox から書ける state が選べる範囲、Codex の記録の読み方、判定の入力、Claude に見せる情報の種類である。
-- サブエージェントは、確信度の不足で 2 件を除いた。1 件は [C21](#codex-review-2) と同じ種類である。もう 1 件は、この作業の前からある種類で、実測していない。
+- サブエージェントは、確信度の不足で 2 件を除いた。1 件は [C21](#codex-review-2) と同じ種類である。もう 1 件は、この作業の前からある種類で、実測していない。人間は、この 1 件を Linear に記録することを選び、Claude は KAD-42 にコメントで記録した。
+
+<a name="merge-and-branch-review"></a>
+
+## main の取り込みと Crit のブランチの差分のレビュー
+
+- 日付: 2026-12-21。
+- main の取り込み: 人間が通常のターミナルで main を取得し、`--no-commit` でこのブランチにマージした。Claude は、`claude/skills/security-plan/PITFALLS.md` の衝突（4 か所）を解き、マージのコミット `ca62493`（main の `2df8b39` まで）を作った。
+  - 衝突した行は、main の行に、このブランチが行末の根拠の前に追記した文を足した。
+  - 根拠は 1 項目 3 つまでにし、一覧の先頭（古いもの）から削った。main の側の削り方と同じである。
+  - 項目は 50 個のままである。
+- 取り込みの後の確認: `check-repo.py` は終了コード 0、`test-check-repo.py` は 399 件 OK、`test-codex-handoff.py` は 240 件 OK、shellcheck・actionlint は終了コード 0、zizmor は「No findings to report」だった。
+- Crit のブランチの差分のレビュー: Claude は、design の D20・D21 を確認するよう人間に伝えてから、マージの後の差分を開いた。人間は、コメントなしで承認した（`approved: true`）。
 
 <a name="pitfall-candidates"></a>
 

@@ -14,7 +14,7 @@ created: 2026-12-21
 
 **使うもの（Tech Stack）:** Python 3.9（`/usr/bin/python3 -I`）、unittest、zsh、Codex 0.179.0。
 
-**根拠（Spec）:** [design.md](design.md)。人間が 2026-12-21 に Crit で承認した。D16〜D18 は、その後の plan の challenge を受けて Claude が追加し、人間が同じ日にこの plan と一緒に Crit で承認した。Task 0 の実測の後に、D13・D18 を直し、D19 を追加した。人間は、この plan と一緒に Crit で確認する。
+**根拠（Spec）:** [design.md](design.md)。人間が 2026-12-21 に Crit で承認した。D16〜D18 は、その後の plan の challenge を受けて Claude が追加し、人間が同じ日にこの plan と一緒に Crit で承認した。Task 0 の実測の後に、D13・D18 を直し、D19 を追加した。人間は、2026-12-21 に、この plan と一緒に Crit で確認した。
 
 <a name="related"></a>
 
