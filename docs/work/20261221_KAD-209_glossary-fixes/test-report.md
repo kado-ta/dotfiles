@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-21
 ---
 
@@ -54,3 +54,19 @@ Task 1 の Step 4 で、Claude は、用語集を変えた後の作業ツリー�
 | `zizmor --offline .` | 終了コード 0。「No findings to report.」 |
 
 Task 2 の Step 1 で、Claude は、用語集のコミット（`a4777d9`）の後に、plan とテスト記録を書き終えた作業ツリーで、同じ 5 つの検査をもう一度 1 つずつ実行した。5 つとも終了コード 0 だった。`check-repo.py` は 37 項目がすべて PASS、`test-check-repo.py` は 399 件のテストがすべて OK、`zizmor` は「No findings to report.」だった。
+
+<a name="after-merge"></a>
+
+## マージの後
+
+2026-12-21 に、人間が PR 347 をマージした。マージコミットは `2df8b39` である。クローズアウトの時点の Claude Code のバージョンは、`claude --version` の結果で `2.1.353 (Claude Code)` だった。
+
+plan の「sandbox・フック・権限が関係する手順」が決めたマージの後の手順は、人間がそれぞれの Mac の通常のターミナルで `git -C ~/dotfiles pull` を実行することだけである。Claude が行うマージの後の手順はない。
+
+| 番号 | 手順 | 主体 | 結果 |
+| --- | --- | --- | --- |
+| 1 | この Mac で `git -C ~/dotfiles pull` を実行する | 人間 | 人間の答えは「済んだ（エラーなし）」だった |
+
+人間が pull した後の `~/dotfiles` は、`main` ブランチで、HEAD は `2df8b39` だった。Claude は、この値を、作業ツリーで実行した `git worktree list --porcelain` の最初の項目から読んだ。HEAD は、PR 347 のマージコミットそのものである。
+
+ほかの Mac の手順も pull だけなので、Claude は後続のタスクに切り出さなかった。用語集は、`setup.sh` が `~` の下にリンクを張るファイルではないので、pull で効く。
