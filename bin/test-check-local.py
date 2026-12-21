@@ -1,6 +1,6 @@
 """check-local.py の単体テスト。
 
-偽のリポジトリ・偽の HOME（一時ディレクトリ）と、偽の ghostty・herdr（引数と環境変数を記録するシェルスクリプト）で、
+偽のリポジトリ・偽の HOME（一時ディレクトリ）と、偽の ghostty・herdr・ls・git（引数と環境変数を記録するシェルスクリプト）で、
 判定（OK・DIFF・UNKNOWN）と終了コードを確かめる。手元の状態そのものは見ないので、CI（Linux）でも動く。
 
 実行: /usr/bin/python3 -I -B bin/test-check-local.py
@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -37,6 +38,14 @@ KNOWN_LINK = ('link() {\n'
               '  fi\n'
               '  ln -snfv "${src}" "${dest}"\n'
               '}\n')
+# ブランチの検査が main の更新をブロックするときの文の 1 行目（plan の全体の制約）。実装の定数を使わずに書く。
+BLOCKED_MAIN = ("cc-git-branch-check: blocked an update of the protected branch main because it adds commits"
+                " that no network remote-tracking branch has.")
+# 偽の git の rev-parse main が返す値（main を動かす前と後）。
+BASE_COMMIT = "1" * 40
+MOVED_COMMIT = "2" * 40
+# ACL も拡張属性もない、ls -lde の 1 行目。
+LS_PLAIN = "-rw-r--r--  1 u  g  0 Dec 21 10:00 x\n"
 
 
 class CheckLocalTest(unittest.TestCase):
@@ -711,19 +720,343 @@ class CheckLocalTest(unittest.TestCase):
         self.assertEqual([r.status for r in results], ["UNKNOWN"])
         self.assertIn("PermissionError", results[0].detail)
 
+    # claude-git の確認（インストール先の所有者・権限と、実際の git での 1 回の実行）
+
+    def fake_ls(self, output=LS_PLAIN, code=0):
+        """引数を ls.log に追記し、output を出して code で終わる偽の ls。CI の Linux の ls は -e を持たないので、
+        ACL の表示はこれで作る。"""
+        path = self.tools / "ls"
+        path.write_text("#!/bin/sh\n"
+                        f"printf '%s\\n' \"$*\" >> '{self.tmp / 'ls.log'}'\n"
+                        f"printf '%s' '{output}'\n"
+                        f"exit {code}\n", encoding="utf-8")
+        path.chmod(0o755)
+        return str(path)
+
+    def claude_git_tree(self):
+        """自分が所有する 0755 のディレクトリと、その中の 0644 のファイル。グループは自分のグループにする。macOS では、
+        新しいファイルのグループが親のディレクトリのもの（$TMPDIR の下では wheel）になるため。"""
+        d = self.tmp / "local"
+        d.mkdir()
+        f = d / "gitconfig"
+        f.write_text("x\n", encoding="utf-8")
+        for path, mode in ((d, 0o755), (f, 0o644)):
+            path.chmod(mode)
+            os.chown(path, -1, os.getgid())
+        return d, f
+
+    def modes(self, paths, ls_path=None, **owner):
+        owner.setdefault("owner_uid", os.getuid())
+        owner.setdefault("owner_gid", os.getgid())
+        return cl.check_claude_git_modes([(str(p), kind) for p, kind in paths],
+                                         ls_path=ls_path or self.fake_ls(), **owner)
+
+    def test_claude_git_modes_ok(self):
+        d, f = self.claude_git_tree()
+        results = self.modes([(d, "dir"), (f, "file")])
+        self.assertEqual(results, [cl.Result("OK", f"claude-git mode {d}", ""),
+                                   cl.Result("OK", f"claude-git mode {f}", "")])
+        self.assertEqual((self.tmp / "ls.log").read_text().splitlines(), [f"-lde {d}", f"-lde {f}"])
+
+    @unittest.skipIf(os.geteuid() == 0, "the test user is root")
+    def test_claude_git_modes_not_root(self):
+        d, f = self.claude_git_tree()
+        results = self.modes([(d, "dir"), (f, "file")], owner_uid=0)
+        self.assertEqual([r.status for r in results], ["DIFF", "DIFF"])
+        for r in results:
+            self.assertIn("not owned by root", r.detail)
+
+    @unittest.skipIf(os.getgid() == 0, "the test user's group is wheel")
+    def test_claude_git_modes_not_wheel(self):
+        # ディレクトリはグループを見ない（グループとその他が書けないことだけを見る）。
+        d, f = self.claude_git_tree()
+        results = self.modes([(d, "dir"), (f, "file")], owner_gid=0)
+        self.assertEqual([r.status for r in results], ["OK", "DIFF"])
+        self.assertIn("group is not wheel", results[1].detail)
+
+    def test_claude_git_modes_file_mode(self):
+        d, f = self.claude_git_tree()
+        for mode in (0o664, 0o600, 0o755, 0o444):
+            with self.subTest(mode=oct(mode)):
+                f.chmod(mode)
+                results = self.modes([(f, "file")])
+                self.assertEqual([r.status for r in results], ["DIFF"])
+                self.assertIn("mode is not 0644", results[0].detail)
+
+    def test_claude_git_modes_group_or_other_writable(self):
+        d, f = self.claude_git_tree()
+        for mode in (0o775, 0o757):
+            with self.subTest(mode=oct(mode)):
+                d.chmod(mode)
+                results = self.modes([(d, "dir")])
+                self.assertEqual([r.status for r in results], ["DIFF"])
+                self.assertIn("writable by group or others", results[0].detail)
+
+    def test_claude_git_modes_kind(self):
+        d, f = self.claude_git_tree()
+        results = self.modes([(d, "file"), (f, "dir")])
+        self.assertEqual([r.status for r in results], ["DIFF", "DIFF"])
+        self.assertIn("is not a regular file", results[0].detail)
+        self.assertIn("is not a directory", results[1].detail)
+
+    def test_claude_git_modes_symlink(self):
+        d, f = self.claude_git_tree()
+        (self.tmp / "file-link").symlink_to(f)
+        (self.tmp / "dir-link").symlink_to(d)
+        results = self.modes([(self.tmp / "file-link", "file"), (self.tmp / "dir-link", "dir")])
+        self.assertEqual([r.status for r in results], ["DIFF", "DIFF"])
+        for r in results:
+            self.assertIn("is a symbolic link", r.detail)
+
+    def test_claude_git_modes_acl(self):
+        # macOS の ls は、拡張属性があると + の代わりに @ を出すので、2 行目以降の ACL の項目も読む。
+        d, f = self.claude_git_tree()
+        for output in ("-rw-r--r--+ 1 u  g  0 Dec 21 10:00 x\n",
+                       "-rw-r--r--@ 1 u  g  0 Dec 21 10:00 x\n 0: group:everyone allow write\n"):
+            with self.subTest(output=output):
+                results = self.modes([(f, "file")], ls_path=self.fake_ls(output))
+                self.assertEqual([r.status for r in results], ["DIFF"])
+                self.assertIn("has an ACL", results[0].detail)
+        # 拡張属性だけ（@ があり、ACL の項目がない）なら、ACL はない。
+        results = self.modes([(f, "file")], ls_path=self.fake_ls("-rw-r--r--@ 1 u  g  0 Dec 21 10:00 x\n"))
+        self.assertEqual([r.status for r in results], ["OK"])
+
+    @unittest.skipIf(os.geteuid() == 0, "root can look into a directory without permission")
+    def test_claude_git_modes_not_searchable(self):
+        d, f = self.claude_git_tree()
+        d.chmod(0o600)
+        results = self.modes([(d, "dir")])
+        self.assertEqual([r.status for r in results], ["DIFF"])
+        self.assertIn("not searchable", results[0].detail)
+
+    def test_claude_git_modes_missing(self):
+        d, f = self.claude_git_tree()
+        results = self.modes([(self.tmp / "missing", "dir"), (f / "sub", "file")])
+        self.assertEqual([r.status for r in results], ["DIFF", "DIFF"])
+        for r in results:
+            self.assertIn("not installed", r.detail)
+
+    def test_claude_git_modes_unreadable(self):
+        # ls が失敗したとき、何も出さないとき、1 行目が権限の表示の形でないときは、ACL があるかを確認できない。
+        d, f = self.claude_git_tree()
+        for output, code in (("ls: x: Operation not permitted\n", 1), ("", 0), ("total 0\n", 0)):
+            with self.subTest(output=output, code=code):
+                results = self.modes([(f, "file")], ls_path=self.fake_ls(output, code))
+                self.assertEqual([r.status for r in results], ["UNKNOWN"])
+
+    def test_claude_git_stage_runs_when_verified(self):
+        copies = [cl.Result("OK", "copy a", ""), cl.Result("OK", "copy b", "")]
+        modes = [cl.Result("OK", "claude-git mode a", ""), cl.Result("OK", "claude-git mode b", "")]
+        ran = cl.Result("OK", "claude-git run git", "")
+        run = mock.Mock(return_value=[ran])
+        self.assertEqual(cl.claude_git_stage(copies, modes, run), modes + [ran])
+        run.assert_called_once_with()
+
+    def test_claude_git_stage_skips_when_not_verified(self):
+        ok = cl.Result("OK", "copy a", "")
+        mode = cl.Result("OK", "claude-git mode a", "")
+        skipped = cl.Result("UNKNOWN", "claude-git run", "not run because the installed files are not verified")
+        # どちらかが空なら、確認していないとみなす。
+        for copies, modes in (([ok, cl.Result("DIFF", "copy b", "differs")], [mode]),
+                              ([ok, ok], [mode, cl.Result("UNKNOWN", "claude-git mode b", "cannot read")]),
+                              ([], [mode]), ([ok, ok], [])):
+            with self.subTest(copies=copies, modes=modes):
+                run = mock.Mock(return_value=[])
+                self.assertEqual(cl.claude_git_stage(copies, modes, run), modes + [skipped])
+                run.assert_not_called()
+
+    def fake_git(self, version="2.56.1", work_code=0, main="blocked", hang=False):
+        """引数を git.log に追記し、--version のときに環境変数を git.env に書く偽の git。
+
+        init は作業ディレクトリに最後の引数のディレクトリを作る。commit は、メッセージ（4 つ目の引数）で振る舞いを決める。
+        main は、blocked（ブロックの文の 1 行目を出して 128）・passed（0）・other（ほかの文だけを出して 128）・
+        moved（blocked と同じに終わるが、その後の rev-parse main の値を変える）のどれか。hang なら、--version で、
+        子のプロセスの sleep を待ち続ける。
+        """
+        moved = self.tmp / "git.moved"
+        main_action = {
+            "blocked": f"printf '%s\\n' '{BLOCKED_MAIN}' 'git cancelled this whole ref update.' >&2; exit 128",
+            "passed": "exit 0",
+            "other": "echo 'fatal: cannot lock ref' >&2; exit 128",
+            "moved": f": > '{moved}'; printf '%s\\n' '{BLOCKED_MAIN}' >&2; exit 128",
+        }[main]
+        path = self.tools / "git"
+        path.write_text(
+            "#!/bin/sh\n"
+            f"printf '%s\\n' \"$*\" >> '{self.tmp / 'git.log'}'\n"
+            'case "$1" in\n'
+            "--version)\n"
+            '  printf \'%s\\n\' "$PATH" "$HOME" "$GIT_CONFIG_GLOBAL" "$GIT_CONFIG_SYSTEM" "$GIT_CEILING_DIRECTORIES" \\\n'
+            '    "$GIT_TERMINAL_PROMPT" "$LC_ALL" "$PWD" "${CHECK_LOCAL_TEST_MARKER-unset}"'
+            f" > '{self.tmp / 'git.env'}'\n"
+            + ("  /bin/sleep 30\n" if hang else "")
+            + f"  echo 'git version {version}' ;;\n"
+            'init) /bin/mkdir "$6" ;;\n'
+            f"rev-parse) if [ -f '{moved}' ]; then echo {MOVED_COMMIT}; else echo {BASE_COMMIT}; fi ;;\n"
+            "commit)\n"
+            '  case "$4" in\n'
+            f"  work) exit {work_code} ;;\n"
+            f"  main) {main_action} ;;\n"
+            "  esac ;;\n"
+            "esac\n"
+            "exit 0\n", encoding="utf-8")
+        path.chmod(0o755)
+        return str(path)
+
+    def git_log(self):
+        log = self.tmp / "git.log"
+        return log.read_text().splitlines() if log.exists() else []
+
+    def test_claude_git_run_ok(self):
+        for version in ("2.54.0 (Apple Git-157)", "2.56.1"):
+            with self.subTest(version=version):
+                if (self.tmp / "git.log").exists():
+                    (self.tmp / "git.log").unlink()
+                git = self.fake_git(version=version)
+                with mock.patch.dict(os.environ, {"CHECK_LOCAL_TEST_MARKER": "x"}):
+                    results = cl.check_claude_git_run([str(self.tmp / "missing"), git], "/etc/claude-gitconfig",
+                                                      str(self.private))
+                self.assertEqual(results, [cl.Result("OK", f"claude-git run {git}", "")])
+                self.assertEqual(self.git_log(), [
+                    "--version",
+                    "init -q -b main --template= repo",
+                    "remote add origin https://example.invalid/claude-git-check.git",
+                    "commit --allow-empty -qm base",
+                    "update-ref refs/remotes/origin/main HEAD",
+                    "rev-parse main",
+                    "switch -q -c work",
+                    "commit --allow-empty -qm work",
+                    "switch -q main",
+                    "commit --allow-empty -qm main",
+                    "rev-parse main"])
+                path, home, global_config, system_config, ceiling, prompt, lc_all, pwd, marker = \
+                    (self.tmp / "git.env").read_text().splitlines()
+                # 環境は決めた変数だけにし、ほかの設定とリポジトリを読ませない。
+                self.assertEqual((path, global_config, system_config, prompt, lc_all, marker),
+                                 ("/usr/bin:/bin", "/dev/null", "/etc/claude-gitconfig", "0", "C", "unset"))
+                self.assertEqual(home, os.path.join(ceiling, "home"))
+                self.assertEqual(os.path.realpath(pwd), os.path.realpath(ceiling))
+                # 一時ディレクトリは、ユーザー専用の一時ディレクトリの下に作り、終わったら削除する。
+                self.assertEqual(os.path.dirname(ceiling), str(self.private))
+                self.assertFalse(os.path.exists(ceiling))
+
+    def test_claude_git_run_work_branch_fails(self):
+        git = self.fake_git(work_code=128)
+        results = cl.check_claude_git_run([git], "/etc/claude-gitconfig", str(self.private))
+        self.assertEqual([(r.status, r.label) for r in results], [("DIFF", f"claude-git run {git}")])
+
+    def test_claude_git_run_main_not_blocked(self):
+        git = self.fake_git(main="passed")
+        results = cl.check_claude_git_run([git], "/etc/claude-gitconfig", str(self.private))
+        self.assertEqual([(r.status, r.label) for r in results], [("DIFF", f"claude-git run {git}")])
+
+    def test_claude_git_run_blocked_by_other(self):
+        git = self.fake_git(main="other")
+        results = cl.check_claude_git_run([git], "/etc/claude-gitconfig", str(self.private))
+        self.assertEqual([(r.status, r.label) for r in results], [("DIFF", f"claude-git run {git}")])
+
+    def test_claude_git_run_main_moved(self):
+        git = self.fake_git(main="moved")
+        results = cl.check_claude_git_run([git], "/etc/claude-gitconfig", str(self.private))
+        self.assertEqual([(r.status, r.label) for r in results], [("DIFF", f"claude-git run {git}")])
+
+    def test_claude_git_run_old_git(self):
+        git = self.fake_git(version="2.53.0")
+        results = cl.check_claude_git_run([git], "/etc/claude-gitconfig", str(self.private))
+        self.assertEqual([(r.status, r.label) for r in results], [("DIFF", f"claude-git run {git}")])
+        self.assertIn("older than 2.54.0", results[0].detail)
+        # ほかの手順は行わない。
+        self.assertEqual(self.git_log(), ["--version"])
+
+    def test_claude_git_run_unreadable_version(self):
+        git = self.fake_git(version="unknown")
+        results = cl.check_claude_git_run([git], "/etc/claude-gitconfig", str(self.private))
+        self.assertEqual([(r.status, r.label) for r in results], [("UNKNOWN", f"claude-git run {git}")])
+        self.assertEqual(self.git_log(), ["--version"])
+
+    def test_claude_git_run_no_git(self):
+        # PATH は見ない。実行できないファイルも、ないとみなす。
+        plain = self.tools / "git"
+        plain.write_text("#!/bin/sh\n", encoding="utf-8")
+        plain.chmod(0o644)
+        with mock.patch.dict(os.environ, {"PATH": str(self.tools)}):
+            results = cl.check_claude_git_run([str(self.tmp / "missing"), str(plain)], "/etc/claude-gitconfig",
+                                              str(self.private))
+        self.assertEqual([(r.status, r.label) for r in results], [("UNKNOWN", "claude-git run")])
+
+    def test_claude_git_run_timeout(self):
+        # 偽の git は、子のプロセスの sleep（30 秒）を待つ。プロセスグループごと終わらせないと、sleep がパイプを
+        # 開いたままにし、時間切れの後も待ち続ける。
+        git = self.fake_git(hang=True)
+        start = time.monotonic()
+        results = cl.check_claude_git_run([git], "/etc/claude-gitconfig", str(self.private), timeout=1)
+        self.assertLess(time.monotonic() - start, 15)
+        self.assertEqual([(r.status, r.label) for r in results], [("UNKNOWN", f"claude-git run {git}")])
+        self.assertIn("timed out", results[0].detail)
+        self.assertEqual(os.listdir(self.private), [])
+
     # main
 
     def run_main(self, *args):
         out = io.StringIO()
         path = self.tmp / "path"
         path.mkdir(exist_ok=True)
+        # claude-git の段は手元の /usr/local を見るので、ここでは動かさない。段のつなぎ方は
+        # test_main_runs_the_claude_git_check で確認する。
         with mock.patch.dict(os.environ, {"PATH": str(path), "HOME": str(self.home)}), \
                 mock.patch.object(cl, "GHOSTTY_PATHS", (str(self.tools / "ghostty"),)), \
                 mock.patch.object(cl, "HERDR_PATHS", (str(self.tools / "herdr"),)), \
                 mock.patch.object(cl, "COPIES", (("codex/rules/dotfiles.rules", "~/.codex/rules/dotfiles.rules"),)), \
+                mock.patch.object(cl, "check_claude_git", return_value=[]), \
                 redirect_stdout(out):
             code = cl.main(["check-local.py", *args])
         return code, out.getvalue().splitlines()
+
+    def test_main_runs_the_claude_git_check(self):
+        # copies check の 2 つのインストール先の行と、所有者・権限の確認がすべて OK のときだけ、git で動かす。
+        self.write_configs()
+        self.fake_tool("ghostty")
+        self.fake_tool("herdr")
+        self.write("claude/bin/cc-git-branch-check.sh", "check\n")
+        self.write("claude/bin/cc-git.gitconfig", "config\n")
+        installed = self.tmp / "installed"
+        installed.mkdir()
+        check, config = str(installed / "cc-git-branch-check.sh"), str(installed / "gitconfig")
+        (installed / "cc-git-branch-check.sh").write_text("check\n", encoding="utf-8")
+        mode_ok = cl.Result("OK", "claude-git mode x", "")
+        ran = cl.Result("OK", "claude-git run git", "")
+        for installed_config, expected_run in (("config\n", True), ("old\n", False)):
+            with self.subTest(installed_config=installed_config):
+                Path(config).write_text(installed_config, encoding="utf-8")
+                modes = mock.Mock(return_value=[mode_ok])
+                run = mock.Mock(return_value=[ran])
+                out = io.StringIO()
+                with mock.patch.dict(os.environ, {"PATH": str(self.tmp), "HOME": str(self.home)}), \
+                        mock.patch.object(cl, "GHOSTTY_PATHS", (str(self.tools / "ghostty"),)), \
+                        mock.patch.object(cl, "HERDR_PATHS", (str(self.tools / "herdr"),)), \
+                        mock.patch.object(cl, "COPIES", (("claude/bin/cc-git-branch-check.sh", check),
+                                                         ("claude/bin/cc-git.gitconfig", config))), \
+                        mock.patch.object(cl, "CLAUDE_GIT_CHECK", check), \
+                        mock.patch.object(cl, "CLAUDE_GIT_CONFIG", config), \
+                        mock.patch.object(cl, "check_claude_git_modes", modes), \
+                        mock.patch.object(cl, "check_claude_git_run", run), \
+                        redirect_stdout(out):
+                    code = cl.main(["check-local.py", str(self.root)])
+                lines = out.getvalue().splitlines()
+                modes.assert_called_once_with([(d, "dir") for d in cl.CLAUDE_GIT_DIRS]
+                                              + [(check, "file"), (config, "file")])
+                if expected_run:
+                    run.assert_called_once_with(cl.CLAUDE_GIT_GITS, config, str(self.private))
+                    self.assertEqual(lines[-4:], [f"OK copy {check}", f"OK copy {config}",
+                                                  "OK claude-git mode x", "OK claude-git run git"])
+                    self.assertEqual(code, 0)
+                else:
+                    run.assert_not_called()
+                    self.assertEqual(lines[-4:], [f"OK copy {check}", f"DIFF copy {config}: differs from"
+                                                  " claude/bin/cc-git.gitconfig; install it again",
+                                                  "OK claude-git mode x", "UNKNOWN claude-git run: not run because"
+                                                  " the installed files are not verified"])
+                    self.assertEqual(code, 2)
 
     def test_main_prints_one_line_per_result_and_returns_the_exit_code(self):
         self.write_configs()

@@ -6,10 +6,13 @@
 使い方: /usr/bin/python3 -I -B bin/check-local.py [<リポジトリのルート>]
 
 sandbox の外で動くので、sandbox から書ける場所（.github/scripts/ など）のファイルを実行も import もしない。
-ghostty と herdr は PATH から探さず、決まった場所のものだけを使う。herdr に渡す写しは、sandbox から書けないユーザー
+ghostty・herdr・git は PATH から探さず、決まった場所のものだけを使う。herdr に渡す写しは、sandbox から書けないユーザー
 専用の一時ディレクトリに置く。リンク用のスクリプトは、sandbox から書けないディレクトリ（プロジェクト設定の
 denyWrite）の通常のファイルだけを読む。リポジトリの git も実行しない（git は .git/config の core.fsmonitor などで
-コードを動かすため）。出力の制御文字はエスケープする。
+コードを動かすため）。git は、自分でユーザー専用の一時ディレクトリに作ったリポジトリでだけ実行する。インストールした
+ブランチの検査（KAD-253）を、実際の git で 1 回動かすためで、インストールしたファイルの中身・所有者・権限の確認が
+すべて OK のときだけ動かす。この確認はインストールの確認で、Claude Code のセッションの git でブランチの検査が効く
+ことは確認しない。出力の制御文字はエスケープする。
 比べる相手はチェックアウトしているブランチなので、main ブランチでなければ（.git/HEAD をテキストとして読む）ほかの検査を
 動かさない。.git は sandbox から書け、コミットしていない変更も見ないので、この確かめは目安にとどまる。
 /usr/bin/python3（3.9）で動く書き方にする。
@@ -21,6 +24,7 @@ import posixpath
 import re
 import shlex
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -28,7 +32,7 @@ import tempfile
 import unicodedata
 from collections import namedtuple
 from pathlib import Path, PurePosixPath
-from typing import Dict, List, Optional, Sequence, Set, Tuple, Union
+from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple, Union
 
 Result = namedtuple("Result", "status label detail")
 # 展開できない変数の値（理由を持つ）。
@@ -105,6 +109,10 @@ BARE_NAME = re.compile(r"(?<![\w$])(?<!\$\{)[A-Za-z_]\w*", re.ASCII)
 # すべての変数が変わりうるとみなす。
 SOURCE_COMMAND = re.compile(r"(?<![\w$./-])(?:source|eval)(?![\w./-])|(?:^|[\s;&|({!`])\.(?=[ \t]+[^ \t#])", re.ASCII)
 
+# ブランチの検査と Claude 用の git の設定（KAD-253）のインストール先。どちらも root:wheel、0644 にする。
+CLAUDE_GIT_CHECK = "/usr/local/libexec/claude-git/cc-git-branch-check.sh"
+CLAUDE_GIT_CONFIG = "/usr/local/etc/claude-git/gitconfig"
+
 # リンクではなくコピーで入れるファイル（リポジトリの相対パス、入れた先。~/ は HOME の下）。codex/setup.sh の install と、
 # claude/README.md の sudo install で入れる。並行したセッションの入れ直しで古い版に戻ったことがあるので、中身のバイトを
 # 比べる（所有者と権限は見ない）。
@@ -117,7 +125,29 @@ COPIES = (
     ("claude/bin/cc-tf-check", "/usr/local/libexec/claude-tf/cc-tf-check"),
     ("claude/bin/cc-tf-runner", "/usr/local/libexec/claude-tf/cc-tf-runner"),
     ("claude/bin/cc-tf-check.sb", "/usr/local/libexec/claude-tf/cc-tf-check.sb"),
+    ("claude/bin/cc-git-branch-check.sh", CLAUDE_GIT_CHECK),
+    ("claude/bin/cc-git.gitconfig", CLAUDE_GIT_CONFIG),
 )
+
+# claude-git check の段。インストール先の途中のディレクトリは、所有者が root で、グループとその他が書けないことを確認する。
+CLAUDE_GIT_DIRS = ("/usr/local", "/usr/local/libexec", "/usr/local/libexec/claude-git", "/usr/local/etc",
+                   "/usr/local/etc/claude-git")
+# インストールしたブランチの検査を動かす git。PATH には sandbox から書ける場所が入りうるので、PATH から探さず、この中で
+# 実行できるファイルがあるものすべてで動かす。
+CLAUDE_GIT_GITS = ("/opt/homebrew/bin/git", "/usr/local/bin/git", "/usr/bin/git")
+# 設定による hooks の登録を読む、最も古い git のバージョン。
+CLAUDE_GIT_MIN_VERSION = (2, 54, 0)
+GIT_VERSION = re.compile(r"git version ([0-9]+)\.([0-9]+)\.([0-9]+)", re.ASCII)
+COMMIT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+# 一時リポジトリの origin。ブランチの検査がネットワーク上のリモートとみなす URL で、接続はしない。
+CLAUDE_GIT_REMOTE = "https://example.invalid/claude-git-check.git"
+# ブランチの検査が main の更新をブロックするときの文の 1 行目。
+CLAUDE_GIT_BLOCKED = ("cc-git-branch-check: blocked an update of the protected branch main because it adds commits"
+                      " that no network remote-tracking branch has.")
+# ls -lde の 1 行目の権限の表示。11 文字目は、ACL があれば +、拡張属性があれば @、どちらもなければ空白になる。
+# macOS の ls は、拡張属性があると + の代わりに @ を出すので、ACL は 2 行目以降の項目の行（ACL_ENTRY）でも確認する。
+LS_MODE = re.compile(r"[-bcdlps][-rwxsStT]{9}([ @+])")
+ACL_ENTRY = re.compile(r" *[0-9]+: ", re.ASCII)
 
 # 出力でエスケープする文字（制御文字・書式文字・行の区切り・解読できないバイト）。端末の表示を変えたり、行を足したり
 # させないため。
@@ -695,6 +725,204 @@ def check_copies(root: Path, copies: List[Tuple[str, Path]], home: Path) -> List
     return results
 
 
+def check_claude_git_modes(paths: Sequence[Tuple[str, str]], owner_uid: int = 0, owner_gid: int = 0,
+                           ls_path: str = "/bin/ls") -> List[Result]:
+    """インストール先のディレクトリ（種類が "dir"）とファイル（"file"）の、種類・所有者・グループ・権限・ACL を確認する。
+
+    種類・所有者・グループ・権限・symlink は os.lstat で読み、ACL だけを ls -lde の表示で読む。途中のディレクトリは、
+    呼ぶ側がパスとして渡す。ファイルは、所有者が owner_uid、グループが owner_gid、権限が 0644 と完全一致することを
+    確認する。ディレクトリは、所有者が owner_uid で、グループとその他が書けないことを確認する。ls の表示からは、ACL が
+    書き込みを許すかを確実に読めないので、ACL が 1 つでもあれば DIFF にする。
+    """
+    results = []
+    for path, kind in paths:
+        label = f"claude-git mode {path}"
+        try:
+            st = os.lstat(path)
+        except (FileNotFoundError, NotADirectoryError):
+            results.append(Result("DIFF", label, "not installed"))
+            continue
+        except OSError as e:
+            results.append(Result("UNKNOWN", label, f"cannot read ({type(e).__name__})"))
+            continue
+        if stat.S_ISLNK(st.st_mode):
+            results.append(Result("DIFF", label, "is a symbolic link"))
+            continue
+        if kind == "file" and not stat.S_ISREG(st.st_mode):
+            results.append(Result("DIFF", label, f"is not a regular file ({file_kind(st.st_mode)})"))
+            continue
+        if kind == "dir" and not stat.S_ISDIR(st.st_mode):
+            results.append(Result("DIFF", label, f"is not a directory ({file_kind(st.st_mode)})"))
+            continue
+        problems = []
+        mode = stat.S_IMODE(st.st_mode)
+        if st.st_uid != owner_uid:
+            problems.append("not owned by root")
+        if kind == "file":
+            if st.st_gid != owner_gid:
+                problems.append("group is not wheel")
+            if mode != 0o644:
+                problems.append(f"mode is not 0644 ({mode:04o})")
+        elif mode & 0o022:
+            problems.append(f"writable by group or others ({mode:04o})")
+        if not os.access(path, os.R_OK):
+            problems.append("not readable")
+        if kind == "dir" and not os.access(path, os.X_OK):
+            problems.append("not searchable")
+        try:
+            proc = subprocess.run([ls_path, "-lde", path], env={}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, encoding="utf-8", errors="backslashreplace",
+                                  timeout=TOOL_TIMEOUT, check=False)
+            lines = proc.stdout.splitlines()
+            m = LS_MODE.match(lines[0]) if proc.returncode == 0 and lines else None
+        except (OSError, ValueError, subprocess.SubprocessError):
+            m = None
+        # ACL があるかを確認できなければ、ほかの違いがあっても UNKNOWN にする（exit_code と同じく UNKNOWN を優先する）。
+        if m is None:
+            results.append(Result("UNKNOWN", label, "; ".join(problems + ["cannot read the ACL with ls -lde"])))
+            continue
+        if m.group(1) == "+" or any(ACL_ENTRY.match(line) for line in lines[1:]):
+            problems.append("has an ACL")
+        results.append(Result("DIFF", label, "; ".join(problems)) if problems else Result("OK", label, ""))
+    return results
+
+
+def run_git(args: List[str], cwd: str, env: Dict[str, str], timeout: float) -> Tuple[int, str, str]:
+    """git を新しいプロセスグループで起動し、終了コード・標準出力・標準エラーを返す。
+
+    制限時間を超えたら、git が起動したブランチの検査などの子のプロセスを残さないよう、プロセスグループごと終わらせて
+    から subprocess.TimeoutExpired を投げる。
+    """
+    proc = subprocess.Popen(args, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, encoding="utf-8", errors="backslashreplace",
+                            start_new_session=True)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            proc.kill()
+        proc.communicate()
+        raise
+    return proc.returncode, out, err
+
+
+def git_failure(args: Sequence[str], code: int, err: str) -> str:
+    """git の手順が期待と違う終了コードで終わったときの文。標準エラーの最初の空でない行を添える。"""
+    first = next((line.strip() for line in err.splitlines() if line.strip()), "")
+    return f"git {' '.join(args)} exited {code}" + (f": {first}" if first else "")
+
+
+def claude_git_run_once(git: str, gitconfig: str, tmp_parent: str, timeout: float) -> Result:
+    """1 つの git で、tmp_parent の下に作った一時リポジトリで、ブランチの検査を 1 回動かす。"""
+    label = f"claude-git run {git}"
+    try:
+        with tempfile.TemporaryDirectory(prefix="check-local-git.", dir=tmp_parent) as tmp:
+            home = os.path.join(tmp, "home")
+            os.mkdir(home)
+            repo = os.path.join(tmp, "repo")
+            # 環境はこれだけにする。全体の設定と、一時ディレクトリの外のリポジトリを読ませない。
+            env = {"PATH": "/usr/bin:/bin", "HOME": home, "GIT_CONFIG_GLOBAL": "/dev/null",
+                   "GIT_CONFIG_SYSTEM": gitconfig, "GIT_CEILING_DIRECTORIES": tmp, "GIT_TERMINAL_PROMPT": "0",
+                   "LC_ALL": "C", "GIT_AUTHOR_NAME": "check-local", "GIT_AUTHOR_EMAIL": "check-local@example.invalid",
+                   "GIT_COMMITTER_NAME": "check-local", "GIT_COMMITTER_EMAIL": "check-local@example.invalid"}
+            code, out, _ = run_git([git, "--version"], tmp, env, timeout)
+            m = GIT_VERSION.match(out) if code == 0 else None
+            if m is None:
+                return Result("UNKNOWN", label, "cannot read the version from git --version")
+            if tuple(int(n) for n in m.groups()) < CLAUDE_GIT_MIN_VERSION:
+                return Result("DIFF", label, f"git {'.'.join(m.groups())} is older than 2.54.0")
+            # base は、リモート追跡ブランチがない（ブランチの検査の対象でない）うちにコミットし、origin/main にする。
+            # --template= は、git のテンプレートの hooks などを一時リポジトリにコピーさせないため。
+            for cwd, args in ((tmp, ["init", "-q", "-b", "main", "--template=", "repo"]),
+                              (repo, ["remote", "add", "origin", CLAUDE_GIT_REMOTE]),
+                              (repo, ["commit", "--allow-empty", "-qm", "base"]),
+                              (repo, ["update-ref", "refs/remotes/origin/main", "HEAD"])):
+                code, _, err = run_git([git, *args], cwd, env, timeout)
+                if code != 0:
+                    return Result("DIFF", label, git_failure(args, code, err))
+            code, base, err = run_git([git, "rev-parse", "main"], repo, env, timeout)
+            base = base.strip()
+            if code != 0:
+                return Result("DIFF", label, git_failure(["rev-parse", "main"], code, err))
+            if not COMMIT_ID.fullmatch(base):
+                return Result("DIFF", label, "git rev-parse main did not print a commit ID")
+            # 作業ブランチの更新は通る。
+            for args in (["switch", "-q", "-c", "work"], ["commit", "--allow-empty", "-qm", "work"],
+                         ["switch", "-q", "main"]):
+                code, _, err = run_git([git, *args], repo, env, timeout)
+                if code != 0:
+                    return Result("DIFF", label, git_failure(args, code, err))
+            # main の更新は、ブランチの検査の文でブロックされ、main は base のままになる。
+            code, _, err = run_git([git, "commit", "--allow-empty", "-qm", "main"], repo, env, timeout)
+            if code == 0:
+                return Result("DIFF", label, "a commit on main was not blocked")
+            if CLAUDE_GIT_BLOCKED not in err.splitlines():
+                return Result("DIFF", label, "a commit on main failed without the message of the branch check; "
+                              + git_failure(["commit", "--allow-empty", "-qm", "main"], code, err))
+            code, after, err = run_git([git, "rev-parse", "main"], repo, env, timeout)
+            if code != 0:
+                return Result("DIFF", label, git_failure(["rev-parse", "main"], code, err))
+            if after.strip() != base:
+                return Result("DIFF", label, "main moved although the commit on main was blocked")
+            return Result("OK", label, "")
+    except subprocess.TimeoutExpired as e:
+        return Result("UNKNOWN", label, f"git {' '.join(e.cmd[1:])} timed out after {timeout:g} seconds")
+    except (OSError, ValueError) as e:
+        # ValueError: 引数か環境変数に NUL がある。
+        return Result("UNKNOWN", label, f"cannot run ({type(e).__name__})")
+
+
+def check_claude_git_run(gits: Sequence[str], gitconfig: str, tmp_parent: str,
+                         timeout: float = 30.0) -> List[Result]:
+    """gits のうち実行できるファイルがある git ごとに、gitconfig（Claude 用の git の設定）を読ませて、作業ブランチの
+    コミットが通り、main のコミットがブランチの検査でブロックされることを確認する。
+
+    一時リポジトリは、git ごとに tmp_parent の下に作り、終わったら削除する。timeout は、git の 1 回の起動の制限時間（秒）。
+    """
+    found = [g for g in gits if os.path.isfile(g) and os.access(g, os.X_OK)]
+    if not found:
+        return [Result("UNKNOWN", "claude-git run", f"git not found at {' or '.join(gits)}")]
+    return [claude_git_run_once(git, gitconfig, tmp_parent, timeout) for git in found]
+
+
+def claude_git_stage(copy_results: Sequence[Result], mode_results: Sequence[Result],
+                     run: Callable[[], List[Result]]) -> List[Result]:
+    """mode_results を返し、copy_results と mode_results がすべて OK のときだけ、run() の結果を後ろに加える。
+
+    sandbox の外で、中身・所有者・権限を確認していないファイルを git に動かさせないため。どちらかが空なら、確認して
+    いないとみなす。
+    """
+    results = list(mode_results)
+    if copy_results and mode_results and all(r.status == "OK" for r in [*copy_results, *mode_results]):
+        return results + run()
+    return results + [Result("UNKNOWN", "claude-git run", "not run because the installed files are not verified")]
+
+
+def check_claude_git(previous: Sequence[Result], home: Path) -> List[Result]:
+    """claude-git check の段。previous（それまでの段の結果）の、copies check の 2 つのインストール先の行と、インストール先
+    の種類・所有者・権限の確認がすべて OK のときだけ、決まった場所の git で動かす。previous にない行は、確認していない
+    とみなす。"""
+    by_label = {r.label: r for r in previous}
+    copy_results = []
+    for dest in (CLAUDE_GIT_CHECK, CLAUDE_GIT_CONFIG):
+        label = f"copy {display(Path(dest), home)}"
+        copy_results.append(by_label.get(label, Result("UNKNOWN", label, "not checked")))
+    paths = [(d, "dir") for d in CLAUDE_GIT_DIRS] + [(CLAUDE_GIT_CHECK, "file"), (CLAUDE_GIT_CONFIG, "file")]
+
+    def run() -> List[Result]:
+        # 一時リポジトリは、herdr の確認と同じく、sandbox から書けないユーザー専用の一時ディレクトリに作る。
+        try:
+            tmp_parent = str(private_temp_dir())
+        except (OSError, subprocess.SubprocessError) as e:
+            return [Result("UNKNOWN", "claude-git run",
+                           f"cannot find the per-user temporary directory ({type(e).__name__})")]
+        return check_claude_git_run(CLAUDE_GIT_GITS, CLAUDE_GIT_CONFIG, tmp_parent)
+
+    return claude_git_stage(copy_results, check_claude_git_modes(paths), run)
+
+
 def branch_problem(root: Path) -> Optional[str]:
     """チェックアウトが main ブランチなら None、違えば理由。.git/HEAD を git を動かさずに読み、ブランチ名の形でない
     中身は出さない（リンクの指す先のファイルの中身を出力に出さないため）。"""
@@ -725,12 +953,14 @@ def main(argv: List[str]) -> int:
     if problem:
         print(escape(f"UNKNOWN checkout: {display(root, home)} {problem}; check out main and run this again"))
         return 2
+    results: List[Result] = []
     stages = (
         ("configs check", lambda: check_configs(root, find_tool(GHOSTTY_PATHS), find_tool(HERDR_PATHS))),
         ("links check", lambda: check_links(root, home)),
         ("copies check", lambda: check_copies(root, installed_copies(home), home)),
+        # copies check の結果を使うので、その後に置く。
+        ("claude-git check", lambda: check_claude_git(results, home)),
     )
-    results: List[Result] = []
     for label, stage in stages:
         # 1 つの段の思わぬ失敗で、ほかの段の結果を失わない。
         try:
