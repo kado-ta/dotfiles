@@ -45,6 +45,7 @@ W2 = ("warning: Codex record groups that identify no run: {} (the run count may 
 W3 = ("warning: Codex record groups that may still be being written: {0} (the run count may be too low by up to {0}; "
       "if they still identify no run 5 minutes after their last change, prepare stops)")
 L1 = "limit: Codex record groups that identify no run: {}, so the run count ({}) may be too low."
+W5 = "warning: Codex runs on this branch with an unreadable start time, left out of both sections: {}"
 SHA_A = "a1" * 20
 SHA_B = "b2" * 20
 # write_session の agent の既定（final と同じ値にする）を表す印。
@@ -721,6 +722,24 @@ class ResultTest(Base):
         self.assertIn("SHORT-FRACTION-MSG", out.stdout)
         self.assertNotIn("UNKNOWN-TIME-MSG", out.stdout)  # 時刻が読めない回は、prepare の後の回とみなさない
         self.assertIn("codex runs on this branch: 2 of 5", out.stdout)
+        # T18: どちらのセクションにも出さなかった時刻の読めない回の数を、警告の行に出す。
+        self.assertIn(W5.format(1) + "\n", out.stderr)
+
+    def test_result_shows_unknown_times_without_a_handoff(self):
+        # state がなければ、時刻の読めない回もほかの回のセクションに出すので、W5 は出さない。
+        self.write_session("not a time", "UNKNOWN-TIME-MSG")
+        out = self.result()
+        self.assertIn("UNKNOWN-TIME-MSG", other_runs(out.stdout))
+        self.assertNotIn("unreadable start time", out.stderr)
+
+    def test_result_orders_by_all_fraction_digits(self):
+        # T19: 小数秒のすべての桁で、UTC に直した時刻を比べる。EARLY は 10:00:00.1234561Z で、LATE より 0.8 マイクロ秒前。
+        self.write_session("2026-11-28T10:00:00.1234569Z", "LATE-MSG")
+        self.write_session("2026-11-28T11:00:00.1234561+01:00", "EARLY-MSG")
+        out = self.result()
+        self.assertIn("LATE-MSG", other_runs(out.stdout))
+        self.assertIn("EARLY-MSG", other_runs(out.stdout))
+        self.assertLess(out.stdout.index("EARLY-MSG"), out.stdout.index("LATE-MSG"))
 
     def test_result_orders_by_time_not_by_text(self):
         self.write_session("2026-11-28T02:00:00.000Z", "LATER-MSG")

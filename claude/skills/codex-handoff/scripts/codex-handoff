@@ -33,6 +33,7 @@ import sys
 import time
 import unicodedata
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 
 LIMIT = 5
@@ -318,6 +319,18 @@ def parse_time(text):
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
+def run_order(timestamp):
+    """回を並べるキー。小数秒のすべての桁で時刻を比べ（オフセットの違う時刻は同じ時点として比べる）、同じなら時刻の
+    文字列で比べる。parse_time は 7 桁目から切り捨てるので、秒までの時刻と、小数秒の全桁を分けて比べる。
+    読めない時刻は先頭に並べる。"""
+    value = parse_time(timestamp)
+    if value is None:
+        return EARLIEST, Decimal(0), timestamp
+    m = FRACTION.match(timestamp.replace("Z", "+00:00"))
+    fraction = Decimal("0." + m.group(2)) if m else Decimal(0)
+    return value.replace(microsecond=0), fraction, timestamp
+
+
 def warn_records(notes, hidden=0):
     """Codex の記録についての警告の行を、読めない行・分からない組（と記録のパス）・書きかけの組・途中まで解凍した記録・
     出さなかった時刻の読めない回（hidden）の順に、標準エラーに出す。数が 0 の行は出さない。"""
@@ -595,7 +608,7 @@ def load_runs(home, toplevel, branch, now_ns=None):
             run["merge_base"] = found.pop() if len(found) == 1 else "unknown"
         runs.append(run)
     # 文字列ではなく時刻で並べる（オフセットの違う時刻が混ざっても順序を保つ）。
-    runs.sort(key=lambda run: (parse_time(run["timestamp"]) or EARLIEST, run["timestamp"]))
+    runs.sort(key=lambda run: run_order(run["timestamp"]))
     notes["unknown_groups"], notes["unknown_paths"], notes["in_progress"] = record_groups(
         paths, known, home / "sessions", now_ns)
     return runs, notes
@@ -1213,12 +1226,15 @@ def cmd_result(ctx):
     if not shown:
         print(NO_OTHERS)
     print(f"codex runs on this branch: {len(runs)} of {LIMIT}")
+    # どちらのセクションにも出さなかった、時刻の読めない回の数（since がなければ、すべての回を出すので 0）。
+    listed = judged | {id(run) for run in shown}
+    hidden = sum(1 for run in runs if id(run) not in listed and parse_time(run["timestamp"]) is None)
     # 警告は標準出力の後に出す。標準出力と標準エラーを 1 つにまとめて読む呼び出し元（Claude Code の Bash ツール）で、
     # 最初の行を nonce: か no current handoff: に保ち、本文の行の途中に警告を挟まないため。
     sys.stdout.flush()
     if state_warning is not None:
         print(state_warning, file=sys.stderr)
-    warn_records(notes)
+    warn_records(notes, hidden)
     return 0
 
 
