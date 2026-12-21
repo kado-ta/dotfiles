@@ -10,6 +10,7 @@ import io
 import json
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
@@ -865,13 +866,15 @@ class CheckLocalTest(unittest.TestCase):
                 self.assertEqual(cl.claude_git_stage(copies, modes, run), modes + [skipped])
                 run.assert_not_called()
 
-    def fake_git(self, version="2.56.1", work_code=0, main="blocked", hang=False):
+    def fake_git(self, version="2.56.1", version_code=0, work_code=0, main="blocked", hang=False):
         """引数を git.log に追記し、--version のときに環境変数を git.env に書く偽の git。
 
+        起動のたびに、引数と、環境の GIT_CONFIG_COUNT・GIT_CONFIG_KEY_<n>・GIT_CONFIG_VALUE_<n> で渡された設定を、
+        git.config.log に「引数: キー=値 …」の形で追記する。--version は、version を出して version_code で終わる。
         init は作業ディレクトリに最後の引数のディレクトリを作る。commit は、メッセージ（4 つ目の引数）で振る舞いを決める。
         main は、blocked（ブロックの文の 1 行目を出して 128）・passed（0）・other（ほかの文だけを出して 128）・
         moved（blocked と同じに終わるが、その後の rev-parse main の値を変える）のどれか。hang なら、--version で、
-        子のプロセスの sleep を待ち続ける。
+        子のプロセスの sleep を起動してその pid を sleep.pid に書き、sleep を待ち続ける。
         """
         moved = self.tmp / "git.moved"
         main_action = {
@@ -884,13 +887,18 @@ class CheckLocalTest(unittest.TestCase):
         path.write_text(
             "#!/bin/sh\n"
             f"printf '%s\\n' \"$*\" >> '{self.tmp / 'git.log'}'\n"
+            'n="${GIT_CONFIG_COUNT:-0}"; i=0; pairs=""\n'
+            'while [ "$i" -lt "$n" ]; do\n'
+            '  eval "pairs=\\"\\$pairs \\$GIT_CONFIG_KEY_$i=\\$GIT_CONFIG_VALUE_$i\\""; i=$((i + 1))\n'
+            "done\n"
+            f"printf '%s:%s\\n' \"$*\" \"$pairs\" >> '{self.tmp / 'git.config.log'}'\n"
             'case "$1" in\n'
             "--version)\n"
             '  printf \'%s\\n\' "$PATH" "$HOME" "$GIT_CONFIG_GLOBAL" "$GIT_CONFIG_SYSTEM" "$GIT_CEILING_DIRECTORIES" \\\n'
             '    "$GIT_TERMINAL_PROMPT" "$LC_ALL" "$PWD" "${CHECK_LOCAL_TEST_MARKER-unset}"'
             f" > '{self.tmp / 'git.env'}'\n"
-            + ("  /bin/sleep 30\n" if hang else "")
-            + f"  echo 'git version {version}' ;;\n"
+            + (f"  /bin/sleep 30 &\n  echo $! > '{self.tmp / 'sleep.pid'}'\n  wait\n" if hang else "")
+            + f"  echo 'git version {version}'; exit {version_code} ;;\n"
             'init) /bin/mkdir "$6" ;;\n'
             f"rev-parse) if [ -f '{moved}' ]; then echo {MOVED_COMMIT}; else echo {BASE_COMMIT}; fi ;;\n"
             "commit)\n"
@@ -906,6 +914,25 @@ class CheckLocalTest(unittest.TestCase):
     def git_log(self):
         log = self.tmp / "git.log"
         return log.read_text().splitlines() if log.exists() else []
+
+    @staticmethod
+    def reap(proc):
+        """テストが communicate を差し替えたときに残りうる、偽の git のプロセスグループを終わらせ、git を回収して、
+        パイプを閉じる。"""
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        proc.wait()
+        for pipe in (proc.stdout, proc.stderr):
+            pipe.close()
+
+    def git_configs(self, command):
+        """git.config.log の、command で始まる起動ごとの、環境で渡された設定（キー=値 の集合）のリスト。"""
+        log = self.tmp / "git.config.log"
+        lines = log.read_text().splitlines() if log.exists() else []
+        return [set(pairs.split()) for args, pairs in (line.split(":", 1) for line in lines)
+                if args.split(" ")[0] == command]
 
     def test_claude_git_run_ok(self):
         for version in ("2.54.0 (Apple Git-157)", "2.56.1"):
@@ -969,10 +996,15 @@ class CheckLocalTest(unittest.TestCase):
         self.assertEqual(self.git_log(), ["--version"])
 
     def test_claude_git_run_unreadable_version(self):
-        git = self.fake_git(version="unknown")
-        results = cl.check_claude_git_run([git], "/etc/claude-gitconfig", str(self.private))
-        self.assertEqual([(r.status, r.label) for r in results], [("UNKNOWN", f"claude-git run {git}")])
-        self.assertEqual(self.git_log(), ["--version"])
+        # バージョンの形でない出力と、正しい形の出力でも 0 以外で終わったときは、バージョンを読めない。ほかの手順は行わない。
+        for version, code in (("unknown", 0), ("2.56.1", 1)):
+            with self.subTest(version=version, code=code):
+                if (self.tmp / "git.log").exists():
+                    (self.tmp / "git.log").unlink()
+                git = self.fake_git(version=version, version_code=code)
+                results = cl.check_claude_git_run([git], "/etc/claude-gitconfig", str(self.private))
+                self.assertEqual([(r.status, r.label) for r in results], [("UNKNOWN", f"claude-git run {git}")])
+                self.assertEqual(self.git_log(), ["--version"])
 
     def test_claude_git_run_no_git(self):
         # PATH は見ない。実行できないファイルも、ないとみなす。
@@ -993,6 +1025,62 @@ class CheckLocalTest(unittest.TestCase):
         self.assertLess(time.monotonic() - start, 15)
         self.assertEqual([(r.status, r.label) for r in results], [("UNKNOWN", f"claude-git run {git}")])
         self.assertIn("timed out", results[0].detail)
+        self.assertEqual(os.listdir(self.private), [])
+
+    def test_claude_git_run_turns_off_automatic_maintenance(self):
+        # 一時リポジトリの commit が、git の自動メンテナンス（別のセッションに移る子）を起動しないよう、自動メンテナンスと
+        # 自動の gc を止める設定を渡す。
+        git = self.fake_git()
+        results = cl.check_claude_git_run([git], "/etc/claude-gitconfig", str(self.private))
+        self.assertEqual([r.status for r in results], ["OK"])
+        commits = self.git_configs("commit")
+        self.assertEqual(len(commits), 3)
+        for configs in commits:
+            self.assertTrue({"maintenance.auto=false", "gc.auto=0"} <= configs, configs)
+
+    def test_claude_git_run_closes_the_pipes_when_the_killed_git_does_not_finish(self):
+        # kill の後も、パイプを開いたままのプロセス（別のセッションに移った子など）があると、communicate は戻らない。
+        # 短い制限時間で待ち、それでも戻らなければパイプを閉じて UNKNOWN にする。
+        git = self.fake_git(hang=True)
+        calls = []
+
+        def communicate(proc, input=None, timeout=None):
+            calls.append((proc, timeout))
+            raise subprocess.TimeoutExpired(proc.args, timeout)
+
+        with mock.patch.object(subprocess.Popen, "communicate", communicate), \
+                mock.patch.object(cl.os, "killpg", wraps=os.killpg) as killpg:
+            results = cl.check_claude_git_run([git], "/etc/claude-gitconfig", str(self.private), timeout=1)
+        proc = calls[0][0]
+        closed = (proc.stdout.closed, proc.stderr.closed)
+        self.reap(proc)
+        self.assertEqual([(r.status, r.label) for r in results], [("UNKNOWN", f"claude-git run {git}")])
+        self.assertIn("timed out", results[0].detail)
+        killpg.assert_called_once_with(proc.pid, signal.SIGKILL)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0][1], 1)
+        # kill の後の待ちにも、短い制限時間がある。
+        self.assertIsNotNone(calls[1][1])
+        self.assertLessEqual(calls[1][1], 5)
+        self.assertEqual(closed, (True, True))
+        self.assertEqual(os.listdir(self.private), [])
+
+    def test_claude_git_run_kills_the_process_group_before_an_interrupt_goes_up(self):
+        # 時間切れ以外の例外（Ctrl-C の KeyboardInterrupt など）でも、プロセスグループごと終わらせてから投げ直す。
+        git = self.fake_git(hang=True)
+        procs = []
+
+        def communicate(proc, input=None, timeout=None):
+            procs.append(proc)
+            raise KeyboardInterrupt
+
+        with mock.patch.object(subprocess.Popen, "communicate", communicate), \
+                mock.patch.object(cl.os, "killpg", wraps=os.killpg) as killpg:
+            with self.assertRaises(KeyboardInterrupt):
+                cl.check_claude_git_run([git], "/etc/claude-gitconfig", str(self.private))
+        self.reap(procs[0])
+        # 例外が上がる前に、kill している。
+        killpg.assert_called_once_with(procs[0].pid, signal.SIGKILL)
         self.assertEqual(os.listdir(self.private), [])
 
     # main

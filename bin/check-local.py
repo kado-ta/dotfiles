@@ -790,20 +790,27 @@ def check_claude_git_modes(paths: Sequence[Tuple[str, str]], owner_uid: int = 0,
 def run_git(args: List[str], cwd: str, env: Dict[str, str], timeout: float) -> Tuple[int, str, str]:
     """git を新しいプロセスグループで起動し、終了コード・標準出力・標準エラーを返す。
 
-    制限時間を超えたら、git が起動したブランチの検査などの子のプロセスを残さないよう、プロセスグループごと終わらせて
-    から subprocess.TimeoutExpired を投げる。
+    制限時間を超えたときと、ほかの例外（KeyboardInterrupt を含む）が起きたときは、git が起動したブランチの検査などの
+    子のプロセスを残さないよう、プロセスグループごと終わらせてから、その例外を投げ直す。制限時間を超えたときは、終わら
+    せた後に出力を短い制限時間（5 秒）で読み、それでも終わらなければパイプを閉じる。
     """
     proc = subprocess.Popen(args, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, encoding="utf-8", errors="backslashreplace",
                             start_new_session=True)
     try:
         out, err = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
+    except BaseException as e:
         try:
             os.killpg(proc.pid, signal.SIGKILL)
         except OSError:
             proc.kill()
-        proc.communicate()
+        if isinstance(e, subprocess.TimeoutExpired):
+            try:
+                proc.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                # プロセスグループの外（別のセッションに移った子など）に、パイプを開いたままのプロセスがある。
+                for pipe in (proc.stdout, proc.stderr):
+                    pipe.close()
         raise
     return proc.returncode, out, err
 
@@ -823,10 +830,15 @@ def claude_git_run_once(git: str, gitconfig: str, tmp_parent: str, timeout: floa
             os.mkdir(home)
             repo = os.path.join(tmp, "repo")
             # 環境はこれだけにする。全体の設定と、一時ディレクトリの外のリポジトリを読ませない。
+            # GIT_CONFIG_COUNT などで、自動メンテナンスと自動の gc を止める。commit が起動しうる
+            # git maintenance run --auto --detach の子は、別のセッションに移るので、プロセスグループの kill と時間切れの
+            # 扱いの外に残り、一時ディレクトリの削除と競合しうるため。
             env = {"PATH": "/usr/bin:/bin", "HOME": home, "GIT_CONFIG_GLOBAL": "/dev/null",
                    "GIT_CONFIG_SYSTEM": gitconfig, "GIT_CEILING_DIRECTORIES": tmp, "GIT_TERMINAL_PROMPT": "0",
                    "LC_ALL": "C", "GIT_AUTHOR_NAME": "check-local", "GIT_AUTHOR_EMAIL": "check-local@example.invalid",
-                   "GIT_COMMITTER_NAME": "check-local", "GIT_COMMITTER_EMAIL": "check-local@example.invalid"}
+                   "GIT_COMMITTER_NAME": "check-local", "GIT_COMMITTER_EMAIL": "check-local@example.invalid",
+                   "GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "maintenance.auto", "GIT_CONFIG_VALUE_0": "false",
+                   "GIT_CONFIG_KEY_1": "gc.auto", "GIT_CONFIG_VALUE_1": "0"}
             code, out, _ = run_git([git, "--version"], tmp, env, timeout)
             m = GIT_VERSION.match(out) if code == 0 else None
             if m is None:
