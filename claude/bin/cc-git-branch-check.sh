@@ -11,7 +11,7 @@
 # 起動する git は、ref・設定・オブジェクトだけを読むコマンドに限る（C6）。git の出力は変数に受け、
 # 終了コードが期待する値のときだけ使う。リポジトリの設定の値は比べるだけにし、eval しない。
 
-# バイト単位で照合する（ASCII 以外の名前の規則と、文字の範囲）
+# バイト単位で照合する（ASCII 以外の名前の規則と、文字の範囲と、ASCII だけを畳む nocasematch）
 LC_ALL=C
 NL=$'\n'
 
@@ -95,6 +95,12 @@ add_dests() {
       ^*) ;; # 否定の refspec は取り込み先を持たない
       *:*)
         dst=${spec#*:}
+        # ネットワーク上でないリモートの取り込み先に 0x21〜0x7E 以外のバイトがあれば、判定できない行と同じく数える。
+        # APFS は ASCII 以外の文字（長い s など）も畳むので、ASCII の大文字と小文字を区別しない照合では足りないため。
+        # 対象のリポジトリでなければ、7 行目の判定で通る
+        if [ "$1" = 0 ]; then
+          case $dst in *[!!-~]*) unknown=$((unknown + 1)) ;; esac
+        fi
         case $dst in
           *'*'*'*'*) block_unknown ;;
           *'*'*)
@@ -117,13 +123,16 @@ add_dests() {
 is_network_tracking() {
   local i=0 hit=1 m
   while [ $i -lt ${#d_net[@]} ]; do
+    # ネットワーク上でないリモートの取り込み先とは、ASCII の大文字と小文字を区別せずに照合する。APFS は
+    # 大文字と小文字だけが違う名前を同じファイルに書くため。ネットワーク上のリモートの取り込み先とは、
+    # 完全一致で照合する（ブロックする側に倒れる）。nocasematch は、この照合の間だけ有効にする
+    [ "${d_net[$i]}" = 1 ] || shopt -s nocasematch
     if [ "${d_wild[$i]}" = 1 ]; then
       case $1 in "${d_pre[$i]}"*"${d_suf[$i]}") m=1 ;; *) m=0 ;; esac
-    elif [ "$1" = "${d_pre[$i]}" ]; then
-      m=1
     else
-      m=0
+      case $1 in "${d_pre[$i]}") m=1 ;; *) m=0 ;; esac
     fi
+    shopt -u nocasematch
     if [ $m = 1 ]; then
       [ "${d_net[$i]}" = 1 ] || return 1
       hit=0
@@ -287,6 +296,9 @@ tracking=()
 for l in "${refs[@]}"; do
   rest=${l#* }
   [ -z "${rest#* }" ] || continue
+  # 0x21〜0x7E 以外のバイトを含む名前は、ネットワーク上のリモート追跡ブランチとみなさない。APFS は ASCII 以外の
+  # 文字も畳むので、ローカルのパスのリモートが書いた ref が、この名前で見えうるため
+  case ${rest%% *} in *[!!-~]*) continue ;; esac
   if is_network_tracking "${rest%% *}"; then tracking+=("${l%% *}"); fi
 done
 [ ${#tracking[@]} -gt 0 ] || exit 0

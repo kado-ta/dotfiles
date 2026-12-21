@@ -712,6 +712,63 @@ F1（plan との違い）: plan の Task 3 は、`check_claude_git_run` が一�
 | `actionlint` | 終了コード 0 |
 | `zizmor --offline .` | 終了コード 0。指摘なし |
 
+<a name="review-fixes"></a>
+
+## /review の指摘の修正
+
+2026-12-22 に、Claude（`/review` の指摘を直したサブエージェント）が、`/review --deep`（2026-12-21）の指摘のうち、人間が採ると決めたものを直した。作業は Claude の sandbox の中で行った。git は Homebrew の 2.56.1 と Apple の 2.54.0（Apple Git-157）、bash は `/bin/bash` の 3.2.57 で、`check-repo.py` は PATH の `python3` の 3.15.3 で動かした。
+
+<a name="review-fix-destinations"></a>
+
+### 取り込み先の照合の正規化
+
+指摘の種類は、取り込み先の照合の正規化の不足（CRITICAL）で、詳細は Linear の KAD-253 にある。Claude は、plan の Task 1 の Step 3 の「取り込み先の名前の正規化」に書いた 3 つの規則を、ブランチの検査（`claude/bin/cc-git-branch-check.sh`）に加えた。
+
+- 規則 1: ネットワーク上でないリモートの取り込み先とは、ASCII の大文字と小文字を区別せずに照合する。ネットワーク上のリモートの取り込み先とは、完全一致で照合する。
+- 規則 2: ネットワーク上でないリモートの取り込み先に 0x21〜0x7E 以外のバイトがあれば、判定できない行を 1 つ数える。
+- 規則 3: ref を列挙する git が出す名前に 0x21〜0x7E 以外のバイトがあれば、その ref をネットワーク上のリモート追跡ブランチとみなさない。
+
+Claude は、次の 8 件のテストを、ブランチの検査を変える前に `claude/hooks/tests/test-cc-git-branch-check.sh` に書いた。
+
+| テストの名前 | 確かめる規則 | 期待する結果 |
+| --- | --- | --- |
+| `local remote with another name` | 規則 1 の効きすぎの確認 | 通る |
+| `non-ASCII local destination outside target`（2 件） | 規則 2 の効きすぎの確認。対象のリポジトリでないリポジトリ | 通る |
+| `local destination differing only in case`（2 件） | 規則 1。ワイルドカードのある取り込み先とない取り込み先 | 保護するブランチ |
+| `network destination is case-sensitive` | 規則 1 のうち、ネットワーク上のリモートの取り込み先の照合 | 保護するブランチ |
+| `non-ASCII local destination` | 規則 2 | 判定できない |
+| `non-ASCII network remote name` | 規則 3 | 保護するブランチ |
+
+- 効きすぎの確認のうち、名前が大文字と小文字のほかでも違うローカルのパスのリモートがあるリポジトリで、ネットワーク上のリモート追跡ブランチへの早送りが通ることを確かめるテストは、既存のテストになかった。Claude は `local remote with another name` を追加した。
+- 状態は、準備の git の `update-ref` で直接作る。そのため、テストは、ファイルシステムが大文字と小文字を区別するかによらない。
+
+実装の前のテスト: 両方の git で `pass=106 fail=4 setup-fail=0` だった。FAIL したのは、`local destination differing only in case` の 2 件、`non-ASCII local destination`、`non-ASCII network remote name` で、どれも終了コード 0 で通った。ほかの 4 件は通った。この 4 件は、効きすぎの確認の 3 件と、変える前のブランチの検査も満たしていた規則（ネットワーク上のリモートの取り込み先の完全一致）を確かめる `network destination is case-sensitive` である。
+
+実装の後のテスト: 両方の git で `pass=110 fail=0 setup-fail=0` だった。
+
+改変版: Claude は、ブランチの検査の 1 か所を置き換えたコピーを `$TMPDIR` に置き、Homebrew の git でテストのスクリプトに渡した。どの改変版でも、下の表のテストが FAIL し、SETUP-FAIL は 0 件だった。
+
+| 改変版 | FAIL したテスト |
+| --- | --- |
+| 規則 1 を外す（`nocasematch` を有効にしない） | `local destination differing only in case` の 2 件 |
+| 規則 1 を、ネットワーク上のリモートの取り込み先の照合にも当てる | `network destination is case-sensitive` |
+| 規則 1 の照合の後に `nocasematch` を戻さない | `network destination is case-sensitive` |
+| 規則 2 を外す | `non-ASCII local destination` |
+| 規則 2 で、対象のリポジトリかを調べる前にブロックする | `non-ASCII local destination outside target` の 2 件 |
+| 規則 2 で、バイトを見ずに、ネットワーク上でないリモートのすべての取り込み先で判定できない行を数える | 20 件。`local remote with another name` と、ネットワーク上でないリモートを持つ否定テストの 19 件。19 件では、保護するブランチの文ではなく、判定できないときの文が出た |
+| 規則 3 を外す | `non-ASCII network remote name` |
+
+- `network destination is case-sensitive` には、ローカルのパスのリモート `loc` も置いた。`git remote` は名前の順に並べるので、`loc` の照合が `origin` の照合より先に行われる。`loc` を置かないと、このテストには `nocasematch` を有効にする照合がないので、`nocasematch` を戻さない改変版でも、このテストは通る。
+
+検査（この修正の後）:
+
+| コマンド | 結果 |
+| --- | --- |
+| `bash claude/hooks/tests/test-cc-git-branch-check.sh` | `pass=110 fail=0 setup-fail=0`（2.56.1） |
+| `GIT=/usr/bin/git bash claude/hooks/tests/test-cc-git-branch-check.sh` | `pass=110 fail=0 setup-fail=0`（2.54.0） |
+| `git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' \| xargs -0 shellcheck -S warning` | 終了コード 0。50 個のファイル |
+| `python3 -B .github/scripts/check-repo.py` | 終了コード 0。37 個の検査がすべて PASS |
+
 <a name="pitfall-candidates"></a>
 
 ## 落とし穴の候補

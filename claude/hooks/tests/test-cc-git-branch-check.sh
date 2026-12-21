@@ -658,6 +658,35 @@ t_non_ascii_outside_target() {
   expect_pass "$name" "$D/w" "refs/heads/日本語=$BASE" branch 日本語
 }
 
+# 名前が大文字と小文字のほかでも違うローカルのパスのリモートがあっても、ネットワーク上のリモート追跡ブランチの
+# 取り込み先とは照合しない
+t_other_local_remote() {
+  local name='local remote with another name'
+  newdir
+  mk_neg "$D/w" && sg -C "$D/w" remote add loc "$D/loc.git" && mk_local "$D/w" &&
+    sg -C "$D/w" update-ref refs/remotes/origin/main "$LOCAL" || { sf "$name"; return; }
+  expect_pass "$name" "$D/w" "refs/heads/main=$LOCAL" update-ref refs/heads/main refs/remotes/origin/main
+}
+
+# 対象のリポジトリでなければ、ローカルのパスのリモートの取り込み先に ASCII 以外の文字があっても通る。
+# ネットワーク上のリモートがないリポジトリと、ネットワーク上のリモート追跡ブランチがないリポジトリで確かめる
+t_non_ascii_destination_outside_target() {
+  local name='non-ASCII local destination outside target' w
+  newdir
+  w=$D/n
+  mk_repo "$w" && sg -C "$w" remote add loc "$D/loc.git" &&
+    sg -C "$w" config remote.loc.fetch "+refs/heads/*:refs/remotes/${LS}econd/*" ||
+    { sf "$name: no network remote"; return; }
+  expect_pass "$name: no network remote" "$w" "refs/heads/main^=$BASE" commit -q --allow-empty -m x
+  w=$D/t
+  mk_repo "$w" && sg -C "$w" remote add origin ssh://example.invalid/origin.git &&
+    sg -C "$w" remote add loc "$D/loc.git" &&
+    sg -C "$w" config remote.loc.fetch "+refs/heads/*:refs/remotes/${LS}econd/*" ||
+    { sf "$name: network remote without tracking branch"; return; }
+  expect_pass "$name: network remote without tracking branch" "$w" "refs/heads/main^=$BASE" \
+    commit -q --allow-empty -m x
+}
+
 # ---- 否定テスト（ブロックする）----
 
 t_commit_on_main() {
@@ -796,6 +825,45 @@ t_shared_destination() {
     update-ref refs/heads/main refs/remotes/origin/main
 }
 
+# ネットワーク上の origin と、大文字と小文字だけが違う名前のローカルのパスのリモート Origin がある。
+# 大文字と小文字を区別しない APFS では、Origin の取り込み先に書いた ref が refs/remotes/origin/ の下に見える。
+# その状態を update-ref で直接作るので、ファイルシステムが大文字と小文字を区別するかによらない
+t_case_folded_destination() {
+  local label spec name
+  for label in wildcard exact; do
+    spec='+refs/heads/*:refs/remotes/Origin/*'
+    [ "$label" = exact ] && spec='refs/heads/main:refs/remotes/Origin/main'
+    name="local destination differing only in case: $label"
+    newdir
+    mk_neg "$D/w" && sg -C "$D/w" remote add Origin "$D/loc.git" && sg -C "$D/w" config remote.Origin.fetch "$spec" &&
+      mk_local "$D/w" && sg -C "$D/w" update-ref refs/remotes/origin/main "$LOCAL" || { sf "$name"; continue; }
+    expect_block "$name" "$D/w" refs/heads/main "$(first_protected main)" update-ref refs/heads/main "$LOCAL"
+  done
+}
+
+# ネットワーク上のリモートの取り込み先は、大文字と小文字を区別して照合する（ブロックする側に倒れる）。
+# git remote は名前の順に並べるので、ローカルのパスのリモート loc の照合が origin の照合より先に行われる
+t_network_destination_case() {
+  local name='network destination is case-sensitive' w
+  newdir
+  w=$D/w
+  mk_repo "$w" && sg -C "$w" remote add origin ssh://example.invalid/origin.git && add_tracking "$w" second &&
+    sg -C "$w" remote add loc "$D/loc.git" && mk_local "$w" && sg -C "$w" update-ref refs/remotes/ORIGIN/main "$LOCAL" ||
+    { sf "$name"; return; }
+  expect_block "$name" "$w" refs/heads/main "$(first_protected main)" update-ref refs/heads/main "$LOCAL"
+}
+
+# ローカルのパスのリモートの取り込み先に、長い s を含む。APFS は長い s を s と同じ名前に畳むので、
+# その取り込み先に書いた ref が refs/remotes/second/ の下に見える。その状態を update-ref で直接作る
+t_non_ascii_local_destination() {
+  local name='non-ASCII local destination'
+  newdir
+  mk_neg "$D/w" && sg -C "$D/w" remote add loc "$D/loc.git" &&
+    sg -C "$D/w" config remote.loc.fetch "+refs/heads/*:refs/remotes/${LS}econd/*" && mk_local "$D/w" &&
+    sg -C "$D/w" update-ref refs/remotes/second/main "$LOCAL" || { sf "$name"; return; }
+  expect_block "$name" "$D/w" refs/heads/main "$FIRST_UNKNOWN" update-ref refs/heads/main "$LOCAL"
+}
+
 # block_via_remote <name> <remote> <url>: 対象のリポジトリにリモートを登録し、その追跡ブランチにだけある
 # コミットで main を進める更新がブロックされるか。REMOTE_SETUP が空でなければ、登録の後に git の引数として実行する
 REMOTE_SETUP=
@@ -825,6 +893,11 @@ t_url_forms() {
     ./example.invalid:x.git; do
     block_via_remote "URL forms outside the list: $url" u "$url"
   done
+}
+
+# 名前に ASCII 以外の文字を含むリモート追跡ブランチは、ネットワーク上のリモートの取り込み先でも信用しない
+t_non_ascii_network_remote() {
+  block_via_remote 'non-ASCII network remote name' "n$LS" ssh://example.invalid/n.git
 }
 
 t_global_only_remote() {
@@ -1050,6 +1123,8 @@ t_no_line_to_check
 t_malformed_outside_target
 t_non_ascii_deeper
 t_non_ascii_outside_target
+t_other_local_remote
+t_non_ascii_destination_outside_target
 
 t_commit_on_main
 t_master_and_staging
@@ -1065,7 +1140,11 @@ t_fetch_local_path
 t_refspec_outside_remotes
 t_pd1_outside_remotes
 t_shared_destination
+t_case_folded_destination
+t_network_destination_case
+t_non_ascii_local_destination
 t_url_forms
+t_non_ascii_network_remote
 t_global_only_remote
 t_rewrite_to_local
 t_same_transaction_local
