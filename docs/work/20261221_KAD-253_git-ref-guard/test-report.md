@@ -561,8 +561,9 @@ Step 1（フックの git のコマンド）:
 
 Step 2・3（既存のテスト）:
 
-- 有効にしないときと有効にするときで、同じ順に 1 回ずつ、順に実行した。有効にするときは `GIT_CONFIG_SYSTEM=$TMPDIR/claude-git-test.gitconfig` を付けた。
+- Claude は、下の表のテストのファイルを、この層を有効にしないときと有効にするときの 2 つの条件で、1 回ずつ実行した。Claude は、有効にしないときを先に実行した。どちらの条件でも、Claude は、ファイルを同じ順に、並行させずに 1 つずつ実行した。有効にするときは、Claude は `GIT_CONFIG_SYSTEM=$TMPDIR/claude-git-test.gitconfig` を付けた。
 - どのファイルも、終了コードは両方 0 で、FAIL と ERROR は 0 件だった。件数の違いはなかった。
+- 件数の列は、テストが実行したケースの数で、SKIP したケースを含まない。件数の後の「SKIP 1」は、テストが、ケースのまとまりを 1 つ SKIP したことを示す。
 
 | テストのファイル | 件数（有効にしない） | 件数（有効にする） | 違い | 時間（有効にしない） | 時間（有効にする） |
 | --- | --- | --- | --- | --- | --- |
@@ -589,9 +590,9 @@ Step 2・3（既存のテスト）:
 | `bin/test-check-local.py` | 51 | 51 | なし | 7 秒 | 7 秒 |
 | `.github/scripts/test-check-repo.py` | 399 | 399 | なし | 320 秒 | 351 秒 |
 
-- 実行時間は、有効にするときのほうが長いファイルがあった。差が大きいのは `test-cc-safe-push.py`（19 秒から 53 秒）、`test-cc-safe-pr.py`（27 秒から 47 秒）、`test-cc-crit.py`（180 秒から 255 秒）である。1 回ずつの実行なので、ばらつきと区別していない。
+- 実行時間は、有効にするときのほうが長いファイルがあった。差が大きいのは `test-cc-safe-push.py`（19 秒から 53 秒）、`test-cc-safe-pr.py`（27 秒から 47 秒）、`test-cc-crit.py`（180 秒から 255 秒）である。`.github/scripts/test-check-repo.py` も、320 秒から 351 秒に延びた。1 回ずつの実行なので、ばらつきと区別していない。
 - SKIP は、どちらの条件でも同じ 4 ファイルで同じ数だった（`test-ask-shared-tree-git.sh`、`test-check-vault-note.sh`、`test-cc-crit-profile.py`、`test-cc-tf-profile.py`）。
-- P8 の 7 つのテスト（`test-cc-safe-push.py`・`test-cc-safe-pr.py`・`test-protect-main-branch.sh`・`test-cc-crit.py`・`test-codex-handoff.py`・`test-ask-shared-tree-git.sh`・`test-ask-gh-pr-write.sh`）は、すべて両方の条件で通った。
+- 設計書の [P8](design.md#p8) の 7 つのテスト（`test-cc-safe-push.py`・`test-cc-safe-pr.py`・`test-protect-main-branch.sh`・`test-cc-crit.py`・`test-codex-handoff.py`・`test-ask-shared-tree-git.sh`・`test-ask-gh-pr-write.sh`）は、すべて両方の条件で通った。
 - `test-cc-git-branch-check.sh` は Task 1 のテストで、テスト自身が設定を作るので、有効にするときと同じ結果になる。
 
 `test-codex-handoff.py` の `GIT_CONFIG_NOSYSTEM=0` のテスト:
@@ -653,6 +654,63 @@ Step 6（検査）: `python3 -B .github/scripts/check-repo.py` は終了コー�
 - Claude は、`check_claude_git_run` だけを、実際の git で動かした。git は `/opt/homebrew/bin/git` の 2.56.1 と `/usr/bin/git` の 2.54.0（Apple Git-157）で、この Mac には `/usr/local/bin/git` がない。設定は `claude/bin/cc-git.gitconfig` のコピーで、ブランチの検査のパスだけを、この worktree のブランチの検査に置き換えた。一時リポジトリの親は `$TMPDIR` の下の一時ディレクトリで、ユーザー専用の一時ディレクトリではない。
 - 結果は、両方の git で OK だった。ブランチの検査を登録しない空の設定では、両方の git で DIFF の `a commit on main was not blocked` になった。どちらの実行の後も、一時ディレクトリは残らなかった。
 - Claude は、`check_claude_git_modes` を、実際の `/bin/ls` で、この Mac のインストール先に動かした。`/usr/local`・`/usr/local/libexec`・`/usr/local/etc` は OK だった。まだインストールしていない 2 つのディレクトリと 2 つのファイルは、DIFF の `not installed` だった。`/usr/local/libexec` と `/usr/local/etc` では、`ls -lde` が権限の後ろに `@` を出したが、ACL の項目の行はなく、OK になった。
+
+<a name="minor-fixes"></a>
+
+## 小さい指摘の修正
+
+2026-12-21 に、Claude（小さい指摘を直したサブエージェント）が、Task 1〜4 のタスクごとのレビューが直さずに残した小さい指摘のうち、Claude（サブエージェントに実装を任せたセッション）が選んだものを直した。作業は Claude の sandbox の中で行った。`bin/test-check-local.py` は `/usr/bin/python3` の 3.9.6 で、`check-repo.py` と `test-check-repo.py` は PATH の `python3` の 3.15.3 で動かした。
+
+F1（plan との違い）: plan の Task 3 は、`check_claude_git_run` が一時リポジトリで起動する git の環境を、決まった変数だけにしている。Claude は、この環境に、git の自動メンテナンスと自動の gc を止める 2 つの設定を加えた。設定は、環境変数 `GIT_CONFIG_COUNT=2`・`GIT_CONFIG_KEY_0=maintenance.auto`・`GIT_CONFIG_VALUE_0=false`・`GIT_CONFIG_KEY_1=gc.auto`・`GIT_CONFIG_VALUE_1=0` で渡す。一時リポジトリの `commit` は、git の自動メンテナンス（`git maintenance run --auto --quiet --detach`）を起動しうるためである。detach した子は別のセッションに移るので、`check-local` がプロセスグループを終わらせる処理と時間切れの扱いの外に残り、一時ディレクトリの削除と競合しうる。ブランチの検査の登録を読む `GIT_CONFIG_SYSTEM` と、git を起動する手順の順序と判定は変えていない。plan は変えていない。
+
+`bin/check-local.py` と `bin/test-check-local.py` で変えたもの:
+
+- 自動メンテナンス: 上の F1。テストの `test_claude_git_run_turns_off_automatic_maintenance` は、偽の git に、起動のたびに環境で渡された設定を記録させ、3 回の `commit` のどれにも 2 つの設定があることを確かめる。
+- `run_git` の例外の扱い: `run_git` は、時間切れでプロセスグループを終わらせた後、出力を 5 秒の制限時間で読み、それでも戻らなければパイプを閉じる。時間切れ以外の例外（`KeyboardInterrupt` など）でも、`run_git` は、プロセスグループに `SIGKILL` を送ってから例外を投げ直す。テストは `test_claude_git_run_closes_the_pipes_when_the_killed_git_does_not_finish` と `test_claude_git_run_kills_the_process_group_before_an_interrupt_goes_up` で、どちらも `communicate` を差し替える。
+- `git --version` が 0 以外で終わる分岐: `test_claude_git_run_unreadable_version` に、正しい形の出力を出して 1 で終わる偽の git の subTest を加えた。コードは変えていない。
+- 既定値: `test_claude_git_modes_not_root` は所有者を、`test_claude_git_modes_not_wheel` はグループを、`check_claude_git_modes` の既定値に任せる。
+- PATH を見ないこと: `test_claude_git_run_no_git` は、PATH に実行できる偽の git を置き、その git が呼ばれないことを確かめる。
+- 時間切れで子が終わったこと: `test_claude_git_run_timeout` は、偽の git が起動した `sleep` の pid で、`sleep` も 5 秒以内に終わったことを確かめる。Claude が計測すると、新しく書いたシェルスクリプトの最初の起動に 0.1〜0.9 秒かかり、2 回目からは 0.03 秒以下だった。そのため、時間を計る前に偽の git を起動しないテストでは、制限時間の 1 秒のうちに偽の git が `sleep` を起動しない回があり、改変していないコードでも 6 回中 5 回が ERROR になった。Claude は、時間を計る前に偽の git を 1 回起動しておくようにした。その後は 10 回とも通った。前のテストは `sleep` を確かめないので、偽の git が `sleep` を起動する前に終わった回でも通る。また、`run_git` が kill の後の待ちを 5 秒で打ち切るようになったので、[Task 3 の実測](#task-3) の最後の改変版は、戻るまでの時間の確認（15 秒未満）では FAIL しなくなった。下の改変版の表のとおり、`sleep` の確認で FAIL する。
+- `not readable`: `test_claude_git_modes_not_readable` を加えた。このテストは `os.access` を差し替え、読み取りの権限がないファイルが DIFF の `not readable` になることを確かめる。
+- 直していないもの: `test_main_runs_the_claude_git_check` が、`run_main` の patch の並びをコピーしていること。
+
+実装の前のテスト: Claude は、自動メンテナンスと `run_git` の例外の扱いのテストを先に書き、`bin/check-local.py` を変える前に動かした。3 つのテストが FAIL した。`test_claude_git_run_turns_off_automatic_maintenance` は、`commit` の設定が空だった。`test_claude_git_run_closes_the_pipes_when_the_killed_git_does_not_finish` は、kill の後の `communicate` に制限時間がなかった。`test_claude_git_run_kills_the_process_group_before_an_interrupt_goes_up` は、`killpg` が呼ばれなかった。同時に動かした `test_claude_git_run_unreadable_version`・`test_claude_git_run_timeout`・`test_claude_git_run_ok` は通った。コードを変えた後は、6 つとも通った。
+
+実際の git での確認: Claude は、[Task 3 の実測](#task-3) の「ほかに確認したこと」と同じ方法で、変えた後の `check_claude_git_run` を、`/opt/homebrew/bin/git` の 2.56.1 と `/usr/bin/git` の 2.54.0 で動かした。ブランチの検査を登録した設定では、両方の git で OK だった。空の設定では、両方の git で DIFF の `a commit on main was not blocked` になった。どちらの実行の後も、一時ディレクトリは残らなかった。
+
+改変版: Claude は、`bin/check-local.py` の 1 か所を置き換えたコピーを作業ツリーの外に置き、隣にコピーした `bin/test-check-local.py` の、対応するテストだけを動かした。どの改変版でも、そのテストが FAIL した。
+
+| 改変版 | FAIL したテスト |
+| --- | --- |
+| `GIT_CONFIG_COUNT` を 0 にする | `test_claude_git_run_turns_off_automatic_maintenance` |
+| kill の後の `communicate` の制限時間を外す | `test_claude_git_run_closes_the_pipes_when_the_killed_git_does_not_finish` |
+| kill の後の `communicate` が戻らないときに、パイプを閉じない | `test_claude_git_run_closes_the_pipes_when_the_killed_git_does_not_finish` |
+| 時間切れのときだけプロセスグループを終わらせる | `test_claude_git_run_kills_the_process_group_before_an_interrupt_goes_up` |
+| `git --version` の終了コードを見ない | `test_claude_git_run_unreadable_version` の 1 で終わる件 |
+| `owner_uid` の既定値を `os.getuid()` にする | `test_claude_git_modes_not_root` |
+| `owner_gid` の既定値を `os.getgid()` にする | `test_claude_git_modes_not_wheel` |
+| 決まった場所に git がなければ、PATH の git を使う | `test_claude_git_run_no_git` |
+| 時間切れのときに、プロセスグループではなく git のプロセスだけを終わらせる | `test_claude_git_run_timeout`。`sleep` が 5 秒後も動いていた |
+| `not readable` の確認を除く | `test_claude_git_modes_not_readable` |
+
+文書で変えたもの:
+
+- `claude/README.md`: 語の表への案内、「両方の Mac」の定義、`/bin/ls -lde` の出力が期待と違うときの行き先、1 つ目の PR を取り込む前のときの行き先、更新でインストールの 5 の条件を満たさないときの戻す手順への案内、`env.GIT_CONFIG_SYSTEM` を追加する PR の前に 2 つのファイルを削除するときの `bin/check-local.py` の PR を加えた。フックが起動する git にも「読まれる」を「読まれうる」にした。
+- `.claude/rules/CLAUDE_CONFIG.md`: 「両方の Mac」の定義と、`GIT_CONFIG_GLOBAL` を採らなかった理由の前提（`~/.gitconfig` を include するファイルを指す案）を書いた。
+- `claude/skills/security-plan/PITFALLS.md`: 「方式」のセクションの、照合の解釈の項目にあった 2 つの文を移した。fetch と push の URL のすべての値で判定する文は、同じセクションの全件の照合の項目へ移した。一覧の照会と個別の照会の文は、「失敗したとき」のセクションの、外部のコマンドの失敗の項目へ移した。全件の照合の項目の根拠が 4 つになったので、最も古い `20261218_KAD-96_hook-on-failure-block` を外した。追記した文の括弧の中の理由を括弧の外の文にし、「マシン」を「端末」にそろえ、`GIT_CONFIG_SYSTEM` を置き換えたときの文の言い方を直した。項目の数は 50 のままである。
+- `CLAUDE.md`: ブランチの検査のテストを、`GIT=/usr/bin/git` でも実行することを書いた。
+- このファイルの [Task 2 の実測](#task-2): 実行の主体と順序、時間の比較の `test-check-repo.py`、件数の列が SKIP を含まないこと、P8 への参照を書いた。件数の列が SKIP を含まないことは、Claude が、SKIP のある 4 つのテストを sandbox の中でもう一度動かして確かめた。シェルのテストの `pass=` の値と、Python のテストの `Ran` の数は、どれも表の件数と同じで、SKIP したケースを含まなかった。
+
+検査とテスト（すべての変更の後）:
+
+| コマンド | 結果 |
+| --- | --- |
+| `/usr/bin/python3 -I -B bin/test-check-local.py` | 78 個がすべて通った。変える前は 74 個 |
+| `python3 -B .github/scripts/check-repo.py` | 終了コード 0。37 個の検査がすべて PASS |
+| `python3 -B .github/scripts/test-check-repo.py` | 399 個がすべて通った |
+| `git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' \| xargs -0 shellcheck -S warning` | 終了コード 0。50 個のファイル |
+| `actionlint` | 終了コード 0 |
+| `zizmor --offline .` | 終了コード 0。指摘なし |
 
 <a name="pitfall-candidates"></a>
 
