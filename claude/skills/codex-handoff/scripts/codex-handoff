@@ -517,9 +517,9 @@ def load_runs(home, toplevel, branch, now_ns=None):
     codex review は親（source: exec）と子（source: {subagent: review}。parent_thread_id が親の id）の
     2 件を作り、結果は子にある。challenge（codex exec）は 1 件で、結果は自分にある。対話の Codex
     （source が exec でないもの）とほかの subagent は数えない。同じ id の記録の写し（.jsonl と .jsonl.zst）は
-    1 件と数え、メタデータはリポジトリとブランチのそろった写しから、最終メッセージと最後のエージェントのメッセージは
-    本文のある写しから取る。回の agent_message は、その回の親の記録（challenge と run は、その記録）の最後の
-    エージェントのメッセージ。
+    1 件と数え、メタデータはリポジトリとブランチのそろった写しから、最終メッセージは本文のある写しから取る。最後の
+    エージェントのメッセージは、完全に読めた写しの値がすべて同じときだけその値で、ほかは None。回の agent_message は、
+    その回の親の記録（challenge と run は、その記録）の最後のエージェントのメッセージ。
 
     review の回には、依頼文から読んだ merge-base も付ける。依頼文がないか、食い違えば "unknown"。子のない回の依頼文は
     使わない。challenge の依頼文には作業ツリーのファイルの中身が入り、review の依頼文と同じ文にもなりうる。
@@ -554,16 +554,20 @@ def load_runs(home, toplevel, branch, now_ns=None):
             continue
         known.add(path)
         rid = record["meta"]["id"]
-        kept = by_id.setdefault(rid, {"meta": record["meta"], "final": record["final"], "agent": record["agent"],
-                                      "requests": []})
+        kept = by_id.setdefault(rid, {"meta": record["meta"], "final": record["final"], "agents": [], "requests": []})
         kept["requests"] += record["requests"]
         if not identifiable(kept["meta"]) and identifiable(record["meta"]):
             kept["meta"] = record["meta"]
         if not has_text(kept["final"]) and has_text(record["final"]):
             kept["final"] = record["final"]
-        if not has_text(kept["agent"]) and has_text(record["agent"]):
-            kept["agent"] = record["agent"]
+        if record["complete"]:
+            kept["agents"].append(record["agent"])
     records = list(by_id.values())
+    for r in records:
+        # 最後のエージェントのメッセージは、完全に読めたコピーの値がすべて同じ（値がないことも 1 つの値）ときだけ使う。
+        # 食い違うコピーの文と、途中で切れた記録の前の文で、今回の受け渡しの回を判定しない。
+        agents = r.pop("agents")
+        r["agent"] = agents[0] if agents and all(agent == agents[0] for agent in agents) else None
     children = {}
     for r in records:
         if is_review_child(r["meta"]):

@@ -1034,6 +1034,42 @@ class ResultTest(Base):
         self.assertIn(W2.format(1) + "\n", out.stderr)
         self.assertIn("warning:   2026/11/28/rollout-2026-11-28T09-00-00-none.jsonl\n", out.stderr)
 
+    def challenge_result(self, write):
+        """challenge の受け渡しを始め、write(ts) で記録を書き、結果のファイル C-MSG で終えて、result の出力を返す。"""
+        t0 = self.start_handoff(mode="challenge")
+        write(iso(t0 + timedelta(seconds=1)))
+        self.finish_handoff("challenge", "C-MSG", mtime=t0 + timedelta(seconds=60))
+        return self.result()
+
+    def copies(self, jsonl_agent, zst_agent):
+        """同じ id の .jsonl と .jsonl.zst の記録（最終メッセージはどちらも C-MSG）を書く関数を返す。"""
+        def write(ts):
+            self.write_session(ts, "C-MSG", sid="01a22251-copy", agent=jsonl_agent)
+            self.write_session(ts, "C-MSG", sid="01a22251-copy", agent=zst_agent, zst=True)
+        return write
+
+    def test_result_does_not_judge_disagreeing_copies(self):
+        # C5: 同じ id のコピーの最後のエージェントのメッセージが食い違えば、今回の受け渡しの回と判定しない（D7）。
+        out = self.challenge_result(self.copies("C-MSG", "OTHER"))
+        self.assertIn("| C-MSG\n", other_runs(out.stdout))
+
+    def test_result_treats_a_missing_agent_message_as_a_value(self):
+        # D7: AgentMessage の行がないことも 1 つの値として比べ、文のあるコピーと食い違うとみなす。
+        out = self.challenge_result(self.copies(None, "C-MSG"))
+        self.assertIn("| C-MSG\n", other_runs(out.stdout))
+
+    def test_result_ignores_agent_messages_before_an_unreadable_line(self):
+        # C6: 最後の AgentMessage の行が途中で切れた記録は、前の AgentMessage の行の文で判定しない（完全に読めた記録でない）。
+        truncated = agent_event([{"type": "Text", "text": "LATER"}])[:-5] + "\n"
+        out = self.challenge_result(lambda ts: self.write_session(ts, "C-MSG", extra=(truncated,)))
+        self.assertIn("| C-MSG\n", other_runs(out.stdout))
+
+    def test_result_judges_agreeing_copies(self):
+        # 完全に読めたコピーの文がすべて同じなら、今と同じく今回の受け渡しの回と判定する。
+        out = self.challenge_result(self.copies("C-MSG", "C-MSG"))
+        self.assertIn("this handoff:\n== challenge (result file)\n| C-MSG\n", out.stdout)
+        self.assertEqual(other_runs(out.stdout), f"{NO_OTHERS}\n")
+
     def test_warn_records_prints_every_warning_in_order(self):
         module = self.load_module()
         notes = {"bad_lines": 1, "unknown_groups": 1, "unknown_paths": ["2026/11/28/a.jsonl", "2026/11/28/a.jsonl.zst"],
