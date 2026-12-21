@@ -236,6 +236,102 @@ long_tail=$(for ((i = 0; i < 2000; i++)); do echo "$long_line"; done)
 HOOK_ENV=SHELLOPTS=pipefail check_block 'Blocked: production access is not allowed' "aws s3 ls --profile prod"$'\n'"$long_tail" 'SHELLOPTS=pipefail from the caller: match on line 1 of 2001 lines'
 HOOK_ENV=GREP_OPTIONS=-v check 0 'git status' 'GREP_OPTIONS=-v from the caller: ordinary command'
 
+# check_stderr <stderr> <command> <description>
+# 終了コード 2 と、標準エラーの全体が <stderr> と一致することの両方を確認する。末尾の改行は比べない。
+check_stderr() {
+  local want="$1" cmd="$2" desc="$3"
+  local input actual err
+  input=$(jq -n --arg cmd "$cmd" '{tool_input: {command: $cmd}}')
+  err=$(run_hook "$input" 2>&1 >/dev/null)
+  actual=$?
+  if [ "$actual" = 2 ] && [ "$err" = "$want" ]; then
+    pass=$((pass + 1))
+    echo "PASS [2] $desc"
+  else
+    fail=$((fail + 1))
+    echo "FAIL [want 2 and the exact message, got $actual] $desc"
+    printf '  stderr: %q\n' "$err"
+  fi
+}
+
+# The production check matches the words below, ignoring case, in the C locale
+check 0 'sw_vers -productVersion' 'P1: product in an option'
+check 0 'git log --oneline --grep product' 'P2: product as a search word'
+check 0 'git commit -m "docs: describe how to reproduce the bug"' 'P3: reproduce in a commit message'
+check 0 'ls docs/products' 'P4: products in a path'
+check 0 'echo PRODUCT_ID' 'P5: PRODUC in upper case'
+check 0 'echo REPRODUCTION' 'P6: reproduction in upper case'
+check 0 'echo reproduction' 'P7: reproduction'
+check 0 'sf devops pipeline list --target-org PROD-hub' 'P8: sf devops is allowed before the production check'
+check 0 'echo xprd' 'P9: prd after a letter'
+check 0 'echo 9prd' 'P10: prd after a digit'
+
+check_block 'contains "prod"' 'aws s3 ls --profile prod' 'B1: prod'
+check_block 'contains "prd"' 'ssh app-prd-1' 'B2: prd between hyphens'
+check_block 'contains "prod"' 'ssh proddb' 'B3: prod before letters'
+check_block 'contains "prod"' 'ssh prod1' 'B4: prod before a digit'
+check_block 'contains "prod"' 'ssh myprod' 'B5: prod at the end of the line'
+check_block 'contains "prod"' 'echo produ' 'B6: produ at the end of the line'
+check_block 'contains "prod"' 'echo produx' 'B7: produ before a letter other than c'
+check_block 'contains "production"' 'RAILS_ENV=production bin/rails console' 'B8: production after ='
+check_block 'contains "PRODUCTION"' 'PRODUCTION=1 make deploy' 'B9: PRODUCTION at the start of the line'
+check_block 'contains "production"' 'echo v1production' 'B10: production after a digit'
+check_block 'contains "PROD"' 'aws s3 ls --profile PROD' 'B11: PROD in upper case'
+check_block 'contains "PRD"' 'ssh app-PRD-1' 'B12: PRD in upper case'
+check_block 'contains "Prod"' 'export DB=Prod' 'B13: Prod in mixed case'
+check_block 'contains "PRD"' 'ls docs/PRD.md' 'B14: PRD in a file name'
+check_block 'contains "prd"' 'ssh prd' 'B15: prd at the end of the line'
+check_block 'contains "prd"' 'prd_db=1 true' 'B16: prd at the start of the line'
+HOOK_ENV=LC_ALL=ja_JP.UTF-8 check_block 'contains "prd"' 'echo 本番prd' 'B17: prd after kanji, with LC_ALL=ja_JP.UTF-8'
+HOOK_ENV=LC_ALL=ja_JP.UTF-8 check_block 'contains "production"' 'echo 本番production' 'B18: production after kanji, with LC_ALL=ja_JP.UTF-8'
+check_block 'contains "prod"' "grep -nE 'prod|prd' claude/hooks/tests/test-validate-command.sh" 'B19: a search pattern'
+check_block 'contains "production"' 'npm run build -- --mode production' 'B20: a build mode'
+check_block 'contains "prod"' 'cat src/prodConfig.ts' 'B21: a file name'
+check_block 'contains "prd"' 'ssh app-prd-1 --profile prod' 'B22: the first match on the line'
+check_block 'contains "prod"' $'ssh proddb\nssh app-prd-1' 'B23: the first matching line'
+check_block 'contains "PROD"' $'echo product\naws s3 ls --profile PROD' 'B24: only the second line matches'
+check_block 'contains "prod"' $'aws s3 ls --profile prod\r' 'B25: prod before CR'
+HOOK_ENV=GREP_OPTIONS=-n check_block 'contains "prod"' 'aws s3 ls --profile prod' 'B26: GREP_OPTIONS=-n from the caller'
+check_block 'contains "prd"' $'ssh app-prd\r' 'B27: prd before CR'
+check_block 'contains "production"' 'ssh myproduction-1' 'B28: production after a letter other than re'
+check_block 'contains "Production"' 'sf org display --target-org acmeProduction' 'B29: Production in camelCase'
+check_block 'contains "production"' 'echo eproduction' 'B30: production after e without r'
+check_block 'contains "production"' 'echo productions' 'B31: production before a letter'
+
+# grep runs in the C locale, so a multibyte locale from the caller does not read an ASCII character as part of another character
+if locale -a 2>/dev/null | grep -x 'ja_JP.SJIS' >/dev/null; then
+  HOOK_ENV=LC_ALL=ja_JP.SJIS check_block 'contains "prod"' 'sf devops pipeline list --target-org xあ| aws s3 ls --profile prod' 'L1: | after a kana, with LC_ALL=ja_JP.SJIS'
+else
+  fail=$((fail + 1))
+  echo "FAIL L1: the ja_JP.SJIS locale is missing"
+fi
+
+# The production block message, and a failure to take out the matched word
+PROD_MSG_2='This check matches text, so it also blocks commands that only mention the word, such as a search pattern, a commit message or a file name.'
+PROD_MSG_3='If this command does not access production, do not rewrite it to get past this check. Show the command to the human and ask them to run it in a normal terminal.'
+PROD_MSG_NO_WORD="Blocked: production access is not allowed."$'\n'"$PROD_MSG_2"$'\n'"$PROD_MSG_3"
+make_fake_grep "$T/word1-empty" -o 'prd(' 0
+make_fake_grep "$T/word1-nomatch" -o 'prd(' 1
+make_fake_grep "$T/word2-empty" -o 'production|prod|prd' 0
+make_fake_grep "$T/word1-fail" -o 'prd(' 3
+make_fake_grep "$T/word2-fail" -o 'production|prod|prd' 3
+
+check_stderr "Blocked: production access is not allowed. The command contains \"prod\"."$'\n'"$PROD_MSG_2"$'\n'"$PROD_MSG_3" 'aws s3 ls --profile prod' 'M1: the whole production block message'
+HOOK_PATH="$T/word1-empty:$PATH" check_stderr "$PROD_MSG_NO_WORD" 'aws s3 ls --profile prod' 'M2: no word when the first extraction prints nothing'
+HOOK_PATH="$T/word1-nomatch:$PATH" check_stderr "$PROD_MSG_NO_WORD" 'aws s3 ls --profile prod' 'M3: no word when the first extraction does not match'
+HOOK_PATH="$T/word2-empty:$PATH" check_stderr "$PROD_MSG_NO_WORD" 'aws s3 ls --profile prod' 'M4: no word when the second extraction prints nothing'
+HOOK_PATH="$T/word1-fail:$PATH" check_block 'Blocked: grep failed' 'aws s3 ls --profile prod' 'E1: grep fails in the first extraction'
+HOOK_PATH="$T/word2-fail:$PATH" check_block 'Blocked: grep failed' 'aws s3 ls --profile prod' 'E2: grep fails in the second extraction'
+make_fake_grep "$T/word1-fail-2" -o 'prd(' 2
+make_fake_grep "$T/word2-fail-2" -o 'production|prod|prd' 2
+HOOK_PATH="$T/word1-fail-2:$PATH" check_block 'Blocked: grep failed' 'aws s3 ls --profile prod' 'E3: grep exits 2 in the first extraction'
+HOOK_PATH="$T/word2-fail-2:$PATH" check_block 'Blocked: grep failed' 'aws s3 ls --profile prod' 'E4: grep exits 2 in the second extraction'
+
+# errexit inherited from the caller does not end the hook before it handles a failed extraction
+HOOK_ENV=SHELLOPTS=errexit HOOK_PATH="$T/word1-fail:$PATH" check_block 'Blocked: grep failed' 'aws s3 ls --profile prod' 'E5: SHELLOPTS=errexit from the caller: grep fails in the first extraction'
+HOOK_ENV=SHELLOPTS=errexit HOOK_PATH="$T/word2-fail:$PATH" check_block 'Blocked: grep failed' 'aws s3 ls --profile prod' 'E6: SHELLOPTS=errexit from the caller: grep fails in the second extraction'
+HOOK_ENV=SHELLOPTS=errexit HOOK_PATH="$T/word1-nomatch:$PATH" check_stderr "$PROD_MSG_NO_WORD" 'aws s3 ls --profile prod' 'M5: SHELLOPTS=errexit from the caller: no word when the first extraction does not match'
+
 echo "---"
 echo "pass=$pass fail=$fail"
 [ "$fail" -eq 0 ]
