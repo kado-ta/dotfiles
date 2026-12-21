@@ -340,6 +340,33 @@ ref の更新の費用（何もしない hook）:
 - root 所有の 5 つのラッパー（`cc-safe-push`・`cc-safe-pr`・`cc-crit`・`cc-tf-check`・`cc-tf-runner`）は、1 行目が `#!/usr/bin/env -i` で、環境を引き継がない。そのため、`env` の `GIT_CONFIG_SYSTEM` は、ラッパーが起動する git に届かない。
 - Claude Code のプラグインのマーケットプレイスのクローン（5 つ）は、どれも HEAD が detached で、reflog は clone と、コミットのチェックアウトだけだった。固定したコミットへの切り替えは HEAD の行だけを更新するので、ブランチの検査はブロックしない。
 
+<a name="task-0"></a>
+
+## Task 0 の実測
+
+2026-12-21 に、人間が、plan の [Task 0](plan.md#task-0) の確認を両方の Mac で行った。1 台目の Mac は、Claude Code が 2.1.353、git が Homebrew の 2.56.1 と Apple の 2.54.0（Apple Git-157）だった。Claude は、もう 1 台の Mac での手順を、Linear の KAD-253 のコメントに書いた。もう 1 台の Mac の Claude のセッションが、そのコメントへの返信に結果を貼った。もう 1 台の Mac は、Claude Code が 2.1.353、PATH で最初に見つかる git が Homebrew の 2.56.1 だった。
+
+Step 1 は、もう 1 台の Mac の確認である。人間は、同じコマンドを 1 台目の Mac の通常のターミナルでも実行した。Claude は、その結果を、Claude の実測と照合するために記録する。
+
+| 確認すること | 1 台目の Mac | もう 1 台の Mac |
+| --- | --- | --- |
+| 通常のターミナルの `command -v git` | `/opt/homebrew/bin/git` | `/opt/homebrew/bin/git` |
+| git のバージョン | 2.56.1 と 2.54.0。`/usr/local/bin/git` はない | Linear の KAD-253 に書いた |
+| Homebrew の git のシステムの設定 | `/opt/homebrew/etc/gitconfig` の `credential.helper=osxkeychain` だけ | 1 台目の Mac と同じ |
+| `/usr/bin/git config --system` の一覧 | `/etc/gitconfig` を読めないという `fatal` だけ | 1 台目の Mac と同じ |
+| Apple の git の `--show-scope` の一覧 | scope が `unknown` の 2 行だけ。どちらも `/Library/Developer/CommandLineTools/usr/share/git-core/gitconfig` の `credential.helper=osxkeychain` と `init.defaultbranch=main` | 1 台目の Mac と同じ |
+| `/etc/gitconfig` | ない | ない |
+| `/usr/local`・`/usr/local/etc`・`/usr/local/libexec` | どれも root:wheel の `drwxr-xr-x` で、ACL の行は出ない | 1 台目の Mac と同じ |
+| IDE の統合ターミナルの `printenv WORKBOOK_INTAKE_DIR` | `exit=1` だけ | `exit=1` だけ |
+| Ghostty の `printenv WORKBOOK_INTAKE_DIR` | `exit=1` だけ | 確認しない |
+| `! printenv WORKBOOK_INTAKE_DIR` | `/dev/null/workbook-intake-dummy` と `exit=0` | 1 台目の Mac と同じ |
+| `! command -v git` | `/opt/homebrew/bin/git` | `/opt/homebrew/bin/git` |
+
+- もう 1 台の Mac の環境の前提の 1 つが、plan の期待する結果と一致しなかった。詳細は Linear の KAD-253 に書いた。plan のとおり、Claude は中断して人間に聞いた。人間は、2026-12-21 に、これを受容して plan を直すと決めた（plan の [受容するリスク](plan.md#accepted-risks)）。
+- ほかの結果は、両方の Mac で plan の期待する結果と一致した。Homebrew の git のシステムの設定が両方の Mac で同じだったので、Claude 用の git の設定に書く値は、plan のままにする。
+- 権限の後ろの `@` は、拡張属性があることを示す。ACL があることは示さない。`@` は、1 台目の Mac では `/usr/local/etc` と `/usr/local/libexec` に、もう 1 台の Mac では `/usr/local/etc` に出た。
+- 両方の Mac で、`!` で実行したコマンドには、ユーザー設定の `env` が届いた。plan のとおり、記録だけをする。人間は、`!` で `env` が届くかを受容した。
+
 <a name="pitfall-candidates"></a>
 
 ## 落とし穴の候補

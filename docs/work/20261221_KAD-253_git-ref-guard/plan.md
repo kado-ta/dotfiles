@@ -68,6 +68,8 @@ created: 2026-12-21
 - 次の 4 つを plan に加える: [Task 0](#task-0) の Step 1 の `--show-scope` の一覧、[Task 1](#task-1) の Step 6 の ref の更新の費用の計測、[Task 2](#task-2) の実行時間の記録、[Task 4](#task-4) の Step 3 の費用の記述。
 - ブランチの検査の起動の費用を受容し、文書に書く（[受容するリスク](#accepted-risks)）。
 
+[Task 0](#task-0) で、もう 1 台の Mac の環境の前提の 1 つが、期待する結果と一致しなかった（[Task 0 の実測](test-report.md#task-0)）。人間は、2026-12-21 に、それを受容して plan を直すと決めた（[受容するリスク](#accepted-risks)、[導入の手順](#rollout-steps) の 2 の条件）。
+
 - <a name="pd1"></a>PD1（Q4）: 人間は、2026-12-21 の Crit のレビューで、PD1 を採ると決めた。判定の規則の 9 行目の「ネットワーク上のリモート追跡ブランチ」に、同じ更新のまとまりの中の、ネットワーク上のリモート追跡ブランチの行の新しい値を加える。PD1 の値は、既にある ref をネットワーク上のリモート追跡ブランチとするのと同じ規則（取り込み先の照合）で選ぶ。その行が実際に適用されるかと、その値をネットワークから取り込んだかは確認しない。そのため、PD1 で信用する範囲は、既にあるネットワーク上のリモート追跡ブランチと同じである。PD1 は 7 行目（対象のリポジトリの判定）を変えない。ネットワーク上のリモート追跡ブランチがまだないリポジトリは、PD1 によらず 7 行目で通る。Claude は、採ることを推奨する。対象のリポジトリで `git fetch origin main:main` が通るためである。同じ更新のまとまりで、ネットワーク上のリモート追跡ブランチをローカルのコミットに書き換える更新も通るが、これは N1 のリモート追跡ブランチのわざとの書き換えに該当する。採らない場合は、[Task 1](#task-1) の Step 3 からこの規則を除き、ブロックするときの文に `git pull --ff-only` の案内を加える。テストは、`fetch origin main:main` の期待をブロックに変え、`same transaction, local remote` と、Step 5 の PD1 の 2 つの改変版を除く。
 - <a name="pd2"></a>PD2: 人間は、2026-12-21 の Crit のレビューで、PD2 を採ると決めた。`check-local` の 3 つ目の確認（インストールしたファイルを実際の git で 1 回動かすこと）は、設計書の「PATH で最初に見つかる git」ではなく、決まった場所の git（`/opt/homebrew/bin/git`・`/usr/local/bin/git`・`/usr/bin/git` のうち、実行できるファイルがあるものすべて）で行う。`bin/check-local.py` は sandbox の外で動き、PATH から道具を探さない決まり（docstring の 9 行目）があり、PATH には sandbox から書ける場所が入りうるためである。この Mac の Claude の PATH の git は `/opt/homebrew/bin/git` だった。もう 1 台の Mac は [Task 0](#task-0) で確認する。Claude は、この変更を推奨する。
 - <a name="pd3"></a>PD3: 人間は、2026-12-21 の Crit のレビューで、PD3 を採ると決めた。ネットワーク上のリモートを、URL の形の許可リストで判定する。設計書は、ローカルのパスの形（絶対パス・相対パス・`file://`）を除き、残りをすべてネットワーク上とする。PD3 は逆に、ネットワーク上とする URL の形を下の 3・4 に挙げ、挙げていない形はすべてネットワーク上としない。並べる順は、git が transport を選ぶ順に合わせる。リモートに `remote.<名前>.vcs` があれば、そのリモートはネットワーク上のリモートでないとする。URL は、1 つずつ次の順に判定する。下の「スキームの文字の並び」は、英数字で始まり、英数字・`+`・`-`・`.` が続く文字列である。
@@ -101,7 +103,7 @@ Claude が決めたこと（人間は 2026-12-21 の plan の承認で確認し�
 - 設定による登録には git 2.54.0 以上が要る。テストは、それより古い git では FAIL で終わる。
 - インストール先: Claude 用の git の設定は `/usr/local/etc/claude-git/gitconfig`、ブランチの検査は `/usr/local/libexec/claude-git/cc-git-branch-check.sh`。どちらも root:wheel、0644 にする。ブランチの検査は `/bin/bash -p` で起動するので、実行ビットは要らない。
 - 登録: `hook.claude-protected-branches.event = reference-transaction`、`hook.claude-protected-branches.command = /bin/bash -p /usr/local/libexec/claude-git/cc-git-branch-check.sh`、`hook.claude-protected-branches.enabled = true`。
-- Claude 用の git の設定は、`[credential]` の `helper = osxkeychain`（Q3）、登録の順に書き、include を持たない。もう 1 台の Mac の値は [Task 0](#task-0) で確認する。
+- Claude 用の git の設定は、`[credential]` の `helper = osxkeychain`（Q3）、登録の順に書き、include を持たない。もう 1 台の Mac の値も同じだった（[Task 0 の実測](test-report.md#task-0)）。
 - 保護するブランチは `refs/heads/main`・`refs/heads/master`・`refs/heads/staging` で、ASCII の大文字と小文字を区別せずに比べる。
 - ブランチの検査が起動してよい git のコマンドは、`rev-parse --is-bare-repository`・`remote`・`remote get-url`・`config --get-all`・`for-each-ref`・`show-ref`・`rev-list` だけである（C6）。どれにも `GIT_NO_LAZY_FETCH=1`・`GIT_NO_REPLACE_OBJECTS=1`・`GIT_GRAFT_FILE=/dev/null/none` を設定し、`git config` には `GIT_CONFIG` を外して渡す（C7）。リポジトリの設定の値は比べるだけにし、`eval` しない。起動した git の標準エラーは `/dev/null` に捨てる。git の出力はパイプでつながずに変数に受け、終了コードが期待する値のときだけ使う。
 - ブロックするときの文の 1 行目は、次の 2 つのどちらかと完全一致する。`<branch>` は `main`・`master`・`staging` のどれかで、文に差し込む値はこれだけである。
@@ -172,7 +174,7 @@ Claude が決めたこと（人間は 2026-12-21 の plan の承認で確認し�
 **受け渡し（Interfaces）:**
 - 渡すもの（Produces）: もう 1 台の Mac の Homebrew の git のシステムの設定のキーと値（Task 1 の `cc-git.gitconfig` の 1 つ目のセクションになる）。Q1・Q2・Q3 の結果。
 
-- [ ] **Step 1: もう 1 台の Mac の情報を人間に頼む**
+- [x] **Step 1: もう 1 台の Mac の情報を人間に頼む**
 
 人間は、もう 1 台の Mac の通常のターミナルで次を実行し、出力を貼る。
 
@@ -189,13 +191,13 @@ claude --version; command -v git; git --version; /usr/bin/git --version
 
 期待する結果（Expected）: `command -v git` が [PD2](#pd2) の一覧のどれかを返す。ある git（`/usr/local/bin/git` はないことがある）が、どれも 2.54.0 以上である。Homebrew の git（`/opt/homebrew/bin/git` か `/usr/local/bin/git`）のシステムの設定が `credential.helper=osxkeychain` だけである。Apple の git の設定は、Command Line Tools の中のファイルだけから読まれる（[Claude の実測（3 回目）](test-report.md#claude-measurements-3) の F3）。これは、`--show-scope` の一覧に出る行が、どれも scope が `unknown` で、ファイルが `/Library/Developer/CommandLineTools/` の下にあることで確認する。`--system` の一覧は `/etc/gitconfig` だけを見て、Command Line Tools のファイルを出さないので、この確認には使えない（[影響の確認の実測](test-report.md#claude-measurements-5)）。`/etc/gitconfig` がない。`/usr/local` が root の所有で、グループとその他が書けず、ACL がない。`/usr/local/etc` と `/usr/local/libexec` は、あれば同じ条件を満たす。なければ、[Task 4](#task-4) のインストールのブロックが作る。どれかが違えば、Claude は中断して人間に聞く（Q2・Q3）。
 
-- [ ] **Step 2: IDE の統合ターミナルと `!` を人間に頼む**
+- [x] **Step 2: IDE の統合ターミナルと `!` を人間に頼む**
 
 人間は、両方の Mac で、Claude Code の IDE の拡張機能を使うエディタの統合ターミナルで `printenv WORKBOOK_INTAKE_DIR; echo "exit=$?"` を実行する。両方の Mac の Claude Code のセッションで、`! printenv WORKBOOK_INTAKE_DIR; echo "exit=$?"` と `! command -v git` を実行する。
 
 期待する結果（Expected）: IDE の統合ターミナルは `exit=1` だけを出す。ほかの出力（値か空の行）が出れば、G2 を満たさないので、Claude は中断して人間に聞く（Q1）。両方の Mac の `! command -v git` は、[PD2](#pd2) の一覧のどれかを返す。違えば、Claude は中断して人間に聞く（Q2）。`! printenv` の結果は、値と `exit=0` を出す場合（`env` が届いた）と、`exit=1` だけを出す場合（届かない）の、どちらでも記録だけをする。`!` で `env` が届くかは、人間が受容した。ほかの出力なら、Claude は人間に伝える。
 
-- [ ] **Step 3: 結果を test-report に記録する**
+- [x] **Step 3: 結果を test-report に記録する**
 
 `## Task 0 の実測`（アンカー `task-0`）のセクションを追加し、日付・Claude Code のバージョン・git のバージョン・結果を書く。
 
@@ -514,7 +516,7 @@ git commit  # feat(KAD-253): check the installed branch check in check-local
   sudo mv -f /usr/local/etc/claude-git/.gitconfig.new /usr/local/etc/claude-git/gitconfig
   ```
 
-  1 行目は、インストール先がディレクトリのときに、`mv -f` がその中に一時ファイルを移して成功したように見えることを防ぐ。途中で失敗して残った一時ファイル（`.new`）は、貼り直したときに `install` が上書きする。続けて人間は、cc-tf-check の手順 5 と同じく main のチェックアウトの状態を確認し、`cmp` で 2 つのファイルを照合してから、`/bin/ls -lde` と `mise run local:check` を実行する。main のチェックアウトに PR 1 を取り込む前の `check-local` は、`claude-git` の行も `copy` の 2 行も出さない。`claude-git` の行が 1 行以上あり、そのすべてと `copy` の 2 行が OK でなければ、人間は PR 2 を取り込まない。
+  1 行目は、インストール先がディレクトリのときに、`mv -f` がその中に一時ファイルを移して成功したように見えることを防ぐ。途中で失敗して残った一時ファイル（`.new`）は、貼り直したときに `install` が上書きする。続けて人間は、cc-tf-check の手順 5 と同じく main のチェックアウトの状態を確認し、`cmp` で 2 つのファイルを照合してから、`/bin/ls -lde` と `mise run local:check` を実行する。main のチェックアウトに PR 1 を取り込む前の `check-local` は、`claude-git` の行も `copy` の 2 行も出さない。`claude-git` の行が 1 行以上あり、そのすべてと `copy` の 2 行が OK でなければ、人間は PR 2 を取り込まない。もう 1 台の Mac では、[導入の手順](#rollout-steps) の 2 のとおり、人間が受容した 1 行をこの条件から除く。
 - 更新: インストールと同じブロック。1 つのファイルは名前を変えて置くので、途中の状態を読ませない。2 つのファイルの組は順に置き換わるので、古い設定と新しい検査（またはその逆）の組で動くと意味が変わる更新は、新しい名前のファイル（例: `cc-git-branch-check-v2.sh`）を並べて置き、Claude 用の git の設定を最後に置き換えて切り替える。
 - 削除: [戻す手順](#rollback-steps) の 2 と同じ順。`env.GIT_CONFIG_SYSTEM` を削除した PR を pull し、すべてのセッションを閉じた後に限る。
 - 「インストール元を取り出す」の 1 文目と手順 3 に `claude-git` を追加する。違いが出たときの表の前の文（`/usr/local/libexec/` の下のファイルに `install it again` と出たとき）に `/usr/local/etc/claude-git/gitconfig` を追加する。ブランチの検査は `/usr/local/libexec/` の下にあるので、今の文に含まれる。表の 3 行目に `claude-git-update` の手順を追加する。
@@ -689,7 +691,7 @@ Mac ごとの結果を test-report に書き、Linear の KAD-253 を更新す�
 導入の手順:
 
 1. 人間が PR 1 をマージする。PR 1 はユーザー設定を変えない。
-2. 人間が、両方の Mac で、main のチェックアウトに PR 1 を取り込み、GitHub の main から取り出したファイルを、ブランチの検査・Claude 用の git の設定の順に、一時ファイルから名前を変えてインストールする（Task 4 の Step 2 の手順）。人間は、`cmp` と `check-local` で確認する。条件は、`check-local` の `claude-git` の行が 1 行以上あり、そのすべてと `copy` の 2 行が OK であることである。
+2. 人間が、両方の Mac で、main のチェックアウトに PR 1 を取り込み、GitHub の main から取り出したファイルを、ブランチの検査・Claude 用の git の設定の順に、一時ファイルから名前を変えてインストールする（Task 4 の Step 2 の手順）。人間は、`cmp` と `check-local` で確認する。条件は、`check-local` の `claude-git` の行が 1 行以上あり、そのすべてと `copy` の 2 行が OK であることである。もう 1 台の Mac では、人間が受容した `claude-git` の 1 行（[受容するリスク](#accepted-risks)）が DIFF になるので、その 1 行を条件から除く。除く行は Linear の KAD-253 に書いた。除いた後に `claude-git` の行が 1 行も残らなければ、条件を満たさない。
 3. Claude が PR 2 を作り、人間がマージする。
 4. 人間が、Mac ごとに、手順 2 の条件を満たすことを確認してから pull し、Claude Code のすべてのセッション（IDE の拡張機能とバックグラウンドのセッションを含む）を閉じる。新しいセッションで Task 6 を行う。
 
@@ -778,6 +780,10 @@ Mac ごとの結果を test-report に書き、Linear の KAD-253 を更新す�
 人間が 2026-12-21 に、plan の承認の後の影響の確認の結果を受けて受容したもの:
 
 - ブランチの検査は、すべてのリポジトリで、ref の更新のまとまりごとに 3 回起動する。何もしない hook でも、Claude の sandbox の中で、`git commit` の 1 回が約 0.02 秒から約 0.22 秒に、200 コミットの rebase が約 1 秒から 89〜150 秒になった（[影響の確認の実測](test-report.md#claude-measurements-5)）。人間は、この費用を受容し、`CLAUDE_CONFIG.md` に書くと決めた。登録を実行権限のあるスクリプトのパスにして費用を約 40% 減らす案は、ファイルの権限と登録の形を変えるので採らなかった。
+
+人間が 2026-12-21 に、[Task 0](#task-0) の結果を受けて受容したもの:
+
+- もう 1 台の Mac の環境の前提の 1 つが、期待する結果と一致しなかった（[Task 0 の実測](test-report.md#task-0)）。そのため、もう 1 台の Mac の一部の入口では、この層が効かない見込みである。もう 1 台の Mac の `check-local` は、`claude-git` の 1 行を DIFF にする。詳細は Linear の KAD-253 にある。人間は、もう 1 台の Mac で、その環境だけを直す方法がなかったため、受容すると決めた。
 
 <a name="risk-candidates"></a>
 
