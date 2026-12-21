@@ -1242,13 +1242,15 @@ class ResultTest(Base):
         self.assert_reaped(int(pids.read_text().split()[0]))
 
     def test_result_reads_a_zst_first_line_after_much_stderr(self):
-        # T12（P2）: zstd が 1 行目の前に標準エラーに多く書いても、標準エラーを読まずに捨てて、1 行目を読む。
+        # T12（P2）: zstd が 1 行目の前に標準エラーに多く書いても、標準エラーを読まずに捨てて、1 行目を読む。偽の zstd が
+        # 標準エラーに書いた NUL は、スクリプトの標準エラーに出ない（継承していない）。
         path, _, _ = self.zstd_sleeper(much_stderr=True)
         start = time.monotonic()
         out = self.run_script("result", env=dict(self.env, PATH=path))
         elapsed = time.monotonic() - start
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertLess(elapsed, 10)
+        self.assertNotIn("\0", out.stderr)
 
     def test_first_meta_stops_zstd_when_reading_is_interrupted(self):
         # T13（D6・P3）: 1 行目の読み取りの途中で KeyboardInterrupt が出ても、zstd を終了させ、終わるのを待ってから外に出す。
@@ -1298,15 +1300,21 @@ class ResultTest(Base):
 
     def test_load_runs_uses_results_in_path_order(self):
         # T15（D5）: 全部読みの結果は、終わった順ではなく、パスの順にまとめる。同じ id の 2 つの記録のうち、名前の末尾の番号で
-        # パスの順が先の .jsonl の記録の最終メッセージを使い、その読み取りが後に終わっても変わらない。
+        # パスの順が先の .jsonl の記録の最終メッセージを使い、その読み取りが後に終わっても変わらない。.jsonl の読み取りは、
+        # .zst の読み取りが終わるのを待ってから終わる。固定の時間で待つと、.zst の読み取りがそれより遅いときに、終わる順が
+        # パスの順と同じになり、終わった順にまとめる実装でも通る。待つ時間に上限を設けるのは、1 件ずつパスの順に読む実装で、
+        # テストが待ち続けないようにするため。
         self.write_session("2026-11-28T10:00:00.000Z", "FIRST", sid="01a22251-order")
         self.write_session("2026-11-28T10:00:00.000Z", "SECOND", sid="01a22251-order", zst=True)
         module = self.load_module()
-        real_read_record = module.read_record
+        real_read_record, zst_done = module.read_record, threading.Event()
 
         def read_record(path):
-            if not path.name.endswith(".zst"):
-                time.sleep(0.5)
+            if path.name.endswith(".zst"):
+                result = real_read_record(path)
+                zst_done.set()
+                return result
+            zst_done.wait(timeout=5)
             return real_read_record(path)
 
         with mock.patch.object(module, "read_record", read_record):
