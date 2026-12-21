@@ -830,6 +830,47 @@ T4 の確認: Claude は、環境変数 `GIT_DEFAULT_REF_FORMAT=reftable` と `G
 | `git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' \| xargs -0 shellcheck -S warning` | 終了コード 0。50 個のファイル |
 | `python3 -B .github/scripts/check-repo.py` | 終了コード 0。37 個の検査がすべて PASS |
 
+<a name="review-fix-target"></a>
+
+### 対象のリポジトリの判定の変更
+
+2026-12-22 に、人間は、上の 2 つの修正の後に Claude が報告した懸念を受けて、対象のリポジトリの判定を変えると決めた。修正の種類は、対象のリポジトリの判定の変更で、詳細は Linear の KAD-253 にある。Claude は、plan の Task 1 の Step 3 の「対象のリポジトリの判定の変更」のとおりに、ブランチの検査（`claude/bin/cc-git-branch-check.sh`）を直した。
+
+Claude は、次の 8 件のテストを、ブランチの検査を変える前に `claude/hooks/tests/test-cc-git-branch-check.sh` に書いた。名前の `<形>` は、`case-folded`・`shared`・`non-ASCII` の 3 つである。
+
+| テストの名前 | 確かめること | 期待する結果 |
+| --- | --- | --- |
+| `untrusted tracking only: <形>`（3 件） | 判定の変更 | 保護するブランチ |
+| `untrusted tracking only: fast-forward to origin/main (accepted overreach)` | 判定の変更による効きすぎ。ブロックされる側の期待として書く | 保護するブランチ |
+| `untrusted tracking only: create main` | `git rev-list` の `--not` の後に値がないときも、判定できること | 保護するブランチ |
+| `untrusted tracking only: <形>: commit on work branch`（3 件） | 判定の変更の効きすぎの確認 | 通る |
+
+- ネットワーク上のリモートがあり、リモート追跡ブランチがないリポジトリで更新が通ることは、既存の `non-target repository: network remote without fetch` と `non-ASCII local destination outside target: network remote without tracking branch` で確かめる。Claude は、このテストを変えていない。
+
+実装の前のテスト: 両方の git で `pass=128 fail=5 setup-fail=0` だった。FAIL したのは、期待する結果が保護するブランチの 5 件で、どれも終了コード 0 で通った。`commit on work branch` の 3 件は通った。
+
+実装の後のテスト: 両方の git で `pass=133 fail=0 setup-fail=0` だった。
+
+改変版: Claude は、ブランチの検査の 1 か所を置き換えたコピーを `$TMPDIR` に置き、Homebrew の git でテストのスクリプトに渡した。どの改変版でも、下の表のテストが FAIL し、SETUP-FAIL は 0 件だった。
+
+| 改変版 | FAIL したテスト |
+| --- | --- |
+| 対象のリポジトリの判定を、ネットワーク上のリモート追跡ブランチがあるかで行う | 期待する結果が保護するブランチの 5 件 |
+| 対象のリポジトリで、ネットワーク上のリモート追跡ブランチが 1 つもなければ通す。8 行目の後に置く | 期待する結果が保護するブランチの 5 件 |
+| 対象のリポジトリの判定に、ネットワーク上でないリモートの取り込み先にもマッチする ref を数えない | 名前が `untrusted tracking only: ` で始まり、`case-folded`・`shared`・`fast-forward to origin/main (accepted overreach)`・`create main` が続く 4 件 |
+| 対象のリポジトリの判定に、名前に 0x21〜0x7E 以外のバイトを含む ref を数えない | `untrusted tracking only: non-ASCII` |
+| [取り込み先の照合の正規化](#review-fix-destinations) の規則 3 を外す。判定の変更で書き換えた箇所の確認 | `non-ASCII network remote name` |
+| ネットワーク上でないリモートの取り込み先にマッチする ref も、ネットワーク上のリモート追跡ブランチとする。判定の変更で書き換えた箇所の確認 | `shared destination`・`local destination differing only in case` の 2 件・`get-url exit 2 with network tracking branch`・`untrusted tracking only: fast-forward to origin/main (accepted overreach)` |
+
+検査（この修正の後）:
+
+| コマンド | 結果 |
+| --- | --- |
+| `bash claude/hooks/tests/test-cc-git-branch-check.sh` | `pass=133 fail=0 setup-fail=0`（2.56.1） |
+| `GIT=/usr/bin/git bash claude/hooks/tests/test-cc-git-branch-check.sh` | `pass=133 fail=0 setup-fail=0`（2.54.0） |
+| `git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' \| xargs -0 shellcheck -S warning` | 終了コード 0。50 個のファイル |
+| `python3 -B .github/scripts/check-repo.py` | 終了コード 0。37 個の検査がすべて PASS |
+
 <a name="pitfall-candidates"></a>
 
 ## 落とし穴の候補

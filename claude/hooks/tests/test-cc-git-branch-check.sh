@@ -907,6 +907,59 @@ t_non_ascii_network_remote() {
   block_via_remote 'non-ASCII network remote name' "n$LS" ssh://example.invalid/n.git
 }
 
+# 対象のリポジトリは、ネットワーク上のリモートの取り込み先に完全一致でマッチするリモート追跡ブランチがあるかで
+# 決める。そのリモート追跡ブランチが、どれも信用されない（ネットワーク上のリモート追跡ブランチでない）リポジトリ
+# $D/w を作る。$1 は形の名前。そのリモート追跡ブランチは base を指す（fetch していない状態）
+mk_untrusted_only() {
+  local w=$D/w
+  mk_repo "$w" || return 1
+  case $1 in
+    # ネットワーク上の origin と、大文字と小文字だけが違う名前のローカルのパスのリモート Origin
+    case-folded) add_tracking "$w" origin && sg -C "$w" remote add Origin "$D/loc.git" ;;
+    # ネットワーク上の origin と、取り込み先が refs/remotes/origin/* のローカルのパスのリモート loc
+    shared)
+      add_tracking "$w" origin && sg -C "$w" remote add loc "$D/loc.git" &&
+        sg -C "$w" config remote.loc.fetch '+refs/heads/*:refs/remotes/origin/*'
+      ;;
+    # 名前に ASCII 以外の文字（長い s）を含むネットワーク上のリモートだけ
+    non-ASCII) add_tracking "$w" "n$LS" ;;
+    *) return 1 ;;
+  esac
+}
+# 信用するリモート追跡ブランチがない対象のリポジトリで、main をローカルにだけあるコミットへ進める更新は
+# ブロックされ、作業ブランチへのコミットは通る
+t_untrusted_only() {
+  local label name w
+  for label in case-folded shared non-ASCII; do
+    name="untrusted tracking only: $label"
+    newdir
+    w=$D/w
+    mk_untrusted_only "$label" && mk_local "$w" || { sf "$name"; continue; }
+    expect_block "$name" "$w" refs/heads/main "$(first_protected main)" update-ref refs/heads/main "$LOCAL"
+    sg -C "$w" switch -q -c work "$BASE" || { sf "$name: commit on work branch"; continue; }
+    expect_pass "$name: commit on work branch" "$w" "refs/heads/work^=$BASE" commit -q --allow-empty -m x
+  done
+}
+# 効きすぎ（受け入れた期待）: 信用するリモート追跡ブランチがない対象のリポジトリでは、refs/remotes/origin/main に
+# あるコミットへの早送りもブロックする。refs/remotes/origin/main は Origin の取り込み先にもマッチし、
+# ネットワークから取り込んだ値かを区別できないため
+t_untrusted_only_fast_forward() {
+  local name='untrusted tracking only: fast-forward to origin/main (accepted overreach)'
+  newdir
+  mk_untrusted_only case-folded && mk_local "$D/w" && sg -C "$D/w" update-ref refs/remotes/origin/main "$LOCAL" ||
+    { sf "$name"; return; }
+  expect_block "$name" "$D/w" refs/heads/main "$(first_protected main)" \
+    update-ref refs/heads/main refs/remotes/origin/main
+}
+# 信用するリモート追跡ブランチがなく、main の今の値もないとき、rev-list の --not の側に渡す値がない
+t_untrusted_only_create_main() {
+  local name='untrusted tracking only: create main'
+  newdir
+  mk_untrusted_only shared && mk_local "$D/w" && sg -C "$D/w" switch -q -c work &&
+    sg -C "$D/w" update-ref -d refs/heads/main || { sf "$name"; return; }
+  expect_block "$name" "$D/w" refs/heads/main "$(first_protected main)" update-ref refs/heads/main "$LOCAL"
+}
+
 t_global_only_remote() {
   local name='global-only remote'
   newdir
@@ -1194,6 +1247,9 @@ t_network_destination_case
 t_non_ascii_local_destination
 t_url_forms
 t_non_ascii_network_remote
+t_untrusted_only
+t_untrusted_only_fast_forward
+t_untrusted_only_create_main
 t_global_only_remote
 t_rewrite_to_local
 t_same_transaction_local

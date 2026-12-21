@@ -119,9 +119,12 @@ add_dests() {
 }
 
 # ref の名前 $1 が、ネットワーク上のリモートの取り込み先のどれかにマッチし、
-# ネットワーク上でないリモートの取り込み先のどれにもマッチしないか
+# ネットワーク上でないリモートの取り込み先のどれにもマッチしないか。
+# net_hit には、ネットワーク上のリモートの取り込み先のどれかにマッチすれば 1、しなければ 0 を入れる（7 行目）
+net_hit=0
 is_network_tracking() {
-  local i=0 hit=1 m
+  local i=0 m loc=0
+  net_hit=0
   while [ $i -lt ${#d_net[@]} ]; do
     # ネットワーク上でないリモートの取り込み先とは、ASCII の大文字と小文字を区別せずに照合する。APFS は
     # 大文字と小文字だけが違う名前を同じファイルに書くため。ネットワーク上のリモートの取り込み先とは、
@@ -134,12 +137,11 @@ is_network_tracking() {
     fi
     shopt -u nocasematch
     if [ $m = 1 ]; then
-      [ "${d_net[$i]}" = 1 ] || return 1
-      hit=0
+      if [ "${d_net[$i]}" = 1 ]; then net_hit=1; else loc=1; fi
     fi
     i=$((i + 1))
   done
-  return $hit
+  [ $net_hit = 1 ] && [ $loc = 0 ]
 }
 
 # 標準入力は、段階によらず、最初に /bin/cat で最後まで読む。コマンド置換は末尾の改行を落とすので、
@@ -284,7 +286,8 @@ for name in "${remotes[@]}"; do
 done
 [ "$net_dests" -gt 0 ] || exit 0
 
-# ネットワーク上のリモート追跡ブランチを並べる。symref を除き、git が壊れた ref として外したものは使わない
+# ネットワーク上のリモート追跡ブランチを並べ、対象のリポジトリかを決める。symref を除き、git が壊れた ref として
+# 外したものは使わない
 out=$(git for-each-ref --format='%(objectname) %(refname) %(symref)' refs/remotes/ 2>/dev/null) || block_unknown
 IFS=$NL
 set -f
@@ -293,15 +296,21 @@ refs=($out)
 set +f
 IFS=$' \t\n'
 tracking=()
+target=0
 for l in "${refs[@]}"; do
   rest=${l#* }
   [ -z "${rest#* }" ] || continue
-  # 0x21〜0x7E 以外のバイトを含む名前は、ネットワーク上のリモート追跡ブランチとみなさない。APFS は ASCII 以外の
-  # 文字も畳むので、ローカルのパスのリモートが書いた ref が、この名前で見えうるため
-  case ${rest%% *} in *[!!-~]*) continue ;; esac
-  if is_network_tracking "${rest%% *}"; then tracking+=("${l%% *}"); fi
+  if is_network_tracking "${rest%% *}"; then
+    # 0x21〜0x7E 以外のバイトを含む名前は、ネットワーク上のリモート追跡ブランチとみなさない。APFS は ASCII 以外の
+    # 文字も畳むので、ローカルのパスのリモートが書いた ref が、この名前で見えうるため
+    case ${rest%% *} in *[!!-~]*) ;; *) tracking+=("${l%% *}") ;; esac
+  fi
+  # 対象のリポジトリかは、ネットワーク上のリモートの取り込み先にマッチする ref があるかで決める。信用しない ref
+  # （ネットワーク上でないリモートの取り込み先にもマッチするもの、名前に 0x21〜0x7E 以外のバイトを含むもの）も数える
+  [ $net_hit = 0 ] || target=1
 done
-[ ${#tracking[@]} -gt 0 ] || exit 0
+# 対象のリポジトリなら、ネットワーク上のリモート追跡ブランチが 1 つもなくても通さず、8・9 行目に進む
+[ $target = 1 ] || exit 0
 
 # 8 行目
 [ "$unknown" = 0 ] || block_unknown
@@ -315,7 +324,8 @@ while [ $i -lt ${#p_ref[@]} ]; do
 done
 
 # 9・10 行目: 判定の対象の行を入力の順に調べ、最初にブロックの理由になった行で終わる。
-# 値の数が引数の上限を超えうるので、rev-list には標準入力で渡す
+# 値の数が引数の上限を超えうるので、rev-list には標準入力で渡す。tracking と pd1 は空でもよく、
+# --not の後に値がなければ、新しい値からたどれるコミットがすべて出る
 i=0
 while [ $i -lt ${#t_ref[@]} ]; do
   set -- "${t_new[$i]}" --not
