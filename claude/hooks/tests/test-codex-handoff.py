@@ -668,6 +668,108 @@ class ResultTest(Base):
                              clear=True):
             self.assertEqual(module.codex_home(), self.codex_home)
 
+    def new_records(self, write):
+        """write() で増えた Codex の記録のパスの集合を返す。"""
+        before = set(self.sessions.iterdir())
+        write()
+        return set(self.sessions.iterdir()) - before
+
+    def write_raw(self, text):
+        """text をそのまま中身にした記録を 1 件書き、そのパスを返す。"""
+        self.counter += 1
+        path = self.sessions / f"rollout-2026-11-28T09-00-00-raw-{self.counter}.jsonl"
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def test_load_runs_skips_the_body_of_other_records(self):
+        # このブランチの回でない記録（cwd の違う親と、ブランチの違う親）の壊れた行は数えず、このブランチの記録の壊れた行は数える。
+        self.write_session("2026-11-28T10:00:00.000Z", "OTHER-CWD", cwd="/elsewhere/repo", extra=("not json\n",))
+        self.write_session("2026-11-28T10:10:00.000Z", "OTHER-BRANCH", branch="main", extra=("not json\n",))
+        self.write_session("2026-11-28T10:20:00.000Z", "MINE", extra=("not json\n",))
+        out = self.run_script("result")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("warning: unreadable lines in Codex records: 1\n", out.stderr)
+
+    def test_load_runs_reads_only_selected_records(self):
+        # read_record に渡されたパスは、このブランチの親・子と、1 行目の meta のない記録（id が配列）の 3 つだけ。
+        expected = self.new_records(lambda: self.write_review("2026-11-28T10:00:00.000Z", "R-MSG"))
+        expected |= self.new_records(
+            lambda: self.write_session("2026-11-28T10:10:00.000Z", "NO-META", meta_extra={"id": ["x"]}))
+        self.write_session("2026-11-28T10:20:00.000Z", "OTHER-CWD", cwd="/elsewhere/repo")
+        self.write_session("2026-11-28T10:30:00.000Z", "OTHER-BRANCH", branch="main")
+        self.write_session("2026-11-28T10:40:00.000Z", "OTHER-CHILD", source={"subagent": "review"},
+                           parent="01a22251-none")
+        module = self.load_module()
+        real_read_record, read_paths = module.read_record, set()
+
+        def read_record(path):
+            read_paths.add(path)
+            return real_read_record(path)
+
+        with mock.patch.object(module, "read_record", read_record):
+            runs, _, _ = module.load_runs(self.codex_home, self.top, BRANCH)
+        self.assertEqual(read_paths, expected)
+        self.assertEqual([run["kind"] for run in runs], ["review"])
+
+    def test_load_runs_reads_records_without_a_first_meta(self):
+        # 1 行目が壊れていて、2 行目に session_meta がある記録は、このブランチの回として数える。
+        sid = self.write_session("2026-11-28T10:00:00.000Z", "SECOND-LINE-META")
+        path = next(self.sessions.glob(f"rollout-*-{sid}-*.jsonl"))
+        path.write_text("not json\n" + path.read_text(encoding="utf-8"), encoding="utf-8")
+        out = self.run_script("result")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("| SECOND-LINE-META\n", out.stdout)
+        self.assertIn("codex runs on this branch: 1 of 5", out.stdout)
+
+    def test_load_runs_reads_children_of_this_branch(self):
+        # 子の記録の cwd が違っても、parent_thread_id がこのブランチの親なら、review の回にする。
+        parent = self.write_session("2026-11-28T10:00:00.000Z", None)
+        self.write_session("2026-11-28T10:00:00.000Z", "R-MSG", source={"subagent": "review"}, parent=parent,
+                           cwd="/elsewhere/child")
+        out = self.run_script("result")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertRegex(out.stdout, r"== review \S+ abc1234\nmerge base: unknown\n\| R-MSG\n")
+
+    def test_load_runs_keeps_copies_together(self):
+        # 同じ id の 2 つのコピー。.jsonl.zst のコピーはメタデータがそろい、task_complete がない。
+        # .jsonl のコピーは、1 行目の meta に cwd がなく、task_complete の最終メッセージ COPY-MSG がある。
+        self.write_session("2026-11-28T10:00:00.000Z", None, sid="01a22251-copy", complete=False, zst=True)
+        self.write_session("2026-11-28T10:00:00.000Z", "COPY-MSG", sid="01a22251-copy", meta_extra={"cwd": None})
+        out = self.run_script("result")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("| COPY-MSG\n", out.stdout)
+        self.assertIn("codex runs on this branch: 1 of 5", out.stdout)
+
+    def test_load_runs_falls_back_on_malformed_first_lines(self):
+        # このブランチの正しい回 1 つと、1 行目が条件を満たさないか読めない記録。
+        self.write_session("2026-11-28T10:00:00.000Z", "OK-MSG")
+        self.write_session("2026-11-28T10:01:00.000Z", "X", meta_extra={"id": ["x"]})
+        self.write_session("2026-11-28T10:02:00.000Z", "Y", meta_extra={"id": {"a": 1}})
+        self.write_session("2026-11-28T10:03:00.000Z", "G", meta_extra={"git": ["x"]})
+        self.write_raw('{"type": "session_meta", "payload": null}\n')
+        self.write_raw("[" * 100000 + "\n")
+        self.write_raw("[1, 2]\n")
+        out = self.run_script("result")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("codex runs on this branch: 1 of 5", out.stdout)
+
+    def test_load_runs_counts_unread_records_by_their_first_line(self):
+        # 2 行目以降を読めない 2 つの記録（このブランチの親と、ブランチの違う親）。どちらも 1 行目の meta は読める。
+        # どの回か分からない記録には、このブランチの親の分だけを数える（P10）。
+        failing = self.new_records(lambda: self.write_session("2026-11-28T10:00:00.000Z", "MINE"))
+        failing |= self.new_records(lambda: self.write_session("2026-11-28T10:10:00.000Z", "OTHER", branch="main"))
+        module = self.load_module()
+        real_read_bytes = Path.read_bytes
+
+        def read_bytes(path):
+            if path in failing:
+                raise OSError("unreadable")
+            return real_read_bytes(path)
+
+        with mock.patch.object(Path, "read_bytes", read_bytes):
+            _, _, unidentified = module.load_runs(self.codex_home, self.top, BRANCH)
+        self.assertEqual(unidentified, 1)
+
 
 class PrepareTest(Base):
     def quoted_marker(self, name, nonce):

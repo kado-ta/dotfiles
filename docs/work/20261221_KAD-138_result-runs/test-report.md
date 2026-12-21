@@ -136,6 +136,39 @@ Claude は、A3 が覆った後に、GitHub の `openai/codex` のタグ `rust-v
 
 Claude は、plan の[全体の制約](plan.md#global-constraints)のとおり実装に進まずに中断し、比べる相手を人間に聞いた。人間は 2026-12-21 に、最後のエージェントのメッセージと比べる案を選び、指摘のある review の追加の実測（Step 3a）を選んだ。Claude は、design に D19 を追加し、D13・D18・A3 を直し、plan の P6・P7・Task 0・Task 3 を直した。P6 は末尾の改行を除かない形に、P7 は最後のエージェントのメッセージで比べる形にした。
 
+<a name="task-1"></a>
+
+## Task 1: 1 行目で選んで読む
+
+- 日付: 2026-12-21。
+- 実装の前: `/usr/bin/python3 -B claude/hooks/tests/test-codex-handoff.py ResultTest` では、46 件のうち 3 件が失敗した。`test_load_runs_skips_the_body_of_other_records` は警告の数が 3 で、`test_load_runs_reads_only_selected_records` はこのブランチの回でない記録も読み、`test_load_runs_counts_unread_records_by_their_first_line` は数が 2 だった。plan の Step 2 の期待のとおりだった。
+- 実装の後: `/usr/bin/python3 -B claude/hooks/tests/test-codex-handoff.py` では、204 件のすべてが通った。
+
+<a name="task-1-mutants"></a>
+
+### 防御を削除したコピー
+
+Claude は、スクリプトを `$TMPDIR` にコピーし、防御を 1 つずつ削除して、コピーで `ResultTest` を動かした。失敗の数は、unittest が出した数で、subTest の失敗を含む。
+
+| 削除した防御 | 失敗するはずのテスト | 結果 | `ResultTest` の失敗の数 |
+| --- | --- | --- | --- |
+| 1 行目の meta がない記録を全部読まない | `test_load_runs_reads_records_without_a_first_meta` | 失敗した | 8 |
+| 子の id を、選ぶ id の集合に加えない | `test_load_runs_reads_children_of_this_branch` | 失敗した | 24 |
+| 1 行目の meta の id で選ばず、1 行目の meta がこのブランチの親の条件を満たす記録だけを読む | `test_load_runs_keeps_copies_together` | 失敗した | 25 |
+
+<a name="task-1-timing"></a>
+
+### 実行時間
+
+Claude は、Task 1 の起点のコミット `0715211` のスクリプトと、変更の後のスクリプトの `result` を、worktree で交互に 3 回ずつ動かした（P15）。出力は捨てた。Codex の記録は、計測の前も後も、`.jsonl` が 132 件、`.jsonl.zst` が 416 件だった。
+
+| スクリプト | `real` の値（秒） | 中央値（秒） |
+| --- | --- | --- |
+| 起点のコミット | 4.97・4.83・4.98 | 4.97 |
+| 変更の後 | 4.68・4.83・4.84 | 4.83 |
+
+変更の後の中央値は起点のコミットより短く、plan の Step 6 の期待を満たした。差は 0.14 秒（約 3%）で、2 つの値の範囲は 4.83 秒で重なる。Claude は、差が小さいのは、記録の約 76% を占める `.jsonl.zst` の記録を今と同じく全部読む（P8）ためと考えている。これは推測で、時間の内訳は計測していない。
+
 <a name="pitfall-candidates"></a>
 
 ## 落とし穴の候補

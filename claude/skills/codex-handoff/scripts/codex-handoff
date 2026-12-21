@@ -375,6 +375,31 @@ def read_record(path):
     return {"meta": meta, "final": final, "requests": requests}, bad, False
 
 
+def first_meta(path):
+    """.jsonl の記録の 1 行目が session_meta で、payload がオブジェクト、payload の id が文字列なら、その payload を返す。
+    開けない・読めない・空行・JSON として読めない・条件を満たさないときは None（その記録は全部読む）。"""
+    try:
+        with open(path, "rb") as f:
+            line = f.readline()
+    except OSError:
+        return None
+    try:
+        item = json.loads(line.decode("utf-8", errors="replace"))
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(item, dict) or item.get("type") != "session_meta":
+        return None
+    payload = item.get("payload")
+    return payload if isinstance(payload, dict) and isinstance(payload.get("id"), str) else None
+
+
+def is_branch_parent(meta, toplevel, branch):
+    """この作業ツリーとブランチで動かした codex exec・codex review の親の記録か。"""
+    info = meta.get("git")
+    return (meta.get("source") == "exec" and meta.get("cwd") == toplevel
+            and isinstance(info, dict) and info.get("branch") == branch)
+
+
 def is_review_child(meta):
     source = meta.get("source")
     return (isinstance(source, dict) and source.get("subagent") == "review"
@@ -398,12 +423,23 @@ def load_runs(home, toplevel, branch):
 
     review の回には、依頼文から読んだ merge-base も付ける。依頼文がないか、食い違えば "unknown"。子のない回の依頼文は
     使わない。challenge の依頼文には作業ツリーのファイルの中身が入り、review の依頼文と同じ文にもなりうる。
+
+    全部読むのは、1 行目の meta（first_meta）がない記録（.jsonl.zst を含む）と、1 行目の meta の id がこのブランチの親か
+    その子の id の記録だけ。読めない行と、どの実行か分からない記録は、全部読んだ記録だけで数える。
     """
     by_id, bad_lines, unidentified = {}, 0, 0
     # 保存の途中やバックアップのファイル（.jsonl.tmp など）は読まない。
     paths = sorted([*home.glob("sessions/*/*/*/rollout-*.jsonl"), *home.glob("sessions/*/*/*/rollout-*.jsonl.zst")])
+    firsts = {path: None if path.name.endswith(".zst") else first_meta(path) for path in paths}
+    done = {path: read_record(path) for path in paths if firsts[path] is None}
+    metas = [*filter(None, firsts.values()), *(r[0]["meta"] for r in done.values() if r[0] is not None)]
+    metas = [m for m in metas if isinstance(m.get("id"), str)]
+    parents = {m["id"] for m in metas if is_branch_parent(m, toplevel, branch)}
+    selected = parents | {m["id"] for m in metas if is_review_child(m) and m["parent_thread_id"] in parents}
     for path in paths:
-        record, bad, unknown = read_record(path)
+        if firsts[path] is not None and firsts[path]["id"] not in selected:
+            continue
+        record, bad, unknown = done[path] if path in done else read_record(path)
         bad_lines += bad
         unidentified += unknown
         if record is None:
@@ -425,9 +461,9 @@ def load_runs(home, toplevel, branch):
     runs = []
     for r in records:
         meta = r["meta"]
-        info = meta.get("git") if isinstance(meta.get("git"), dict) else {}
-        if meta.get("source") != "exec" or meta.get("cwd") != toplevel or info.get("branch") != branch:
+        if not is_branch_parent(meta, toplevel, branch):
             continue
+        info = meta["git"]
         group = [r, *children.get(meta["id"], [])]
         message = group[-1]["final"]
         # 子の記録ができる前に止まった review と、失敗した challenge は見分けられない。
