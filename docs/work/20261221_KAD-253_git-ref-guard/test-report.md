@@ -815,7 +815,7 @@ Claude は、ブランチの検査を変えずに、`claude/hooks/tests/test-cc-
 | T3: 一覧から `git` を外す | `network URL scheme: git` |
 | T3: 一覧から `git+ssh` を外す | `network URL scheme: git+ssh` |
 | T3: 一覧から `ssh+git` を外す | `network URL scheme: ssh+git` |
-| T3: 一覧から `ssh` を外す（T3 のテストの外。既存のテストで確かめる） | 60 件。`commit on main` など、`ssh://` の URL のリモートで対象のリポジトリにする否定テスト |
+| T3: 一覧から `ssh` を外す | T3 の 5 件ではなく、既存のテストで確かめる。60 件。`commit on main` など、`ssh://` の URL のリモートで対象のリポジトリにする否定テスト |
 
 - `git remote` の失敗で通す改変版では、既存の否定テスト `two wildcards` も FAIL した。Claude が両方の git で実測すると、取り込み先に `*` が 2 つある fetch の refspec のリポジトリでは、`git remote` と `git remote get-url` が `fatal: invalid refspec` を出して 128 で終わった。そのため、`two wildcards` は、ブランチの検査の `*` が 2 つある取り込み先の分岐ではなく、`git remote` の失敗の分岐でブロックされている。Claude は、このテストとブランチの検査を変えていない。
 
@@ -875,7 +875,7 @@ Claude は、次の 8 件のテストを、ブランチの検査を変える前�
 
 ### 判定の変更のレビューの指摘の修正
 
-2026-12-22 に、Claude（`/review` の指摘を直したサブエージェント）が、[対象のリポジトリの判定の変更](#review-fix-target) の範囲のレビューの指摘のうち、人間が採ると決めたものを直した。ブランチの検査は変えていない。
+2026-12-22 に、Claude（`/review` の指摘を直したサブエージェント）が、[対象のリポジトリの判定の変更](#review-fix-target) の範囲のレビューの指摘のうち、Claude（サブエージェントに実装を任せたセッション）が直すと決めたものを直した。ブランチの検査は変えていない。
 
 作業ブランチへのコミットの 3 件のテストは、判定の対象の行がないので 7 行目より前で通り、判定の変更で変えた経路を通らない。そのため、Claude は、次の 3 件のテストを `claude/hooks/tests/test-cc-git-branch-check.sh` に加えた。名前の `<形>` は、`case-folded`・`shared`・`non-ASCII` の 3 つである。
 
@@ -901,6 +901,37 @@ Claude は、次の 8 件のテストを、ブランチの検査を変える前�
 | `GIT=/usr/bin/git bash claude/hooks/tests/test-cc-git-branch-check.sh` | `pass=136 fail=0 setup-fail=0`（2.54.0） |
 | `git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' \| xargs -0 shellcheck -S warning` | 終了コード 0。50 個のファイル |
 | `python3 -B .github/scripts/check-repo.py` | 終了コード 0。37 個の検査がすべて PASS |
+
+<a name="review-record"></a>
+
+## /review の記録
+
+2026-12-21 に Claude が `/review --deep` を始め、2026-12-22 に人間が指摘の採否を決めた。
+
+- 構成: 専門のレビュー 4 つ（security・testing・simplification・cross-cutting）と、エッジケースの監査のサブエージェント。ゲートで印の付いた 2 つのハンクは、目的の失敗を黙らせる緩めではなかった。
+- CRITICAL 1 件: 種類は、取り込み先の照合の正規化の不足である。詳細は Linear の KAD-253 にある。直した（[取り込み先の照合の正規化](#review-fix-destinations)）。
+- 採った INFORMATIONAL: テスト 4 件（判定できない分岐、symref の除外、ssh 以外のスキーム、テストの環境変数の分離。[テストの追加](#review-fix-tests)）、文書 4 件（claude-git の手順の直し。コミット `639dba1`）、効きすぎ 1 件。効きすぎは、plan の[受容するリスク](plan.md#accepted-risks)に追記した。規則を狭めることは、Linear の KAD-283 で扱う。
+- 範囲の外の 2 件: Linear の KAD-253 と KAD-283 に記録した。
+- 外した 1 件: 時間切れのテストが、CI の負荷で不安定になりうるという指摘。確信度が低い（4/10）ので採らなかった。
+
+その後の経過:
+
+- 修正ラウンド 1 の後、実装のサブエージェントが、直したことで対象のリポジトリから外れる形が残ると報告した（種類は、対象のリポジトリの判定。詳細は Linear の KAD-253）。人間は 2026-12-22 に、対象のリポジトリの判定を変えると決めた（[対象のリポジトリの判定の変更](#review-fix-target)）。
+- Claude がサブエージェントに、修正の範囲（`b8afb7c` から `3d5b8a0` まで）をレビューさせた。結果は、Critical が 0 件、Important が 1 件（README のインストールの手順で、sudo の前に確認するパスが足りなかった）、Minor が 8 件だった。Claude は、Important と Minor のうち 7 件を直すと決め、直した。Minor の 1 件（`two wildcards` のテストが、狙った分岐ではなく別の分岐でブロックされて通ること）は、防御の重ねとして残した（[判定の変更のレビューの指摘の修正](#review-fix-target-review)）。
+- 直した範囲（`3d5b8a0` から `5892040` まで）の再レビューでは、すべての指摘が直っていた。新しい Minor が 2 件あった（plan の受容するリスクの項目 `risk-untrusted-only` の語と条件の書き方）。この 2 件は、記録のコミットで直した。
+
+<a name="codex-challenge-7"></a>
+
+## Codex の full（7 回目）
+
+2026-12-21 に、人間が通常のターミナルで、`full`（review と challenge）を実行した。Claude が `codex-handoff` で準備し、結果を読んだ。
+
+- nonce: `87850dd692d23b2d`。review の merge base `282de32805034cf9b3aee75f996870ce7eaf6f6f` は、prepare の値と一致した。
+- 回数: このブランチの Codex の実行は 7 回目である。人間は、5 回を超えることを承認していた。
+- Codex は read-only の sandbox で一時ディレクトリを作れず、Python の回帰テストと git の実測をしていない（Codex の報告）。
+- review の P2 は 3 件だった。1 件目（取り込み先の照合）と 2 件目（sudo の前の親ディレクトリの確認）を採り、3 件目は採らなかった。
+- challenge の指摘のうち、旧バージョンへ戻す手順と完了条件、アンインストールの失敗の扱い、テストの環境変数、ASCII 以外の名前の効きすぎを採った。
+- 採らなかった指摘の内容と理由は、Linear の KAD-253 に書いた。
 
 <a name="pitfall-candidates"></a>
 
@@ -936,3 +967,9 @@ Claude は、次の 8 件のテストを、ブランチの検査を変える前�
 | 2026-12-21 | B | 一部 | 名前の比較で別の名前とみなすものが、ファイルシステムでは同じファイルになりうる。名前を比べる検査では、名前のすべての要素について、ASCII 以外の文字の扱いを決める | Crit での plan のレビュー（2026-12-21）。詳細は Linear の KAD-253 | PITFALLS.md |
 | 2026-12-21 | D | 一部 | 2 つのファイルを順に置き換える更新は、一式としては原子的でない。意味が変わる更新は、新しい名前のファイルを並べて置き、参照する側を最後に切り替える | [Codex の challenge（4 回目）](#codex-challenge-4) の R7 | PITFALLS.md |
 | 2026-12-21 | D | 防げた | root でコピーするファイルは、一時ファイルに書いてから名前を変える。導入の確認は、ファイルの照合だけでなく、実際の経路で 1 回動かす | [Codex の challenge（3 回目）](#codex-challenge-3) の F12・F13 | PITFALLS.md |
+| 2026-12-22 | B | 防げた | 名前で所属を判定するとき、信用する側の名前だけでなく、除く側の名前（別の所属の取り込み先など）も、ファイルシステムの畳み方（APFS の大文字・小文字と ASCII 以外の文字）で比べる | [/review の記録](#review-record) | PITFALLS.md |
+| 2026-12-22 | G | 一部 | 判定できないときにブロックする分岐は、分岐ごとに否定テストを置き、その分岐を通す改変版で失敗を確かめる | [/review の記録](#review-record) | PITFALLS.md |
+| 2026-12-22 | D | 一部 | 一時のリポジトリで git を動かす確認は、自動メンテナンスと自動の gc を止める。detach した子は、プロセスグループの終了と時間切れの扱いの外に残り、一時ディレクトリの削除と競合する | [小さい指摘の修正](#minor-fixes) の F1 | PITFALLS.md |
+| 2026-12-22 | C | 一部 | 呼び出しのたびに起動する検査の費用は、呼ぶ側の制限時間（エージェントのツールの既定の時間切れなど）と合わせて評価し、超えて途中で止まったときの扱いを書く | [/review の記録](#review-record) | PITFALLS.md |
+| 2026-12-22 | E | 一部 | root で書く手順は、書く前に書き込み先の親（symlink・書ける権限・ACL）を確認する。後の確認では root の書き込みを戻せない | [Codex の full（7 回目）](#codex-challenge-7) | PITFALLS.md |
+| 2026-12-22 | B | 一部 | 信用するものを狭める規則（曖昧な名前を除くなど）を加えるときは、除いた結果で、防御を当てるかどうかの判定（対象のリポジトリかどうかなど）まで外れて通る形がないかを確かめる。防御を当てるかどうかは、除く前の一致で判定する。否定テストの準備に、信用できる 2 つ目の入力（2 つ目のリモートなど）を置くと、この形を隠す | [対象のリポジトリの判定の変更](#review-fix-target) | PITFALLS.md |

@@ -811,7 +811,7 @@ Mac ごとの結果を test-report に書き、Linear の KAD-253 を更新す�
 
 人間が 2026-12-22 に、[Task 1](#task-1) の Step 3 の「対象のリポジトリの判定の変更」を決めたときに受容したもの:
 
-- <a name="risk-untrusted-only"></a>ネットワーク上のリモート追跡ブランチが 1 つもない対象のリポジトリでは、保護するブランチの更新のうち、更新の前のそのブランチの値と [PD1](#pd1) の値のどちらからもたどれないコミットが入るものが、すべてブロックされる（効きすぎ）。`git pull --ff-only` もブロックされ、`git fetch <リモート> main:main` も、PD1 の規則でそのリモート追跡ブランチの行の新しい値を加えられないときはブロックされる。設計書の [D1](design.md#d1) の例外である。祖先への巻き戻しは通る。人間は、判定の変更を選ぶときに、この形のリポジトリは対象のリポジトリのまま残り、信用できる ref がないので main への更新がブロックされるという説明を読んで選んだ。確かめるテストは、`untrusted tracking only: fast-forward to origin/main (accepted overreach)`（ブロックされる）と、`untrusted tracking only: <形>: rewind main to an ancestor` の 3 件（通る）である。
+- <a name="risk-untrusted-only"></a>ネットワーク上のリモート追跡ブランチが 1 つもない対象のリポジトリでは、保護するブランチの更新のうち、更新の前のそのブランチの値と [PD1](#pd1) の値のどちらからもたどれないコミットが入るものが、すべてブロックされる（効きすぎ）。`git pull --ff-only` もブロックされ、`git fetch <リモート> main:main` も、同じ更新のまとまりのリモート追跡ブランチの行の新しい値が [PD1](#pd1) の値に加わらないとき（その行をネットワーク上のリモート追跡ブランチと判定できないとき）はブロックされる。設計書の [D1](design.md#d1) の例外である。祖先への巻き戻しは通る。人間は、判定の変更を選ぶときに、「ネットワーク上のリモート追跡ブランチが 1 つもない対象のリポジトリは、対象のリポジトリのまま残り、信用できる ref がないので main への更新がブロックされる」という説明を読んで選んだ。確かめるテストは、`untrusted tracking only: fast-forward to origin/main (accepted overreach)`（ブロックされる）と、`untrusted tracking only: <形>: rewind main to an ancestor` の 3 件（通る）である。
 
 <a name="risk-candidates"></a>
 
