@@ -46,3 +46,47 @@ A2 は成り立つ。`.jsonl.zst` の記録は、書き終える前に、その�
 ### 結論
 
 A1 と A2 は崩れていないので、design の D5・D6 と plan を変えずに Task 1 に進む。
+
+<a name="tasks"></a>
+
+## Task 1〜4: テストの結果
+
+2026-12-21 に、Claude が plan の Task 1〜4 を順に実装した。テストは `/usr/bin/python3 -B claude/hooks/tests/test-codex-handoff.py`（Python 3.9.6）で実行した。各タスクで、Claude は、先に新しいテストを書き、実装の前にテストを実行して、plan の期待する失敗を確認した。その後、実装し、新しいテストとテストの全体を実行した。
+
+| タスク | コミット | 実装の前の結果 | 実装の後の全体の結果 |
+| --- | --- | --- | --- |
+| Task 1 | `6c334db` | 新しい 7 件のうち、4 件が失敗、3 件がエラー | 247 件、OK |
+| Task 2 | `18883dd` | 新しい 11 件と、直した既存の 5 件の 16 件のすべてが、失敗かエラー。`test_result_excuses_copies_of_a_known_run` は、1 つ目の組だけが失敗した | 258 件、OK |
+| Task 3 | `17618cf` | 新しい 4 件のうち、最初の 3 件が失敗し、4 件目は通った | 262 件、OK |
+| Task 4 | `dc5bd41` | 3 件のうち、1 件目と 3 件目が失敗し、2 件目は通った | 264 件、OK |
+
+Task 3 の 4 件目と Task 4 の 2 件目は、plan が、今の動作が変わらないことを確認するテストとしたもので、実装の前にも通ることが期待する結果である。
+
+<a name="rulings"></a>
+
+## plan と違えたこと
+
+Claude は、実装の中で次のことを plan と違えた。どれも、テストの全体が通ることを確認した。
+
+- Task 1: 既存の `test_read_record_reads_the_last_agent_message` は、`read_record` の戻り値を 3 つで受けていた。Claude は、plan の受け渡しの 4 つで受ける形に直した。動作は変えていない。
+- Task 2: `test_result_excuses_copies_of_a_known_run` は、確認が失敗すると記録を消さず、次の組の確認を失敗させていた。Claude は、記録を消す処理を `finally` に移した。テストだけの変更である。
+- Task 2: `load_runs` の、session_meta の `id` が文字列かを確かめる絞り込みを削除した。`first_meta` と `read_record` が、`id` が文字列の session_meta だけを返すためである。
+- Task 2: 組を数える処理は、新しい関数 `record_groups` と `being_written` に置いた。design のセクション 6 は、関数の分け方を実装者に任せている。
+- Task 4: `run_order` は、時刻を秒までに切り捨てた値と、小数秒のすべての桁を `Decimal` にした値と、時刻の文字列の 3 つで比べる。秒までの値は、オフセットを持つ `datetime` のまま比べ、UTC に変換しない。`0001-01-01T00:00:00+09:00` のような時刻を UTC に変換すると、Python 3.9.6 は `OverflowError` を出すが、オフセットを持つまま比べると例外を出さないことを、2026-12-21 に実測した。比べ方は、design のセクション 6 が実装者に任せている。
+- Task 5: plan の Step 2 の grep は、スクリプトの冒頭の説明（終了コード 3 の説明）に、古い説明を見つけた。この作業で古くなった説明なので、Claude は、人間に渡さずに、SKILL.md と同じ用語に直した。直した後の grep は、何も出さずに終了コード 1 で終わった。
+
+<a name="task-5"></a>
+
+## Task 5: 検査の結果
+
+2026-12-21 に、Claude が SKILL.md の 4 か所を直した後、次の検査を worktree で実行した。
+
+| 検査 | 結果 |
+| --- | --- |
+| `grep -rn 'could not be identified\|どの実行か分からない' claude/ .claude/ docs/specs/` | 何も出さずに、終了コード 1 |
+| `/usr/bin/python3 -B claude/hooks/tests/test-codex-handoff.py` | 264 件、OK |
+| `python3 -B .github/scripts/check-repo.py`（Python 3.15.3） | 終了コード 0 |
+| `python3 -B .github/scripts/test-check-repo.py` | 399 件、OK |
+| `git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' \| xargs -0 shellcheck -S warning`（ShellCheck 0.12.0） | 終了コード 0 |
+| `actionlint`（1.7.12） | 終了コード 0 |
+| `zizmor --offline .`（1.33.1） | 終了コード 0。指摘なし |
