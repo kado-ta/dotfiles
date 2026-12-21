@@ -1585,14 +1585,14 @@ pgrep -f cc-tf-check
 
 Claude が起動する git で、保護するブランチへの、リモートにないコミットが入る更新をブロックする仕組み。今のフック（`hooks/protect-main-branch.sh`）は、Bash のコマンドの文字列を読んで判定するので、git に届く前に書き方が変わるコマンドを読み切れない。この仕組みは、今のフックを変えずに残したまま、2 つ目の層として、git が ref を更新する直前に、git が実際に更新する ref で判定する。設計は [docs/work/20261221_KAD-253_git-ref-guard/design.md](../docs/work/20261221_KAD-253_git-ref-guard/design.md) と [plan.md](../docs/work/20261221_KAD-253_git-ref-guard/plan.md)、設計の理由は [.claude/rules/CLAUDE_CONFIG.md](../.claude/rules/CLAUDE_CONFIG.md#claude-git) にある。
 
-このセクションで使う語は次のとおり。ほかの語は design の[用語](../docs/work/20261221_KAD-253_git-ref-guard/design.md#terms)にある。
+このセクションで使う語は次のとおり。ほかの語と定義の細部は、design の[用語](../docs/work/20261221_KAD-253_git-ref-guard/design.md#terms)と plan の [PD3](../docs/work/20261221_KAD-253_git-ref-guard/plan.md#pd3) にある。PD3 は、design の用語のネットワーク上のリモートの定義を狭めた決定である。
 
 | 語 | 意味 |
 | --- | --- |
 | ブランチの検査 | `cc-git-branch-check.sh`。git の reference-transaction の hooks として動き、保護するブランチへの、リモートにないコミットが入る更新をブロックするシェルスクリプト |
 | Claude 用の git の設定 | `cc-git.gitconfig`。ブランチの検査を、git の設定による登録（`hook.<名前>.event` と `hook.<名前>.command`）で登録する git の設定ファイル。ユーザー設定の `env.GIT_CONFIG_SYSTEM` がこのファイルを指し、Claude が起動する git だけが、このファイルをシステムの設定として読む |
 | 保護するブランチ | `refs/heads/` の下の main・master・staging。ブランチの検査は、大文字と小文字を区別せずに比べる |
-| リモートにないコミット | どのネットワーク上のリモート追跡ブランチからもたどれないコミット。ネットワーク上のリモート追跡ブランチは、ネットワーク上のリモート（GitHub など）の fetch の refspec が取り込む先の ref である。ネットワーク上のリモートは、URL がローカルのパスでないリモートである |
+| リモートにないコミット | どのネットワーク上のリモート追跡ブランチからもたどれないコミット。ネットワーク上のリモート追跡ブランチは、`refs/remotes/` の下の ref のうち、symref でなく、ネットワーク上のリモートの fetch の refspec の取り込み先にマッチし、ネットワーク上でないリモートの取り込み先にはマッチしないものである。ネットワーク上のリモートは、fetch と push のすべての URL が、plan の [PD3](../docs/work/20261221_KAD-253_git-ref-guard/plan.md#pd3) の許可リストの形（GitHub の HTTPS と SSH の URL など）であるリモートである |
 | 対象のリポジトリ | ネットワーク上のリモート追跡ブランチを 1 つ以上持ち、作業ツリーのあるリポジトリ。ブランチの検査は、対象のリポジトリでだけ更新をブロックする |
 | この層 | ブランチの検査・Claude 用の git の設定・ユーザー設定の `env.GIT_CONFIG_SYSTEM` を合わせた仕組み |
 
