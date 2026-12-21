@@ -599,6 +599,61 @@ Step 2・3（既存のテスト）:
 - テストの名前は `test_fetch_base_environment` である。このテストは、環境に `GIT_CONFIG_NOSYSTEM=0` を渡して `fetch` を実行し、テストが差し込んだ git が受け取った値を記録する。比べる値は `GIT_CONFIG_NOSYSTEM=1` である。
 - 結果は、有効にしないときも有効にするときも、通った。テストが比べる値は、コードが子の git に渡す環境の値であり、外側の `GIT_CONFIG_SYSTEM` は比べる値に入らない。
 
+<a name="task-3"></a>
+
+## Task 3 の実測
+
+2026-12-21 に、Claude（Task 3 を実装したサブエージェント）が、plan の Task 3 の Step 2・4・5・6 を、Claude の sandbox の中で実行した。`bin/test-check-local.py` は `/usr/bin/python3` の 3.9.6 で、`check-repo.py` は PATH の `python3` の 3.15.3 で動かした。テストは、偽の `ls` と偽の git で動き、手元の `/usr/local` を見ない。Claude は、この worktree で `bin/check-local.py` の `main()` を動かしていない。
+
+Step 2（実装の前のテスト）:
+
+- Claude は、`bin/test-check-local.py` に 23 個のテストを追加した。plan の表の 21 個のほかの 2 個は、`git --version` の出力を読めないときに UNKNOWN になることを確認する `test_claude_git_run_unreadable_version` と、`main()` の段のつなぎ方を確認する `test_main_runs_the_claude_git_check` である。
+- `main()` を動かす既存のテストの補助（`run_main`）は、claude-git の段（`check_claude_git`）を空の結果に差し替える。claude-git の段は手元の `/usr/local` を見るためである。
+- 74 個のテストのうち 28 個が ERROR になり、46 個が通った。ERROR は、subTest を 1 件ずつ数えると 43 件だった。ERROR の 28 個は、追加した 23 個と、`run_main` を使う既存の 5 個である。どれも、まだない関数か定数を参照した `AttributeError` だった。既存の 5 個は、`run_main` が、まだない `check_claude_git` を差し替えようとしたために ERROR になった。
+
+Step 4（実装でのテスト）: 74 個のテストがすべて通った。Claude は、Step 4 の後に、`test_claude_git_stage_skips_when_not_verified` に 2 件の subTest を追加した。この 2 件は、`copy_results` か `mode_results` が空のときに git を動かさないことを確認する。実装は、どちらかが空なら確認していないとみなす。この分岐は plan の表にない。Claude は、テストより先にこの分岐を実装したので、実装の前の失敗は確認していない。代わりに、Step 5 の改変版「空の一覧を確認していないとみなす分岐を除く」で、この 2 件が FAIL することを確認した。追加の後も、74 個のテストがすべて通った。
+
+Step 5（改変版）:
+
+- 改変版は、`bin/check-local.py` の 1 か所を置き換えたコピーである。Claude は、改変版を `$TMPDIR` にだけ置き、隣にコピーした `bin/test-check-local.py` で、すべてのテストを動かした。
+- 置き換えのないコピー（control）でも、`test_the_repository_link_scripts_are_read_without_unknown` の 1 個だけが FAIL した。このテストは、`check-local.py` の 2 つ上のディレクトリをリポジトリとして読むので、`$TMPDIR` のコピーではリンク用のスクリプトを見つけられない。この FAIL は改変と関係しないので、下の表から除く。
+- plan の Step 5 の 13 個の改変版のどれでも、除いた確認を調べるテストが FAIL した。
+
+| 改変版 | FAIL したテスト |
+| --- | --- |
+| 所有者の確認を除く | `test_claude_git_modes_not_root` |
+| グループの確認を除く | `test_claude_git_modes_not_wheel` |
+| ファイルの権限の完全一致の確認を除く | `test_claude_git_modes_file_mode` の 4 件 |
+| ディレクトリのグループとその他の書き込みの確認を除く | `test_claude_git_modes_group_or_other_writable` の 2 件 |
+| 種類の確認を除く | `test_claude_git_modes_kind` |
+| symlink の確認を除く | `test_claude_git_modes_symlink` |
+| ACL の確認のうち、1 行目の `+` を除く | `test_claude_git_modes_acl` |
+| ACL の確認のうち、2 行目以降の ACL の項目を除く | `test_claude_git_modes_acl` |
+| 探索できることの確認を除く | `test_claude_git_modes_not_searchable` |
+| 確認していないときも git を動かす | `test_claude_git_stage_skips_when_not_verified` の 4 件・`test_main_runs_the_claude_git_check` |
+| バージョンの確認を除く | `test_claude_git_run_old_git` |
+| 1 行目の照合を除く | `test_claude_git_run_blocked_by_other` |
+| main の値の照合を除く | `test_claude_git_run_main_moved` |
+
+Claude は、plan の一覧の外の 4 個の改変版も動かした。どれでも、変えた確認を調べるテストが FAIL した。
+
+| 改変版 | FAIL したテスト |
+| --- | --- |
+| ファイルの権限を、グループとその他の書き込みだけで確認する | `test_claude_git_modes_file_mode` の 3 件。0600・0755・0444 の件で、0664 の件は通った |
+| 空の一覧を確認していないとみなす分岐を除く | `test_claude_git_stage_skips_when_not_verified` の 2 件 |
+| `main()` の段が、copies check の行の代わりに OK の行を渡す | `test_main_runs_the_claude_git_check` |
+| 時間切れのときに、プロセスグループではなく git のプロセスだけを終わらせる | `test_claude_git_run_timeout` |
+
+- 最後の改変版では、`test_claude_git_run_timeout` の 1 秒の制限時間に対して、`check_claude_git_run` が戻るまでに 30.3 秒かかり、15 秒未満を求める確認で FAIL した。Claude は、このテストだけをもう一度動かして、この値と、FAIL した確認を見た。偽の git が起動した 30 秒の `sleep` がパイプを開いたまま残り、`sleep` が終わるまで戻らなかったと、Claude は推測している。
+
+Step 6（検査）: `python3 -B .github/scripts/check-repo.py` は終了コード 0 で終わり、37 個の検査がすべて PASS した。
+
+ほかに確認したこと:
+
+- Claude は、`check_claude_git_run` だけを、実際の git で動かした。git は `/opt/homebrew/bin/git` の 2.56.1 と `/usr/bin/git` の 2.54.0（Apple Git-157）で、この Mac には `/usr/local/bin/git` がない。設定は `claude/bin/cc-git.gitconfig` のコピーで、ブランチの検査のパスだけを、この worktree のブランチの検査に置き換えた。一時リポジトリの親は `$TMPDIR` の下の一時ディレクトリで、ユーザー専用の一時ディレクトリではない。
+- 結果は、両方の git で OK だった。ブランチの検査を登録しない空の設定では、両方の git で DIFF の `a commit on main was not blocked` になった。どちらの実行の後も、一時ディレクトリは残らなかった。
+- Claude は、`check_claude_git_modes` を、実際の `/bin/ls` で、この Mac のインストール先に動かした。`/usr/local`・`/usr/local/libexec`・`/usr/local/etc` は OK だった。まだインストールしていない 2 つのディレクトリと 2 つのファイルは、DIFF の `not installed` だった。`/usr/local/libexec` と `/usr/local/etc` では、`ls -lde` が権限の後ろに `@` を出したが、ACL の項目の行はなく、OK になった。
+
 <a name="pitfall-candidates"></a>
 
 ## 落とし穴の候補

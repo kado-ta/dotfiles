@@ -427,7 +427,7 @@ Task 1 のテストと同じ置き換えで、`$TMPDIR/claude-git-test.gitconfig
   - `claude_git_stage(copy_results: Sequence[Result], mode_results: Sequence[Result], run: Callable[[], List[Result]]) -> List[Result]`。`mode_results` を返し、`copy_results` と `mode_results` がすべて OK のときだけ、`run()` の結果を後ろに加える。どれかが OK でなければ、`run` を呼ばずに、ラベル `claude-git run` の UNKNOWN `not run because the installed files are not verified` を 1 行加える。
   - `main()` の段 `("claude-git check", …)`。`copies check` の後に置く。
 
-- [ ] **Step 1: テストを書く**
+- [x] **Step 1: テストを書く**
 
 `bin/test-check-local.py` に、次のテストを追加する。`check_claude_git_modes` は、種類・所有者・グループ・権限・symlink を `os.lstat` で読み、ACL だけを `ls_path` の出力で読む。渡したパスそれぞれを調べ、途中のディレクトリは、呼ぶ側がパスとして渡す。ファイルは、所有者が `owner_uid`、グループが `owner_gid`、権限が 0644 と完全一致することを確認する。ディレクトリは、所有者が `owner_uid` で、グループとその他が書けないことを確認する。所有者とグループは `owner_uid=os.getuid()`・`owner_gid=os.getgid()` で OK の側を、既定の 0 で DIFF の側を確認する。`ls_path` と git には、`bin/test-check-local.py` の `self.tools` のディレクトリに置いた偽のプログラムを渡す。CI の Linux の `ls` は `-e` を持たないためである。`test_claude_git_run_timeout` は、`timeout` に 1 秒を渡す。
 
@@ -464,23 +464,23 @@ Task 1 のテストと同じ置き換えで、`$TMPDIR/claude-git-test.gitconfig
 
 各 git の起動の制限時間は `timeout` の値（既定は 30 秒）にする。git は `start_new_session=True` で起動し、制限時間を超えたら `os.killpg` でプロセスグループごと終わらせる。git が起動したブランチの検査などの子のプロセスを残さないためである。一時ディレクトリは、終わったら削除する。
 
-- [ ] **Step 2: テストが失敗することを確認する**
+- [x] **Step 2: テストが失敗することを確認する**
 
 実行（Run）: `/usr/bin/python3 -I -B bin/test-check-local.py`。期待する結果（Expected）: 追加したテストが、関数がないため FAIL か ERROR になる。
 
-- [ ] **Step 3: 実装する**
+- [x] **Step 3: 実装する**
 
 `COPIES` に 2 行を追加する。3 つの関数を実装し、`main()` に段を追加する。段は、`check_claude_git_modes` に `/usr/local`・`/usr/local/libexec`・`/usr/local/libexec/claude-git`・`/usr/local/etc`・`/usr/local/etc/claude-git` を `"dir"` で、ブランチの検査と Claude 用の git の設定を `"file"` で渡す。次に `claude_git_stage` に、`copies check` の結果のうち 2 つのインストール先の行と、`check_claude_git_modes` の結果と、`check_claude_git_run` を呼ぶ関数を渡す。`check_claude_git_run` には、[PD2](#pd2) の git の一覧と、herdr の確認が一時ディレクトリを作る親を渡す。この親は、macOS がアカウントごとに用意する一時ディレクトリで、`/usr/bin/getconf DARWIN_USER_TEMP_DIR` の値である。中身・所有者・権限の確認がすべて OK のときだけ git を動かすのは、sandbox の外で、確認していないファイルを動かさないためである。ACL は、`/bin/ls -lde <パス>` の 1 行目の権限の 11 文字目が `+` か、2 行目以降に ACL の項目（正規表現 `^ *[0-9]+: ` にマッチする行）があるかで判定する。macOS の `ls` は、拡張属性があると `+` の代わりに `@` を出すので、11 文字目だけでは ACL を見落とす。読めることと探索できることは、`os.access` の `R_OK` と、ディレクトリなら `X_OK` で確認する。docstring の「リポジトリの git も実行しない」の文に、自分で作った一時リポジトリでだけ git を実行することと、その理由を追加する。理由は、インストールしたブランチの検査を、実際の git で 1 回動かすためである。docstring には、この段はインストールの確認であり、Claude Code のセッションで効くことは [Task 6](#task-6) で確認することも書く。
 
-- [ ] **Step 4: テストを動かす**
+- [x] **Step 4: テストを動かす**
 
 実行（Run）: `/usr/bin/python3 -I -B bin/test-check-local.py`。期待する結果（Expected）: すべて OK。
 
-- [ ] **Step 5: 弱めた判定でテストが失敗することを確認する**
+- [x] **Step 5: 弱めた判定でテストが失敗することを確認する**
 
 `$TMPDIR` に置いた改変版で、所有者の確認・グループの確認・ファイルの権限の完全一致・ディレクトリのグループとその他の書き込みの確認・種類の確認・symlink の確認・ACL の確認（`+` と 2 行目以降のそれぞれ）・探索できることの確認・確認していないときに git を動かさないこと・バージョンの確認・1 行目の照合・main の値の照合を 1 つずつ除く。それぞれで、除いた確認を調べる Step 1 の表のテストが失敗することを確認し、test-report に記録する。
 
-- [ ] **Step 6: 検査を動かしてコミットする**
+- [x] **Step 6: 検査を動かしてコミットする**
 
 実行（Run）: `python3 -B .github/scripts/check-repo.py`。期待する結果（Expected）: FAIL なし。
 
