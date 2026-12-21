@@ -7,6 +7,7 @@ Library/Caches の下にできる。テストと同じインタプリタで動�
 実行: /usr/bin/python3 -B claude/hooks/tests/test-codex-handoff.py
 """
 import contextlib
+import gc
 import importlib.machinery
 import importlib.util
 import io
@@ -19,9 +20,11 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
+import warnings
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
@@ -180,6 +183,28 @@ def unconfirmed_scope(ref, reason, merge_base):
             "differ from what Codex reads; 1 commits ahead)")
 
 
+class InterruptingReader:
+    """起動した zstd の proc.stdout を包み、読み取りで KeyboardInterrupt を出す（読み取りの途中の Ctrl-C を真似る）。
+    ほかの属性（close など）は、包んだ proc.stdout に渡す。"""
+
+    def __init__(self, stream):
+        self._stream = stream
+
+    def _interrupt(self, *args, **kwargs):
+        raise KeyboardInterrupt
+
+    read = read1 = readline = readlines = readinto = _interrupt
+
+    def __iter__(self):
+        raise KeyboardInterrupt
+
+    def __next__(self):
+        raise KeyboardInterrupt
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="codex-handoff-test.")).resolve()
@@ -261,6 +286,15 @@ class Base(unittest.TestCase):
         (stub / "git").write_text(f'#!/bin/sh\n[ "$1" = warm-up ] && exit 0\n{body}', encoding="utf-8")
         (stub / "git").chmod(0o755)
         subprocess.run([str(stub / "git"), "warm-up"], check=True, timeout=30)
+        return f"{stub}:{self.env.get('PATH', '')}"
+
+    def zstd_stub(self, body):
+        """body を中身とする偽の zstd を新しいディレクトリに置き、それを先頭にした PATH を返す。git_stub と同じく、
+        先に body を動かさずに 1 回起動しておく。"""
+        stub = Path(tempfile.mkdtemp(prefix="zstd-stub.", dir=self.tmp))
+        (stub / "zstd").write_text(f'#!/bin/sh\n[ "$1" = warm-up ] && exit 0\n{body}', encoding="utf-8")
+        (stub / "zstd").chmod(0o755)
+        subprocess.run([str(stub / "zstd"), "warm-up"], check=True, timeout=30)
         return f"{stub}:{self.env.get('PATH', '')}"
 
     @contextlib.contextmanager
@@ -362,6 +396,12 @@ class Base(unittest.TestCase):
             os.utime(path, ns=(ns, ns))
         return path
 
+    def to_zst(self, path):
+        """記録を本物の zstd で path.zst に圧縮して元のファイルを削除し、.zst のパスを返す。"""
+        zst = path.with_name(path.name + ".zst")
+        subprocess.run(["zstd", "-q", "--rm", "-o", str(zst), str(path)], check=True)
+        return zst
+
     def write_review(self, ts, final, child_complete=True, request=None, agent=SAME, **kw):
         """codex review と同じく、親（exec、最終メッセージは null）と子（subagent review）を書く。
         request は、Codex が作った依頼文。文字列か、文字列のリスト。agent は親の記録の最後のエージェントのメッセージで、
@@ -372,7 +412,7 @@ class Base(unittest.TestCase):
                                     **{**kw, "extra": (*kw.get("extra", ()), *events)})
         self.write_session(ts, final, source={"subagent": "review"}, parent=parent,
                            cwd=kw.get("cwd"), branch=kw.get("branch", BRANCH), complete=child_complete,
-                           extra=(*map(request_message, requests), *events), agent=None)
+                           zst=kw.get("zst", False), extra=(*map(request_message, requests), *events), agent=None)
         return parent
 
     def write_state(self, created, mode="review", branch=BRANCH, top=None, nonce=NONCE, markers=None):
@@ -931,10 +971,10 @@ class ResultTest(Base):
         self.assertEqual([(run["kind"], run["message"], run["agent_message"]) for run in runs], [("run", None, None)])
         self.assertEqual((notes["unknown_groups"], notes["in_progress"]), (0, 0))
 
-    def meta_line(self, sid="01a22251-part", ts="2026-11-28T10:00:00.000Z"):
-        """このブランチの親の記録（source が exec）の session_meta の行。"""
+    def meta_line(self, sid="01a22251-part", ts="2026-11-28T10:00:00.000Z", branch=BRANCH):
+        """branch（既定はこのブランチ）の親の記録（source が exec）の session_meta の行。"""
         meta = {"id": sid, "session_id": sid, "source": "exec", "parent_thread_id": None, "cwd": self.top,
-                "timestamp": ts, "git": {"branch": BRANCH, "commit_hash": COMMIT}}
+                "timestamp": ts, "git": {"branch": branch, "commit_hash": COMMIT}}
         return json.dumps({"timestamp": ts, "type": "session_meta", "payload": meta}) + "\n"
 
     def zstd_returns(self, module, stdout, returncode=1):
@@ -1041,6 +1081,200 @@ class ResultTest(Base):
         with mock.patch.object(module, "read_record", read_record):
             module.load_runs(self.codex_home, self.top, BRANCH)
         self.assertEqual(read_paths, expected)
+
+    def load_runs_reading(self, module):
+        """read_record に渡されたパスを記録しながら load_runs を呼び、(パスの集合, runs, notes) を返す。"""
+        real_read_record, read_paths = module.read_record, set()
+
+        def read_record(path):
+            read_paths.add(path)
+            return real_read_record(path)
+
+        with mock.patch.object(module, "read_record", read_record):
+            runs, notes = module.load_runs(self.codex_home, self.top, BRANCH)
+        return read_paths, runs, notes
+
+    def test_load_runs_reads_only_selected_zst_records(self):
+        # T1（D1）: .jsonl.zst の記録も 1 行目の meta で選ぶ。全部読むのは、このブランチの親・子と、1 行目の meta のない記録だけ。
+        expected = self.new_records(lambda: self.write_review("2026-11-28T10:00:00.000Z", "R-MSG", zst=True))
+        expected |= self.new_records(
+            lambda: self.write_session("2026-11-28T10:10:00.000Z", "NO-META", meta_extra={"id": ["x"]}, zst=True))
+        self.write_session("2026-11-28T10:20:00.000Z", "OTHER-CWD", cwd="/elsewhere/repo", zst=True)
+        self.write_session("2026-11-28T10:30:00.000Z", "OTHER-BRANCH", branch="main", zst=True)
+        self.write_session("2026-11-28T10:40:00.000Z", "OTHER-CHILD", source={"subagent": "review"},
+                           parent="01a22251-none", zst=True)
+        read_paths, runs, _ = self.load_runs_reading(self.load_module())
+        self.assertEqual(read_paths, expected)
+        self.assertEqual([run["kind"] for run in runs], ["review"])
+
+    def test_load_runs_skips_the_body_of_other_zst_records(self):
+        # T2（D1・D4）: 読み飛ばす .jsonl.zst の記録の壊れた行は数えず、このブランチの記録の壊れた行は数える。
+        self.write_session("2026-11-28T10:00:00.000Z", "OTHER-CWD", cwd="/elsewhere/repo", extra=("not json\n",),
+                           zst=True)
+        self.write_session("2026-11-28T10:10:00.000Z", "OTHER-BRANCH", branch="main", extra=("not json\n",), zst=True)
+        self.write_session("2026-11-28T10:20:00.000Z", "MINE", extra=("not json\n",), zst=True)
+        out = self.run_script("result")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("warning: unreadable lines in Codex records: 1\n", out.stderr)
+
+    def test_load_runs_falls_back_on_malformed_zst_first_lines(self):
+        # T3（D2）: 1 行目が条件を満たさないか読めない .jsonl.zst の記録は、例外を出さずに全部読む。
+        self.write_session("2026-11-28T10:00:00.000Z", "OK-MSG", zst=True)
+        self.write_session("2026-11-28T10:01:00.000Z", "X", meta_extra={"id": ["x"]}, zst=True)
+        self.write_session("2026-11-28T10:02:00.000Z", "Y", meta_extra={"id": {"a": 1}}, zst=True)
+        self.write_session("2026-11-28T10:03:00.000Z", "G", meta_extra={"git": ["x"]}, zst=True)
+        self.to_zst(self.write_raw('{"type": "session_meta", "payload": null}\n'))
+        self.to_zst(self.write_raw("[" * 100000 + "\n"))
+        self.to_zst(self.write_raw("[1, 2]\n"))
+        out = self.run_script("result")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("codex runs on this branch: 1 of 5", out.stdout)
+
+    def test_load_runs_reads_zst_records_without_a_first_meta(self):
+        # T4（D2）: 1 行目が壊れていて、2 行目に session_meta がある .jsonl.zst の記録は、全部読み、このブランチの回として数える。
+        sid = self.write_session("2026-11-28T10:00:00.000Z", "SECOND-LINE-META")
+        path = next(self.sessions.glob(f"rollout-*-{sid}-*.jsonl"))
+        path.write_text("not json\n" + path.read_text(encoding="utf-8"), encoding="utf-8")
+        self.to_zst(path)
+        out = self.run_script("result")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("| SECOND-LINE-META\n", out.stdout)
+        self.assertIn("codex runs on this branch: 1 of 5", out.stdout)
+
+    def test_load_runs_reads_zst_records_with_a_non_utf8_first_line(self):
+        # T5（D2）: 1 行目を UTF-8 として読めない .jsonl.zst の記録は、ほかのブランチの記録に見えても、全部読む。
+        sid = self.write_session("2026-11-28T10:00:00.000Z", "OTHER", branch="main")
+        path = next(self.sessions.glob(f"rollout-*-{sid}-*.jsonl"))
+        self.break_first_line(path)
+        zst = self.to_zst(path)
+        read_paths, _, _ = self.load_runs_reading(self.load_module())
+        self.assertEqual(read_paths, {zst})
+
+    def test_load_runs_reads_zst_records_with_no_first_line(self):
+        # T6（D2）: zstd が出力なしで失敗する記録と、解凍した中身が空の記録は、1 行目がないので全部読む。どちらも分からない組。
+        expected = {self.put_record("rollout-2026-11-28T10-00-00-bad.jsonl.zst", b"x"),
+                    self.to_zst(self.write_raw(""))}
+        read_paths, _, notes = self.load_runs_reading(self.load_module())
+        self.assertEqual(read_paths, expected)
+        self.assertEqual(notes["unknown_groups"], 2)
+
+    def test_load_runs_reads_zst_records_in_full_when_the_first_read_cannot_start_zstd(self):
+        # T7（D2）: 1 行目の読み取りで zstd を起動できなければ、その記録を全部読む。全部読みでは zstd を起動できる。
+        self.write_session("2026-11-28T10:00:00.000Z", "MSG", zst=True)
+        module = self.load_module()
+        real_popen, calls = subprocess.Popen, []
+
+        def popen(*args, **kwargs):
+            calls.append(args)
+            if len(calls) == 1:
+                raise FileNotFoundError(2, "No such file", "zstd")
+            return real_popen(*args, **kwargs)
+
+        # subprocess.run も、内部で subprocess.Popen を呼ぶ。
+        with mock.patch.object(module.subprocess, "Popen", popen):
+            runs, _ = module.load_runs(self.codex_home, self.top, BRANCH)
+        self.assertEqual([run["message"] for run in runs], ["MSG"])
+        self.assertEqual(len(calls), 2)
+
+    def test_load_runs_reads_a_zst_first_line_without_a_newline(self):
+        # T8（D1）: 中身が改行のない 1 行だけの .jsonl.zst の記録は、中身の終わりまでを 1 行目として読み、選ばない記録は読まない。
+        self.to_zst(self.write_raw(self.meta_line(branch="main").rstrip("\n")))
+        read_paths, _, _ = self.load_runs_reading(self.load_module())
+        self.assertEqual(read_paths, set())
+
+    def test_load_runs_counts_selected_zst_records_zstd_cannot_fully_read(self):
+        # T9（D4）: 1 行目で選んだ .jsonl.zst の記録を、全部読むときに zstd を起動できなければ、1 行目の id で、最終メッセージも
+        # 最後のエージェントのメッセージもない回として数える（KAD-139 の D11）。zstd で読めなかった組には数えない。
+        self.write_session("2026-11-28T10:00:00.000Z", "MSG", zst=True)
+        module = self.load_module()
+        with mock.patch.object(module.subprocess, "run", side_effect=FileNotFoundError(2, "No such file", "zstd")):
+            runs, notes = module.load_runs(self.codex_home, self.top, BRANCH)
+        self.assertEqual([(r["kind"], r["message"], r["agent_message"]) for r in runs], [("run", None, None)])
+        self.assertEqual(notes["no_zstd"], 0)
+
+    def test_load_runs_counts_selected_zst_records_that_vanish(self):
+        # T10（P7）: 1 行目を読んだ後、全部読む前に削除された .jsonl.zst の記録も、T9 と同じく数える。
+        self.write_session("2026-11-28T10:00:00.000Z", "MSG", zst=True)
+        module = self.load_module()
+        real_first_meta = module.first_meta
+
+        def first_meta(path):
+            meta = real_first_meta(path)
+            if path.name.endswith(".zst"):
+                path.unlink()
+            return meta
+
+        with mock.patch.object(module, "first_meta", first_meta):
+            runs, notes = module.load_runs(self.codex_home, self.top, BRANCH)
+        self.assertEqual([(r["kind"], r["message"], r["agent_message"]) for r in runs], [("run", None, None)])
+        self.assertEqual(notes["no_zstd"], 0)
+
+    def zstd_sleeper(self, much_stderr=False):
+        """ブランチ main の親の session_meta の行を 1 行目に出した後、20 秒動き続ける偽の zstd を置く。自分の pid をファイルに
+        書く。much_stderr なら、先に標準エラーに 200000 バイトを書く。偽の zstd が読まない .jsonl.zst の記録も 1 つ置く。
+        (偽の zstd を先頭にした PATH, pid を書くファイル, 記録のパス) を返す。"""
+        pids = self.tmp / "zstd-pids"
+        body = "head -c 200000 /dev/zero >&2\n" if much_stderr else ""
+        body += (f"echo $$ >> {shlex.quote(str(pids))}\n"
+                 f"printf '%s' {shlex.quote(self.meta_line(branch='main'))}\n"
+                 "exec sleep 20\n")
+        record = self.put_record("rollout-2026-11-28T10-00-00-stub.jsonl.zst", b"x")
+        return self.zstd_stub(body), pids, record
+
+    def assert_reaped(self, pid):
+        """pid の子のプロセスが、終了して、待たれたこと。"""
+        with self.assertRaises(ChildProcessError):
+            os.waitpid(pid, os.WNOHANG)
+
+    def test_load_runs_stops_zstd_after_the_first_line(self):
+        # T11（D6）: 1 行目を読んだ後、動き続ける zstd を終了させ、終わるのを待つ。
+        path, pids, _ = self.zstd_sleeper()
+        module = self.load_module()
+        with mock.patch.dict(os.environ, {"PATH": path}), warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", ResourceWarning)
+            start = time.monotonic()
+            runs, _ = module.load_runs(self.codex_home, self.top, BRANCH)
+            elapsed = time.monotonic() - start
+            gc.collect()
+        self.assertLess(elapsed, 10)
+        self.assertEqual(runs, [])
+        self.assertEqual([w for w in caught if issubclass(w.category, ResourceWarning)], [])
+        self.assert_reaped(int(pids.read_text().split()[0]))
+
+    def test_result_reads_a_zst_first_line_after_much_stderr(self):
+        # T12（P2）: zstd が 1 行目の前に標準エラーに多く書いても、標準エラーを読まずに捨てて、1 行目を読む。
+        path, _, _ = self.zstd_sleeper(much_stderr=True)
+        start = time.monotonic()
+        out = self.run_script("result", env=dict(self.env, PATH=path))
+        elapsed = time.monotonic() - start
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertLess(elapsed, 10)
+
+    def test_first_meta_stops_zstd_when_reading_is_interrupted(self):
+        # T13（D6・P3）: 1 行目の読み取りの途中で KeyboardInterrupt が出ても、zstd を終了させ、終わるのを待ってから外に出す。
+        # 読み取りがすぐ例外を出すので、偽の zstd が pid を書く前に終了させられうる。pid は Popen から取る。
+        path, _, record = self.zstd_sleeper()
+        module = self.load_module()
+        real_popen, pids = subprocess.Popen, []
+
+        def popen(*args, **kwargs):
+            proc = real_popen(*args, **kwargs)
+            pids.append(proc.pid)
+            proc.stdout = InterruptingReader(proc.stdout)
+            return proc
+
+        with mock.patch.dict(os.environ, {"PATH": path}), mock.patch.object(module.subprocess, "Popen", popen), \
+                warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", ResourceWarning)
+            start = time.monotonic()
+            with self.assertRaises(KeyboardInterrupt):
+                module.first_meta(record)
+            elapsed = time.monotonic() - start
+            gc.collect()
+        self.assertLess(elapsed, 10)
+        self.assertEqual([w for w in caught if issubclass(w.category, ResourceWarning)], [])
+        self.assertEqual(len(pids), 1)
+        self.assert_reaped(pids[0])
 
     def test_result_does_not_match_replaced_bytes(self):
         # C6: AgentMessage の行と task_complete の行の文が UTF-8 として読めない記録は、U+FFFD に置き換えた文で

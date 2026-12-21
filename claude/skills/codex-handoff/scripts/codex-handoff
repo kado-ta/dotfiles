@@ -463,12 +463,25 @@ def read_record(path):
 
 
 def first_meta(path):
-    """.jsonl の記録の 1 行目（先頭から最初の \\n まで）が session_meta で、payload がオブジェクト、payload の id が文字列なら、
-    その payload を返す。開けない・読めない・空白だけの行・UTF-8 か JSON として読めない・条件を満たさないときは None
-    （その記録は全部読む）。"""
+    """記録の 1 行目（先頭から最初の \\n まで。\\n がなければ中身の終わりまで）が session_meta で、payload がオブジェクト、
+    payload の id が文字列なら、その payload を返す。.jsonl.zst の記録は zstd -dcq の出力の 1 行目を読み、起動した zstd は、
+    返るときも例外を出すときも、終了させて終わるのを待つ。開けない・zstd を起動できない・読めない・空白だけの行・UTF-8 か
+    JSON として読めない・条件を満たさないときは None（その記録は全部読む）。"""
     try:
-        with open(path, "rb") as f:
-            line = f.readline()
+        if path.name.endswith(".zst"):
+            # 標準エラーは捨てる。PIPE にして読まないと、多く書かれたときに zstd が書き込みを待ち続け、1 行目が出ない。
+            proc = subprocess.Popen(["zstd", "-dcq", str(path)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL)
+            try:
+                line = proc.stdout.readline()
+            finally:
+                # 残りを解凍させない。zstd は子のプロセスを作らないので、プロセスのグループは作らない。
+                proc.kill()
+                proc.wait()
+                proc.stdout.close()
+        else:
+            with open(path, "rb") as f:
+                line = f.readline()
     except OSError:
         return None
     try:
@@ -551,7 +564,7 @@ def load_runs(home, toplevel, branch, now_ns=None):
     review の回には、依頼文から読んだ merge-base も付ける。依頼文がないか、食い違えば "unknown"。子のない回の依頼文は
     使わない。challenge の依頼文には作業ツリーのファイルの中身が入り、review の依頼文と同じ文にもなりうる。
 
-    全部読むのは、1 行目の meta（first_meta）がない記録（.jsonl.zst を含む）と、1 行目の meta の id がこのブランチの親か
+    全部読むのは、1 行目の meta（first_meta）がない記録と、1 行目の meta の id がこのブランチの親か
     その子の id の記録だけ。読めない行と途中まで解凍した記録は、全部読んだ記録だけで数える。1 行目の meta で選んだ記録を
     全部読めなかったときは、1 行目の meta の id で、最終メッセージも最後のエージェントのメッセージもない記録として数える。
     回の分からない記録と、zstd を起動できずに読めなかった記録は、1 つずつではなく、記録の組で数える（record_groups）。
@@ -562,7 +575,7 @@ def load_runs(home, toplevel, branch, now_ns=None):
     notes = {"bad_lines": 0, "unknown_groups": 0, "unknown_paths": [], "in_progress": 0, "partial": 0, "no_zstd": 0}
     # 保存の途中やバックアップのファイル（.jsonl.tmp など）は読まない。
     paths = sorted([*home.glob("sessions/*/*/*/rollout-*.jsonl"), *home.glob("sessions/*/*/*/rollout-*.jsonl.zst")])
-    firsts = {path: None if path.name.endswith(".zst") else first_meta(path) for path in paths}
+    firsts = {path: first_meta(path) for path in paths}
     done = {path: read_record(path) for path in paths if firsts[path] is None}
     metas = [*filter(None, firsts.values()), *(r[0]["meta"] for r in done.values() if r[0] is not None)]
     parents = {m["id"] for m in metas if is_branch_parent(m, toplevel, branch)}
