@@ -81,10 +81,12 @@ created: 2026-12-21
 | W4（途中まで解凍した記録） | `warning: Codex records that could only be partly decompressed: {n}` | 全部読んだ記録のうち、途中まで解凍した記録 |
 | W5（出さなかった時刻の読めない回） | `warning: Codex runs on this branch with an unreadable start time, left out of both sections: {n}` | [Task 4](#task-4) の数 |
 | L1（分からない組での `limit:` の行） | `limit: Codex record groups that identify no run: {n}, so the run count ({count}) may be too low.` | 分からない組 |
+| WZ（`zstd` で読めなかった組） | `warning: Codex record groups that could not be read because zstd could not be started: {n} (the run count may be too low; make zstd available, then run again)` | `zstd` で読めなかった組（design の D13） |
+| L2（`zstd` で読めなかった組での `limit:` の行） | `limit: Codex record groups that could not be read because zstd could not be started: {n}, so the run count ({count}) may be too low.` | `zstd` で読めなかった組 |
 
 - W2 のパスの行は、分からない組に含まれる記録ごとに 1 行出す。相対パスは `/` で区切った文字列（例: `2026/11/28/rollout-x.jsonl`）で、`visible()` に通す前の文字列を、Python の文字列の比較の順に並べる。
-- 警告の行は、W1・W2（とパスの行）・W3・W4・W5 の順に出す。
-- `prepare` は、分からない組が 1 つ以上あり `--over-limit` がなければ、回数と増える回の数の和が 5 を超えるときも、今の `limit:` の行の代わりに L1 を出す。L1 の後には、今と同じく `Ask the user before running more. Nothing was prepared.` を出す。
+- 警告の行は、W1・WZ・W3・W4・W5・W2（とパスの行）の順に出す（design の D14）。WZ・L2 と、この順は、ブランチ全体のレビューの後に追加した。
+- `prepare` は、分からない組が 1 つ以上あり `--over-limit` がなければ、回数と増える回の数の和が 5 を超えるときも、今の `limit:` の行の代わりに L1 を出す。`zstd` で読めなかった組が 1 つ以上あるときも同じく L2 を出す。両方があれば、L1・L2 の順に両方を出す。その後には、今と同じく `Ask the user before running more. Nothing was prepared.` を出す。
 
 <a name="review-focus"></a>
 

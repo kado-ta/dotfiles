@@ -45,6 +45,10 @@ W2 = ("warning: Codex record groups that identify no run: {} (the run count may 
 W3 = ("warning: Codex record groups that may still be being written: {0} (the run count may be too low by up to {0}; "
       "if they still identify no run 5 minutes after their last change, prepare stops)")
 L1 = "limit: Codex record groups that identify no run: {}, so the run count ({}) may be too low."
+WZ = ("warning: Codex record groups that could not be read because zstd could not be started: {} "
+      "(the run count may be too low; make zstd available, then run again)")
+L2 = ("limit: Codex record groups that could not be read because zstd could not be started: {}, "
+      "so the run count ({}) may be too low.")
 W5 = "warning: Codex runs on this branch with an unreadable start time, left out of both sections: {}"
 SHA_A = "a1" * 20
 SHA_B = "b2" * 20
@@ -226,6 +230,16 @@ class Base(unittest.TestCase):
         return subprocess.run([sys.executable, "-I", str(SCRIPT), *args], cwd=cwd or self.repo,
                               env=self.env if env is None else env, capture_output=True, text=True, check=False,
                               timeout=30)
+
+    def path_without_zstd(self):
+        """git だけを置いたディレクトリと、zstd のない /usr/bin・/bin からなる PATH を返す（zstd を起動できない環境）。"""
+        bindir = self.tmp / "git-only"
+        bindir.mkdir(exist_ok=True)
+        if not (bindir / "git").exists():
+            (bindir / "git").symlink_to(self.real_git)
+        path = f"{bindir}:/usr/bin:/bin"
+        self.assertIsNone(shutil.which("zstd", path=path))
+        return path
 
     def load_module(self):
         loader = importlib.machinery.SourceFileLoader("codex_handoff_agents_under_test", str(SCRIPT))
@@ -951,13 +965,41 @@ class ResultTest(Base):
         self.assertEqual(record["agent"], "PART")
 
     def test_read_record_fails_without_zstd_output(self):
-        # zstd が 0 以外で終わり、出力がなければ、読み込みに失敗した記録にする（D3）。
+        # zstd が 0 以外で終わり、出力がなければ、回の分からない記録にする（D3）。zstd は起動できたので、D13 の記録ではない。
         module = self.load_module()
         path = self.put_record("rollout-2026-11-28T10-00-00-part.jsonl.zst", b"x")
         with self.zstd_returns(module, b""):
-            record, _, _, failed = module.read_record(path)
+            record, _, _, no_zstd = module.read_record(path)
         self.assertIsNone(record)
-        self.assertTrue(failed)
+        self.assertFalse(no_zstd)
+
+    def test_read_record_reports_zstd_that_cannot_start(self):
+        # D13: zstd を起動できなければ、記録の問題ではなく、zstd を起動できなかった記録として返す。
+        module = self.load_module()
+        path = self.put_record("rollout-2026-11-28T10-00-00-z.jsonl.zst", b"x")
+        with mock.patch.object(module.subprocess, "run", side_effect=FileNotFoundError(2, "No such file", "zstd")):
+            self.assertEqual(module.read_record(path), (None, 0, False, True))
+
+    def test_load_runs_counts_groups_zstd_cannot_read(self):
+        # D13: zstd を起動できずに読めなかった .jsonl.zst の組は、分からない組にせず、別に数える。パスも出さない。
+        # 回の分かる記録の .jsonl.zst のコピーは、今と同じく数えない（T9）。
+        module = self.load_module()
+        sid = self.write_session("2026-11-28T10:00:00.000Z", "MSG")
+        self.put_record(next(self.sessions.glob(f"rollout-*-{sid}-*.jsonl")).name + ".zst", b"x", age=8 * 86400)
+        self.put_record("rollout-2026-11-20T09-00-00-old.jsonl.zst", b"x", age=8 * 86400)
+        with mock.patch.object(module.subprocess, "run", side_effect=FileNotFoundError(2, "No such file", "zstd")):
+            runs, notes = module.load_runs(self.codex_home, self.top, BRANCH)
+        self.assertEqual(len(runs), 1)
+        self.assertEqual((notes["no_zstd"], notes["unknown_groups"], notes["unknown_paths"]), (1, 0, []))
+
+    def test_result_warns_when_zstd_cannot_start(self):
+        # D13: result は、zstd を起動できなかった組の数を警告の行に出し、移すか削除する案内（W2）は出さない。
+        self.put_record("rollout-2026-11-20T09-00-00-old.jsonl.zst", b"x", age=8 * 86400)
+        out = self.run_script("result", env=dict(self.env, PATH=self.path_without_zstd()))
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn(WZ.format(1) + "\n", out.stderr)
+        self.assertNotIn("identify no run", out.stderr)
+        self.assertNotRegex(out.stderr, r"(?m)^warning:   ")
 
     def test_load_runs_counts_partly_decompressed_runs(self):
         # T8: 途中まで解凍した記録から、このブランチの親の session_meta が読めれば、回に数える。
@@ -1090,25 +1132,27 @@ class ResultTest(Base):
         self.assertEqual(other_runs(out.stdout), f"{NO_OTHERS}\n")
 
     def test_warn_records_prints_every_warning_in_order(self):
+        # 分からない組の行とパスの行は最後に出す。パスの行が多くても、ほかの件数の行が先に読めるようにする。
         module = self.load_module()
         notes = {"bad_lines": 1, "unknown_groups": 1, "unknown_paths": ["2026/11/28/a.jsonl", "2026/11/28/a.jsonl.zst"],
-                 "in_progress": 2, "partial": 3}
+                 "in_progress": 2, "partial": 3, "no_zstd": 5}
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             module.warn_records(notes, hidden=4)
         self.assertEqual(err.getvalue().splitlines(), [
             "warning: unreadable lines in Codex records: 1",
-            W2.format(1),
-            "warning:   2026/11/28/a.jsonl",
-            "warning:   2026/11/28/a.jsonl.zst",
+            WZ.format(5),
             W3.format(2),
             "warning: Codex records that could only be partly decompressed: 3",
             "warning: Codex runs on this branch with an unreadable start time, left out of both sections: 4",
+            W2.format(1),
+            "warning:   2026/11/28/a.jsonl",
+            "warning:   2026/11/28/a.jsonl.zst",
         ])
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             module.warn_records({"bad_lines": 0, "unknown_groups": 0, "unknown_paths": [], "in_progress": 0,
-                                 "partial": 0}, hidden=0)
+                                 "partial": 0, "no_zstd": 0}, hidden=0)
         self.assertEqual(err.getvalue(), "")
 
     def result(self):
@@ -1671,6 +1715,25 @@ class PrepareTest(Base):
         self.assertEqual(out.returncode, 3, out.stderr)
         self.assertIn(L1.format(1, 5) + "\n", out.stdout)
         self.assertNotIn("limit: codex runs on this branch:", out.stdout)
+
+    def test_prepare_stops_when_zstd_cannot_start(self):
+        # D13: zstd を起動できずに読めなかった組があれば、回数が確かでないので終了コード 3 で終わる。記録の移動や削除は案内しない。
+        self.put_record("rollout-2026-11-20T09-00-00-old.jsonl.zst", b"x", age=8 * 86400)
+        out = self.run_script("prepare", "review", env=dict(self.env, PATH=self.path_without_zstd()))
+        self.assertEqual(out.returncode, 3, out.stderr)
+        self.assertIn(L2.format(1, 0) + "\n", out.stdout)
+        self.assertNotIn("limit: codex runs on this branch:", out.stdout)
+        self.assertIn(WZ.format(1) + "\n", out.stderr)
+        self.assertNotIn("identify no run", out.stdout + out.stderr)
+        self.assertNotIn("command:", out.stdout)
+
+    def test_prepare_lists_both_limit_lines(self):
+        # 分からない組と、zstd で読めなかった組の両方があれば、L1・L2 の順に両方の limit: の行を出す。
+        self.put_record("rollout-2026-11-28T09-00-00-none.jsonl", b"", age=600)
+        self.put_record("rollout-2026-11-20T09-00-00-old.jsonl.zst", b"x", age=8 * 86400)
+        out = self.run_script("prepare", "review", env=dict(self.env, PATH=self.path_without_zstd()))
+        self.assertEqual(out.returncode, 3, out.stderr)
+        self.assertIn(L1.format(1, 0) + "\n" + L2.format(1, 0) + "\nAsk the user before running more.", out.stdout)
 
     def test_prepare_warns_on_records_being_written(self):
         # 5 分以内に更新した .jsonl の記録だけの組は、書きかけの組で、prepare を止めずに警告の行を出す（D6）。

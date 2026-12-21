@@ -90,3 +90,54 @@ Claude は、実装の中で次のことを plan と違えた。どれも、テ�
 | `git ls-files -z '*.sh' '*.command' ':!:claude/hooks/herdr-agent-state.sh' \| xargs -0 shellcheck -S warning`（ShellCheck 0.12.0） | 終了コード 0 |
 | `actionlint`（1.7.12） | 終了コード 0 |
 | `zizmor --offline .`（1.33.1） | 終了コード 0。指摘なし |
+
+<a name="final-review"></a>
+
+## ブランチ全体のレビュー
+
+2026-12-21 に、Claude が起動した新しいレビュワーのサブエージェント（Claude Opus）が、`a7ffe33..c36ed25` の差分を、design・plan・plan のレビューの観点と照らして読んだ。レビュワーは、テストの全体（264 件、OK）と、偽の `CODEX_HOME` を使う確認のスクリプトを実行した。指摘は、Critical が 0 件、Important が 1 件、Minor が 4 件だった。
+
+<a name="final-review-findings"></a>
+
+### 指摘と採否
+
+| 指摘 | 重大度 | 採否 | 理由 |
+| --- | --- | --- | --- |
+| F1: `zstd` を起動できないと、正常な `.jsonl.zst` の記録がすべて分からない組になり、W2 と SKILL.md が、人間に記録を移すか削除するよう案内する | Important | 採る。人間が案 A を選んだ | 原因は記録ではなく環境で、案内どおりにすると Codex の履歴を失いうる。design の 5.1 が決めた動作だったので、直す前に人間に案 A・B・C を示した |
+| F2: 分からない組が多いと、W3〜W5 がパスの行の後ろに出る | Minor | 採る。人間が直すと決めた | パスの行は数に上限がなく、出力が長いと、Claude が件数の行を読まないおそれがある |
+| F3: 一覧を作ってから 1 行目を読むまでの間に消えた `.jsonl` の記録は、分からない組になり、もう存在しないパスを W2 に出す | Minor | 採らない。人間が受け入れた | 下の [F3 と F5 の残りを直さないリスク](#final-review-residual) のとおり |
+| F4: SKILL.md の `$CODEX_HOME/sessions` は、`CODEX_HOME` がないと誤ったパスになる | Minor | 採る。人間が直すと決めた | 人間がそのままシェルに貼ると、別の場所を指す |
+| F5: `read_record` の `zstd` を起動できない経路、同じ `id` の完全に読めた `.jsonl.zst` のコピーがある D11 の記録、`result` の出力の全体での W4 のテストがない | Minor | 1 つ目だけ、F1 を直すテストで補った。残りの 2 つは採らない。人間が受け入れた | 下の [F3 と F5 の残りを直さないリスク](#final-review-residual) のとおり |
+
+レビュワーが判断を見送った 10 件は、どれも、この作業の前からの動作か、design が受容したリスクだった。そのうち、記録の置き場所のディレクトリを読めないとき（読み取りを拒否されたときなど）に、回数が警告なしに少なく出る件は、人間の判断で、後続の Issue（KAD-277）にした。
+
+<a name="final-review-fixes"></a>
+
+### 直したこと
+
+- F1: Claude は、design に D13 を追加し、`zstd` を起動できずに読めなかった `.jsonl.zst` の記録を含む組を、分からない組ではなく、`zstd` で読めなかった組として数えるようにした。スクリプトは、その組の記録のパスを出さず、警告の行 WZ を出す。`prepare` は、`--over-limit` がなければ、L2 の行を出して終了コード 3 で終わる。SKILL.md では、Claude は `zstd` を使えるようにすることを人間に伝え、記録を移すか削除するよう案内しない。
+- F2: Claude は、design に D14 を追加し、警告の行を W1・WZ・W3・W4・W5・W2（とパスの行）の順に出すようにした。
+- F4: Claude は、SKILL.md の記録の置き場所を、「`CODEX_HOME` があれば `$CODEX_HOME/sessions`、なければ `~/.codex/sessions`」に直した。
+
+テストは、直す前に次の 6 件を実行した。5 件が失敗し、F1 を `prepare` と `result` の両方で再現した。
+
+| テスト | 直す前 | 直した後 |
+| --- | --- | --- |
+| `test_read_record_fails_without_zstd_output`（4 つ目の値の意味を変えた） | 失敗 | 通る |
+| `test_read_record_reports_zstd_that_cannot_start`（新しい） | 通る。直す前も、`zstd` を起動できないときの 4 つ目の値は真だった | 通る |
+| `test_load_runs_counts_groups_zstd_cannot_read`（新しい） | エラー（`KeyError: 'no_zstd'`） | 通る |
+| `test_result_warns_when_zstd_cannot_start`（新しい） | 失敗。W2 とパスの行を出した | 通る |
+| `test_warn_records_prints_every_warning_in_order`（順を変えた） | 失敗 | 通る |
+| `test_prepare_stops_when_zstd_cannot_start`（新しい） | 失敗。L1 を出した | 通る |
+
+`test_prepare_lists_both_limit_lines`（分からない組と `zstd` で読めなかった組の両方で、L1・L2 の両方を出す）は、Claude が実装の後に追加したテストで、直す前の失敗は確認していない。直した後のテストの全体は 269 件で、OK だった。[Task 5 の検査](#task-5)と同じ grep と 5 つの検査も、直した後に実行した。grep は何も出さずに終了コード 1 で終わり、5 つの検査はすべて終了コード 0 で終わった（`test-check-repo.py` は 399 件、OK）。
+
+<a name="final-review-residual"></a>
+
+### F3 と F5 の残りを直さないリスク
+
+人間は、2026-12-21 に、F3 と、F5 の残りの 2 つを、次のリスクを受け入れて直さないと決めた。
+
+- F3: Codex が `.jsonl` の記録を `.jsonl.zst` に置き換えるのは、最後の更新から 7 日以上たった記録だけである（[A2](#task-0-a2)）。置き換えが、スクリプトが一覧を作ってから 1 行目を読むまでの間に起きたときだけ、`prepare` は終了コード 3 で終わり、もう存在しないパスを出す。回数は黙って少なく出ず、`prepare` をやり直せば消える。人間がパスの記録を探して見つからないことが、起きうる混乱である。
+- F5 の 2 つ目: D11 の記録と、同じ `id` の完全に読めた `.jsonl.zst` のコピーがあるときに、コピーの最後のエージェントのメッセージを使うことは、テストしていない。後の変更でこの動作が壊れると、その回を今回の受け渡しの回と判定せず、ほかの回のセクションに出し、merge-base を「不明」と出す。今回の結果の本文は結果のファイルから出すので変わらず、Claude が照合できないと伝える側にずれる。
+- F5 の 3 つ目: `result` の出力の全体で W4 を確認するテストはない。`warn_records` が W4 を出すことと、`load_runs` が途中まで解凍した記録を数えることは、それぞれテストしている。`cmd_result` が `warn_records` を呼ぶことは、W2 と W5 のテストが確認している。

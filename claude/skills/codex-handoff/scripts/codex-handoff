@@ -332,16 +332,15 @@ def run_order(timestamp):
 
 
 def warn_records(notes, hidden=0):
-    """Codex の記録についての警告の行を、読めない行・分からない組（と記録のパス）・書きかけの組・途中まで解凍した記録・
-    出さなかった時刻の読めない回（hidden）の順に、標準エラーに出す。数が 0 の行は出さない。"""
+    """Codex の記録についての警告の行を、読めない行・zstd で読めなかった組・書きかけの組・途中まで解凍した記録・
+    出さなかった時刻の読めない回（hidden）・分からない組（と記録のパス）の順に、標準エラーに出す。数が 0 の行は出さない。
+    パスの行は数に上限がないので最後に出し、件数の行がすべて先に読めるようにする。"""
     lines = []
     if notes["bad_lines"]:
         lines.append(f"warning: unreadable lines in Codex records: {notes['bad_lines']}")
-    if notes["unknown_groups"]:
-        lines.append(f"warning: Codex record groups that identify no run: {notes['unknown_groups']} "
-                     "(the run count may be too low; check the files below, then move or delete them)")
-        # パスの名前で偽の行を作らせない。
-        lines += [f"warning:   {visible(path)}" for path in notes["unknown_paths"]]
+    if notes["no_zstd"]:
+        lines.append(f"warning: Codex record groups that could not be read because zstd could not be started: "
+                     f"{notes['no_zstd']} (the run count may be too low; make zstd available, then run again)")
     if notes["in_progress"]:
         n = notes["in_progress"]
         lines.append(f"warning: Codex record groups that may still be being written: {n} (the run count may be too "
@@ -351,6 +350,11 @@ def warn_records(notes, hidden=0):
     if hidden:
         lines.append(f"warning: Codex runs on this branch with an unreadable start time, left out of both sections: "
                      f"{hidden}")
+    if notes["unknown_groups"]:
+        lines.append(f"warning: Codex record groups that identify no run: {notes['unknown_groups']} "
+                     "(the run count may be too low; check the files below, then move or delete them)")
+        # パスの名前で偽の行を作らせない。
+        lines += [f"warning:   {visible(path)}" for path in notes["unknown_paths"]]
     for line in lines:
         print(line, file=sys.stderr)
 
@@ -391,9 +395,9 @@ def agent_text(content):
 
 def read_record(path):
     """1 つの記録から session_meta・最後の task_complete・最後のエージェントのメッセージ・review の依頼文を読む。
-    (record, bad, partial, failed) を返す。bad は読めない行（UTF-8 か JSON として読めない行）の数、partial は zstd が
-    0 以外で終わったが出力があった（途中まで解凍した）記録か、failed は開けない・読み込みに失敗した・zstd を起動できない・
-    zstd が 0 以外で終わり出力がない記録か。
+    (record, bad, partial, no_zstd) を返す。bad は読めない行（UTF-8 か JSON として読めない行）の数、partial は zstd が
+    0 以外で終わったが出力があった（途中まで解凍した）記録か、no_zstd は zstd を起動できずに読めなかった記録か。
+    開けない・読み込みに失敗した・zstd が 0 以外で終わり出力がない記録は、record が None で、no_zstd は偽。
     record は、最初の session_meta の行の payload がオブジェクトで、その id が文字列のときだけ辞書で、complete は
     途中まで解凍しておらず、読めない行もない（完全に読めた）記録か。後の session_meta の行は見ない。"""
     partial = False
@@ -401,17 +405,18 @@ def read_record(path):
         try:
             cp = subprocess.run(["zstd", "-dcq", str(path)], capture_output=True)
         except OSError:
+            # 記録ではなく環境の問題。記録を移すか削除する案内を出さないよう、分けて返す。
             return None, 0, False, True
         if cp.returncode != 0:
             if not cp.stdout:
-                return None, 0, False, True
+                return None, 0, False, False
             partial = True
         data = cp.stdout
     else:
         try:
             data = path.read_bytes()
         except OSError:
-            return None, 0, False, True
+            return None, 0, False, False
     meta, seen_meta, final, agent, bad, requests = None, False, None, None, 0, []
     # Codex は U+2028 などを JSON の文字列にそのまま書くので、splitlines() ではなく \n だけで分ける。
     # 読めないバイトを U+FFFD に置き換えると、別の文と一致しうるので、行ごとに厳密な UTF-8 として読む。
@@ -502,15 +507,17 @@ def being_written(path, now_ns):
     return mtime >= now_ns - WRITING_WINDOW_NS
 
 
-def record_groups(paths, known, sessions, now_ns):
+def record_groups(paths, known, unstarted, sessions, now_ns):
     """記録を組（同じディレクトリで、名前の末尾の .zst を除くと同じ名前の記録）に分け、回の分かる記録（known）を含まない
-    組を数える。.jsonl の記録が 5 分以内に更新された組は書きかけの組、ほかは分からない組。
-    (分からない組の数, その記録の置き場所 sessions からの相対パスの並べたリスト, 書きかけの組の数) を返す。"""
+    組を数える。.jsonl の記録が 5 分以内に更新された組は書きかけの組、zstd を起動できずに読めなかった記録（unstarted）を
+    含む組は zstd で読めなかった組、ほかは分からない組。
+    (分からない組の数, その記録の置き場所 sessions からの相対パスの並べたリスト, 書きかけの組の数,
+    zstd で読めなかった組の数) を返す。"""
     groups = {}
     for path in paths:
         name = path.name[:-len(".zst")] if path.name.endswith(".zst") else path.name
         groups.setdefault((path.parent, name), []).append(path)
-    unknown, unknown_paths, in_progress = 0, [], 0
+    unknown, unknown_paths, in_progress, no_zstd = 0, [], 0, 0
     for members in groups.values():
         if any(path in known for path in members):
             continue
@@ -518,9 +525,13 @@ def record_groups(paths, known, sessions, now_ns):
         if any(not path.name.endswith(".zst") and being_written(path, now_ns) for path in members):
             in_progress += 1
             continue
+        # 原因は記録ではなく環境なので、記録のパスを出さない（移すか削除する案内をしない）。
+        if any(path in unstarted for path in members):
+            no_zstd += 1
+            continue
         unknown += 1
         unknown_paths += [path.relative_to(sessions).as_posix() for path in members]
-    return unknown, sorted(unknown_paths), in_progress
+    return unknown, sorted(unknown_paths), in_progress, no_zstd
 
 
 def load_runs(home, toplevel, branch, now_ns=None):
@@ -540,12 +551,12 @@ def load_runs(home, toplevel, branch, now_ns=None):
     全部読むのは、1 行目の meta（first_meta）がない記録（.jsonl.zst を含む）と、1 行目の meta の id がこのブランチの親か
     その子の id の記録だけ。読めない行と途中まで解凍した記録は、全部読んだ記録だけで数える。1 行目の meta で選んだ記録を
     全部読めなかったときは、1 行目の meta の id で、最終メッセージも最後のエージェントのメッセージもない記録として数える。
-    回の分からない記録は、1 つずつではなく、記録の組で数える（record_groups）。
+    回の分からない記録と、zstd を起動できずに読めなかった記録は、1 つずつではなく、記録の組で数える（record_groups）。
     """
     if now_ns is None:
         now_ns = time.time_ns()
     by_id = {}
-    notes = {"bad_lines": 0, "unknown_groups": 0, "unknown_paths": [], "in_progress": 0, "partial": 0}
+    notes = {"bad_lines": 0, "unknown_groups": 0, "unknown_paths": [], "in_progress": 0, "partial": 0, "no_zstd": 0}
     # 保存の途中やバックアップのファイル（.jsonl.tmp など）は読まない。
     paths = sorted([*home.glob("sessions/*/*/*/rollout-*.jsonl"), *home.glob("sessions/*/*/*/rollout-*.jsonl.zst")])
     firsts = {path: None if path.name.endswith(".zst") else first_meta(path) for path in paths}
@@ -555,12 +566,15 @@ def load_runs(home, toplevel, branch, now_ns=None):
     selected = parents | {m["id"] for m in metas if is_review_child(m) and m["parent_thread_id"] in parents}
     # 回の分かる記録。1 行目の meta で回の分かった記録は、全部読まなくても含める。
     known = {path for path in paths if firsts[path] is not None}
+    unstarted = set()
     for path in paths:
         if firsts[path] is not None and firsts[path]["id"] not in selected:
             continue
-        record, bad, partial, _ = done[path] if path in done else read_record(path)
+        record, bad, partial, no_zstd = done[path] if path in done else read_record(path)
         notes["bad_lines"] += bad
         notes["partial"] += partial
+        if no_zstd:
+            unstarted.add(path)
         if record is None and firsts[path] is not None:
             record = {"meta": firsts[path], "final": None, "agent": None, "requests": [], "complete": False}
         if record is None:
@@ -609,8 +623,8 @@ def load_runs(home, toplevel, branch, now_ns=None):
         runs.append(run)
     # 文字列ではなく時刻で並べる（オフセットの違う時刻が混ざっても順序を保つ）。
     runs.sort(key=lambda run: run_order(run["timestamp"]))
-    notes["unknown_groups"], notes["unknown_paths"], notes["in_progress"] = record_groups(
-        paths, known, home / "sessions", now_ns)
+    notes["unknown_groups"], notes["unknown_paths"], notes["in_progress"], notes["no_zstd"] = record_groups(
+        paths, known, unstarted, home / "sessions", now_ns)
     return runs, notes
 
 
@@ -970,13 +984,16 @@ def cmd_prepare(ctx, mode, over_limit):
     prompt = Path(top) / PROMPT
     text = read_prompt(prompt) if "challenge" in markers else None
     runs, notes = load_runs(codex_home(), top, ctx["branch"])
-    count, adds, unknown = len(runs), len(markers), notes["unknown_groups"]
-    if not over_limit and (count + adds > LIMIT or unknown):
-        # 分からない組があれば、回数が上限を超えるときも、分からない組の数を出す（回数が確かでないため）。
+    count, adds, unknown, no_zstd = len(runs), len(markers), notes["unknown_groups"], notes["no_zstd"]
+    if not over_limit and (count + adds > LIMIT or unknown or no_zstd):
+        # 分からない組か zstd で読めなかった組があれば、回数が上限を超えるときも、その組の数を出す（回数が確かでないため）。
         if unknown:
             print(f"limit: Codex record groups that identify no run: {unknown}, so the run count ({count}) "
                   "may be too low.")
-        else:
+        if no_zstd:
+            print(f"limit: Codex record groups that could not be read because zstd could not be started: {no_zstd}, "
+                  f"so the run count ({count}) may be too low.")
+        if not unknown and not no_zstd:
             print(f"limit: codex runs on this branch: {count}; {mode} adds {adds}; the limit is {LIMIT}.")
         print("Ask the user before running more. Nothing was prepared.")
         warn_records(notes)
