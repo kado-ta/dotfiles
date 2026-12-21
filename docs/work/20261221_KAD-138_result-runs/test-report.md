@@ -1,5 +1,5 @@
 ---
-status: draft
+status: done
 created: 2026-12-21
 ---
 
@@ -398,6 +398,21 @@ Codex に直した後のコードをもう一度見せるかは、人間に提�
   - 項目は 50 個のままである。
 - 取り込みの後の確認: `check-repo.py` は終了コード 0、`test-check-repo.py` は 399 件 OK、`test-codex-handoff.py` は 240 件 OK、shellcheck・actionlint は終了コード 0、zizmor は「No findings to report」だった。
 - Crit のブランチの差分のレビュー: Claude は、design の D20・D21 を確認するよう人間に伝えてから、マージの後の差分を開いた。人間は、コメントなしで承認した（`approved: true`）。
+
+<a name="after-merge"></a>
+
+## マージの後の手順
+
+- 日付: 2026-12-21。Claude Code のバージョンは 2.1.353 だった（`claude --version` の結果）。
+- 機能の PR は PR #349 で、マージのコミットは `ae13554` である。
+- この Mac:
+  - 人間が、`~/dotfiles` で main を pull した。Claude は、この作業ツリーで `git worktree list --porcelain` を実行し、main のチェックアウト（`~/dotfiles`）のブランチが `refs/heads/main` で、HEAD が `ae13554` であることを確認した。この HEAD は PR #349 のマージを含む。
+  - Claude は、`~/.claude/skills/codex-handoff/SKILL.md` と `~/.claude/skills/codex-handoff/scripts/codex-handoff` を、`origin/main`（`ae13554`）の `claude/skills/codex-handoff/` の同じファイルと `cmp` で比べた。どちらも同じだった。`~/.claude/skills/codex-handoff` は `~/dotfiles/claude/skills/codex-handoff/` へのリンクである。
+  - plan の[人間が sandbox の外で行う手順](plan.md#human-steps)のとおり、マージの前に codex-handoff を起動したセッションでは、人間と Claude はスキルを起動し直してから使う。
+- ほかの Mac: pull の後に Codex のバージョンを確認する手順は、`claude/README.md`・`.claude/rules/CLAUDE_CONFIG.md`・`docs/runbooks/` に書かれていない。Claude は、人間の了承を得て、この手順を後続の Issue の KAD-272 に分けた。
+- 後続の Issue: [実装の後のブランチ全体のレビュー](#final-review)の 3 の指摘（`.jsonl.zst` の記録を全部読む時間）は、Claude が人間の了承を得て KAD-271 にした。
+- Issue の扱い: KAD-138 で行うと書かれた作業のうち、まだ済んでいない作業はない。C50 は、人間が 2026-12-21 に範囲から外した（design の N1）。そのため、Claude は KAD-138 を閉じる扱いにした。2026-12-21 に Claude が読んだ時点で、KAD-138 の状態は Done だった。
+- Task 0 の結果のファイルの 2 つのディレクトリは、まだ残っている。plan のとおり、削除するかは人間が決める。
 
 <a name="pitfall-candidates"></a>
 
