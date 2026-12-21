@@ -117,7 +117,7 @@ Codex のユーザー設定 `~/.codex/config.toml` は、モデルや MCP の設
 4. `~/dotfiles/codex/rules/dotfiles.rules` を一時ディレクトリにコピーして検査し、そのコピーを `~/.codex/rules/dotfiles.rules` へコピーする（`install -m 0644`）。次のときは、コピーせずに終了する（[rules](#rules)）。
    - `allow` を含む。または、`prefix_rule(` の数と `decision = "prompt"` / `"forbidden"` の数が合わない（`decision` を省くと allow になる）。文字列の数で確認するので、書き忘れなどの事故は防げるが、意図して崩した書き方（文字列の中の偽の `decision` など）は防げない。
    - `codex execpolicy check` に失敗する。
-   - `git status`・`git diff`・`git log`・`git show` にマッチする規則がある（`codex exec`・`codex review` で拒否されるため）。`git`・`/usr/bin/git`・`/opt/homebrew/bin/git` のそれぞれで照合する。引数のない形だけを見る。
+   - `git status`・`git diff`・`git log`・`git show` にマッチする規則がある（`codex exec`・`codex review` が、これらの git のコマンドを実行しなくなるため）。`git`・`/usr/bin/git`・`/opt/homebrew/bin/git` のそれぞれで照合する。引数のない形だけを見る。
    - `~/.codex/rules` の既存のファイルと一緒に読み込めない。
 
    先頭が絶対パスの `allow` が既存のファイルにあれば警告する（TUI が書く 1 行の形だけを見る）。コピーの前に、今インストールされているものとの差分を表示する。
@@ -214,7 +214,7 @@ Codex の動作をカスタマイズする2種類の指示。主な違いは**�
 | `git clean` | 未追跡のファイルを削除する。Codex の sandbox の中でもブロックされない |
 | `rm -r`・`-R`・`--recursive`・`-rv`・`-Rv`・`-vr`・`-vR`（最初の引数） | 再帰の削除。Codex の sandbox の中でもブロックされない。`-rf` など `f` を含む形は、Codex の組み込みの判定が確認にする |
 | `git push` | 明示の依頼のときだけ。force push と main への push を防ぐ |
-| `git reset --hard`・`git checkout`（全体）・`git restore` | 未コミットの変更を破棄する。`git checkout <path>` はブランチ名と区別できないので、checkout 全体を確認にする（TUI の workspace-write では、どの checkout ももともと昇格の確認が出る。`codex exec` では、Codex の sandbox の設定に関係なく拒否される） |
+| `git reset --hard`・`git checkout`（全体）・`git restore` | 未コミットの変更を破棄する。`git checkout <path>` はブランチ名と区別できないので、checkout 全体を確認にする（TUI の workspace-write では、どの checkout ももともと昇格の確認が出る。`codex exec` は、Codex の sandbox の設定に関係なく、これらのコマンドを実行しない） |
 | `terraform apply`・`terraform destroy` | 実際のインフラを変える |
 | `gh pr merge` | 明示の依頼のときだけ |
 
@@ -226,7 +226,7 @@ decision はすべて `prompt`。`allow` は書かない。マッチしたコマ
 - 昇格の確認で「今後は聞かない」を選ぶと、Codex が `~/.codex/rules/default.rules` に `allow` を書き、以後は同じ接頭辞のコマンドが確認なしに Codex の sandbox の外で動く。規則にマッチするコマンドにはこの選択肢が出ず、同時にマッチする `allow` には `prompt` が勝つ（最も厳しい decision が勝つ）。
 - ただし Codex は、絶対パスで書かれた規則を先に照合し、1 つもマッチしないときだけ実行ファイル名で照合する。`["/usr/bin/git"]` の `allow` があると（どの規則にもマッチしない `/usr/bin/git fetch` の「今後は聞かない」でも作られる）、名前だけの規則はマッチせず、`/usr/bin/git push` が確認なしに動く。そのため、規則の先頭にこの Mac の主な場所（`/usr/bin/git`・`/opt/homebrew/bin/git`・`/bin/rm`・`/opt/homebrew/bin/gh`）も候補として追加し、そこでは `prompt` が勝つようにしている。候補にない綴り（`/opt/homebrew/opt/git/bin/git`・Cellar の下・Command Line Tools の git・mise でインストールした terraform など）と、大文字小文字を変えた名前（`GIT`。APFS では実行できる）は保護できない。`setup.sh` は、先頭が絶対パスの `allow` を見つけると警告する（インストールした後に追加されたものは、次に実行するまで気づけない）。
 - pattern は位置で決まる前方一致。`git -C <dir> …`・`git -c k=v …` のようにサブコマンドの前にオプションがある形と、変数・リダイレクト・`$(...)` を含むシェルのスクリプトにはマッチしない。これらは `developer_instructions` に任せる。
-- `codex exec`・`codex review` は承認が `never` なので、規則にマッチするコマンドは拒否される。読み取り専用のレビューで使わないコマンドだけを対象にしている。
+- `codex exec`・`codex review` は承認が `never` なので、規則にマッチするコマンドを実行しない。読み取り専用のレビューで使わないコマンドだけを対象にしている。
 - `approvals_reviewer` を `auto_review` にすると、確認をモデルが判定する。人が確認する前提が崩れるので、設定しない。
 
 ### インストールと更新
