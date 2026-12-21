@@ -1,0 +1,342 @@
+---
+status: in-progress
+created: 2026-12-21
+---
+
+# KAD-253 のレビューとテストの記録
+
+<a name="related"></a>
+
+## 関連
+
+- 設計書: [design.md](design.md)
+- Linear: KAD-253。公開の文書に書かない詳細は、KAD-253 のコメントにある。
+
+<a name="codex-challenge-1"></a>
+
+## Codex の challenge（1 回目）
+
+2026-12-21 に、人間が通常のターミナルで、設計書に対する Codex の challenge を実行した。Claude が `codex-handoff` で準備し、結果を読んだ。
+
+- 対象: 未コミットの `design.md`。HEAD は `282de32` で、送った範囲は `design.md` だけだった。
+- 回数: このブランチの Codex の実行は 1 回目（上限は 5 回）。
+- プロンプト: 設計の不変条件と、それを満たさない欠陥の全件、今の仕組みと比べた後退、`ja-doc-reader` の観点 a・b・c。受容済みとして除いたのは、設計書の「受容するリスク」の 3 種類と、非ゴールの N1・N2。
+- Codex は read-only の sandbox で動き、一時ディレクトリを作れなかったので、再現実行はしなかった。指摘は、git のソース・git の公式ドキュメント・Claude Code の公式ドキュメント・このリポジトリのコードから導いたものだった。
+- Claude は、設計を変えるかを左右する指摘を、採否を決める前に実測した（[Claude の実測](#claude-measurements)）。
+
+指摘の採否は次のとおりである。「受容の候補」は、Claude が受容を提案し、人間が設計書の承認で決めるものを指す。受容の候補のうち、この層がブロックしない向きのものの詳細は、KAD-253 のコメントにだけ書く。
+
+| 番号 | 指摘の種類 | 採否と対応 |
+| --- | --- | --- |
+| 1 | 同じ更新の中で進むリモート追跡ブランチを、判定に使えない | 採る。Q4 を、同じ更新の中の新しい値からたどれるかで判定する形に直した |
+| 2 | 判定の基準にするリモート追跡ブランチの値の時点 | 受容の候補（KAD-253） |
+| 3 | 別の worktree の操作との競合 | 受容の候補（KAD-253） |
+| 4 | `update-ref --batch-updates` で git が個別に更新しなかった行 | 効きすぎとして受容の候補 |
+| 5 | 前の値の欄が、ref の今の値とは限らない | 採る。今の値からたどれる値への更新を通す規則にした（P10） |
+| 6 | `pack-refs` が、作成の行を出す | 採る。5 と同じ規則で通る（P10） |
+| 7 | 保護するブランチの symref | 判定できないとしてブロックする。Claude の判断で、D1 の例外として設計書に書いた |
+| 8 | 保護するブランチが symref のときの扱い | 受容の候補（KAD-253） |
+| 9 | リモートの名前の大文字と小文字 | 採る。リモートの名前は区別して比べると書いた |
+| 10 | オブジェクトの ID の長さ | 採る。リポジトリのハッシュの方式の長さで判定すると書いた |
+| 11・12 | リモートの所属を、ref の名前の接頭辞で決める | 採る。fetch の refspec の取り込み先で判定する形に直した |
+| 13 | リモートの URL の選び方 | 一部を採る。先頭の fetch の URL で判定すると書いた。残る部分は受容の候補（KAD-253） |
+| 14 | shallow のリポジトリ | 効きすぎとして受容の候補 |
+| 15 | 置き換えの ref | 採る。ブランチの検査の git に `GIT_NO_REPLACE_OBJECTS` を設定する |
+| 16 | worktree と submodule での文脈 | 採る。git が渡すカレントディレクトリと環境のまま判定すると書いた |
+| 17 | 設定ファイルがないときの git の振る舞い | 採る。P4 を直し、導入の順序と検査を直した（P10） |
+| 18 | 登録したプログラムがないと、すべての ref の更新が失敗する | 採る。プログラムを先に置き、戻すときは設定を先に削除する順序にした（P10） |
+| 19 | XDG の設定が読まれなくなる | 採る。Claude 用の git の設定で `~/.config/git/config` も読み込む |
+| 20 | include の深さと、`git config --global` の読み取り | 受容する。設計書に書いた |
+| 21 | 同じ名前の設定による登録との衝突 | 採らない。この Mac の全体とシステムの設定と `bin/.gitconfig` に、`hook.*` の項目はなかった |
+| 22 | PATH で最初に見つかる git 以外の git | 一部を採る。Q2 を広げた。残る部分は受容の候補（KAD-253） |
+| 23 | ユーザー設定の `env` が届く範囲 | 採る。入口の表に MCP とプラグインのプロセスを追加し、Q1 に含めた |
+| 24 | partial clone の遅延取得 | 採る。ブランチの検査の git に `GIT_NO_LAZY_FETCH` を設定する |
+| 25 | root の所有と `cmp` だけでは、権限と実行ビットを確認できない | 採る。`bin/check-local.py` で所有者・権限・実行ビットも確認する |
+| 26 | 2 つの PR の順序が、各 Mac で守られる保証がない | 採る。各 Mac でインストールを確認してから取り込む手順と、新しい Mac の手順を加えた |
+| 27 | 戻した後のローカルの照合 | 採る。戻す手順に `bin/check-local.py` の項目の削除を加えた |
+| 28 | ブランチの名前のない行でブロックしたときの文 | 採る。判定できないときの文には、ブランチの名前を入れない |
+| 後退 a | 追跡していないブランチからの `git pull --ff-only` | 効きすぎとして受容の候補。D1 の `git pull --ff-only` は、追跡しているブランチから取り込むものと解釈した（Claude の判断） |
+| 後退 b | ローカルのパスのリモートからの fast-forward | D6 のとおりブロックする。A4 に書いた |
+| 後退 c | `rebase --abort` | 採る。5 と同じ規則で通る（P10） |
+| 後退 d | `pack-refs` と maintenance | 採る。6 と同じ |
+| 後退 e | XDG の設定の pre-commit | 採る。19 と同じ |
+| 後退 f | 今のフックが起動する git も、Claude 用の git の設定を読む | 採る。plan で、Claude 用の git の設定を有効にしてフックのテストを動かす |
+| 後退 g | テストの準備の git も、プログラムがないと失敗する | 採る。18 と同じ |
+| 後退 h | ラッパーのテストが確認する範囲 | この作業の範囲外。2026-12-21 に人間が別の Issue にすると決め、KAD-265 に移した |
+| 後退 i | `stash branch`・`worktree add` が保護するブランチを作る場合と、submodule | 前の 2 つは D1 のとおりブロックする。submodule は効きすぎとして受容の候補 |
+| 観点 a・b・c | 語の揺れ、表の順序と D3 の優先順位、Q4 を判断する主体など | 主なものを採った。語の統一、判定できない行と対象のリポジトリの判定の順序、Q4 の主体を直した |
+
+<a name="claude-measurements"></a>
+
+## Claude の実測
+
+2026-12-21 に、Claude は、Claude Code 2.1.353 のセッションの sandbox の中で、Homebrew の git 2.56.1 と使い捨ての一時リポジトリを使って実測した。結果は設計書の P10 に書いた。
+
+<a name="codex-challenge-2"></a>
+
+## Codex の challenge（2 回目）
+
+2026-12-21 に、人間が通常のターミナルで、1 回目の指摘で直した設計書に対する Codex の challenge を実行した。Claude が `codex-handoff` で準備し、結果を読んだ。
+
+- 対象: 未コミットの `design.md` と `test-report.md`。HEAD は `282de32` だった。
+- 回数: このブランチの Codex の実行は 2 回目（上限は 5 回）。
+- プロンプト: 1 回目の指摘で変えた部分だけを対象に、不変条件を満たさない欠陥の全件、1 回目の設計と比べた後退、`ja-doc-reader` の観点 a・b・c。除いたものは 1 回目と同じ。
+- Codex は、一時ディレクトリを作れなかったので、再現実行はしなかった。
+- Claude は、方式を変えるかを左右する指摘を実測した（[Claude の実測（2 回目）](#claude-measurements-2)）。
+
+指摘の番号は、Codex の報告の番号（F1〜F18）である。
+
+| 番号 | 指摘の種類 | 採否と対応 |
+| --- | --- | --- |
+| F1 | ref の今の値の読み方 | 採る。git に、元の完全な ref の名前で読ませると書く |
+| F2 | ref がないことと、読めないことの区別 | 採る。区別して、読めないときはブロックすると書く。`git show-ref --exists` は区別できる（P11） |
+| F3 | 同じ更新の中で、判定の基準のリモート追跡ブランチを削除する | 1 回目の 2 と同じ。受容の候補（KAD-253） |
+| F4 | 保護するブランチがすでに symref の場合 | 1 回目の 8 と同じ。受容の候補（KAD-253） |
+| F5 | rebase の間に保護するブランチが変わった後の `rebase --abort` | 採る。A4 の `rebase --abort` を、rebase の間にブランチが変わっていない場合に限ると書く。変わっていた場合のブロックは D1 のとおり |
+| — | 同じ ref が 1 つの更新の中で複数の行に出る場合 | 対応しない。Codex によると、git が同じ更新の中の重複を拒む |
+| F6 | P10 の行の書き方が、3 つの欄の形でない | 採る。P10 を直す |
+| F7 | fetch の refspec の取り込み先が `refs/remotes/` の外を指す設定 | 採る。ネットワーク上のリモート追跡ブランチを `refs/remotes/` の下に限る |
+| F8 | ネットワーク上のリモートとローカルのリモートが、同じ取り込み先を指す設定 | 効きすぎとして受容の候補 |
+| F9 | リモートの URL を変えた後に残るリモート追跡ブランチ | 1 回目の 2 と同じ。受容の候補（KAD-253） |
+| F10 | symref のリモート追跡ブランチ、古い形式のリモートの定義、`--refmap` | 一部を採る。symref は除くと書く。古い形式のリモートの定義と `--refmap` は、効きすぎとして受容の候補 |
+| F11 | push の URL の扱い | 採る。fetch と push のすべての URL がローカルのパスでないリモートだけを、ネットワーク上のリモートとする |
+| F12 | 判定できない行と、対象のリポジトリかを判定できない場合の順序 | 採る。対象のリポジトリかを判定できないときはブロックすると書く。D8 を対象のリポジトリに限ると書く |
+| F13 | PR 2 だけを先に取り込んだ Mac で、git の普段の設定が読まれなくなる | 採る。2026-12-21 に、人間が、渡す環境変数を `GIT_CONFIG_SYSTEM` に変えると決めた。ファイルがなくても、普段の設定は読まれる（P11） |
+| F14 | 実行の権限と、インストール先の親のディレクトリの確認 | 採る。ブランチの検査を `/bin/bash <パス>` で登録し、実行の権限に頼らない（P11）。`bin/check-local.py` で、モード・親のディレクトリ・ACL を確認し、ブランチの検査を 1 回起動する |
+| F15 | 戻す途中で `bin/check-local.py` が失敗する | 採る。戻す最初の PR で、`bin/check-local.py` の項目も削除する |
+| F16 | `XDG_CONFIG_HOME`、読めない XDG の設定、include の深さ | 採る。F13 と同じ変更で、全体の設定を置き換えなくなるので起きない（P11） |
+| F17 | 人間の既存の `GIT_CONFIG_GLOBAL`、子のプロセスに残る `GIT_CONFIG` | 採る。前半は F13 と同じ変更で起きない。`git config` を使うときは `GIT_CONFIG` を外すと書く |
+| F18 | 取り消す範囲、`git status` を実行するリポジトリ、文の表示先、プラグインのフック | 採る。文と入口の表を直す。MCP のサーバーの文の表示先は Q1 で確認する |
+| 後退 | F7・F8・F15・F16 と同じ手順 | 上の各行と同じ |
+| 観点 a・b・c | 「当たらない」「確認する」など用語集の使わない表記、「作業ディレクトリ」の混同、A4 と D6・D7 の食い違い、判定できないことと失敗の区別など | 主なものを採る |
+
+<a name="claude-measurements-2"></a>
+
+## Claude の実測（2 回目）
+
+2026-12-21 に、Claude は、Claude Code 2.1.353 のセッションの sandbox の中で、Homebrew の git 2.56.1 と Apple の git 2.54.0 の両方で、使い捨ての一時リポジトリを使って実測した。結果は設計書の P11 に書く。1 回目の実測では、一時ディレクトリの中のファイルに、スクリプトの中から `chmod` を使っていた。`chmod` は deny ルールにあるので、2 回目からは使っていない。
+
+<a name="codex-challenge-3"></a>
+
+## Codex の challenge（3 回目）
+
+2026-12-21 に、人間が通常のターミナルで、渡す環境変数を `GIT_CONFIG_SYSTEM` に変えた設計書に対する Codex の challenge を実行した。Claude が `codex-handoff` で準備し、結果を読んだ。
+
+- 対象: 未コミットの `design.md` と `test-report.md`。HEAD は `282de32` だった。
+- 回数: このブランチの Codex の実行は 3 回目（上限は 5 回）。
+- プロンプト: 2 回目の後に変えた部分だけを対象に、不変条件を満たさない欠陥の全件、2 回目の設計と比べた後退、`ja-doc-reader` の観点 a・b・c。重点は、`GIT_CONFIG_SYSTEM` で普段と変わる振る舞い、include、導入と戻す各段階の状態、判定の規則の順序、環境を変える子のプロセス。除いたものは、人間が受容した 3 つ（KAD-253）と N1・N2。
+- Codex は、一時ディレクトリを作れなかったので、再現実行はしなかった。
+- Claude は、F3・F7・F10・F19 を実測した（[Claude の実測（3 回目）](#claude-measurements-3)）。
+
+指摘の番号は、Codex の報告の番号（F1〜F25）である。F4〜F8 は、Claude 用の git の設定で Homebrew の git のシステムの設定を include することによる指摘で、2026-12-21 に人間が、include せずにキーと値を直接書くと決めた（設計書の D2）。
+
+| 番号 | 指摘の種類 | 採否と対応 |
+| --- | --- | --- |
+| F1 | Claude 用の git の設定がない Mac で、システムの設定も読まれない | 採る。C8 と導入の順序の、「git のほかの操作は普段どおり動く」の文を直す。受容の候補に加える |
+| F2 | `git config --system` の読み書きの対象が変わる | 採る。受容の候補に加える |
+| F3 | Apple の git は、Command Line Tools の中の設定を読み続け、`/etc/gitconfig` の代わりに Claude 用の git の設定を読む | 採る。用語のシステムの設定と P11 を直す。Q3 に Apple の git を加える |
+| F4 | include で読み込む設定の、所有者とリポジトリの判定への影響 | 採る。include しない |
+| F5 | include で読み込むファイルを、Claude が起動する git が新しく信頼する | 採る。include しない。信頼境界の表を直す |
+| F6 | include の深さ・読めない include | 採る。include しない |
+| F7 | include で読み込む設定による、登録への影響 | 採る。include しない。全体の設定とリポジトリの設定で書いた場合は N1 |
+| F8 | include で読み込む設定との、登録の重複 | 採る。include しない |
+| F9 | 登録の名前の制約のバージョン / 古い git | 一部を採る。名前の制約が git 2.55 からであることを書く。残りは、この層がブロックしない向きのもの（KAD-253 のコメント） |
+| F10 | `/bin/bash` が、ブランチの検査より先に読むもの | 採る。`/bin/bash -p <パス>` で登録する |
+| F11 | PR 2 を先に取り込んだ Mac | 採る。F1 と同じ |
+| F12 | インストールの途中の状態 | 採る。インストールは一時ファイルに書いてから名前を変える。`bin/check-local.py` の 3 つ目の確認を、一時リポジトリで Claude 用の git の設定を読む git を実行する確認に変える |
+| F13 | 古いセッション、`prepared` の段階を通らない確認 | 一部を採る。確認は F12 のとおり。設定の変更が動いているセッションに効く時点を Q1 に加える |
+| F14 | シンボリックリンクと読み取りの権限 | 採る。`bin/check-local.py` の確認に加える |
+| F15 | 戻す途中で動き続けるプロセス | 一部を採る。戻す手順で閉じるものを書く。残る短い期間は受容の候補 |
+| F16 | 戻すときに削除する範囲、通常のターミナルの確認 | 採る。`env.GIT_CONFIG_SYSTEM` だけを削除すると書き、確認を「設定されていない」に直す |
+| F17 | 判定の規則の 4 行目で使う値を読めないとき、標準入力を読めないとき | 採る。4 行目を、git に問い合わせない条件に変える。標準入力を最後まで読めないときは、判定できない行とする |
+| F18 | 9 行目の文の読み方、前の値の欄が 0 の同じ値の更新 | 採る。9 行目の文を直す。今の値と同じ新しい値の行は、7 行目より前に除く |
+| F19 | リポジトリの設定にないリモート、refspec のないリモート | 採る。`git remote get-url` がリモートを見つけられないリモートと、refspec のないリモートは、判定に使わないと書く |
+| F20 | 壊れたリモート追跡ブランチ、bare の判定の順 | 一部を採る。bare かを先に調べると書く。残りは、この層がブロックしない向きのもの（KAD-253 のコメント） |
+| F21 | A4 の後の段落と 9 行目の食い違い、push の URL による効きすぎ | 採る。段落を直す。push の URL の件は、効きすぎの受容の候補に加える |
+| F22 | 文が Claude に届かない経路、linked worktree | 一部を採る。`git status` を実行する場所の文を直す。届かない経路は Q1 |
+| F23 | `HOME`・`GIT_CONFIG_GLOBAL` だけを変える子のプロセス | 採る。入口の表の N1 の範囲を直す。`test-codex-handoff.py` に `GIT_CONFIG_NOSYSTEM=0` で git を動かすテストがあるので、P8 のテストを plan でもう一度動かす |
+| F24 | Claude Code が設定する `GIT_CONFIG_COUNT` など | 対応しない。Codex も C7 は妥当とした。P5 に `GIT_CONFIG_VALUE_<n>` を加える |
+| F25 | Q1 の中断の条件 | 採る。Bash のツールに届かなければ中断すると書く |
+| 後退 | F1・F2、F3〜F5、F6〜F9、F15、F21、F23 と同じ手順 | 上の各行と同じ |
+| 観点 a・b・c | 「そのファイルだけ」の範囲、「固定の文」の差し込み、`env` の削除の範囲、「消える」の表記、Homebrew のシステムの設定の 2 つの書き方など | 主なものを採る |
+
+<a name="claude-measurements-3"></a>
+
+## Claude の実測（3 回目）
+
+2026-12-21 に、Claude は、Claude Code 2.1.353 のセッションの sandbox の中で、Homebrew の git 2.56.1 と Apple の git 2.54.0 で、`HOME` を一時ディレクトリに向けて実測した。値は出さず、設定のキーと読込元と終了コードだけを見た。
+
+- F3: Apple の git は、`GIT_CONFIG_SYSTEM=/dev/null` でも、Command Line Tools の中の設定ファイルから `credential.helper` と `init.defaultbranch` を読んだ。`GIT_CONFIG_NOSYSTEM=1` では読まなかった。Homebrew の git は、普段は `/opt/homebrew/etc/gitconfig` から `credential.helper` を読み、`GIT_CONFIG_SYSTEM=/dev/null` では読まなかった。
+- F19: 全体の設定にだけ定義したリモートは、`git remote` には出たが、`git remote get-url --all` と `--push --all` は終了コード 2（`No such remote`）で終わった。`git config --get-all` は、キーがあれば 0、なければ 1 で終わった。
+- F10: `/bin/bash <パス>` は、`BASH_ENV` のファイルと export された関数を読んだ。`/bin/bash -p <パス>` は、どちらも読まず、第 1 引数は渡った。設定による登録で `/bin/bash -p <パス>` を使うと、両方の git で reference-transaction の各段階に起動した。
+- F7: Codex が指摘した、include で読み込む設定による登録への影響は、git 2.56.1 では起き、2.54.0 では起きなかった。詳細は KAD-253 のコメントにある。
+
+<a name="plan-measurements"></a>
+
+## plan を書くときの実測
+
+2026-12-21 に、Claude は、Claude Code 2.1.353 のセッションで、plan の前提を実測した。git は Homebrew の 2.56.1 と Apple の 2.54.0（Apple Git-157）、OS は Darwin 25.6.0 である。一時リポジトリは `$TMPDIR` の下に作り、`HOME` を一時ディレクトリに向け、`GIT_CONFIG_NOSYSTEM=1` で普段のシステムの設定を読ませなかった。git の hooks は、`git -c hook.t.event=reference-transaction -c "hook.t.command=/bin/bash -p <パス>"` で登録した。
+
+- Q4: `git fetch origin main:main` と `git fetch --atomic origin main:main` は、両方の git で、`refs/heads/main` と `refs/remotes/origin/main` を 1 つの更新のまとまりで更新した。行の順は `refs/heads/main` が先だった。`git pull --ff-only` は、`refs/remotes/origin/main`・`ORIG_HEAD`・`refs/heads/main`・`AUTO_MERGE` を、この順に別々の更新のまとまりで更新した。
+- `clone --bare` と `clone --mirror`: 両方の git で、`refs/heads/main` を更新する更新のまとまりの中で、git の hooks から `git rev-parse --is-bare-repository` を実行すると `true` を返した。通常の clone では `false` を返し、`refs/heads/main` は、`refs/remotes/origin/main` の更新のまとまりより後の、別の更新のまとまりで更新した。
+- clone の間、git の hooks のカレントディレクトリは clone を実行したディレクトリで、`GIT_DIR` が設定されていた。
+- git の hooks の中で `command -v git` は、起動した git の exec-path の下の git（Homebrew は `/opt/homebrew/opt/git/libexec/git-core/git`、Apple は `/Library/Developer/CommandLineTools/usr/libexec/git-core/git`）を返し、バージョンは起動した git と同じだった。
+- Q2: Homebrew の git のリリースノート（`/opt/homebrew/opt/git/share/doc/git-doc/RelNotes/2.54.0.adoc` の 67〜69 行目）に、git の hooks を設定ファイルで登録できるようになったことが書いてある。2.55.0 のリリースノートの 7〜8 行目は、それを並行に動かせるようにしたことを書いている。
+- Q3（この Mac）: Homebrew の git のシステムの設定は、`credential.helper=osxkeychain` の 1 つだけだった。`/etc/gitconfig` はなかった。
+- Q1（代わりのキーでの確認）: ユーザー設定の `env` の既存のキー `WORKBOOK_INTAKE_DIR` が、Bash のツール・Monitor のツール・サブエージェントの Bash のツールの `printenv` に、設定の値で出た。`GIT_CONFIG_SYSTEM` そのものは、PR 2 の後に確認する。
+- テストの取得元: `ssh://example.invalid<bare のリポジトリの絶対パス>` の URL に、`GIT_SSH_COMMAND="/bin/bash <偽の ssh>"` と `GIT_SSH_VARIANT=simple` を渡すと、両方の git で、ネットワークを使わずに clone と `git pull --ff-only` が成功した。偽の ssh は、最後の引数（`git-upload-pack '<パス>'` など）をローカルのシェルで実行するだけのスクリプトである。`git remote get-url origin` は `ssh://` の URL を返した。
+- コミット以外のオブジェクト: `git update-ref refs/heads/main <ツリーかブロブ>` は、両方の git で、終了コード 128（`trying to write non-commit object`）で終わった。git 2.56.1 は git の hooks を起動せず、2.54.0 は `preparing` の段階でだけ起動し、どちらも `prepared` の段階では起動しなかった。`git rev-list --stdin -n 1` に、ツリー・ブロブ・注釈付きのタグを正の側に、そのコミットを `--not` の側に渡すと、両方の git で、終了コード 0 で何も出さなかった。
+- PATH の git: この Mac の Claude の Bash のツールで、`command -v git` は `/opt/homebrew/bin/git` を返した。`/usr/local/bin/git` はなかった。
+- 注釈付きのタグ: `ja-doc-reader` の指摘を受けて、上の `update-ref` に注釈付きのタグを加えて実測した。ツリーとブロブと同じく、両方の git が終了コード 128（`trying to write non-commit object`）で終わり、git 2.56.1 は git の hooks を起動せず、2.54.0 は `preparing` の段階でだけ起動した。
+- 標準入力: `/bin/bash` の中で、`/bin/cat` は、空の標準入力（`</dev/null`）では終了コード 0、閉じた標準入力（`<&-`）では終了コード 1 で終わった。
+- `/usr/local` の所有者: この Mac では、`/usr/local`・`/usr/local/etc`・`/usr/local/libexec` は root:wheel・`drwxr-xr-x` だった。`/usr/local/etc` と `/usr/local/libexec` には拡張属性があり、`ls -lde` の権限の 11 文字目は `@` だった。
+
+<a name="codex-challenge-4"></a>
+
+## Codex の challenge（4 回目、plan）
+
+2026-12-21 に、人間が通常のターミナルで、plan に対する Codex の challenge を実行した。Claude が `codex-handoff` で準備し、結果を読んだ。
+
+- 対象: 未コミットの `design.md`・`plan.md`・`test-report.md`。HEAD は `282de32` だった。
+- 回数: `codex-handoff` は、このブランチの Codex の実行を 5 回と数え、上限に達した。準備の後に、最終のメッセージのない実行（途中で終わったか失敗したもの）が 1 回あり、それも数えたためである。
+- プロンプト: plan の不変条件を満たさない欠陥の全件、今のフックだけの状態と比べた後退、`ja-doc-reader` の観点 a・b・c。重点は、Task 1 の Step 3 と判定の規則、PD3 と git の transport、Task 1 のテスト、Task 3 の `check-local`、Task 5 の `check-repo.py`、導入と戻す各段階、plan が設計書から変えたこと。除いたものは、設計書の受容するリスク（KAD-253）と N1・N2。
+- Codex は、一時ディレクトリを作れなかったので、再現実行はしなかった。git のソースと文書で確認した。
+- Claude は、PD3・F07・F09・L欠05・C欠01 を実測した（[Claude の実測（4 回目）](#claude-measurements-4)）。
+
+指摘の番号は、Codex の報告の番号である。R1〜R9 は、報告の「各 Mac の導入・更新・復旧」の表の行を上から数えたもの、後退 1〜8 は、報告のセクション 2 の表の行を上から数えたものである。
+
+| 番号 | 指摘の種類 | 採否と対応 |
+| --- | --- | --- |
+| F01 | 削除と値の変わらない行だけのときも、リモートを読む | 採る。2〜6 行目の後に、判定の対象の行も判定できない行もなければ、リモートを読まずに 0 で終わる |
+| F02 | 前の値の欄で決まる 6 行目で、今の値を先に読む | 採る。新しい値が前の値の欄と同じなら、今の値を読まない |
+| F03 | 形の誤った行と 7 行目の順 | 採る。判定できない行があっても 7 行目を調べ、対象のリポジトリでなければ通すと書く。テストを加える |
+| F04 | 大文字の 16 進数、ハッシュの長さ | 一部を採る。16 進数を小文字の `0-9a-f` と書く。リポジトリと違う長さの値は、git が渡す入力に出ないので対応しない |
+| F05 | 空の行と末尾の改行 | 採る。番兵の文字を付けて読み、空の行のテストを加える |
+| F06 | ref はあるが値を読めない | 採る。判定できない行とする。テストを加える |
+| F07 | ワイルドカードのない取り込み先の短縮形 | 採る。git と同じく `refs/` を補ってから照合する。テストを加える |
+| F08 | 否定の refspec を加えた後に残る ref | 対応しない。ネットワーク上のリモートから取り込んだ ref で、prune していない古い ref と同じ扱いである |
+| F09 | `get-url` が 2 のリモートの取り込み先、壊れた refspec | 一部を採る。2 のリモートも取り込み先を除く側に使うと書き、テストを直す。壊れた refspec で `git remote` が失敗したときのブロックは、判定できないときの規則（C7）のままにする |
+| F10 | 改行を含む URL、`-` で始まる名前、`*` の照合 | 一部を採る。`*` の照合の規則を書く。改行で分けた URL は、1 つでもネットワーク上でなければリモートがネットワーク上でなくなる。`-` で始まる名前は git が失敗し、判定できないとしてブロックする |
+| F11 | PD1 と 7 行目 | 採る。PD1 は 7 行目を変えないと書く |
+| F12 | PD1 で加える値の範囲 | 一部を採る。PD1 の値は、既にあるネットワーク上のリモート追跡ブランチと同じ規則で選ぶ値だと書き直す。残りは N1 に該当する（KAD-253 のコメント） |
+| F13 | リモート追跡ブランチがコミット以外を指す、壊れている | 対応しない。N1 に該当する（KAD-253 のコメント） |
+| F14 | 9 行目の `rev-list` の失敗と、出す文の選び方 | 採る。入力の順で、最初にブロックか判定できない理由になった行で止め、その理由で文を選ぶと書く。テストを加える |
+| F15 | 子の git の標準エラー、出力と終了コード | 採る。標準エラーを捨て、終了コードを確認してから出力を使うと書く。直接起動のテストで、標準エラーの全体を比べる |
+| F16 | 大きな入力の時間 | 一部を採る。Step 6 と Step 7 の計測の範囲と、5 秒を超えたときの扱いが違う理由を書く。保護するブランチの行が複数のときの計測は加えない |
+| F17 | `git -C` などで作業ツリーを特定できない | 対応しない。文は設計書（A3）のまま。Claude は自分が実行したコマンドから場所が分かる |
+| U01 | `pushInsteadOf`・`pushurl` | 採る。`pushInsteadOf` のテストを加える |
+| U02 | 大文字のスキーム | 採る。git と同じく、小文字のスキームだけをネットワーク上とする |
+| U03 | ホストやパスのない `ssh://` | 一部を採る。ホストが空の URL をネットワーク上としない。残りは N1 に該当する（KAD-253 のコメント） |
+| U04 | IPv6 の scp の形、パスの中の `::` | 採る。`::` は、先頭のスキームの文字の並びの直後にあるときだけ、独自の transport とする。テストを加える |
+| U05 | scp とローカルのパスの境目、`rsync:` | 採る。境目は今の規則が git と合う。`rsync:` をネットワーク上としない |
+| U06 | `file://` | 対応しない。今の分類が git と合う |
+| U07 | `remote.<名前>.vcs`、`<transport>::` の中の `://` | 採る。`vcs` のあるリモートと、先頭の `<transport>::` を先に判定する。テストを加える。`ftp://` など、ネットワークを使う helper をネットワーク上としないことは、PD3 の文に書く |
+| U08 | 独自の transport だけのリポジトリ | 採る。受容の候補の文を、設計書の定義を狭める決定だと書き直す |
+| T欠01 | 拒否の stub が準備の操作もブロックする | 採る。stub は `prepared` でだけ 1 で終わり、準備の git はテスト用の設定なしで動かし、準備の失敗は `SETUP-FAIL` と出す |
+| T欠02 | 所属や分類を誤っても「対象外」で通る | 採る。候補のコミットをたどれない、別のネットワーク上のリモート追跡ブランチを置く |
+| T欠03 | 引数の長さのテストが上限を超えない | 採る。30,000 個にする |
+| T欠04 | `gc`・`rebase --abort`・`pull --rebase`・bare の clone の作り方 | 採る。入力を具体にする |
+| T欠05 | 同じイベントの hookdir の git の hooks | 採る。`.git/hooks/reference-transaction` を加える |
+| T欠06 | PD1 のテストの作り方 | 採る。陽性で 2 つの ref の値を確認し、陰性を `git update-ref --stdin` の 1 つの更新のまとまりにする |
+| T欠07 | 文の照合と Task 6 の操作 | 採る。直接起動は標準エラーの全体を、git を通すものは 1 行目が 1 回だけ出ることを確認する。Task 6 は、今のフックが調べない `git update-ref` で確認する |
+| T欠08 | コミット以外のオブジェクトの、実際の git での項目 | 採る。前提の確認のテストを加える |
+| T欠09 | 足りない入力 | 一部を採る。SHA-256、reftable、grafts、置き換えの ref、子の git の環境のテストを加える。partial clone は、取得元のサーバーの設定が要るので加えず、`GIT_NO_LAZY_FETCH` を渡すことを子の git の環境のテストで確認する |
+| T欠10 | 既存のテストの成功は、防御が動いた証拠にならない | 対応しない。Task 2 は互換性の確認で、防御が動くことは Task 1 と Task 6 で確認する |
+| L欠01 | 所有者・グループ・モードが全体の制約と完全には合わない | 採る。ファイルは root:wheel・0644 と完全一致で比べる |
+| L欠02 | 途中のディレクトリの種類 | 採る。パスごとに、ディレクトリかファイルかを渡す |
+| L欠03 | 書き込みを許さない ACL、ACL を読めない場合 | 対応しない。ACL が 1 つでもあれば一致しないとするのは Claude の決定で、人間が確認する。root の所有のファイルに ACL を付けられるのは root だけである |
+| L欠04 | `sudo` で動かしたとき | 対応しない。人間は `sudo` なしで `mise run local:check` を動かす |
+| L欠05 | 一致しない設定を sandbox の外で動かす | 採る。中身・所有者・権限の確認がすべて OK のときだけ git を動かす。`git init --template=` でテンプレートを読ませない |
+| L欠06 | 決まった場所の git と、実際のセッションの git | 一部を採る。Task 6 で、入口ごとの `command -v git` が PD2 の一覧にあることを確認する。決まった場所の古い git を DIFF にするのは PD2 のまま |
+| L欠07 | `check-local` の確認の範囲 | 採る。インストールの確認であり、実際のセッションで効くことは Task 6 で確認すると書く |
+| L欠08 | PR 1 を取り込む前の `check-local`、`copy` の行 | 採る。main のチェックアウトに PR 1 を取り込み、`copy` の 2 行と、1 行以上ある `claude-git` の行がすべて OK であることを条件にする |
+| L欠09 | 制限時間の後に残る子孫のプロセス | 一部を採る。プロセスグループごと終わらせる。段の全体の制限時間は加えない |
+| C欠01 | 中身のない `hook` のセクション | 採る。`hook.` で始まるキーで見ると書く。中身のないセクションは git の動作に影響しない |
+| C欠02・C欠05 | `--null` の読み方、git の失敗 | 採る。NUL で分け、git が 0 以外で終われば FAIL にする |
+| C欠03 | `env` の欠落・型・重複 | 採る。欠落と型の誤りの文の対応を書き、`env` と `GIT_CONFIG_SYSTEM` の重複を FAIL にする |
+| C欠04 | ほかの `GIT_` のキーの拒否 | 対応しない。Claude の決定で、人間が確認する |
+| R1 | Task 0 の確認の範囲 | 採る。PD2 の一覧の git ごとにシステムの設定を読み、ないディレクトリの扱いと、両方の Mac の `!` を書く |
+| R2 | PR 1 の後に新しい項目が出たこと | 採る。L欠08 と同じ |
+| R3 | 最初のインストールの途中の失敗 | 採る。インストール先がディレクトリでないことを先に確認し、残った一時ファイルは貼り直しで上書きされると書く |
+| R4 | PR 2 の後の、古いバージョン・構文の誤り・古い git | 採る。途中で動く組み合わせの表に行を加える |
+| R5 | セッションごとの確認と、Q1 の中断の条件 | 採る。Task 6 に書く |
+| R6 | 新しい Mac での `claude/setup.sh` の警告の位置 | 採る。ユーザー設定をリンクする前に出す |
+| R7 | 2 つのファイルの一式が原子的に切り替わらない | 採る。意味が変わる更新は、新しい名前のファイルで入れると書く |
+| R8 | 戻す手順の削除の失敗 | 採る。設定がなくなったことを確認してから、ブランチの検査を削除する |
+| R9 | すぐに外す手順の前提 | 採る。最初のバージョンが壊れたときと、リンク先の文を直す |
+| 設計書からの変更 | PD4 の「理由なく失敗することはない」、受容の候補の PD3 の文、「実測済み」に文書での確認が入る、など | 採る。PD4・受容の候補・前提の実測の文を直す。ほかは F11・F12、L欠05〜L欠07、U01〜U08 と同じ |
+| 後退 1・2 | IPv6 の scp の形、取り込み先の短縮形 | 採る。U04・F07 と同じ |
+| 後退 3 | 使わないリモートの壊れた refspec | 対応しない。判定できないときはブロックする（C7）。F01 で、削除と値の変わらない更新には効かなくなる |
+| 後退 4 | 既存の reference-transaction の git の hooks に `committed` が来ない | 対応しない。ブロックした更新の当然の結果である |
+| 後退 5・6 | ほかの `GIT_` のキー、ACL | 対応しない。Claude の決定で、人間が確認する |
+| 後退 7 | 更新の途中の組み合わせ | 採る。R7 と同じ |
+| 後退 8 | ref をロックした後の時間 | 対応しない。Task 1 の Step 6・7 で計測する |
+| 観点 a・b・c | `env` の届く範囲、「あるもの」、「1 回の書き込み」、「FAIL が 1 件以上」、用語集の「経路」と違う意味の「実際の経路」、「実測済み」の範囲、`check-local` の表記など | 主なものを採る |
+
+<a name="claude-measurements-4"></a>
+
+## Claude の実測（4 回目）
+
+2026-12-21 に、Claude は、Claude Code 2.1.353 のセッションの sandbox の中で、Homebrew の git 2.56.1 と Apple の git 2.54.0 で実測した。`HOME` を一時ディレクトリに向け、`GIT_CONFIG_NOSYSTEM=1` を設定し、`GIT_SSH_COMMAND` に `/bin/echo` を渡して、git が ssh を起動したかを誤りの文で見分けた。2 つの git の結果は同じだった。
+
+- `git ls-remote <URL>` で、git が選んだ transport:
+  - `foo::bar`・`Foo1+x.y-z::bar` と、`remote.<名前>.vcs` のあるリモートは、その名前の helper（`git-remote-<名前>`）を探した。
+  - `SSH://host/x`・`Ssh://host/x` も、`remote-SSH`・`remote-Ssh` の helper を探した。
+  - `host:dir/a::b`・`user@[2001:db8::1]:repo`・`host:repo`・`host:`・`:repo`・`ssh:///repo` は、ssh を起動した。
+  - `./host:repo`・`dir/host:repo`・`file:///…` は、ローカルのパスとして開こうとした。
+  - `rsync:host/x` は `git-over-rsync is no longer supported`、`ssh://host` は `no path specified`、`host:a://b` は `protocol 'host:a' is not supported` で終わった。
+  - `ftp://host/x` は、ネットワークに接続しようとした。
+- fetch の refspec の取り込み先: ワイルドカードのない `remotes/upstream/main`・`heads/viaheads`・`plainname` は、`refs/remotes/upstream/main`・`refs/heads/viaheads`・`refs/heads/plainname` に書かれた。ワイルドカードの `remotes/x/*` は、`Ignoring funny ref` の誤りを出して書かれなかった。
+- 使わないリモートの fetch の refspec が壊れている（`a*:b*:c`）と、`git remote` と `git remote get-url` は終了コード 128 で終わった。`git config --get-all` と `git commit` は 0 で終わった。
+- `git init --template=` は、`hooks`・`info`・`description` を作らなかった。
+- 中身のない `[hook "x"]` のセクションは、`git config --file <ファイル> --null --name-only --list` に出なかった。
+- `/usr/bin/python3` の `json.loads` は、重複したキーの後の値を使った。
+- この Mac の `getconf ARG_MAX` は 1048576 だった。
+- システムの設定で reference-transaction の hook を登録し、hook が `prepared` で 1 を返すと、`pack-refs --all`・`clone`・`fetch` は終了コード 128 で終わった。`gc` は、hook が同じく ref の更新をブロックしても、終了コード 0 で終わった。どの操作でも、hook は `preparing`・`prepared`・`aborted` の順に起動した。
+- `GIT_CONFIG_SYSTEM` に構文の誤りのあるファイル（`[core` の 1 行）を渡すと、`git status`・`git rev-parse --git-dir`・`git -C <ディレクトリ> --version` は、`fatal: bad config line 1` を出して終了コード 128 で終わった。
+- plan の受容するリスクの候補の 1 つ目を、両方の git で実測した。結果と対策の案は、Linear の KAD-253 のコメントにだけ書いた。人間が 2026-12-21 の Crit のレビューで対策を採ると決めた後に、対策の規則の範囲を決めるため、両方の git で ref の名前の形を追加で実測した。結果は、同じ Linear のコメントへの返信にだけ書いた。
+
+<a name="env-docs"></a>
+
+## `env` の届く範囲（公式ドキュメント）
+
+2026-12-21 に、Claude が `claude-code-guide` のサブエージェントで、Claude Code の公式ドキュメントを読んだ。Crit での plan のレビューで、人間が PD4 の理由を聞いたためである。
+
+- Claude Code は、設定の `env` の値を自分のプロセスの環境に書き込む。[Environment variables](https://code.claude.com/docs/en/env-vars.md) に「Claude Code writes each `env` entry into the process environment」とある。
+- フックのプロセスは、Claude Code の環境を引き継ぐ。[Hooks reference](https://code.claude.com/docs/en/hooks.md) に「A hook process inherits the parent environment」とある。除くと書かれた変数に、設定の `env` は入っていない。プラグインのフックを別に扱う記述は、読んだ範囲になかった。
+- stdio の MCP のサーバーには、Claude Code の環境から、子のプロセスから除く変数を除いたものが渡る。[Debug your configuration](https://code.claude.com/docs/en/debug-your-config.md) に「its own environment, minus the variables it strips from subprocesses」とある。
+- Claude Code 本体が起動する git と、statusLine のコマンドに `env` が届くかは、読んだ範囲に書かれていなかった。
+- ドキュメントの多くは、Claude Code のバージョンを示していない。2.1.353 での動きは実測していない。
+
+<a name="pitfall-candidates"></a>
+
+## 落とし穴の候補
+
+| 記録日 | 分類 | plan で防げたか | 一般化した 1 行 | 根拠 | 戻し先 |
+| --- | --- | --- | --- | --- | --- |
+| 2026-12-21 | F | 防げた | `GIT_CONFIG_GLOBAL` が指すファイルがなくても、git の普通のコマンドは失敗せず、全体の設定を読まないまま動く。欠落の確認は、設定を読むコマンドではなく普通のコマンドで行う | [Codex の challenge](#codex-challenge-1) の 17、設計書の P10 | PITFALLS.md |
+| 2026-12-21 | B | 防げた | reference-transaction の前の値の欄は、前の値を指定しない更新（`pack-refs`・`rebase --abort` など）では 0 になる。同じ値かは、ref の今の値と比べる | [Codex の challenge](#codex-challenge-1) の 5・6、設計書の P10 | PITFALLS.md |
+| 2026-12-21 | C | 防げた | 設定で登録した git の hooks のプログラムを起動できないと、すべての ref の更新が失敗する。導入はプログラムを先に置き、戻すときは設定を先に削除する | [Codex の challenge](#codex-challenge-1) の 18、設計書の P10 | PITFALLS.md |
+| 2026-12-21 | A | 一部 | リモートの所属は、ref の名前の接頭辞ではなく、fetch の refspec の取り込み先で判定する | [Codex の challenge](#codex-challenge-1) の 11・12 | PITFALLS.md |
+| 2026-12-21 | D | 防げた | 設定を PR に分けて順に入れても、各端末で取り込む順序は強制されない。端末ごとに、前提のインストールを確認する検査を置く | [Codex の challenge](#codex-challenge-1) の 26 | PITFALLS.md |
+| 2026-12-21 | F | 防げた | git の全体の設定のファイルを置き換えると、XDG の設定（`~/.config/git/config`）も読まれなくなる | [Codex の challenge](#codex-challenge-1) の 19 | PITFALLS.md |
+| 2026-12-21 | B | 防げた | fetch の refspec の取り込み先は `refs/remotes/` の外も指せる。refspec でリモート追跡ブランチを判定するときは、名前空間も限る | [Codex の challenge（2 回目）](#codex-challenge-2) の F7 | PITFALLS.md |
+| 2026-12-21 | C | 防げた | ref があるかを調べる git のコマンドは、ないときと読めないときで終了コードが違う。失敗をすべてブロックにすると作成を止め、すべて「ない」とみなすと読めないときに通す | [Codex の challenge（2 回目）](#codex-challenge-2) の F2、設計書の P11 | PITFALLS.md |
+| 2026-12-21 | A | 防げた | リモートの URL は、fetch と push で別に設定できる。ネットワーク上のリモートかは、すべての URL で判定する | [Codex の challenge（2 回目）](#codex-challenge-2) の F11 | PITFALLS.md |
+| 2026-12-21 | C | 防げた | root が所有するプログラムの実行の権限は、実行ビットの有無だけでは確認できない。`/bin/bash <パス>` で起動すれば、実行ビットに頼らない | [Codex の challenge（2 回目）](#codex-challenge-2) の F14、設計書の P11 | PITFALLS.md |
+| 2026-12-21 | F | 防げた | 特定のプロセスの git にだけ設定を追加するときは、`GIT_CONFIG_GLOBAL` ではなく `GIT_CONFIG_SYSTEM` を置き換える。ファイルがなくても、`~/.gitconfig` と XDG の設定は普段どおり読まれる。ただし、普段のシステムの設定は読まれない（3 回目の F1） | [Codex の challenge（2 回目）](#codex-challenge-2) の F13・F16、設計書の P11 | PITFALLS.md |
+| 2026-12-21 | F | 一部 | Apple の git は、`GIT_CONFIG_SYSTEM` を設定しても、Command Line Tools の中の設定ファイルを読み続ける。git ごとに、どの設定ファイルを読むかを確認する | [Codex の challenge（3 回目）](#codex-challenge-3) の F3、[実測](#claude-measurements-3) | PITFALLS.md |
+| 2026-12-21 | B | 防げた | `git remote get-url` は、リポジトリの設定にないリモート（全体の設定にだけ定義したもの）を見つけられずに失敗する。`git remote` の一覧と、失敗の扱いを合わせる | [Codex の challenge（3 回目）](#codex-challenge-3) の F19、[実測](#claude-measurements-3) | PITFALLS.md |
+| 2026-12-21 | C | 防げた | `/bin/bash <パス>` で起動するスクリプトは、`BASH_ENV` のファイルと export された関数を読む。親の環境を引き継ぐ検査は `/bin/bash -p <パス>` で起動する | [Codex の challenge（3 回目）](#codex-challenge-3) の F10、[実測](#claude-measurements-3) | PITFALLS.md |
+| 2026-12-21 | C | 防げた | 判定の表の各行が使う値（表の外で読む値）を読めないときの扱いを、行ごとに決める。表の後の「失敗したらブロック」が、どの行から効くかを書く | [Codex の challenge（3 回目）](#codex-challenge-3) の F17・F18 | PITFALLS.md |
+| 2026-12-21 | E | 防げた | root が所有する設定ファイルに、ユーザーの権限で書けるファイルを include しない。include した値も、同じ設定として効く | [Codex の challenge（3 回目）](#codex-challenge-3) の F4〜F8 | PITFALLS.md |
+| 2026-12-21 | B | 一部 | URL がネットワーク上かは、使う側（git）が transport を選ぶ順（helper の `<名前>::` と `vcs`、`scheme://`、scp とローカルのパスの境目）と、スキームの大文字と小文字の扱いに合わせて判定する。どちらか分からない形は、信用しない側に倒す | [Codex の challenge（4 回目）](#codex-challenge-4) の U02・U04・U05・U07、[実測](#claude-measurements-4) | PITFALLS.md |
+| 2026-12-21 | B | 一部 | git は、fetch の refspec のワイルドカードのない取り込み先の短縮形（`remotes/x`）に `refs/` を補う。取り込み先で照合するときは、git と同じく補ってから比べる | [Codex の challenge（4 回目）](#codex-challenge-4) の F07、[実測](#claude-measurements-4) | PITFALLS.md |
+| 2026-12-21 | G | 一部 | 操作が通ったかを終了コードだけで確認しない。`git gc` は、hook が ref の更新をブロックしても終了コード 0 で終わる。操作の後の状態（ref の値・置き場所）も確認する | [Claude の実測（4 回目）](#claude-measurements-4) | PITFALLS.md |
+| 2026-12-21 | G | 一部 | 所属や分類を確認するテストは、判定を誤ると「対象外」として通る形にしない。別の正しい候補を置き、対象の状態で確認する | [Codex の challenge（4 回目）](#codex-challenge-4) の T欠02 | PITFALLS.md |
+| 2026-12-21 | G | 一部 | 拒否の stub で否定テストの前提を確認するときは、準備の操作を検査なしで行い、stub は確認する段階でだけ拒否する。準備の失敗と、確認する操作の失敗を分けて出す | [Codex の challenge（4 回目）](#codex-challenge-4) の T欠01 | PITFALLS.md |
+| 2026-12-21 | E | 一部 | sandbox の外で、インストールしたファイルを実際に動かす確認は、中身・所有者・権限の確認がすべて一致したときだけ動かす | [Codex の challenge（4 回目）](#codex-challenge-4) の L欠05 | PITFALLS.md |
+| 2026-12-21 | D | 一部 | 新しい項目を加える PR の取り込みを前提にする確認は、その項目の行が 1 行以上出たことも条件にする。行がないと「すべて OK」と読める | [Codex の challenge（4 回目）](#codex-challenge-4) の L欠08 | PITFALLS.md |
+| 2026-12-21 | B | 一部 | 名前の比較で別の名前とみなすものが、ファイルシステムでは同じファイルになりうる。名前を比べる検査では、名前のすべての要素について、ASCII 以外の文字の扱いを決める | Crit での plan のレビュー（2026-12-21）。詳細は Linear の KAD-253 | PITFALLS.md |
+| 2026-12-21 | D | 一部 | 2 つのファイルを順に置き換える更新は、一式としては原子的でない。意味が変わる更新は、新しい名前のファイルを並べて置き、参照する側を最後に切り替える | [Codex の challenge（4 回目）](#codex-challenge-4) の R7 | PITFALLS.md |
+| 2026-12-21 | D | 防げた | root でコピーするファイルは、一時ファイルに書いてから名前を変える。導入の確認は、ファイルの照合だけでなく、実際の経路で 1 回動かす | [Codex の challenge（3 回目）](#codex-challenge-3) の F12・F13 | PITFALLS.md |
