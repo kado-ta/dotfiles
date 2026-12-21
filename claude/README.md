@@ -477,6 +477,7 @@ gstack の新しいバージョンがあるかを確認するだけなら、zsh 
 | エラーの文に含まれる句 | ブロックしたものと原因 | 対処 |
 | --- | --- | --- |
 | `Blocked: jq failed`、`BLOCKED: This hook failed` | フックが、自分の失敗に気付いてブロックした | エラーの文に従い、Claude Code を再起動するか、人間が mise の設定の全体を確認してから `mise trust <ファイル>` を実行する |
+| `Blocked: grep failed` | `validate-command.sh` が、grep の失敗に気付いてブロックした | 人間が Claude Code を再起動する。直らなければ、人間が、フックが使う PATH の grep を確認する |
 | `timed out; blocking because onFailure is "block"` | Claude Code が、フックのタイムアウトでブロックした | 長いコマンドは、短いコマンドに分けて実行する。短いコマンドもブロックされるときは、人間が次の確認と復旧の手順に従う |
 | `failed; blocking because onFailure is "block"` | Claude Code が、フックを起動できなかったか、フックが 0 と 2 以外の終了コードで終わったので、ブロックした | 人間が、次の確認と復旧の手順に従う |
 | `syntax error` | フックのファイルに構文エラーがあり、bash が終了コード 2 で終わった | 人間が、次の確認と復旧の手順に従う（手順 3 で直す） |
