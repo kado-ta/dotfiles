@@ -32,9 +32,9 @@ created: 2026-12-21
 
 タスクの判断に直接関わる語を、design の定義の要約で次に挙げる。
 
-- 記録の置き場所: 環境変数 `CODEX_HOME` があれば `$CODEX_HOME/sessions`、なければ `~/.codex/sessions`。スクリプトは、その下の `<年>/<月>/<日>/` にある `rollout-*.jsonl` と `rollout-*.jsonl.zst` を読む。テストでは、`self.sessions`（`codex-home/sessions/2026/11/28`）が日のディレクトリである。
+- 記録の置き場所: 環境変数 `CODEX_HOME` が空でなければ `$CODEX_HOME/sessions`、空か設定がなければ `~/.codex/sessions`。スクリプトは、その下の `<年>/<月>/<日>/` にある `rollout-*.jsonl` と `rollout-*.jsonl.zst` を読む。テストでは、`self.sessions`（`codex-home/sessions/2026/11/28`）が日のディレクトリである。
 - 親の記録・子の記録: review の回の 2 つの記録。親の記録は `source` が `exec` の記録、子の記録は `source` が `{subagent: review}` で `parent_thread_id` に親の記録の `id` を持つ記録である。challenge の回の記録は、親の記録だけである。
-- 回数: スクリプトが数える、このブランチの回の数。上限は 5 回（スクリプトの `LIMIT`）である。`--over-limit` がなければ、`prepare` は、回数と増える回の数の和が 5 を超えるか、分からない組が 1 つ以上あると、終了コード 3 で終わる。`--over-limit` は、この 2 つの判定の両方を外す。
+- 回数: スクリプトが数える、このブランチの回の数。上限は 5 回（スクリプトの `LIMIT`）である。`--over-limit` がなければ、`prepare` は、回数と増える回の数の和が 5 を超えるか、分からない組か `zstd` で読めなかった組が 1 つ以上あると、終了コード 3 で終わる。`--over-limit` は、これらの判定をすべて外す。
 - 1 行目で選ぶ処理: `load_runs` が、`.jsonl` の記録の 1 行目の session_meta の行（`first_meta`）で、全部読む記録を選ぶ処理。全部読むのは、1 行目から回の分からない記録と、このブランチの親の記録とその子の記録だけである。`.jsonl.zst` の記録は、1 行目で選ばずに全部読む。
 - 読めない行: 記録を `\n` で分けた行のうち、空白だけの行（`str.strip()` で空になる行）でなく、UTF-8 として読めないか、JSON として読めない行。JSON として読め、オブジェクトでない行は、読めない行に数えず、中身も使わない。
 - 回の分かる記録: 記録の中で最初の session_meta の行の `payload` がオブジェクトで、その `id` が文字列である記録。1 行目で選ぶ処理が 1 行目から決めた記録も含む。回の分からない記録は、それ以外の記録である。
@@ -42,10 +42,11 @@ created: 2026-12-21
 - 完全に読めた記録: 全部読んだ回の分かる記録のうち、途中まで解凍した記録でなく、読めない行が 1 行もない記録。
 - 記録の組: 同じディレクトリにあり、名前から末尾の `.zst` を除くと同じ名前になる記録の集まり。スクリプトは、ブランチによらず、すべての記録を組にする。
 - 基準の時刻: スクリプトが記録を読み始める前に 1 回だけ取る今の時刻。
-- 組の状態: スクリプトは、組ごとに、次の 3 つのどれかを、上から順に決める。
+- 組の状態: スクリプトは、組ごとに、次の 4 つのどれかを、上から順に決める。3 つ目は、実装の後に design の D13 で追加した。
   1. 回の分かる組: 回の分かる記録を 1 つ以上含む組。
   2. 書きかけの組: 回の分かる組でなく、`.jsonl` の記録を含み、その `.jsonl` の記録の更新時刻が、基準の時刻の 5 分前と同じか、それより後である組。基準の時刻より後の更新時刻も含む。
-  3. 分からない組: 回の分かる組でも、書きかけの組でもない組。
+  3. `zstd` で読めなかった組: 回の分かる組でも、書きかけの組でもなく、`zstd` を起動できずに読めなかった `.jsonl.zst` の記録を含む組。
+  4. 分からない組: 上の 3 つのどれでもない組。
 - 時刻の読めない回: このブランチの回のうち、親の記録の `timestamp` をスクリプトの `parse_time` が読めない回。
 - 最後のエージェントのメッセージ: 記録の最後の AgentMessage の行の文。スクリプトでは、記録の `agent` と、回の `agent_message` である。
 - 最終メッセージ: 記録の `task_complete` の行の `last_agent_message`。スクリプトでは、記録の `final` と、回の `message` である。
@@ -70,14 +71,14 @@ created: 2026-12-21
 
 ### 警告の行と `limit:` の行の文
 
-テストが照合するので、次の文に決める。design のセクション 6 は、この文を実装者に任せている。`{n}` は数、`{count}` は回数、`{path}` は記録の置き場所からの相対パスを `visible()` に通したものである。
+テストが照合するので、次の文に決める。design のセクション 6 は、この文を実装者に任せている。`{n}` は数、`{count}` は回数、`{path}` は記録の置き場所からの相対パスを `visible()` に通したものである。W2 と W3 の文は、実装の後の `/review --deep` と Codex の指摘（design の D15 と、test-report の CC17）で、2026-12-21 に変えた。
 
 | 名前 | 文 | `{n}` が数えるもの |
 | --- | --- | --- |
 | W1（読めない行） | `warning: unreadable lines in Codex records: {n}`（今と同じ） | 全部読んだ記録の、読めない行 |
-| W2（分からない組） | `warning: Codex record groups that identify no run: {n} (the run count may be too low; check the files below, then move or delete them)` | 分からない組 |
+| W2（分からない組） | `warning: Codex record groups that identify no run: {n} (the run count may be too low; check the files below, then move them out of the sessions directory; do not delete them)` | 分からない組 |
 | W2 のパスの行 | `warning:   {path}`（`warning:` の後に空白 3 つ） | なし |
-| W3（書きかけの組） | `warning: Codex record groups that may still be being written: {n} (the run count may be too low by up to {n}; if they still identify no run 5 minutes after their last change, prepare stops)` | 書きかけの組 |
+| W3（書きかけの組） | `warning: Codex record groups that may still be being written: {n} (the run count may be too low by up to {n}; if they still identify no run more than 5 minutes after their last change, prepare stops)` | 書きかけの組 |
 | W4（途中まで解凍した記録） | `warning: Codex records that could only be partly decompressed: {n}` | 全部読んだ記録のうち、途中まで解凍した記録 |
 | W5（出さなかった時刻の読めない回） | `warning: Codex runs on this branch with an unreadable start time, left out of both sections: {n}` | [Task 4](#task-4) の数 |
 | L1（分からない組での `limit:` の行） | `limit: Codex record groups that identify no run: {n}, so the run count ({count}) may be too low.` | 分からない組 |
@@ -413,7 +414,7 @@ Claude は、テスト記録に、各タスクのテストの結果と検査の�
 | --- | --- |
 | PR のマージ | 人間が GitHub でマージする |
 | マージの後（この Mac） | 通常のターミナルで `git -C ~/dotfiles pull` を実行する。`claude/` を書き換えるので、sandbox の中では途中で失敗する |
-| マージの後（ほかの Mac） | 同じく pull する。その後、`prepare` が W2 を出して終了コード 3 で終われば、人間がパスの行の記録を確認し、記録の置き場所の外に移すか削除する（R5） |
+| マージの後（ほかの Mac） | 同じく pull する。その後、`prepare` が W2 を出して終了コード 3 で終われば、人間がパスの行の記録を確認し、記録の置き場所の外に移す。削除はしない（R5、design の D15） |
 
 <a name="residual-risks"></a>
 

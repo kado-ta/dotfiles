@@ -141,3 +141,103 @@ Claude は、実装の中で次のことを plan と違えた。どれも、テ�
 - F3: Codex が `.jsonl` の記録を `.jsonl.zst` に置き換えるのは、最後の更新から 7 日以上たった記録だけである（[A2](#task-0-a2)）。置き換えが、スクリプトが一覧を作ってから 1 行目を読むまでの間に起きたときだけ、`prepare` は終了コード 3 で終わり、もう存在しないパスを出す。回数は黙って少なく出ず、`prepare` をやり直せば消える。人間がパスの記録を探して見つからないことが、起きうる混乱である。
 - F5 の 2 つ目: D11 の記録と、同じ `id` の完全に読めた `.jsonl.zst` のコピーがあるときに、コピーの最後のエージェントのメッセージを使うことは、テストしていない。後の変更でこの動作が壊れると、その回を今回の受け渡しの回と判定せず、ほかの回のセクションに出し、merge-base を「不明」と出す。今回の結果の本文は結果のファイルから出すので変わらず、Claude が照合できないと伝える側にずれる。
 - F5 の 3 つ目: `result` の出力の全体で W4 を確認するテストはない。`warn_records` が W4 を出すことと、`load_runs` が途中まで解凍した記録を数えることは、それぞれテストしている。`cmd_result` が `warn_records` を呼ぶことは、W2 と W5 のテストが確認している。
+
+<a name="deep-review"></a>
+
+## `/review --deep`
+
+2026-12-21 に、Claude は gstack の `/review --deep` で `a7ffe33..eb7ae69` の差分を読んだ。専門レビューは security・testing・simplification・cross-cutting の 4 つで、edge-case audit は Claude のサブエージェントが行った。simplification の指摘はなかった。QA の smoke では、Claude が偽の `CODEX_HOME` に記録を置いて `load_runs` を 7 件の入力で動かし、すべて期待どおりだった。gstack のレビューの記録は、指摘を未決のまま保存した。
+
+| 番号 | 指摘 | 出どころ | 重大度 |
+| --- | --- | --- | --- |
+| R1 | `prepare` は、警告を標準エラーに出す前に、標準出力を flush しない。Claude Code の Bash ツールでは、標準出力が 8192 バイトを超えると、最初の警告が `command:` の次の行（人間に渡すコマンド）の末尾につながる。標準出力と標準エラーを 1 つのパイプでまとめると、警告とパスの行が `limit:`・`command:` の行より先に出る。Claude が Bash ツールでつながることを実測した | security・edge-case audit | CRITICAL |
+| R2 | `zstd` が起動した後に、出力なしで 0 以外の終了コードで終わると（シグナル、壊れたラッパー、読み取りの権限のないファイルなど）、スクリプトは正常な `.jsonl.zst` の記録を分からない組にし、W2 で、移すか削除するよう案内する | edge-case audit | CRITICAL |
+| R3 | Codex の記録の形が変わったときも、スクリプトは正常な記録を分からない組にし、削除を案内する | cross-cutting | INFORMATIONAL |
+| R4 | `run_order` は、日付と時刻を空白で区切った時刻の小数秒を落とす。変更前は、その時刻も正しく並べていた | testing | INFORMATIONAL |
+| R5 | `record_groups` のパスの順と、書きかけの組を `zstd` で読めなかった組より先に決めることを、どのテストも固定していない | testing | INFORMATIONAL |
+| R6 | 回数が上限を超え、同時に分からない組か `zstd` で読めなかった組があるとき、SKILL.md は、Claude に回数を伝えるよう指示していない | edge-case audit | INFORMATIONAL |
+| R7 | 更新時刻が未来の `.jsonl` の組は、時計が追いつくまで書きかけの組のままである。D6 が決めた動作である | edge-case audit | INFORMATIONAL |
+
+<a name="codex-full"></a>
+
+## Codex の full（このブランチの 2 回目）
+
+2026-12-21 に、人間は通常のターミナルで、codex-handoff の `prepare full` が作ったコマンドを実行した（nonce `a6e01224319c697c`）。review と challenge の目印は、どちらも `exit=0` だった。`result` が出した review の回の merge-base は、`prepare` の値（`a7ffe33984f1c62a2c7976b88e90d16ed60b5904`）と一致した。`result` は、このブランチの Codex の実行回数を 5 回のうち 2 回と出した。
+
+<a name="codex-full-review"></a>
+
+### review
+
+| 番号 | 指摘 | Codex の重大度 | 重なる指摘 |
+| --- | --- | --- | --- |
+| CR1 | SKILL.md の手動で渡すときの手順は、警告があるときに「3 の終了コード 3 と同じく扱う」ので、Claude は `prepare` のやり直しか `--over-limit` に進み、手動で選んだ base を外れうる | P2 | R6 |
+| CR2 | 読み取りの権限のない `.jsonl.zst` で、スクリプトは正常な記録の移動・削除を案内する | P2 | R2 |
+| CR3 | `prepare` も、`result` と同じく、警告の前に標準出力を flush する | P3 | R1 |
+| CR4 | 空白で区切った時刻の小数秒を保つ | P3 | R4 |
+
+<a name="codex-full-challenge"></a>
+
+### challenge
+
+| 番号 | 指摘の要点 | Codex の重大度 | 重なる指摘 |
+| --- | --- | --- | --- |
+| CC1 | 同じ `id` のコピーのうち、パス順で先の途中まで解凍したコピーのメタデータがほかのブランチを指すと、スクリプトは後の完全なコピーの回を数えない | 重大 | |
+| CC2 | 受け渡しの期間に、最後のエージェントのメッセージが結果のファイルと同じ review の回が 2 つあり、渡した回の親の記録に読めない行があると、`result` はもう一方の回の merge-base を今回の値として出す。D10 の「不明が増える側にだけ変わる」と食い違う | 重大 | |
+| CC3 | 途中まで解凍したコピーの値（最終メッセージ・子の記録・依頼文）を、完全なコピーの値より先に使うと、ほかの回の表示と回の種類が変わる | 中 | |
+| CC4 | 書きかけの組の判定が、同じ組の `zstd` を起動できない記録を隠す | 中 | |
+| CC5 | session_meta の行に UTF-8 として読めないバイトがあると、変更前より回数が少なく出る。D1・D2 の結果である | 中 | |
+| CC6 | 最初の session_meta の行の `payload` がオブジェクトでないとき、変更前は後の session_meta の行で回を決めていた。design の「今と同じく」は誤りである | 中 | |
+| CC7 | 空白で区切った時刻と、小数秒を含むオフセットの時刻で、回の順が逆になる | 中 | R4 |
+| CC8 | `zstd` が起動した後に失敗すると、正常な記録の移動・削除を案内する | 中 | R2 |
+| CC9 | 読む間に記録が置き換わると、スクリプトは異なる中身を混ぜる。置き換えの後に空で読めると、スクリプトは警告なしで前の回を数える | 中 | |
+| CC10 | `json.loads` が `NaN`・`Infinity` を受け付けるので、その行のある記録も完全に読めた記録になる | 低 | |
+| CC11 | `id` が空の文字列の記録を、1 つの回にまとめる。変更前からの動作である | 低 | |
+| CC12 | 年 1 や年 10000 の時刻で、並べ方と W5 の判定が崩れる | 低 | |
+| CC13 | D9 の理由（7 桁目からの差は期間の判定を変えない）には反例がある | 低 | |
+| CC14 | FIFO の記録と、終わらない `zstd` で、スクリプトが止まる。変更前からの動作である | 低 | |
+| CC15 | `prepare` の警告が、`limit:`・`command:` の行より先に出る | 中 | R1 |
+| CC16 | 改行を含む名前と `\x0a` を含む名前が、同じパスに表示される | 中 | |
+| CC17 | W3 の文の「5 分後に止まる」と、ちょうど 5 分で通る境目が合わない | 低 | |
+| CC18 | SKILL.md は、`zstd` を起動できない原因を PATH と断定し、少なく出る回数の上限を組の数と書いている | 低 | R2 |
+| CC19 | L1・L2 の確認で、Claude が回数を伝えない。手動で渡すときの再試行の手順も足りない | 低 | R6・CR1 |
+| CC20 | design と plan の用語の欄（組の状態が 3 種類）と、plan の Task 2・Task 5 の手順が、D13 を追加する前のままである | 低 | |
+| CC21 | `CODEX_HOME` が空の文字列のとき、スクリプトは `~/.codex/sessions` を読むが、design と SKILL.md の案内は `$CODEX_HOME/sessions` になる | 低 | |
+
+challenge は、ほかに、テストが確認していない分岐を 8 つ挙げた（review の親の切れた行と merge-base、`zstd` の空の出力、`lstat` の失敗と symlink、別の `id` のペア、WZ と書きかけの組の組み合わせ、上限と回収した回の組み合わせ、不正な `created`、`prepare` の結合出力の順）。
+
+<a name="review-decisions"></a>
+
+## `/review --deep` と Codex の指摘の採否
+
+2026-12-21 に、人間は、次の修正 A〜F をこの PR で行い、[受け入れた指摘](#review-accepted)を直さずに受け入れると決めた。
+
+| 修正 | 対象の指摘 | 直したこと |
+| --- | --- | --- |
+| A | R1・CR3・CC15 | `cmd_prepare` は、`warn_records` を呼ぶ前の 2 か所（終了コード 3 の分岐と、成功の分岐）で、標準出力を flush する。design の 5.4 にも書いた |
+| B | R2・R3・CR2・CC8・CC17・CC18 | W2 の文を、記録を記録の置き場所の外に移し、削除しないよう案内する文にした。W3 の文を「more than 5 minutes」にした。SKILL.md は、分からない組の記録の削除を案内せず、パスが `.jsonl.zst` なら、人間に `zstd -t` で確認してもらう。`zstd` で読めなかった組の説明では、原因を PATH と断定せず、組の数を、少なく出る回数の上限としない。design に D15 を追加し、G7・5.6・R5 と、plan のマージの後の手順も直した |
+| C | R4・CR4・CC7 | `run_order` は、`parse_time` の時刻（マイクロ秒まで）と、小数秒の 7 桁目からを分けて比べる。日付と時刻を空白で区切った時刻と、小数秒を含むオフセットの時刻も、正しく並ぶ |
+| D | R5 | コードは変えず、`record_groups` が出すパスの順と、書きかけの組を `zstd` で読めなかった組より先に決めることを、テストで固定した |
+| E | R6・CR1・CC19 | SKILL.md の 3 の終了コード 3 で、分からない組か `zstd` で読めなかった組の `limit:` の行のとき、Claude は、回数と、今回の分を足すと上限を超えるかも伝える。手動で渡すときは、review の部分に `prepare` も `--over-limit` も使わず、人間が警告に対処した後に `result` で確認し直す |
+| F | CC2・CC6・CC13・CC20・CC21 | design の用語の欄と plan の用語の欄で、組の状態を 4 種類にした。design の 5.1 の「今と同じく」を、変更前の動作を書く文にした。D9 の理由を直し、D10 に CC2 の例外を書いた。`CODEX_HOME` を「空でなければ」にした（design・plan・SKILL.md）。plan の Task 2・Task 5 の本文は、実行の記録として残した |
+
+<a name="review-accepted"></a>
+
+### 受け入れた指摘
+
+| 指摘 | 理由 |
+| --- | --- |
+| CC2 のコードの修正 | 起きるのは、受け渡しの期間に、最後のエージェントのメッセージが同じ review の回が 2 つあり、さらに渡した回の親の記録に読めない行があるときだけである。もう一方の回も同じブランチの review なので、merge-base は同じ値になる見込みである。design の D10 に例外として書いた |
+| CC1・CC3・CC4 | 同じ `id` の記録のコピーは、1 つの記録の写しなので、前提の中身の食い違いは、ほとんど起きない |
+| CC5・CC10・CC11・CC12・CC14・CC16・R7 | design で決めた動作か、変更前からの動作か、Codex が書かない入力である |
+| CC9 | design の N2 で受け入れたものと同じ種類である |
+| challenge が挙げた、テストのない分岐 8 つのうちの 6 つ | 修正 A のテストが `prepare` の結合出力の順を、修正 D のテストが `zstd` で読めなかった組と書きかけの組の組み合わせを確かめる。残りの 6 つは受け入れた |
+
+<a name="review-fix-tests"></a>
+
+### 直した後の確認
+
+- 直す前に、Claude は、追加か変更した 7 件のテストを実行した。修正 A のテスト、修正 C のテストの 2 つの subTest、W2・W3 の文を照合する 3 件の、あわせて 6 つが、想定した理由で失敗した。修正 A のテストは、`command:` の行の後に警告がなく（`[]`）失敗した。修正 C の 2 つの subTest は、回の順が逆で（`206 not less than 149` と `221 not less than 164`）失敗した。修正 D の 2 件は、コードを変えない修正なので、直す前から通った。
+- Claude は、スクリプトのコピーをわざと壊して、修正 D の 2 件が失敗することを確かめた。パスを並べないコピーでは `test_load_runs_lists_paths_of_unknown_groups_in_order` が失敗し、組の状態を決める順を入れ替えたコピーでは `test_record_groups_prefers_groups_being_written` が失敗した。作業ツリーのスクリプトは変えていない。
+- 直した後の suite（`/usr/bin/python3 -B claude/hooks/tests/test-codex-handoff.py`）は、273 件で OK だった。
+- `python3 -B .github/scripts/check-repo.py` は終了コード 0、`python3 -B .github/scripts/test-check-repo.py` は 399 件で OK だった。shellcheck・`actionlint`・`zizmor --offline .` は、指摘なしで終わった。
+- 高リスクの区分ではないので、`/review` と Codex は、直した後にもう一度は行わない。
