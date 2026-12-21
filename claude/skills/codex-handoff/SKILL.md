@@ -142,7 +142,7 @@ Write ツールで、リポジトリのルートの `.gstack/tmp/codex-challenge
 通知が来たら、`wait` の出力（目印ごとの `exit=<値>`）を見てから、`result` を実行する。
 
 - `exit=0` でない目印（`exit=interrupted` を含む）があれば、失敗として伝え、記録があれば読む。
-- `result` の出力は、次の 2 つの形のどちらかになる。どちらも、最後の行がこのブランチの実行回数。
+- `result` の出力は、次の 2 つの形のどちらかになる。どちらも、`codex runs on this branch:` の行がこのブランチの実行回数で、`warning:` で始まる警告の行は、その行の後に出る。
   - state が `wait` と同じ条件（`prepare` の書く形で、今のリポジトリとブランチのもの）を満たすとき: `nonce: <nonce> (mode: <モード>)` の行、`this handoff:` の行と今回の結果のセクション、`other runs since <state の作成時刻>:` の行（作成時刻を読めなければ `other runs:`）とほかの回のセクション。今回の結果のセクションには、目印の名前ごとに `== review (result file)`・`== challenge (result file)` の見出しと、貼ったコマンドの Codex が目印のディレクトリに書いた結果のファイルの中身が出る。中身は、その名前の目印が `exit=0` のときだけ出る。
   - state がないか、読めないか、その条件を満たさないとき: `no current handoff: no prepared Codex run in this session for this repository and branch` の行、`other runs:` の行とほかの回のセクション（このブランチの全回）。
 - `nonce:` の行の nonce とモードを、`prepare` が出した nonce とモードと照合する。どちらかが違えば、state が書き換えられたとみなし、結果を信じずにユーザーに伝え、1 からやり直す（`wait` の `nonce:` の行と同じ扱い）。
@@ -185,7 +185,7 @@ Claude が自分から使い、そのあとで Claude が `/review` を始める
 
 1 の[判定](#base-check)で手動になったとき（origin が fork、PR が fork から出ている、積み重ねた PR など base が default branch でない（これから作る PR も）、人間が別のリポジトリに出すと言った）は、review を `prepare` を使わずに渡す。完了の目印は付かないので、終わったら知らせてもらう。challenge は base によらないので、`full` と `challenge` の challenge の部分は `prepare challenge` で渡し、1〜6 の手順で待つ（`full` なら、review の結果を読んでから challenge を渡す）。
 
-渡す前に、`result` の最後の行の回数と警告を見て、`full` なら 2 回分、`review` なら 1 回分が上限に収まるか、どの実行か分からない記録がないかを確認する（3 の終了コード 3 と同じ扱い）。
+渡す前に、`result` の `codex runs on this branch:` の行の回数と、その後の警告を見て、`full` なら 2 回分、`review` なら 1 回分が上限に収まるか、どの実行か分からない記録がないかを確認する（3 の終了コード 3 と同じ扱い）。
 
 次の値を決める。`<repo>` はリポジトリのルート。宛先のリポジトリと `<base>` は、上から順に、最初に決まったものを使う。
 
@@ -249,7 +249,7 @@ cd '<repo>' && git <fetch> && GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null/
 
 - git のブランチ名には `$(…)` や `` ` `` も入りうるので、`<repo>` と `<base>` は上のとおり単一引用符の中に埋める。どちらかに `'` が入っていたら、コマンドを渡さずにそのことを伝える。
 
-- 渡す前に `result` の最後の行で回数を確認し、5 回を超えるなら確認する。
+- 渡す前に `result` の `codex runs on this branch:` の行で回数を確認し、5 回を超えるなら確認する。
 - このセクションでユーザーに実行してもらうコマンド（fetch と review）も、[5. コマンドを渡す](#handoff) と同じく、ターンの最後のメッセージでコードブロックで示し（review では、パターンと理由と、送る範囲の注意も書く）、`/copy` でコピーできることも伝える。Claude が自分から使うときは、組み立てたコマンドを示して、同じメッセージで実施するかを聞く。示した後は、そのターンでツールを呼ばない。
 - 終わったと知らされたら `result` で読む。3 の送る範囲の確認の方法と、6 の読み方は同じ。ただし、手動の手順の結果とみなすのは、ほかの回のセクションの、控えた時刻より後の回だけ。
 

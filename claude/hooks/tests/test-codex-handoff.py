@@ -859,6 +859,30 @@ class ResultTest(Base):
         self.assertEqual(out.returncode, 0, out.stderr)
         return out
 
+    def merged_result(self):
+        """result を、標準出力と標準エラーを 1 つのパイプにまとめて動かし、その出力を返す（Claude Code の Bash ツールの読み方）。"""
+        out = subprocess.run([sys.executable, "-I", str(SCRIPT), "result"], cwd=self.repo, env=self.env,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False, timeout=30)
+        self.assertEqual(out.returncode, 0, out.stdout)
+        return out.stdout
+
+    def test_result_writes_warnings_after_the_output(self):
+        # まとめた出力でも、最初の行は nonce: か no current handoff: で、警告は回数の行の後に出る（SKILL.md の 6 が最初の行で
+        # バージョンの不一致を判定するため）。今回の受け渡しの回の記録に読めない行がある場合と、state が壊れている場合。
+        t0 = self.start_handoff()
+        self.write_review(iso(t0 + timedelta(seconds=1)), "R-MSG", request=review_request(SHA_A), extra=("not json\n",))
+        self.finish_handoff("review", "R-MSG", mtime=t0 + timedelta(seconds=60))
+        out = self.merged_result()
+        self.assertTrue(out.startswith(f"nonce: {NONCE} (mode: review)\nthis handoff:\n"), out)
+        self.assertTrue(out.endswith("codex runs on this branch: 1 of 5\n"
+                                     "warning: unreadable lines in Codex records: 1\n"), out)
+        self.clear()
+        (self.state_dir / "state.json").write_bytes(b"not json")
+        out = self.merged_result()
+        self.assertTrue(out.startswith(f"{NO_HANDOFF}\nother runs:\n"), out)
+        self.assertTrue(out.endswith(f"codex runs on this branch: 0 of 5\nwarning: {self.state_dir / 'state.json'} "
+                                     "is malformed; run prepare again; showing every run on this branch\n"), out)
+
     def clear(self):
         """subTest の間で、Codex の記録と目印のディレクトリを消す。"""
         for path in self.sessions.iterdir():

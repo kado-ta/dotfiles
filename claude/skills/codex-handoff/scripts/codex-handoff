@@ -1098,10 +1098,11 @@ def show_handoff(ctx, state, runs, now):
 def cmd_result(ctx):
     runs, bad_lines, unidentified = load_runs(codex_home(), ctx["top"], ctx["branch"])
     now = datetime.now(timezone.utc)
+    state_warning = None
     try:
         state = load_state(ctx)
     except Refused as e:
-        print(f"warning: {e}; showing every run on this branch", file=sys.stderr)
+        state_warning = f"warning: {e}; showing every run on this branch"
         state = None
     since = None
     if valid_state(state, ctx):
@@ -1126,6 +1127,11 @@ def cmd_result(ctx):
     if not shown:
         print(NO_OTHERS)
     print(f"codex runs on this branch: {len(runs)} of {LIMIT}")
+    # 警告は標準出力の後に出す。標準出力と標準エラーを 1 つにまとめて読む呼び出し元（Claude Code の Bash ツール）で、
+    # 最初の行を nonce: か no current handoff: に保ち、本文の行の途中に警告を挟まないため。
+    sys.stdout.flush()
+    if state_warning is not None:
+        print(state_warning, file=sys.stderr)
     warn_unreadable(bad_lines, unidentified)
     return 0
 
