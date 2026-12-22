@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-22
 ---
 
@@ -107,6 +107,31 @@ Task 2 の実装の前の失敗は、次のように分かれる。
 - コネクタのフックの回帰テストは、成功 1070、失敗 0 だった。`test-check-repo.py` は、428 件が成功した。
 - `check-repo.py`・shellcheck・actionlint・zizmor に、指摘はなかった。
 - 文書の点検（`textlint/check-docs.py`）は、この作業で変えた 5 つの文書に `error` を出さなかった。長い文などの `info` は残した。
+
+<a name="post-merge"></a>
+
+## マージの後の確認
+
+人間は、2026-12-22 に PR 373 をマージした。マージのコミットは `b308bcc` である。人間と Claude は、同じ日に、plan の[マージの後](plan.md#post-merge)の手順 1〜3 を行った。1 台目の Mac の Claude Code は 2.1.354 で、main のチェックアウトの HEAD は `e875020` である。`e875020` は `b308bcc` を含み、差は KAD-283 の作業文書の 2 ファイルだけである。
+
+1 台目の Mac の結果は次のとおりである。
+
+| 手順 | 確認 | 確認した主体 | 結果 |
+| --- | --- | --- | --- |
+| 1 | すべてのセッションを閉じて pull し、default モードで新しいセッションを始める | 人間 | 済み |
+| 2 | `~/.claude/settings.json` と `~/.claude/hooks/guard-connector-mcp.sh` を、`b308bcc` の同じファイルと `cmp` で比べる | Claude | 一致 |
+| 3 | `/permissions` の画面で、deny に拒否の 13 個、allow に読み取りの 69 個があるかを見る | 人間 | 想定どおりの数があった |
+| 3 | ツールの一覧に、拒否の名前がないかを見る | Claude | なかった |
+| 3 | ツールの一覧を、フックの読み取りの表と確認の表の和と、名前の集合で比べる | Claude | 過不足なし。Linear は 138 個、Notion は 64 個である |
+| 3 | default モードで、`RetrieveEntities` で KAD-190 の複数のフィールドを読む | Claude が呼び、人間が画面を見た | 許可の画面は出ず、読めた |
+| 3 | auto mode の別のセッションで、同じツールで KAD-190 の複数のフィールドを読む | 人間がセッションを始め、その Claude が呼んだ | 読めた |
+| 3 | `ExtractImages` に、画像を含まない短い文を渡す | Claude が呼び、人間が画面を見た | 区分「外から取ってくる読み取り」の許可の画面が出た。人間は No を選び、ツールは動かなかった |
+
+手順 2 は、plan では人間が行うと書いたが、Claude が代わりに行った。拒否の対象のツールは呼んでいない。
+
+2 台目の Mac では、人間が、手順 3 の新しいセッションでの確認まで済んだと答えた。Claude は、2 台目の個別の結果を見ていない。
+
+`e875020` の main の CI では、`Repository checks` のジョブが上限の 5 分を超えて打ち切られた。失敗したテストはなかった。上限を延ばす作業は、KAD-290 で扱う。
 
 <a name="pitfall-candidates"></a>
 
