@@ -79,6 +79,8 @@ Plan Mode の plan のレビューは、Crit プラグインの hook が ExitPla
 
 実行は 2 と同じ。crit は、コミットの範囲の差分と、公開されるもの一覧（`.cc-crit-push/PUSH.md`。外から入る値はコードスパンかフェンスのコードブロックの中にある。変わるファイルのすべてと画面に出る件数、範囲のコミットの生のテキスト、途中のコミットにだけある変更と削除、mode の変化と symlink の先、見えない文字の場所、PR の文面）を見せる。一覧は表示のためだけのもので、push されない。ユーザーには、「Commits でコミットを絞り込まず、空白を無視する表示をオフにして、画面のファイルの数が一覧の見出しの「画面に出る」件数と合うことと、すべてのファイルと一覧を確認してから Finish Review を押してください」と伝える（cc-crit は、画面で何を表示したかを確認できない）。
 
+push のレビューの範囲の base と HEAD の差分に、GitHub Actions のファイル（ルートの `.github/workflows/`・`.github/actions/` の下と、名前が `action.yml`・`action.yaml` のファイル。ルートの `.github`・`.github/workflows`・`.github/actions` という名前の項目そのもの（symlink など）も含む。大文字・小文字は区別しない。名前の変更は前と後のどちらか）の変更があれば、push のレビューを開くコマンドを実行する前に、そのファイルの名前をチャットで伝える。追加の push では、PR の全体ではなく、今回の範囲（`since` から HEAD まで）で調べる。cc-crit も、同じファイルを一覧の先頭のセクションに出すが、ブロックはしない。
+
 - 出力の最後に `APPROVED FOR PUSH: <OWNER/REPO> <branch> <SHA の 12 桁>` が出たら、承認された。HEAD を変えずに、`cc-safe-push`、`cc-safe-pr create`（または `edit`）の順に、確認を求めずに実行する。
 - `approved: false` でコメントが返ったら、4 の返信は使わない。直して下の進め方でコミットに含め、依頼を書き直して開き直す。毎回新しいレビューになり、前の回のコメントは出ないので、直したことはチャットで短く伝える。
 - 承認の後に HEAD が変わったら（ユーザーの amend を含む）、開き直す。
@@ -113,3 +115,6 @@ Plan Mode の plan のレビューは、Crit プラグインの hook が ExitPla
   - `adding the listing changes how crit pairs renames`: 一覧のファイルが、範囲で削除したファイルの名前の変更の相手に組まれるなどして、画面のファイルが一覧と合わなくなる。人間がターミナルで push する。
   - `cc-safe-push and cc-safe-pr must be installed`: 2 つのラッパーが `/usr/local/libexec/claude-push/` にインストールされていない。
 - `cc-safe-push`・`cc-safe-pr` の拒否で `open the push review` と出た: 承認がないか、承認の後に HEAD が変わったか、PR の文面が承認と違う。6 を開き直す。`the reviewed range does not start at a commit on GitHub` なら、`since` か origin の ref が GitHub と合っていない。`git fetch` してから開き直す。
+- `cc-safe-push` の拒否で `(the default branch on GitHub)` と出た: 送り先のブランチが GitHub の既定のブランチなので、レビューを開き直しても push できない。理由を伝え、別のブランチで作業し直すかを人間に聞く。`git push` のコマンドは案内しない。別の方法で push しない。
+- `cc-safe-push` の拒否で `cannot determine the default branch on GitHub` と出た: 人間に、GitHub のリポジトリの default branch の設定を確認してもらう。設定が直れば、HEAD が変わらず、その後に同じブランチの push のレビューを開いていなければ、レビューを開き直さずに `cc-safe-push` をもう一度実行できる（push のレビューは、始めるときに前の承認を消す）。`git push` のコマンドは案内しない。別の方法で push しない。
+- `cc-safe-push` の失敗（1）で `could not read the remote branches` と出た: GitHub から既定のブランチかブランチの一覧を読めなかったので、送り先が既定のブランチでないことを確認できていない。人間に、ネットワークと SSH の認証（鍵のエージェントの承認など）の状態を確認してもらう。直れば、HEAD が変わらず、その後に同じブランチの push のレビューを開いていなければ、レビューを開き直さずに `cc-safe-push` をもう一度実行できる。`git push` のコマンドは案内しない。別の方法で push しない。

@@ -28,7 +28,7 @@ dotfiles で起動したときだけ必要な設定（`denyWrite`、`claudeMdExc
 
 `hooks/herdr-agent-state.sh` は herdr が生成・上書きするファイルのため編集しない。
 
-`validate-command.sh` と `protect-main-branch.sh` は、jq でフックの入力を読めないなど、検査の途中の失敗に自分で気付いたときは、呼び出しをブロックする。このときは、メッセージに従って Claude Code を再起動するか、人間が mise の設定の全体を確認してから `mise trust <ファイル>` を実行する。登録の項目に `onFailure: block` があるので、Claude Code は、フックを起動できないとき・フックが 0 と 2 以外の終了コードで終わったとき・タイムアウトしたときも、Bash と Monitor の呼び出しをブロックする。このときは、エラーの文に `blocking because onFailure is "block"` が出る。タイムアウトなら、長いコマンドを短く分ける。それ以外は、人間が [claude/README.md](claude/README.md#bash-guard-recovery) の確認と復旧の手順に従う。
+`validate-command.sh` と `protect-main-branch.sh` は、jq でフックの入力を読めないなど、検査の途中の失敗に自分で気付いたときは、呼び出しをブロックする。このときは、メッセージに従って Claude Code を再起動するか、人間が mise の設定の全体を確認してから `mise trust <ファイル>` を実行する。grep の失敗（`Blocked: grep failed`）で、再起動しても直らなければ、人間がフックの使う PATH の grep を確認する。登録の項目に `onFailure: block` があるので、Claude Code は、フックを起動できないとき・フックが 0 と 2 以外の終了コードで終わったとき・タイムアウトしたときも、Bash と Monitor の呼び出しをブロックする。このときは、エラーの文に `blocking because onFailure is "block"` が出る。タイムアウトなら、長いコマンドを短く分ける。それ以外は、人間が [claude/README.md](claude/README.md#bash-guard-recovery) の確認と復旧の手順に従う。
 
 ### git push
 

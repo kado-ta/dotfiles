@@ -117,7 +117,7 @@ Codex のユーザー設定 `~/.codex/config.toml` は、モデルや MCP の設
 4. `~/dotfiles/codex/rules/dotfiles.rules` を一時ディレクトリにコピーして検査し、そのコピーを `~/.codex/rules/dotfiles.rules` へコピーする（`install -m 0644`）。次のときは、コピーせずに終了する（[rules](#rules)）。
    - `allow` を含む。または、`prefix_rule(` の数と `decision = "prompt"` / `"forbidden"` の数が合わない（`decision` を省くと allow になる）。文字列の数で確認するので、書き忘れなどの事故は防げるが、意図して崩した書き方（文字列の中の偽の `decision` など）は防げない。
    - `codex execpolicy check` に失敗する。
-   - `git status`・`git diff`・`git log`・`git show` にマッチする規則がある（`codex exec`・`codex review` で拒否されるため）。`git`・`/usr/bin/git`・`/opt/homebrew/bin/git` のそれぞれで照合する。引数のない形だけを見る。
+   - `git status`・`git diff`・`git log`・`git show` にマッチする規則がある（`codex exec`・`codex review` が、これらの git のコマンドを実行しなくなるため）。`git`・`/usr/bin/git`・`/opt/homebrew/bin/git` のそれぞれで照合する。引数のない形だけを見る。
    - `~/.codex/rules` の既存のファイルと一緒に読み込めない。
 
    先頭が絶対パスの `allow` が既存のファイルにあれば警告する（TUI が書く 1 行の形だけを見る）。コピーの前に、今インストールされているものとの差分を表示する。
@@ -179,7 +179,7 @@ Codex の動作をカスタマイズする2種類の指示。主な違いは**�
 ### 運用方針
 
 - **`AGENTS.md` を正本とする**：CLI・Desktop 共通の指示をすべて集約する。Desktop で `developer_instructions` が適用されない場合に備え、安全ルールも `AGENTS.md` の Safety セクションに記述する。
-- **`developer_instructions` は安全ガードレールに限定する**：未コミット変更の保護、保護ブランチへの直接コミット禁止、破壊的操作・本番操作の承認、シークレットの非出力、Sandbox の非迂回など、リポジトリの指示や会話中の依頼より優先させたいルールだけを置く。
+- **`developer_instructions` は安全ガードレールに限定する**：未コミット変更の保護、保護ブランチへの直接コミット禁止、破壊的操作・本番操作の承認、シークレットの非出力、Codex の sandbox の非迂回など、リポジトリの指示や会話中の依頼より優先させたいルールだけを置く。
 - 安全ルールを変更するときは、`AGENTS.md` の Safety / Git セクションと `developer_instructions` の**両方**を更新する。
 - プロジェクト固有の指示は各リポジトリの `AGENTS.md` に記述する。
 - Claude Code 側の `~/dotfiles/claude/CLAUDE.md` と作業ルールの内容を揃える。片方を変更したら、もう片方への反映要否を確認する。
@@ -193,7 +193,7 @@ Codex の動作をカスタマイズする2種類の指示。主な違いは**�
 - グローバルの `AGENTS.md` にはコミュニケーション方針と全リポジトリ共通の既定を書き、リポジトリ固有の規約・コマンドは各リポジトリ側に書く。
 - AGENTS.md の連結結果には `project_doc_max_bytes`（既定 32 KiB）の上限がある。グローバル分はリポジトリ側の AGENTS.md と合算されるため、肥大化させない。
 - HTML コメントがコンテキストから除去されるかは確認できていないため、メンテナンス用のメモは `AGENTS.md` ではなくこの README に書く。
-- 繰り返し使う手順はスキル（`~/.agents/skills`）に、必ずブロックしたいコマンドは文章ではなく Sandbox・承認ポリシー・[rules](#rules)（experimental）で強制する。
+- 繰り返し使う手順はスキル（`~/.agents/skills`）に、必ずブロックしたいコマンドは文章ではなく Codex の sandbox・承認ポリシー・[rules](#rules)（experimental）で強制する。
 
 ### 反映の確認
 
@@ -211,29 +211,29 @@ Codex の動作をカスタマイズする2種類の指示。主な違いは**�
 
 | コマンド | 確認にする理由 |
 | --- | --- |
-| `git clean` | 未追跡のファイルを削除する。sandbox の中でもブロックされない |
-| `rm -r`・`-R`・`--recursive`・`-rv`・`-Rv`・`-vr`・`-vR`（最初の引数） | 再帰の削除。sandbox の中でもブロックされない。`-rf` など `f` を含む形は、Codex の組み込みの判定が確認にする |
+| `git clean` | 未追跡のファイルを削除する。Codex の sandbox の中でもブロックされない |
+| `rm -r`・`-R`・`--recursive`・`-rv`・`-Rv`・`-vr`・`-vR`（最初の引数） | 再帰の削除。Codex の sandbox の中でもブロックされない。`-rf` など `f` を含む形は、Codex の組み込みの判定が確認にする |
 | `git push` | 明示の依頼のときだけ。force push と main への push を防ぐ |
-| `git reset --hard`・`git checkout`（全体）・`git restore` | 未コミットの変更を破棄する。`git checkout <path>` はブランチ名と区別できないので、checkout 全体を確認にする（TUI の workspace-write では、どの checkout ももともと昇格の確認が出る。`codex exec` では、sandbox の設定に関係なく拒否される） |
+| `git reset --hard`・`git checkout`（全体）・`git restore` | 未コミットの変更を破棄する。`git checkout <path>` はブランチ名と区別できないので、checkout 全体を確認にする（TUI の workspace-write では、どの checkout ももともと昇格の確認が出る。`codex exec` は、Codex の sandbox の設定に関係なく、これらのコマンドを実行しない） |
 | `terraform apply`・`terraform destroy` | 実際のインフラを変える |
 | `gh pr merge` | 明示の依頼のときだけ |
 
-decision はすべて `prompt`。`allow` は書かない。マッチしたコマンドを sandbox の外で確認なしに動かすため（`setup.sh` もインストールしない）。
+decision はすべて `prompt`。`allow` は書かない。マッチしたコマンドを Codex の sandbox の外で確認なしに動かすため（`setup.sh` もインストールしない）。
 
 ### 効き方
 
-- workspace-write の sandbox は、`.git` への書き込みとネットワークをブロックする。`git clean` と、`-f` のない `rm -r` はブロックしないので、規則で確認にする。
-- 昇格の確認で「今後は聞かない」を選ぶと、Codex が `~/.codex/rules/default.rules` に `allow` を書き、以後は同じ接頭辞のコマンドが確認なしに sandbox の外で動く。規則にマッチするコマンドにはこの選択肢が出ず、同時にマッチする `allow` には `prompt` が勝つ（最も厳しい decision が勝つ）。
+- Codex の sandbox は、workspace-write のとき、`.git` への書き込みとネットワークをブロックする。`git clean` と、`-f` のない `rm -r` はブロックしないので、規則で確認にする。
+- 昇格の確認で「今後は聞かない」を選ぶと、Codex が `~/.codex/rules/default.rules` に `allow` を書き、以後は同じ接頭辞のコマンドが確認なしに Codex の sandbox の外で動く。規則にマッチするコマンドにはこの選択肢が出ず、同時にマッチする `allow` には `prompt` が勝つ（最も厳しい decision が勝つ）。
 - ただし Codex は、絶対パスで書かれた規則を先に照合し、1 つもマッチしないときだけ実行ファイル名で照合する。`["/usr/bin/git"]` の `allow` があると（どの規則にもマッチしない `/usr/bin/git fetch` の「今後は聞かない」でも作られる）、名前だけの規則はマッチせず、`/usr/bin/git push` が確認なしに動く。そのため、規則の先頭にこの Mac の主な場所（`/usr/bin/git`・`/opt/homebrew/bin/git`・`/bin/rm`・`/opt/homebrew/bin/gh`）も候補として追加し、そこでは `prompt` が勝つようにしている。候補にない綴り（`/opt/homebrew/opt/git/bin/git`・Cellar の下・Command Line Tools の git・mise でインストールした terraform など）と、大文字小文字を変えた名前（`GIT`。APFS では実行できる）は保護できない。`setup.sh` は、先頭が絶対パスの `allow` を見つけると警告する（インストールした後に追加されたものは、次に実行するまで気づけない）。
 - pattern は位置で決まる前方一致。`git -C <dir> …`・`git -c k=v …` のようにサブコマンドの前にオプションがある形と、変数・リダイレクト・`$(...)` を含むシェルのスクリプトにはマッチしない。これらは `developer_instructions` に任せる。
-- `codex exec`・`codex review` は承認が `never` なので、規則にマッチするコマンドは拒否される。読み取り専用のレビューで使わないコマンドだけを対象にしている。
+- `codex exec`・`codex review` は承認が `never` なので、規則にマッチするコマンドを実行しない。読み取り専用のレビューで使わないコマンドだけを対象にしている。
 - `approvals_reviewer` を `auto_review` にすると、確認をモデルが判定する。人が確認する前提が崩れるので、設定しない。
 
 ### インストールと更新
 
 - `setup.sh` が検査してから `~/.codex/rules/dotfiles.rules` にコピーする。Codex はリンクを読まないので、AGENTS.md と違ってリンクにしない。`~/.codex/rules/default.rules` は Codex が書くので使わない。
 - 規則を変えたら `setup.sh` を実行し直し、Codex を再起動する（規則は起動時に読む）。
-- `setup.sh` は作業ツリーのファイルをそのままインストールする。Codex を `~/dotfiles` で動かすと、`codex/rules/` を承認なしに書き換えられる（sandbox が保護するのは直下の `.codex` などだけ）。`setup.sh` は差分を表示してからそのままインストールするので、意図しない変更があれば、規則を直して実行し直す。
+- `setup.sh` は作業ツリーのファイルをそのままインストールする。Codex を `~/dotfiles` で動かすと、`codex/rules/` を承認なしに書き換えられる（Codex の sandbox が保護するのは直下の `.codex` などだけ）。`setup.sh` は差分を表示してからそのままインストールするので、意図しない変更があれば、規則を直して実行し直す。
 - コピーが読み込めないと、`codex exec`・`codex review` は `Error loading rules:` で失敗し、TUI は規則なしで動く（[トラブルシューティング](#troubleshooting)）。
 
 ### 確認方法
@@ -607,7 +607,7 @@ chmod 600 "$HOME/.codex/config.toml"
 - dry-run を利用した自動テスト／サンプル TOML の回帰テスト。
 - `import.py` のキー名・値に対する機密情報検査の強化。
 - 不要バックアップの世代管理。
-- `gh auth token` などトークンを出力するコマンドを、rules で `forbidden` にする（先に、sandbox の中でトークンを読めるかを確認する）。
+- `gh auth token` などトークンを出力するコマンドを、rules で `forbidden` にする（先に、Codex の sandbox の中でトークンを読めるかを確認する）。
 - rules の検査（`codex execpolicy check`）を CI に追加する。
 
 <a name="references"></a>

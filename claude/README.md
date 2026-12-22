@@ -56,7 +56,7 @@ Claude Code の設定を管理するディレクトリ。`setup.sh` で `~/.clau
   - [インストール](#claude-git-install)
   - [更新するとき](#claude-git-update)
   - [アンインストール](#claude-git-uninstall)
-- [sandbox 内の gh](#gh-read-token)
+- [sandbox の中の gh](#gh-read-token)
   - [トークンの作成と配置](#gh-read-token-setup)
 - [信頼したフォルダの点検](#trust-audit)
   - [信頼の仕様の要点](#trust-audit-spec)
@@ -462,7 +462,7 @@ gstack の新しいバージョンがあるかを確認するだけなら、zsh 
 
 | ファイル                         | イベント                                           | 動作                                                                                                                                                                                                                                      |
 | -------------------------------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `hooks/validate-command.sh`      | PreToolUse（Bash・Monitor）                        | `rm -rf` と、本番環境（`prod` / `prd`）を含むコマンドをブロックする。`sf devops` の参照系コマンドと PR 作成は、単独のコマンドに限り許可する。`cc-safe-push` / `cc-safe-pr` / `cc-crit` は、前後にコマンドや引数を付けた実行をブロックする |
+| `hooks/validate-command.sh`      | PreToolUse（Bash・Monitor）                        | `rm -rf` と、本番環境を指す語を含むコマンドをブロックする。本番環境を指す語は、直後が `uc` でない `prod`、直前の 2 文字が `re` でない `production`、前後が英数字でない `prd` の 3 つで、C ロケールで、大文字と小文字を区別せずに照合する。ブロックするときは、マッチした語と、誤検知のときの進め方を示す。中で呼ぶ grep が失敗したときもブロックする。`sf devops` の参照系コマンドと PR 作成は、単独のコマンドに限り、本番環境を指す語を含んでいても、ブロックしない。コマンドの前に、`SF_` で始まる大文字の環境変数の代入を付けた形も、単独のコマンドとみなす。`;`・`&`・`\|`・`<`・`>`・`` ` ``・`$`・`(`・`)` のどれかを含むコマンドは、その記号が引用符の中にあっても、単独のコマンドとみなさない。`cc-safe-push` / `cc-safe-pr` / `cc-crit` / `cc-tf-check` は、前後にコマンドや引数を付けた実行をブロックする |
 | `hooks/protect-main-branch.sh`   | PreToolUse（Bash・Monitor）                        | `main`・`master`・`staging` ブランチへの `git commit` をブロックする                                                                                                                                                                      |
 | `hooks/ask-gh-pr-write.sh`       | PreToolUse（Bash・Monitor）                        | `gh` の PR 書き込みと、読み取り（GET）と判定できない `gh api` について、表記ゆれも含めて人間に許可を求め、許可の画面に送り先と操作を出す。`gh api` の判定は隣の `judge-gh-api.py` が行い、単純な形の GET（`cd … && gh api …` と jq などへのパイプ）だけが承認なしで動く（パイプの先のコマンドは、Claude Code の通常の権限の評価に任せる） |
 | `hooks/ask-shared-tree-git.sh`   | PreToolUse（Bash）                                 | ブランチの切り替えなど作業ツリーの状態を動かす git 操作の前に、同じ作業ツリーで別の Claude セッションが動いていれば人間に許可を求める。検査できないときは何もしない                                                                       |
@@ -471,7 +471,7 @@ gstack の新しいバージョンがあるかを確認するだけなら、zsh 
 | `hooks/guard-connector-mcp.sh`   | PreToolUse（サーバー名に `linear` か `notion` を含む MCP） | Linear のコネクタの読み取りの 39 個と Notion のコネクタの読み取りの 27 個だけを、何も返さずに通常の判定に渡し（`permissions.allow` の同じ名前が確認なしで許可する）、Linear の `merge_diff`・`submit_diff_review`・`update_diff` と Notion の `notion-spawn-session`・`notion-send-message-to-session` をブロックし、それ以外（一覧にない名前、コネクタ以外のサーバー）については人間に許可を求める。許可の画面に引数の要約を出す（[詳細](#connector-mcp)） |
 | `hooks/check-vault-note.sh`      | PostToolUse（Edit・Write・MultiEdit）              | Vault（`~/Obsidian/main`）の `.md` を Edit・Write したとき、dotfiles のコピーを Seatbelt の中で実行し、誤りを Claude に伝える。Vault の点検スクリプトがコピーと違えば実行しない（[詳細](#vault-note-check)）                              |
 | `hooks/herdr-agent-state.sh`     | SessionStart                                       | herdr 上で起動したセッションの開始を herdr に通知する。herdr が生成・管理するため、直接編集しない                                                                                                                                         |
-| `hooks/gh-read-token.sh`         | SessionStart                                       | sandbox 内の Bash に、作業中のリポジトリの owner 用の読み取り専用トークンを `GH_TOKEN` として渡す。git の資格情報ヘルパー（`gh-read-credential.sh`）も設定する                                                                                                                                      |
+| `hooks/gh-read-token.sh`         | SessionStart                                       | sandbox の中の Bash に、作業中のリポジトリの owner 用の読み取り専用トークンを `GH_TOKEN` として渡す。git の資格情報ヘルパー（`gh-read-credential.sh`）も設定する                                                                                                                                      |
 | `hooks/compact-language.sh`      | PreCompact・SessionStart（compact）                | 圧縮の要約を日本語で書かせ（PreCompact）、圧縮の後に返答の言語の要点を再度追加する（SessionStart）。決まった文だけを出し、入力と git を使わない。登録は `\|\| true` で、失敗しても圧縮をブロックしない。PreCompact の文の項目は `CLAUDE.md` の Compaction policy のコピーで、`check-repo.py` の `compaction-policy` が照合する。main を取り込んだら、新しいセッションで確認する（動いているセッションにも効きうる） |
 
 このほか、入力待ちや応答完了の通知、PR 作成時の URL 表示などのフックを `settings.json` に直接記述している。ステータスライン（`scripts/statusline.sh`）は、カレントディレクトリ・ブランチ・コンテキスト使用率・利用上限の使用率（90% 以上ではリセット日時も）・セッションの推定費用・モデル・effort を表示する。推定費用は Claude Code が定価で計算した値で、請求額でも usage credits の残高でもない。残高は、Claude Code がステータスラインに渡さないので表示できない。`/usage-credits` で開く claude.ai の画面で確認する。
@@ -481,6 +481,7 @@ gstack の新しいバージョンがあるかを確認するだけなら、zsh 
 | エラーの文に含まれる句 | ブロックしたものと原因 | 対処 |
 | --- | --- | --- |
 | `Blocked: jq failed`、`BLOCKED: This hook failed` | フックが、自分の失敗に気付いてブロックした | エラーの文に従い、Claude Code を再起動するか、人間が mise の設定の全体を確認してから `mise trust <ファイル>` を実行する |
+| `Blocked: grep failed` | `validate-command.sh` が、grep の失敗に気付いてブロックした | 人間が Claude Code を再起動する。直らなければ、人間が、フックが使う PATH の grep を確認する |
 | `timed out; blocking because onFailure is "block"` | Claude Code が、フックのタイムアウトでブロックした | 長いコマンドは、短いコマンドに分けて実行する。短いコマンドもブロックされるときは、人間が次の確認と復旧の手順に従う |
 | `failed; blocking because onFailure is "block"` | Claude Code が、フックを起動できなかったか、フックが 0 と 2 以外の終了コードで終わったので、ブロックした | 人間が、次の確認と復旧の手順に従う |
 | `syntax error` | フックのファイルに構文エラーがあり、bash が終了コード 2 で終わった | 人間が、次の確認と復旧の手順に従う（手順 3 で直す） |
@@ -524,7 +525,7 @@ PR では、GitHub Actions が macOS の `/bin/bash` と `/usr/bin/python3` で�
 
 `hooks/check-vault-note.sh` は、Obsidian Vault（`~/Obsidian/main`。Claude Code のプロジェクトの realpath がこれと同じときだけ）のノートを点検する。Vault の点検スクリプト `_System/Scripts/check_note.py` の代わりに、dotfiles にあるレビュー済みのコピー `hooks/vault/check_note.py` を実行する。Vault の点検スクリプトは sandbox から書ける場所にあるので、実行せず、コピーと同じかを比べるだけにする。違うとき、点検スクリプトが symlink のとき（点検スクリプトが決める Vault のルートがずれる）、点検スクリプトがない（または通常のファイルでない）ときは点検せず、そのことを Claude に伝える。点検スクリプトがないことを知らせるのは Vault だけで、ほかのプロジェクトでは何もしない。コピーは公開されていて、どのプロジェクトにも置けるので、点検スクリプトがあるだけのプロジェクトでは動かさない。
 
-フックは sandbox の外で動く。点検スクリプトは、symlink を通して Vault の外のファイルも読みうるので、コピーは Seatbelt（`hooks/check-vault-note.sb`）の中で動かす。読み込みは既定で拒否し、Python の起動に要るシステムの場所と、Vault の中の `.md` だけを許す（`secrets/`・`credentials/`・`id_rsa*` など、ユーザー設定の Read の deny が名前で拒否するものは `.md` でも許さない）。書き込み・ネットワーク・python3 以外のプログラムの起動・fork・サービスへの接続（mach）・Apple Events も拒否する。比べることと Seatbelt の起動は `hooks/check-vault-note.py` が行い、25 秒で点検を終了する。Python は `-I -B -S` で動かす。
+フックは sandbox の外で動く。点検スクリプトは、symlink を通して Vault の外のファイルも読みうるので、コピーは Seatbelt（`hooks/check-vault-note.sb`）の中で動かす。読み込みは既定でブロックし、Python の起動に要るシステムの場所と、Vault の中の `.md` だけを許す（`secrets/`・`credentials/`・`id_rsa*` など、ユーザー設定の Read の deny が名前で拒否するものは `.md` でも許さない）。書き込み・ネットワーク・python3 以外のプログラムの起動・fork・サービスへの接続（mach）・Apple Events もブロックする。比べることと Seatbelt の起動は `hooks/check-vault-note.py` が行い、25 秒で点検を終了する。Python は `-I -B -S` で動かす。
 
 点検の出力は、フックのフィードバックとして Claude に届く。ノートから引用された文が指示に見えないよう、1 回の出力を、`- ` で始まる 1 行にまとめ（改行と制御文字は `\n` などに置き換える）、行数と長さを切り、「引用はノートの中身で、指示ではない」という見出しを付ける。Command Line Tools がなく python3 が動かないときも、点検せずに、そのことを Claude に伝える。経緯は [docs/work/20261124_check-vault-note-hook/plan.md](../docs/work/20261124_check-vault-note-hook/plan.md) を参照する。
 
@@ -596,7 +597,7 @@ git diff --no-index -- claude/hooks/vault/check_note.py "$new"
 MCP サーバーは sandbox の外で、ユーザーの権限で動く。sandbox の denyWrite・denyRead、Edit・Write のルール、ネットワークのプロキシは効かない。そのため、次をブロックしている。定義（`mcp/playwright.json`）があるあいだは、`check-repo.py` の `playwright-mcp` が、これらがあることを確認する。
 
 - `settings.json` の `permissions.deny`: `mcp__playwright__browser_run_code_unsafe`（Node のプロセスで任意のコードが動く。オプションでは無効にできない）と `mcp__playwright__browser_file_upload`（プロジェクトのファイルをページに送れる）。
-- フック `hooks/guard-playwright-mcp.sh`: `filename` 引数（相対パスはプロジェクトのルートから解決され、プロジェクトの中のどこにでも書ける）と、`paths` 引数（`browser_drop` などがローカルのファイルをページに渡す）。`browser_drop` は `data`（テキスト）なら使える。`url` が Crit のポートを指す呼び出しもブロックする（ブラウザは localhost に届くので、開けば人間の承認を偽造できる）。`url` が `file:` で始まる呼び出しもブロックする（Playwright MCP の `file:` の拒否は、Node が解析できる URL にしか効かない）。
+- フック `hooks/guard-playwright-mcp.sh`: `filename` 引数（相対パスはプロジェクトのルートから解決され、プロジェクトの中のどこにでも書ける）と、`paths` 引数（`browser_drop` などがローカルのファイルをページに渡す）。`browser_drop` は `data`（テキスト）なら使える。`url` が Crit のポートを指す呼び出しもブロックする（ブラウザは localhost に届くので、開けば人間の承認を偽造できる）。`url` が `file:` で始まる呼び出しもブロックする（Playwright MCP 自身の `file:` の制限は、Node が解析できる URL にしか効かない）。
 - `settings.json` の `sandbox.filesystem.denyRead` の `~/.crit` と `permissions.deny` の `Read(~/.crit/**)`: cc-crit 以外の crit（プラグインの自動プランレビュー、ターミナルの crit）はランダムなポートで待ち受け、そのポートを `~/.crit/sessions` に書く。読めると、モデルがポートを知って開き、承認を偽造できる。`~/.crit` を読み書きする crit は sandbox の外で動くので、影響しない。ポートを端からテストして見つける経路は残る。
 - `settings.json` の `sandbox.filesystem.denyWrite` と `permissions.deny` の `Edit(…/**)`: インストールする場所（`~/.local/share/claude-mcp`）と出力先（`~/Library/Caches/playwright-mcp`）。`~` で起動したセッションでは作業ディレクトリの中になり、`cli.js` を書き換えれば次の起動時に sandbox の外で動き、出力先は symlink で向け替えられる。`check-repo.py` は、定義の `--output-dir` がこの出力先であることも確認する。
 - `settings.json` の `disabledMcpjsonServers` の `playwright`: プロジェクトの `.mcp.json` に同じ名前のサーバーがあると、user スコープの定義より優先され、上の起動オプションが無効になるため。`claude mcp add`（既定は local スコープ）でも `playwright` を登録しない。別の名前で Playwright を起動するプロジェクトのサーバーは、deny もフックも効かないので承認しない。
@@ -665,7 +666,7 @@ Linear と Notion は、claude.ai のコネクタ（Claude Code ではツール�
 - 画面に出しきれない引数がある呼び出しは、許可を求めずにブロックする。Claude には、呼び出しを分けるよう伝わる。ブロックするのは、前段が 10 行に収まらない、パスに出す 60 文字を超える引数名、パスが長すぎる、見た目が同じになるパスや兄弟のキー（NFKC と casefold で同じ）がある、1 つの文字につく結合文字が多すぎる（後段で全文を出す 121〜400 文字の文字列も）、行の幅が足りない、前段に後段の見出しの句（`長い文字列の中身`）がある場合。この句を含む普通の値もブロックされる。プロパティの多いデータベースのページの作成のように、前段に収まらない呼び出しは、分けて呼ばせる。
 - 確認できない入力は、固定の文「the connector MCP tool input could not be checked.」でブロックする。呼び出しを分けても通らない。120 文字を超える数の表記、解析の後に無限大になる数、同じキーが 2 回ある JSON（後の値が勝つので、前の値が許可の画面から隠れるため）がこれに該当する。
 - 確認には、80 列以上のターミナルで答える。狭いと画面が前段をさらに折り返し、前段も切れうる。前段の途中で `… (+N more lines)` が出たら No を選ぶ。
-- 長い文字列の全文を確認するときは No を選び、Claude に本文をファイルに書かせる。Claude のターンが終わってから、自分のターミナルで `shasum -a 256 <ファイル>` を実行し、同じファイルを読む（Claude に `shasum` を実行させない。その後でファイルを差し替えられる）。同じ本文で呼び直させ、許可の画面の SHA-256 が自分で出した値と 64 桁とも同じなら、読んだ本文と同じ（ファイルの末尾の改行の有無で値が変わる）。
+- 長い文字列の全文を確認するときは No を選び、Claude に本文をファイルに書かせる。Claude のターンが終わってから、通常のターミナルで `shasum -a 256 <ファイル>` を実行し、同じファイルを読む（Claude に `shasum` を実行させない。その後でファイルを差し替えられる）。同じ本文で呼び直させ、許可の画面の SHA-256 が自分で出した値と 64 桁とも同じなら、読んだ本文と同じ（ファイルの末尾の改行の有無で値が変わる）。
 - 孤立サロゲートを含む長い文字列は、`\uXXXX` で出るので、同じ内容のファイルを作って SHA-256 を照合できない。確認できないので、No を選ぶ。
 - `prepare_file_upload`・`prepare_attachment_upload`（Linear）と `notion-create-file-upload`（Notion）は、承認の前に、何を送るための準備かをチャットで確認する。
 - Linear と Notion の確認には、理由の文が出るターミナルの画面で答える（VS Code の拡張や Remote Control の画面に理由の文が出るかは、確認していない）。
@@ -742,10 +743,10 @@ Notion のツールの一覧が変わったとき（Claude Code のツールの�
 
 上の設定がブロックするのは、Claude の sandbox の中の Bash と、Read・Edit・Write ツールだけ。次はブロックしない。
 
-- MCP サーバー。sandbox の外で、ユーザーの権限で動くので、上の拒否は効かない。プラグインを有効にしていないプロジェクトの xlide は、ユーザー設定のダミーを root にするので受取用フォルダを指さない。ただし、ほかの方法でファイルを読むサーバーはブロックできない。プラグインを使うプロジェクトでは、そのプロジェクトの `.mcp.json` の xlide にも本物のフォルダが渡るので、[手順 4](#workbook-intake-install) で無効にする。プラグインを使わないプロジェクトの `env` に、本物のフォルダを書かない（そのプロジェクトの xlide が、フックの防御（入力の確認と検査）を通らずに読める）。
-- `~` や `~/Dev` で起動したセッション。sandbox から書ける範囲が広がる。Claude Code 2.1.332 では、`denyRead` のフォルダの名前の変更（`denyWrite` がなくても）、その親の名前の変更、中のファイルを外へ移すこと、中のファイルのハードリンクの作成は、どれも拒否された（[workbook-intake のテスト](https://github.com/kado-ta/workbook-intake/blob/667cf6bcad5442fe681e63e506e32220afe9cbfe/docs/work/20261128_dotfiles-pr161-followup/research-path-escape.md)の 1 回目と 2 回目）。テストしたのは、`--settings` で `allowUnsandboxedCommands: false` を渡した（sandbox が admin-required になる）セッションで、作者のユーザー設定と合わせてテストした。出力は `claude -p` のモデルがコピーしたもので、どちらの回も、片付けの前にフォルダが元のままであることを確認した。ユーザー設定だけの構成で同じかは確認していない（拒否は Seatbelt で決まるので、同じ見込み）。この振る舞いはドキュメントに書かれていないので、バージョンで変わりうる。uv のキャッシュ（xlide のコード）と uv がインストールする Python は、上の設定で書かせない。uvx と、xlide の仮想環境が使う mise の Python（どちらも `~/.local/share/mise` の下）は保護しない（Playwright MCP の node と同じ）。リポジトリのルートで再起動する規則を主な防御とする。
+- MCP サーバー。sandbox の外で、ユーザーの権限で動くので、上の設定は効かない。プラグインを有効にしていないプロジェクトの xlide は、ユーザー設定のダミーを root にするので受取用フォルダを指さない。ただし、ほかの方法でファイルを読むサーバーはブロックできない。プラグインを使うプロジェクトでは、そのプロジェクトの `.mcp.json` の xlide にも本物のフォルダが渡るので、[手順 4](#workbook-intake-install) で無効にする。プラグインを使わないプロジェクトの `env` に、本物のフォルダを書かない（そのプロジェクトの xlide が、フックの防御（入力の確認と検査）を通らずに読める）。
+- `~` や `~/Dev` で起動したセッション。sandbox から書ける範囲が広がる。Claude Code 2.1.332 では、`denyRead` のフォルダの名前の変更（`denyWrite` がなくても）、その親の名前の変更、中のファイルを外へ移すこと、中のファイルのハードリンクの作成は、どれもブロックされた（[workbook-intake のテスト](https://github.com/kado-ta/workbook-intake/blob/667cf6bcad5442fe681e63e506e32220afe9cbfe/docs/work/20261128_dotfiles-pr161-followup/research-path-escape.md)の 1 回目と 2 回目）。テストしたのは、`--settings` で `allowUnsandboxedCommands: false` を渡した（sandbox が admin-required になる）セッションで、作者のユーザー設定と合わせてテストした。出力は `claude -p` のモデルがコピーしたもので、どちらの回も、片付けの前にフォルダが元のままであることを確認した。ユーザー設定だけの構成で同じかは確認していない（ブロックするかは Seatbelt で決まるので、同じ見込み）。この振る舞いはドキュメントに書かれていないので、バージョンで変わりうる。uv のキャッシュ（xlide のコード）と uv がインストールする Python は、上の設定で書かせない。uvx と、xlide の仮想環境が使う mise の Python（どちらも `~/.local/share/mise` の下）は保護しない（Playwright MCP の node と同じ）。リポジトリのルートで再起動する規則を主な防御とする。
 - `~/Dev` か受取用フォルダ自身が symlink の Mac。そうした Mac では使わない。`~/Dev` が symlink のとき、symlink 越しに書いた Claude Code のルールは、Bash（sandbox）にも Read ツールにも、実体の場所で効いた（同じテストの 1 回目の問い 1。[permissions](https://code.claude.com/docs/en/permissions) の Symlinks と [sandboxing](https://code.claude.com/docs/en/sandboxing) の記述のとおり）。しかし cc-crit の profile（`claude/bin/cc-crit.sb`）は、ホームの実体のパスに `/Dev/workbook_intake` を文字どおりに連結して書いているので、`~/Dev` が symlink だと実体の場所に適用されない見込み（テストしていない）。受取用フォルダ自身が symlink のときはテストしていない。プラグインのフックは、フォルダ自身が symlink だと `intake_dir_invalid` で拒否する。
-- 上位の設定やプロジェクトの設定で、sandbox を無効にしたり読み取りを許し直したりすると、Bash の拒否が無効になる。ユーザー設定の `allowUnsandboxedCommands: false` では sandbox は admin-required にならないので、プロジェクトの sandbox の設定も効く（[sandboxing](https://code.claude.com/docs/en/sandboxing)）。使うプロジェクトでは、[手順 5](#workbook-intake-install) のスキルの最初の確認（`doctor.sh` の `ok intake_dir_protected`）で確認する。`sandbox.excludedCommands` で sandbox の外に出したコマンドは、この確認では見つからない（プラグインの README の[制限](https://github.com/kado-ta/workbook-intake/blob/main/README.ja.md#limitations)）。
+- 上位の設定やプロジェクトの設定で、sandbox を無効にしたり読み取りを許し直したりすると、sandbox が Bash をブロックしなくなる。ユーザー設定の `allowUnsandboxedCommands: false` では sandbox は admin-required にならないので、プロジェクトの sandbox の設定も効く（[sandboxing](https://code.claude.com/docs/en/sandboxing)）。使うプロジェクトでは、[手順 5](#workbook-intake-install) のスキルの最初の確認（`doctor.sh` の `ok intake_dir_protected`）で確認する。`sandbox.excludedCommands` で sandbox の外に出したコマンドは、この確認では見つからない（プラグインの README の[制限](https://github.com/kado-ta/workbook-intake/blob/main/README.ja.md#limitations)）。
 
 <a name="workbook-intake-all-macs"></a>
 
@@ -771,7 +772,7 @@ Notion のツールの一覧が変わったとき（Claude Code のツールの�
    mkdir -p ~/Dev/workbook_intake
    ```
 
-2. マーケットプレイスが、固定した SHA で登録されていることを確認する。出ないときは、一度 Claude Code を起動して clone させる。`claude plugin marketplace add` は実行しない（`settings.json` に宣言してあるので要らない。宣言と違う取得元の add は、拒否されて何も登録されない。宣言にある `ref` を渡さない add も、違う取得元に数える。[plugins/troubleshooting](https://code.claude.com/docs/en/plugins/troubleshooting) の "Cannot add marketplace"。宣言と同じ `<repo>@<SHA>` を渡した add は通る。2026-12-07 に、使い捨ての設定ディレクトリで crit で確認した。KAD-95）。
+2. マーケットプレイスが、固定した SHA で登録されていることを確認する。出ないときは、一度 Claude Code を起動して clone させる。`claude plugin marketplace add` は実行しない（`settings.json` に宣言してあるので要らない。宣言と違う取得元の add は、エラーで終わり、何も登録されない。宣言にある `ref` を渡さない add も、違う取得元に数える。[plugins/troubleshooting](https://code.claude.com/docs/en/plugins/troubleshooting) の "Cannot add marketplace"。宣言と同じ `<repo>@<SHA>` を渡した add は通る。2026-12-07 に、使い捨ての設定ディレクトリで crit で確認した。KAD-95）。
 
    ```sh
    claude plugin marketplace list   # workbook-intake が kado-ta/workbook-intake@<SHA> で出る
@@ -793,8 +794,8 @@ Notion のツールの一覧が変わったとき（Claude Code のツールの�
    ```
 
 4. プロジェクトの `.mcp.json` に `xlide` があれば、そのプロジェクトの `.claude/settings.local.json` に `"disabledMcpjsonServers": ["xlide", "playwright"]` を追加する。プラグインの xlide が重複として除外され、使えなくなることがあるため。`playwright` も並べるのは、この配列がユーザー設定の `["playwright"]` と連結されるか置き換わるかを確認していないため（置き換わると、プロジェクトの `.mcp.json` の playwright が、保護した user スコープの定義より優先される。[Playwright MCP](#playwright-mcp)）。ユーザー設定には追加しない（プラグインを使わない Mac やプロジェクトの xlide まで無効になる）。
-5. そのプロジェクトで開いているセッションをすべて閉じてから、Claude Code を新しいセッションで起動し（`--continue` や `--resume` で前の会話を続けない）、次を確認する。起動したときに settings のエラーか警告が出たら、続けずに直す（エラーのファイルは読み込まれず、その中の拒否はどれも効かない。警告のときは、その値だけが捨てられる）。
-   - `/workbook-intake:analyze` を始め、スキルがファイルの名前を尋ねるところまで進む。ツールの出力を開いて、`doctor.sh` が `ok intake_dir_protected` を出していること、Read が "denied by your permission settings" で拒否されていること、`xlide_doctor` が `workbook-intake: wrong_caller` で拒否されていることを目で確認する。名前は答えずにやめる。途中で `xlide_doctor` の許可の確認が出たら「いいえ」を選ぶ（フックが動いていない）。sandbox の外でコマンドを動かす許可も出さない。終了したときは、プラグインの README の[トラブルシューティング](https://github.com/kado-ta/workbook-intake/blob/main/README.ja.md#troubleshooting)を見る。前は Claude に `ls ~/Dev/workbook_intake` を実行させて確認していたが、`Read(...)` の deny が先にマッチすると sandbox まで届かず、sandbox が効いていることを確認できない。どちらになるかはドキュメントに書かれておらず、workbook-intake の[最初の調査](https://github.com/kado-ta/workbook-intake/blob/667cf6bcad5442fe681e63e506e32220afe9cbfe/docs/work/20261124_workbook-intake/research-plugin-behavior.md)の項目 12 では権限の判定で拒否され、[このリポジトリの 2026-11-28 の確認](../docs/work/20261127_workbook-intake/test-report.md#post-merge)では `Operation not permitted` だった。スキルは `doctor.sh` を、受取用フォルダのパスをコマンドに書かずに動かし、`doctor.sh` は sandbox の `Operation not permitted` だけを許可するので、sandbox の拒否を確認できる。
+5. そのプロジェクトで開いているセッションをすべて閉じてから、Claude Code を新しいセッションで起動し（`--continue` や `--resume` で前の会話を続けない）、次を確認する。起動したときに settings のエラーか警告が出たら、続けずに直す（エラーのファイルは読み込まれず、その中の deny ルールも sandbox の設定も効かない。警告のときは、その値だけが捨てられる）。
+   - `/workbook-intake:analyze` を始め、スキルがファイルの名前を尋ねるところまで進む。ツールの出力を開いて、`doctor.sh` が `ok intake_dir_protected` を出していること、Read が "denied by your permission settings" で拒否されていること、`xlide_doctor` が `workbook-intake: wrong_caller` で拒否されていることを目で確認する。名前は答えずにやめる。途中で `xlide_doctor` の許可の確認が出たら「いいえ」を選ぶ（フックが動いていない）。sandbox の外でコマンドを動かす許可も出さない。終了したときは、プラグインの README の[トラブルシューティング](https://github.com/kado-ta/workbook-intake/blob/main/README.ja.md#troubleshooting)を見る。前は Claude に `ls ~/Dev/workbook_intake` を実行させて確認していたが、`Read(...)` の deny が先にマッチすると sandbox まで届かず、sandbox が効いていることを確認できない。どちらになるかはドキュメントに書かれておらず、workbook-intake の[最初の調査](https://github.com/kado-ta/workbook-intake/blob/667cf6bcad5442fe681e63e506e32220afe9cbfe/docs/work/20261124_workbook-intake/research-plugin-behavior.md)の項目 12 では権限の判定で拒否され、[このリポジトリの 2026-11-28 の確認](../docs/work/20261127_workbook-intake/test-report.md#post-merge)では `Operation not permitted` だった。スキルは `doctor.sh` を、受取用フォルダのパスをコマンドに書かずに動かし、`doctor.sh` は sandbox の `Operation not permitted` だけを許可するので、sandbox のブロックを確認できる。
    - `/mcp` の xlide が、プラグインのものだけである。実際に起動するフォルダ（サブフォルダで起動するなら、そのフォルダ）ごとに確認する。Claude Code 2.1.332 は、プロジェクトの `.mcp.json` を、起動したフォルダからすべての親のフォルダまで読む（本体のコードで確認した。ドキュメントには書かれていない）。一方、`.claude/settings.json` は起動したフォルダのものだけを読み、`.claude/settings.local.json` は git のリポジトリのサブフォルダで起動してもルートのものを読む（[settings](https://code.claude.com/docs/en/settings) の "Where Claude Code keeps the local file in a git repository"）。ほかのスコープ（user・local）にも xlide があれば、このプロジェクトから削除する。本物のフォルダが渡ると、フックの防御を通らずに読める。
 6. ブックを Finder かターミナルで受取用フォルダに移す（sandbox からは書けない）。コピーではなく移す（フォルダの外のコピーは保護されない）。ファイルの名前を示して、`/workbook-intake:analyze` で解析を頼む。スキルは毎回、手順 5 と同じ最初の確認を行い、通らなければ終了する。
 7. 初めてインストールした Mac では、Claude Code を動かしたまま、通常のターミナルで次を実行し、出た行に `--root ~/Dev/workbook_intake` があることを確認する。プロジェクトの `env` がプラグインの MCP の定義に届くことは、2026-11-27 に Claude Code 2.1.332 で確認したが、ドキュメントには書かれておらず、バージョンで変わりうるため。届かないと xlide の root がダミーになり、フックとずれて読み取りが失敗する（読めない側に倒れる）。
@@ -864,7 +865,7 @@ Notion のツールの一覧が変わったとき（Claude Code のツールの�
 
 ### プラグインをアンインストールする
 
-1. インストールしたプロジェクトごとに、そのプロジェクトで開いているセッションをすべて閉じてからアンインストールする。`--scope` を省くと user スコープが対象になるので、`--scope local` を必ず付ける。最後にインストールしていた場所からアンインストールすると、確認の記録（`~/.claude/plugins/data/<id>/`）も消える（`--keep-data` を付けると残る）。そのプロジェクトの `.claude/settings.local.json` から、`env` の `WORKBOOK_INTAKE_DIR` を削除する。手順 4 で `disabledMcpjsonServers` に追加した項目は、その Mac の受取用フォルダを空にするまで削除しない。削除すると、そのプロジェクトの `.mcp.json` の xlide が、フックなしで受取用フォルダを読めるようになりうるため（root をパスで直接書いている定義など。ユーザー設定の拒否は MCP サーバーに効かない）。空にした後に削除する（前からあった項目は残す）。
+1. インストールしたプロジェクトごとに、そのプロジェクトで開いているセッションをすべて閉じてからアンインストールする。`--scope` を省くと user スコープが対象になるので、`--scope local` を必ず付ける。最後にインストールしていた場所からアンインストールすると、確認の記録（`~/.claude/plugins/data/<id>/`）も消える（`--keep-data` を付けると残る）。そのプロジェクトの `.claude/settings.local.json` から、`env` の `WORKBOOK_INTAKE_DIR` を削除する。手順 4 で `disabledMcpjsonServers` に追加した項目は、その Mac の受取用フォルダを空にするまで削除しない。削除すると、そのプロジェクトの `.mcp.json` の xlide が、フックなしで受取用フォルダを読めるようになりうるため（root をパスで直接書いている定義など。ユーザー設定の deny ルールと sandbox の設定は、MCP サーバーに効かない）。空にした後に削除する（前からあった項目は残す）。
 
    ```sh
    cd <インストールしたプロジェクト> && claude plugin uninstall workbook-intake@workbook-intake --scope local
@@ -886,23 +887,24 @@ Claude Code から `git push` するためのラッパー。`settings.json` で 
 
 対象リポジトリに移動して、`/usr/local/libexec/claude-push/cc-safe-push` を引数なし・単独で実行する。現在のブランチを origin の同じ名前のブランチに送る。
 
-`cd` や `; echo` などを前後に付けると `sandbox.excludedCommands` と一致せず、sandbox 内で動いて一時ディレクトリを作れずに失敗する（終了コード 1）。`hooks/validate-command.sh` は、この形の実行をブロックする。
+`cd` や `; echo` などを前後に付けると `sandbox.excludedCommands` と一致せず、sandbox の中で動いて一時ディレクトリを作れずに失敗する（終了コード 1）。`hooks/validate-command.sh` は、この形の実行をブロックする。
 
 | 状況                                                                                                          | 結果                                         |
 | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
 | 許可リストのリポジトリの、保護されていないブランチで、Crit の push のレビューで承認された HEAD                 | 確認なしで push する                         |
-| 許可リストにないリポジトリ                                                                                    | 拒否する。人間が自分のターミナルで push する |
+| 許可リストにないリポジトリ                                                                                    | 拒否する。人間が通常のターミナルで push する |
 | `main`, `master`, `staging`（大文字・小文字を区別しない）                                                     | 拒否する                                     |
 | 許可リストの項目の `protectedBranches` にマッチするブランチ（大文字・小文字を区別しない）                     | 拒否する                                     |
+| push の前に GitHub から読んだ既定のブランチと同じ名前のブランチ。大文字・小文字は区別しない                   | 拒否する                                     |
 | push のレビューの承認がない、承認の後に HEAD が変わった、承認の記録がリンクや他人の所有のファイル              | 拒否する。push のレビューを開き直す          |
 | レビューの範囲の起点（base）が、GitHub のどのブランチからも届かない                                           | 拒否する。fetch してから開き直す             |
-| 判定できない場合（detached HEAD、origin が `git@github.com:OWNER/REPO.git` の形でない、許可リストの異常など） | 拒否する                                     |
+| 判定できない場合（detached HEAD、origin が `git@github.com:OWNER/REPO.git` の形でない、GitHub の既定のブランチが決まらない、許可リストの異常など） | 拒否する                                     |
 
-push のレビューは `/crit-review`（[cc-crit](#cc-crit)）で開く。承認されると、cc-crit が `~/.cc-crit/approvals/` に、リポジトリ・ブランチ・HEAD・範囲の base・PR の文面を記録する。cc-safe-push はその記録を読み、push の前に、範囲の base が GitHub のどれかのブランチから届くことを、リモートから取ったコミットだけで確認する（作業リポジトリのオブジェクトと remote-tracking ref は sandbox から書き換えられるので使わない）。この確認と push は SSH の接続を 1 本にまとめる（ControlMaster）ので、1Password の承認は 1 回で済む（ただし、下のコピーを作るのに 30 秒を超えると、接続が閉じて 2 回目の承認が出ることがある）。送るオブジェクトは、作業リポジトリから pack にして空の一時リポジトリに取り込み、ハッシュを計算し直したものだけにする（作業リポジトリのオブジェクトを借りて送ると、承認の後に差し替えた中身を送れてしまうため）。コピーを作る `pack-objects` は、作業リポジトリの設定（`pack.*` など）と属性ファイルを sandbox の外で読むので、その設定によってはコピーが失敗し、push しない。サブモジュールの参照の追加・変更、GitHub に新しく出る NUL を含むファイル、crit が拡張子だけで画面から除外するファイル（`.svg`・`.png`・`.pdf` など）の追加・変更、crit の画面で中身を取り損ねる名前（UTF-8 でない、NFC でない、制御文字を含む、「:」で始まる）は、push のレビューが拒否するので、人間がターミナルで push する。
+push のレビューは `/crit-review`（[cc-crit](#cc-crit)）で開く。承認されると、cc-crit が `~/.cc-crit/approvals/` に、リポジトリ・ブランチ・HEAD・範囲の base・PR の文面を記録する。cc-safe-push はその記録を読み、push の前に、GitHub から既定のブランチの名前を読み、送り先のブランチがその名前でないことを確認する。作業リポジトリの `origin/HEAD` は sandbox から書き換えられるので、cc-safe-push は使わない。続けて、範囲の base が GitHub のどれかのブランチから届くことを、リモートから取ったコミットだけで確認する（作業リポジトリのオブジェクトと remote-tracking ref は sandbox から書き換えられるので使わない）。この 2 つの確認と push は SSH の接続を 1 本にまとめる（ControlMaster）ので、1Password の承認は 1 回で済む（ただし、下のコピーを作るのに 30 秒を超えると、接続が閉じて 2 回目の承認が出ることがある）。送るオブジェクトは、作業リポジトリから pack にして空の一時リポジトリに取り込み、ハッシュを計算し直したものだけにする（作業リポジトリのオブジェクトを借りて送ると、承認の後に差し替えた中身を送れてしまうため）。コピーを作る `pack-objects` は、作業リポジトリの設定（`pack.*` など）と属性ファイルを sandbox の外で読むので、その設定によってはコピーが失敗し、push しない。サブモジュールの参照の追加・変更、GitHub に新しく出る NUL を含むファイル、crit が拡張子だけで画面から除外するファイル（`.svg`・`.png`・`.pdf` など）の追加・変更、crit の画面で中身を取り損ねる名前（UTF-8 でない、NFC でない、制御文字を含む、「:」で始まる）は、push のレビューが拒否するので、人間がターミナルで push する。
 
 終了コードは、0 が成功、1 が push の失敗、2 が拒否。
 
-upstream は設定されないので、PR は `gh pr create --head <branch>` で作る。upstream が必要なときは、人間が自分のターミナルで、そのブランチに切り替えて引数なしの `git push` を実行する。`bin/.gitconfig` の `push.autoSetupRemote = true` により、送るコミットがなくても upstream が設定される（未 push のコミットがあれば、それも送られる）。`git push origin <branch>` のように送り先を指定すると設定されない。
+upstream は設定されないので、PR は `gh pr create --head <branch>` で作る。upstream が必要なときは、人間が通常のターミナルで、そのブランチに切り替えて引数なしの `git push` を実行する。`bin/.gitconfig` の `push.autoSetupRemote = true` により、送るコミットがなくても upstream が設定される（未 push のコミットがあれば、それも送られる）。`git push origin <branch>` のように送り先を指定すると設定されない。
 
 <a name="wrapper-source"></a>
 
@@ -1044,7 +1046,7 @@ Claude は実行ユーザーの権限で動くので、root 所有にすると�
 
 `protectedBranches` には、そのリポジトリの統合ブランチ（`develop` など、PR を通してマージするブランチ）のパターンを書く。`git ls-remote --heads origin` の出力からコピーするときは、`refs/heads/` を除いた名前にする。使える文字は英数字と `._/-` で、ワイルドカードは `*` だけ。`*` は `/` にもマッチするので、`develop*` は `develop/x` も拒否する。先頭は英数字か `*` にする。大文字と小文字は区別しない。固定の `main`・`master`・`staging` は、書かなくても拒否する。同じ GitHub のリポジトリを複数のクローンで登録したときは、どれかの項目に書いたパターンが、すべてのクローンからの push に効く。まとめるのは `github` の名前（大文字・小文字は区別しない）が同じ項目だけなので、改名・移管の前後の名前で登録したときは、どちらの項目にも同じパターンを書く（GitHub は旧名への push も同じリポジトリに転送する）。
 
-統合ブランチへの変更は、機能ブランチから PR を作ってマージする。パターンに巻き込まれた機能ブランチ（`develop*` にマッチする `developer/x` など）は、名前を変えるか、人間が自分のターミナルで push する。
+統合ブランチへの変更は、機能ブランチから PR を作ってマージする。パターンに巻き込まれた機能ブランチ（`develop*` にマッチする `developer/x` など）は、名前を変えるか、人間が通常のターミナルで push する。
 
 コメントは行全体の `//` だけを書ける。行末のコメント、`/* */`、末尾のカンマ、同じオブジェクトの中の重複したキーを書くと、すべての push が拒否される。`protectedBranches` が空の配列・文字列のとき、使えない文字（`?`・`[]`・空白など）を含むとき、ブランチ名にマッチしえない形（末尾の `/`・`.`・`.lock`、`//`・`..`・`/.` を含む、`refs/` で始まる）のとき、キーの名前を間違えたときも、すべての push が拒否される。
 
@@ -1054,7 +1056,7 @@ Claude は実行ユーザーの権限で動くので、root 所有にすると�
 
 ### 更新するとき
 
-- ラッパーを変更したら、再度インストールする。リポジトリのファイルを直しただけでは、動作は変わらない。`cc-safe-push`・`cc-safe-pr`・`cc-crit` は互いの関数を使うので、どれかを変えたら 3 つをそろえて再インストールする。この手順は、3 つともインストール済みの Mac で使う。インストールしていないものがあれば、先にその「インストール」を行う。先に、cc-crit の[更新するとき](#cc-crit-update)のとおりに、開いたままのレビューを閉じ、残った daemon を停止し、[インストール元を取り出す](#wrapper-source)。その後、取り出したときと同じシェルで、次の 4 つのファイルをインストールする。`cc-crit.sb` は `cc-crit` が使う profile で、`cc-crit` より先にインストールする。行を `&&` でつなぐのは、profile を配置できなかったときに、新しい `cc-crit` を配置しないためである。
+- ラッパーを変更したら、再度インストールする。リポジトリのファイルを直しただけでは、動作は変わらない。`cc-safe-push`・`cc-safe-pr`・`cc-crit` は互いの関数を使うので、どれかを変えたら 3 つをそろえて再インストールする。この手順は、3 つともインストール済みの Mac で使う。インストールしていないものがあれば、先にその「インストール」を行う。先に、cc-crit の[更新するとき](#cc-crit-update)のとおりに、開いたままのレビューを閉じ、残った daemon を停止し、[インストール元を取り出す](#wrapper-source)。その後、取り出したときと同じシェルで、次の 4 つのファイルをインストールする。`cc-crit.sb` は `cc-crit` が使う profile で、`cc-crit` より先にインストールする。行を `&&` で連結するのは、profile を配置できなかったときに、新しい `cc-crit` を配置しないためである。
 
   ```sh
   sudo install -o root -g wheel -m 0755 "${src:?}/claude/bin/cc-safe-push" /usr/local/libexec/claude-push/cc-safe-push &&
@@ -1085,10 +1087,10 @@ Claude は実行ユーザーの権限で動くので、root 所有にすると�
 
 ## cc-safe-pr
 
-Claude Code から PR を作成・編集するためのラッパー。`cc-safe-push` と同じ許可リストのリポジトリでは、Crit の push のレビューで承認された HEAD と文面なら、許可の画面なしで動く。許可リストにないリポジトリでは拒否するので、人間が自分のターミナルで `gh pr create` を実行する。マージとクローズの機能はない。
+Claude Code から PR を作成・編集するためのラッパー。`cc-safe-push` と同じ許可リストのリポジトリでは、Crit の push のレビューで承認された HEAD と文面なら、許可の画面なしで動く。許可リストにないリポジトリでは拒否するので、人間が通常のターミナルで `gh pr create` を実行する。マージとクローズの機能はない。
 
 > [!NOTE]
-> sandbox 内の `gh` は読み取り専用トークンで動き、書き込みのできるトークンには届かない（[sandbox 内の gh](#gh-read-token)）。フックと `ask` ルールはセキュリティ境界ではないが、sandbox 内からの書き込みは GitHub が 403 で拒否する。
+> sandbox の中の `gh` は読み取り専用トークンで動き、書き込みのできるトークンには届かない（[sandbox の中の gh](#gh-read-token)）。フックと `ask` ルールはセキュリティ境界ではないが、sandbox の中からの書き込みは、GitHub が 403 を返して失敗する。
 
 <a name="cc-safe-pr-usage"></a>
 
@@ -1180,7 +1182,7 @@ Claude は個人スキル `/crit-review`（`claude/skills/crit-review/SKILL.md`�
 
 終了コードは、0 が成功、1 が失敗、2 が拒否。依頼ファイルは実行のたびに消える。
 
-review の依頼に `{"push": {"since": "<SHA>", "pr": {…}}}` を書くと、push のレビューになる（形式と進め方は `/crit-review` のセクション 6）。cc-crit は、作業リポジトリの bundle から、ハッシュを検証したコピーを `~/.cc-crit/tmp` に作り、範囲の上に「公開されるもの一覧」（`.cc-crit-push/PUSH.md`。外から入る値はコードスパンか囲みの中に置き、描画しても隠せないようにする）だけを追加した表示用のコミットを置いて、crit を range モードで開く（`--no-ignore` を付け、crit の既定の除外の `.crit/` も画面に出す）。crit を更新したら、cc-crit の `CRIT_HIDDEN_EXTENSIONS` が crit の拡張子の除外の一覧と合っているかと、range モードのファイルの一覧の作り方（`git diff --name-status -z -M`。一覧に書く画面の件数を合わせるため）が変わっていないかを確認する。レビューを始めるときに、そのブランチの前の承認の記録を削除する。crit の起動（または接続した）の行の後に、判定の行が `approved: true` の 1 つだけ出て、終了コードが 0 のときだけ、承認の記録を `~/.cc-crit/approvals/` に書き、`APPROVED FOR PUSH:` の行を出す。リポジトリ・ブランチ・HEAD は cc-safe-push と同じ判定を使うので、cc-crit は `/usr/local/libexec/claude-push/` の cc-safe-pr と cc-safe-push を読み込む。
+review の依頼に `{"push": {"since": "<SHA>", "pr": {…}}}` を書くと、push のレビューになる（形式と進め方は `/crit-review` のセクション 6）。cc-crit は、作業リポジトリの bundle から、ハッシュを確認したコピーを `~/.cc-crit/tmp` に作り、範囲の上に「公開されるもの一覧」（`.cc-crit-push/PUSH.md`。外から入る値はコードスパンか囲みの中に置き、描画しても隠せないようにする）だけを追加した表示用のコミットを置いて、crit を range モードで開く（`--no-ignore` を付け、crit の既定の除外の `.crit/` も画面に出す）。cc-crit は、一覧の先頭に、範囲で変わる GitHub Actions のファイルを出す。crit を更新したら、cc-crit の `CRIT_HIDDEN_EXTENSIONS` が crit の拡張子の除外の一覧と合っているかと、range モードのファイルの一覧の作り方（`git diff --name-status -z -M`。一覧に書く画面の件数を合わせるため）が変わっていないかを確認する。レビューを始めるときに、そのブランチの前の承認の記録を削除する。crit の起動（または接続した）の行の後に、判定の行が `approved: true` の 1 つだけ出て、終了コードが 0 のときだけ、承認の記録を `~/.cc-crit/approvals/` に書き、`APPROVED FOR PUSH:` の行を出す。リポジトリ・ブランチ・HEAD は cc-safe-push と同じ判定を使うので、cc-crit は `/usr/local/libexec/claude-push/` の cc-safe-pr と cc-safe-push を読み込む。ただし、cc-crit は、送り先のブランチが GitHub の既定のブランチかを確認しない。cc-safe-push が、push のときに GitHub に問い合わせて確認する。
 
 crit はレビュー中のファイルの全文を `~/.cc-crit` に出力するので、`settings.json` で Claude の sandbox から `~/.cc-crit` を読ませない（`sandbox.filesystem.denyRead` と `permissions.deny` の `Read(~/.cc-crit/**)`）。結果は `cc-crit` の出力で Claude に届く。
 
@@ -1219,7 +1221,7 @@ cd ~/dotfiles && cmp claude/bin/cc-crit.sb /usr/local/libexec/claude-crit/cc-cri
 プロジェクトの設定（`.claude/settings.json`・`settings.local.json`）が、別のリポジトリの下を Claude に読ませない項目（`sandbox.filesystem.denyRead`、`permissions.deny` の `Read(~/…)`・`Read(//…)`）を持つと、cc-crit はその項目をカバーできず、そのプロジェクトでは DENIED になる。ローカルのパスを公開の dotfiles（`COVERED_DENY_READ` と `cc-crit.sb`）に書かずにカバーするため、読ませないディレクトリの一覧を、リポジトリの外の root 所有の設定ファイル `/usr/local/etc/claude-crit/deny-read-dirs` に書く。cc-crit は起動のたびにこのファイルを 1 回だけ読み、同じ一覧を次の 2 つに使う。
 
 - 照合: 一覧のディレクトリの下を指す項目を、カバーされたとみなす。
-- profile: 一覧のディレクトリの下を、crit と、crit と同じ profile で動く git に読ませない（`cc-crit.sb` の後ろに拒否を追加して `sandbox-exec -p` で渡し、パスは `-D` で渡す）。どのプロジェクトで動かしても効く。
+- profile: 一覧のディレクトリの下を、crit と、crit と同じ profile で動く git に読ませない（`cc-crit.sb` の後ろに、読み取りをブロックする規則を追加して `sandbox-exec -p` で渡し、パスは `-D` で渡す）。どのプロジェクトで動かしても効く。
 
 設定ファイルは、使う Mac ごとに作る。ないときは今までどおりに動く。通常のターミナルで、sandbox から書けない一時ファイル（`DARWIN_USER_TEMP_DIR` の下に `mktemp` で作る）に書いてからインストールする。変えるときも同じ手順で再インストールする。
 
@@ -1233,7 +1235,7 @@ rm "$t"
 
 形式:
 
-- 1 行に 1 つ、`~/` で始まるディレクトリを書く。ディレクトリは存在し、大文字・小文字までディスクの上の名前と同じであること（symlink を通して書くと、拒否は実体に掛かる。実体のパスにも下の文字は使えない）。
+- 1 行に 1 つ、`~/` で始まるディレクトリを書く。ディレクトリは存在し、大文字・小文字までディスクの上の名前と同じであること（symlink を通して書くと、ブロックは実体に掛かる。実体のパスにも下の文字は使えない）。
 - 空の行と `#` で始まる行は飛ばす。
 - 前後の空白、制御文字、`*` `?` `[` `]` `{` `}` `\`、`..`（名前の中も）、`.`・空の部分（`//`）は書けない。末尾の `/` は 1 つまでよい。
 - 256 件まで。
@@ -1248,11 +1250,11 @@ rm "$t"
 - 読ませないリポジトリを追加するときは、プロジェクトの設定と設定ファイルの 2 か所に書く。プロジェクトの項目だけを追加すると、カバーできない項目として DENIED になる。DENIED の文には、設定ファイルの場所と、追加すればカバーできるディレクトリの候補が出る。
 - 照合するのは、`denyRead` の `~/`・`/` で始まる項目と、プロジェクトの `Read(~/…)`・`Read(//…)` のうちリポジトリの外を指すもの（途中の symlink は実体で判定する）。リポジトリの中を指す相対の形（`Read(/x/**)`・`Read(./x)` など）は照合しない。`..` を含む項目、`Read(~)` のように `~/` で始まらない `~` の形、一覧の外を指す汎用の形（`Read(~/.ssh/**)` など）は DENIED になる。一覧の下に見えても、途中の symlink が一覧の外を指す項目も DENIED になる。ユーザー設定の `Read(...)` は照合しない。
 - `claude -w` の worktree では、リポジトリ自身の本体（worktree の外）を絶対形で指す `Read(...)` はカバーできず、DENIED になる（本体を一覧に書くと worktree と重なる）。そうした項目は相対の形で書く。
-- cc-crit が照合するのは、git の toplevel（worktree ならそのルート）の `.claude/settings.json` と `settings.local.json`。Claude Code は、共有の設定をセッションを始めたディレクトリから、worktree の local の設定を本体の checkout から読むので、そこにだけ書いた項目は照合しない（Linear の KAD-85）。読ませないリポジトリは、一覧にも書けば、どの設定に書かれていても crit から拒否される。
+- cc-crit が照合するのは、git の toplevel（worktree ならそのルート）の `.claude/settings.json` と `settings.local.json`。Claude Code は、共有の設定をセッションを始めたディレクトリから、worktree の local の設定を本体の checkout から読むので、そこにだけ書いた項目は照合しない（Linear の KAD-85）。読ませないリポジトリは、一覧にも書けば、どの設定に書かれていても crit からブロックされる。
 - 一覧のディレクトリが無くなるか、名前の大文字・小文字が変わると、その Mac ではすべてのリポジトリで cc-crit が DENIED になる（push のレビューも開けない）。リポジトリを削除するか名前を変えるときは、先に設定ファイルから行を削除する。
 - 設定ファイルを変えると、次の cc-crit の起動から効く。動いている daemon（開いたままのレビュー）は前の profile のままで、cc-crit はそれに接続する（照合は新しい一覧で通る）。[更新するとき](#cc-crit-update)のとおり停止してから開き直す。
 
-確認方法: `mise run crit:profile-test`（一覧の拒否は偽の HOME の下のディレクトリでテストする）と、対象のプロジェクトで `/crit-review` を開いて DENIED にならないこと。
+確認方法: `mise run crit:profile-test`（一覧のブロックは偽の HOME の下のディレクトリでテストする）と、対象のプロジェクトで `/crit-review` を開いて DENIED にならないこと。
 
 <a name="cc-crit-update"></a>
 
@@ -1305,7 +1307,7 @@ Claude は、次の順で Terraform の検査を実行する。
 
 1. Claude は、作業ツリーの構成のディレクトリで `terraform init -backend=false -input=false` を済ませる。backend を初期化しないのは、検査に state が要らず、backend の資格情報を使わないためである。CLI 設定と環境変数で、plugin cache（`plugin_cache_dir`・`TF_PLUGIN_CACHE_DIR`）と filesystem mirror（`provider_installation` の `filesystem_mirror`）を使わない。init が provider の置き場所（`.terraform/providers` の下）を symlink で作ると、ラッパーが中止するためである。init は、provider を Terraform の registry（`registry.terraform.io`）と、provider ごとの取得先から取得する。HashiCorp の provider の取得先は `releases.hashicorp.com` である。そのため、Claude は、sandbox の中のこの init の呼び出しにだけ、その通信先への通信の許可を求める。auto mode では、Claude は、Bash ツールの `allowed_domains` に通信先を書く。Claude は、`sandbox.network.allowedDomains` に通信先を追加しない。追加すると、ほかの Bash の呼び出しも、その通信先に通信できるためである。
 2. Claude は、検査する変更をコミットする。ラッパーが検査するのは HEAD のコミットの構成のディレクトリで、作業ツリーの未コミットの変更は検査しない。provider だけは、作業ツリーの provider の置き場所から読む。構成のディレクトリの `.terraform.lock.hcl` もコミットする。ロックファイルの各 provider のブロックには、`h1:` で始まるハッシュが 1 つ以上要る。
-3. Claude は、作業ツリーの最上位をカレントディレクトリにして、Bash ツールで次のコマンドを実行する。ほかのコマンドと連結せず、コマンドライン引数を付けず、`run_in_background: true` を付ける。ラッパーの時間の上限は 580 秒で、Bash ツールの既定の時間の上限（120 秒）を超えうるためである。
+3. Claude は、作業ツリーの最上位をカレントディレクトリにして、Bash ツールで次のコマンドを実行する。ほかのコマンドと連結せず、コマンドの引数を付けず、`run_in_background: true` を付ける。ラッパーの時間の上限は 580 秒で、Bash ツールの既定の時間の上限（120 秒）を超えうるためである。
 
    ```sh
    /usr/local/libexec/claude-tf/cc-tf-check
@@ -1443,7 +1445,7 @@ Claude は、次の順で Terraform の検査を実行する。
    - `gpg --fingerprint 72D7468F` が、`HashiCorp Security` の鍵の fingerprint として `C874 011F 0AB4 0511 0D02 1055 3436 5D94 72D7 468F` を出す。
    - `gpg --verify` が `Good signature from "HashiCorp Security (hashicorp.com/security) <security@hashicorp.com>"` を出し、`Primary key fingerprint:` が上と同じである。鍵を信頼の印で署名していないので、`This key is not certified with a trusted signature!` の警告は出る。fingerprint を直接照合したので、この警告は無視してよい。
    - `shasum` が `terraform_<版>_darwin_<arm64 か amd64>.zip: OK` を出す。
-   - `codesign --verify` が `terraform: valid on disk` と `terraform: satisfies its Designated Requirement` を出す。`codesign -d` が `Authority=Developer ID Application: Hashicorp, Inc. (D38WU7D763)` と `TeamIdentifier=D38WU7D763` を出す。`--verify` と `-d` を 1 つのコマンドにまとめない。まとめると、`codesign` は署名を検証せず、署名の情報を表示するだけで終了コード 0 を返す。
+   - `codesign --verify` が `terraform: valid on disk` と `terraform: satisfies its Designated Requirement` を出す。`codesign -d` が `Authority=Developer ID Application: Hashicorp, Inc. (D38WU7D763)` と `TeamIdentifier=D38WU7D763` を出す。`--verify` と `-d` を 1 つのコマンドにまとめない。まとめると、`codesign` は署名を確認せず、署名の情報を表示するだけで終了コード 0 を返す。
 
    人間は、同じシェルでインストールし、一時のディレクトリを削除する。`terraform version` が `Terraform v<版>` と `on darwin_<arm64 か amd64>` を出すことを確認する。
 
@@ -1475,7 +1477,7 @@ Claude は、次の順で Terraform の検査を実行する。
    ```
 
 6. 人間は、`mise run tf:profile-test` を実行し、すべてのテストが OK になることを確認する。このタスクは、インストールした検査の profile と terraform を試し、スキップを失敗として数える。Claude Code の sandbox の中では `sandbox-exec` を入れ子にできないので、通常のターミナルで実行する。
-7. 人間は、sudoers の 1 行を、`DARWIN_USER_TEMP_DIR` の下の一時のファイルに書き、`visudo -cf` で確認してからインストールする。インストールの後に、`visudo -c` で sudoers の全体を確認し、`sudo -u _tfcheck /usr/bin/id` で検査用アカウントの主グループが `_tfcheck` であることを確認する。1 行の末尾の `""` は、コマンドライン引数を 1 つも許可しない書き方である。ランナーを `sudo` で起動できるようになるのは、この手順の後だけである。
+7. 人間は、sudoers の 1 行を、`DARWIN_USER_TEMP_DIR` の下の一時のファイルに書き、`visudo -cf` で確認してからインストールする。インストールの後に、`visudo -c` で sudoers の全体を確認し、`sudo -u _tfcheck /usr/bin/id` で検査用アカウントの主グループが `_tfcheck` であることを確認する。1 行の末尾の `""` は、引数を 1 つも許可しない書き方である。ランナーを `sudo` で起動できるようになるのは、この手順の後だけである。
 
    ```sh
    t=$(mktemp "$(getconf DARWIN_USER_TEMP_DIR)claude-tf-sudoers.XXXXXX")
@@ -1709,26 +1711,26 @@ sudo rmdir /usr/local/etc/claude-git /usr/local/libexec/claude-git
 
 <a name="gh-read-token"></a>
 
-## sandbox 内の gh
+## sandbox の中の gh
 
-sandbox 内の Bash からは Keychain を読めない（`sandbox.filesystem.denyRead` に `~/Library/Keychains`）。`gh auth login` で保存した書き込みのできるトークンを使えるのは、sandbox の外で動く `cc-safe-push` と `cc-safe-pr`、人間のターミナルだけ。
+sandbox の中の Bash からは Keychain を読めない（`sandbox.filesystem.denyRead` に `~/Library/Keychains`）。`gh auth login` で保存した書き込みのできるトークンを使えるのは、sandbox の外で動く `cc-safe-push` と `cc-safe-pr`、通常のターミナルだけ。
 
-起動元のシェルから引き継いだ `GITHUB_TOKEN`、`GH_ENTERPRISE_TOKEN`、`GITHUB_ENTERPRISE_TOKEN` は、`sandbox.credentials.envVars` の `deny` で sandbox 内から除き、下の 1 行でも削除する。`gh` は `GH_TOKEN` が空のときにこれらを使うため。`GH_TOKEN` を `export` したシェルから Claude Code を起動しない（フックが動かなかった場合に残る）。
+起動元のシェルから引き継いだ `GITHUB_TOKEN`、`GH_ENTERPRISE_TOKEN`、`GITHUB_ENTERPRISE_TOKEN` は、`sandbox.credentials.envVars` の `deny` で sandbox の中から除き、下の 1 行でも削除する。`gh` は `GH_TOKEN` が空のときにこれらを使うため。`GH_TOKEN` を `export` したシェルから Claude Code を起動しない（フックが動かなかった場合に残る）。
 
-sandbox 内の `gh` には、`hooks/gh-read-token.sh` が owner ごとの読み取り専用トークンを `GH_TOKEN` として渡す。SessionStart で `CLAUDE_ENV_FILE` に 1 行を追記し、その 1 行が Bash コマンドのたびに、カレントディレクトリの origin の owner に対応するトークンを選ぶ。
+sandbox の中の `gh` には、`hooks/gh-read-token.sh` が owner ごとの読み取り専用トークンを `GH_TOKEN` として渡す。SessionStart で `CLAUDE_ENV_FILE` に 1 行を追記し、その 1 行が Bash コマンドのたびに、カレントディレクトリの origin の owner に対応するトークンを選ぶ。
 
-同じ 1 行で、sandbox 内の git にも資格情報ヘルパー（`hooks/gh-read-credential.sh`）を設定する。sandbox 内の git は、`https://github.com` の private リポジトリを、同じトークンで clone・fetch できる。
+同じ 1 行で、sandbox の中の git にも資格情報ヘルパー（`hooks/gh-read-credential.sh`）を設定する。sandbox の中の git は、`https://github.com` の private リポジトリを、同じトークンで clone・fetch できる。
 
 - ヘルパーが答えるのは `https://github.com` だけで、TLS のない接続と別のホストにはトークンを渡さない。
-- 設定は、Claude Code が `GIT_CONFIG_COUNT` で渡す設定の後ろに追加する。システム・グローバル・リポジトリの設定の資格情報ヘルパー（osxkeychain など）は、`https://github.com` に限って無効にする。人間のターミナルの git は変わらない。
-- Claude Code のプロンプトの `!` のコマンドにも、同じ 1 行が効く（2026-12-02 に確認した）。`!` の `gh` と、git の `https://github.com` への操作も読み取りトークンを使うので、書き込み（PR の作成、HTTPS の push など）は通常のターミナルで行う。
+- 設定は、Claude Code が `GIT_CONFIG_COUNT` で渡す設定の後ろに追加する。システム・グローバル・リポジトリの設定の資格情報ヘルパー（osxkeychain など）は、`https://github.com` に限って無効にする。通常のターミナルの git は変わらない。
+- Claude Code のプロンプトの `!` のコマンドにも、同じ 1 行が効く（2026-12-02 に確認した）。`!` の `gh` と、git の `https://github.com` への操作も読み取り専用トークンを使うので、書き込み（PR の作成、HTTPS の push など）は通常のターミナルで行う。
 - この 1 行は、取り込んだ後の SessionStart（新しいセッション・`/clear`・resume・compact）から効く。前から動いているセッションも、次の compact の後は効く見込み（compact で環境ファイルが再作成されるかは、確認していない）。
 
 | 操作                                                       | 結果                                                                                                   |
 | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | 読み取り（`gh pr view`、`gh pr list`、`gh run list` など） | 成功する                                                                                               |
 | `gh api` の GET（`hooks/ask-gh-pr-write.sh` が GET と判定したもの） | 承認なしで成功する。それ以外の `gh api` は、許可の画面に送り先と操作が出る（承認しても書き込みは 403） |
-| 書き込み（PR の作成・編集・マージ、Issue の作成など）      | 403 で失敗する。許可リストのリポジトリの PR は `cc-safe-pr` で、それ以外は人間が自分のターミナルで行う |
+| 書き込み（PR の作成・編集・マージ、Issue の作成など）      | 403 で失敗する。許可リストのリポジトリの PR は `cc-safe-pr` で、それ以外は人間が通常のターミナルで行う |
 | git の HTTPS の読み取り（`https://github.com` への `git clone`・`git fetch`・`git ls-remote`） | 成功する（作業ディレクトリの origin の owner の private リポジトリも） |
 | トークンを置いていない owner、origin のないディレクトリ    | `GH_TOKEN` が空になり未認証になる（private リポジトリは、`gh` でも git でも読めない）                  |
 
@@ -1753,7 +1755,7 @@ sandbox 内の `gh` には、`hooks/gh-read-token.sh` が owner ごとの読み�
 
 期限は、通常のターミナルで dotfiles の `mise run claude:gh-read-token-expiry` を実行して確認する。owner ごとに応答の状態と期限を表示し、トークンの値は表示しない。期限の行がなければ、期限がない。
 
-`settings.json` の変更を戻すと、次のセッションから `GH_TOKEN` は設定されず、sandbox 内の `gh` は Keychain のトークンを使うようになる。sandbox 内の git も、private リポジトリを読めなくなる。
+`settings.json` の変更を戻すと、次のセッションから `GH_TOKEN` は設定されず、sandbox の中の `gh` は Keychain のトークンを使うようになる。sandbox の中の git も、private リポジトリを読めなくなる。
 
 [目次に戻る](#toc)
 
@@ -1765,14 +1767,14 @@ Claude Code が信頼したフォルダ（`~/.claude.json` の `projects`）を�
 
 `projects` のキーと、各項目の `hasTrustDialogAccepted` だけを読む。認証の情報と、項目のほかのキーは出力しない。`~/.claude.json` を書き換えず、git も実行しない（点検するフォルダのリポジトリの設定を読ませないため）。区分は上から順に判定する。表示は `missing` から並べる。
 
-| 区分       | 条件                                                            | 消す候補                                                   |
+| 区分       | 条件                                                            | 削除する候補                                               |
 | ---------- | --------------------------------------------------------------- | ---------------------------------------------------------- |
 | `home`     | ホームディレクトリ                                              | ならない。ホームの信頼は保存されない                       |
 | `missing`  | フォルダがない                                                  | なる                                                       |
 | `repo`     | フォルダ自身か、その親に `.git`（ディレクトリかファイル）がある | ならない                                                   |
 | `not-repo` | 上のどれでもない                                                | 信頼が `true` ならなる（親の信頼が下のフォルダに及ぶため） |
 
-表の「対応」列は、消す候補の行を `消す` とする。候補があれば、表の後に、結果の要約、残しておいたときの影響、番号付きの次の手順と、バックアップを作る `cp`・候補の項目を削除する jq のコマンドを出力する。候補がなければ「消す候補はない」とだけ出す。
+表の「対応」列は、削除する候補の行を `消す` とする。候補があれば、表の後に、結果の要約、残しておいたときの影響、番号付きの次の手順と、バックアップを作る `cp`・候補の項目を削除する jq のコマンドを出力する。候補がなければ `結果: 消す候補はない。やることはない。` とだけ出す。
 
 スクリプトの終了コードは、0: 候補なし、1: 候補あり、2: 点検できない（ファイルがない、JSON として読めない、`projects` が辞書でない、フォルダを調べる権限がない、キーに制御文字があるか絶対パスでない、`CLAUDE_CONFIG_DIR` が設定されている）。`mise run claude:trust-audit` は、1 を成功として扱い、2 のときだけ失敗にする（候補があるだけで、mise が `ERROR task failed` と表示しないため）。`CLAUDE_CONFIG_DIR` を設定した環境（`~/.claude.json` の場所が変わる）には対応しない。
 
