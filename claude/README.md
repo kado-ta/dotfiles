@@ -53,6 +53,7 @@ Claude Code の設定を管理するディレクトリ。`setup.sh` で `~/.clau
   - [更新するとき](#cc-tf-check-update)
   - [アンインストール](#cc-tf-check-uninstall)
 - [Claude が起動する git のブランチの検査（claude-git）](#claude-git)
+  - [ブロックされた後の戻し方](#claude-git-restore)
   - [インストール](#claude-git-install)
   - [更新するとき](#claude-git-update)
   - [アンインストール](#claude-git-uninstall)
@@ -1641,6 +1642,24 @@ Claude が起動する git で、保護するブランチへの、リモート�
 | Claude 用の git の設定 | `claude/bin/cc-git.gitconfig` | `/usr/local/etc/claude-git/gitconfig` | root:wheel、0644 |
 
 Claude 用の git の設定は、ブランチの検査を `/bin/bash -p <インストール先>` の形で登録するので、ブランチの検査に実行ビットは要らない。2 つのファイルを置くディレクトリ（`/usr/local/libexec/claude-git` と `/usr/local/etc/claude-git`）は、root:wheel、0755 にする。設定による登録には、git 2.54.0 以上が要る。`mise run local:check` が、決まった場所の git ごとにバージョンを確認する。
+
+<a name="claude-git-restore"></a>
+
+### ブロックされた後の戻し方
+
+ブランチの検査が merge・pull・cherry-pick・revert・am をブロックすると、保護するブランチの値は変わらないが、index と作業ツリーに差分が残る。Claude は自分で戻さず、`git status` の結果を人間に伝える。人間は、通常のターミナルで、ブロックされた git の作業ツリーに移動し、次の順で戻す。
+
+1. `git status` と `git diff --cached` で、残った差分を確認する。操作の前からステージしていた変更があれば、次の `git reset --merge` がその変更を破棄するので、実行の前に別の場所に控える。
+2. 操作に合うコマンドを実行する。
+
+   | ブロックされた操作 | 戻すコマンド |
+   | --- | --- |
+   | merge・pull・cherry-pick・revert | `git reset --merge` |
+   | am | `git am --abort` |
+
+3. `git status` で、ブロックされた操作の差分がないことを確認する。
+
+`git revert --abort` は、1 つのコミットの revert では失敗し、差分が残る。コンフリクトが起きた場合と、複数のコミットの cherry-pick は確認していない。実測の結果は、KAD-15 の [test-report](../docs/work/20261223_KAD-15_merge-block-decision/test-report.md#measure) にある。
 
 <a name="claude-git-install"></a>
 
