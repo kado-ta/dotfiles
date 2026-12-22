@@ -117,7 +117,7 @@
     }
   },
   "gstack": {
-    "version": "1.111.7.0"
+    "version": "1.113.1.0"
   },
   "plugin_hooks": {
     "crit@crit": [
