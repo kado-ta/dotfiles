@@ -4550,6 +4550,84 @@ class CheckRepoTests(unittest.TestCase):
                 self.write_prh_fixture(glossary, dictionary)
                 self.assert_section_fails("prh-glossary", fragment)
 
+    def test_textlintrc_untracked_symlink_fails(self):
+        # index に入っていない symlink は、index の mode の確認を通らないので、作業ツリーの種類で確認する。
+        self.write("textlint/real.json", '{"rules": {}}\n')
+        (self.root / ".textlintrc.json").symlink_to("textlint/real.json")
+        self.assert_section_fails("textlint-config", ".textlintrc.json: must be a regular file")
+
+    def test_package_lock_from_other_sources_fails(self):
+        good = {"resolved": "https://registry.npmjs.org/a/-/a-1.0.0.tgz", "integrity": "sha512-AAAA"}
+        cases = {
+            "git URL": dict(good, resolved="git+ssh://git@github.com/x/a.git#0123"),
+            "other host": dict(good, resolved="https://registry.example.com/a/-/a-1.0.0.tgz"),
+            "file": dict(good, resolved="file:../a"),
+            "no resolved": {"integrity": "sha512-AAAA"},
+            "sha1": dict(good, integrity="sha1-AAAA"),
+            "no integrity": {"resolved": good["resolved"]},
+            "not an object": "x",
+        }
+        for case, entry in cases.items():
+            with self.subTest(case=case):
+                lock = {"lockfileVersion": 3, "packages": {"": {}, "node_modules/a": entry}}
+                self.write("textlint/package-lock.json", json.dumps(lock) + "\n")
+                self.assert_section_fails("textlint-config", "textlint/package-lock.json: ")
+        for case, text in (("not JSON", "{\n"), ("no packages", '{"lockfileVersion": 3}\n')):
+            with self.subTest(case=case):
+                self.write("textlint/package-lock.json", text)
+                self.assert_section_fails("textlint-config", "textlint/package-lock.json: ")
+        lock = {"lockfileVersion": 3, "packages": {"": {"dependencies": {"a": "1.0.0"}}, "node_modules/a": good}}
+        self.write("textlint/package-lock.json", json.dumps(lock) + "\n")
+        self.assert_section_passes("textlint-config")
+
+    def test_prh_glossary_exclusion_example_is_not_a_term_from(self):
+        # to が from と同じ例は、その語を見つけない例なので、用語集の表記の from に数えない。
+        dictionary = replaced(PRH_DICTIONARY_FIXTURE, "        to: 計測\n", "        to: 測定\n")
+        self.write_prh_fixture(dictionary=dictionary)
+        self.assert_section_fails("prh-glossary", "測定 has no from", "計測 has no from that is a glossary term")
+
+    def test_prh_glossary_table_rows_fail(self):
+        g = PRH_GLOSSARY_FIXTURE
+        row = "| 計測 | 量を数える。 | — | 測定、確かめる | — |\n"
+        cases = {
+            # GitHub は、表の直後の行を、先頭に | がなくても表の行として読む。
+            "row without a leading pipe": replaced(g, row, row[2:]),
+            "indented row": replaced(g, row, "  " + row),
+            "header that differs": replaced(g, f"## B\n\n{PRH_GLOSSARY_HEADER}\n",
+                                            "## B\n\n| 用語 | 1文の定義 | コード上の名前 | 使わない表記 | 備考 |\n"),
+        }
+        lines = {"row without a leading pipe": 8, "indented row": 8, "header that differs": 12}
+        for case, glossary in cases.items():
+            with self.subTest(case=case):
+                self.write_prh_fixture(glossary=glossary)
+                self.assert_section_fails("prh-glossary", f"docs/specs/glossary.md:{lines[case]}: ")
+
+    def test_prh_glossary_fences_follow_commonmark(self):
+        table = f"{PRH_GLOSSARY_HEADER}\n| --- | --- | --- | --- | --- |\n| 何か | x | — | 載せる | — |\n"
+        for case, block in (("longer fence", f"````text\n```\n{table}````\n"), ("tilde fence", f"~~~\n{table}~~~\n"),
+                            ("indented fence", f"- 例\n\n  ```text\n  {PRH_GLOSSARY_HEADER}\n  ```\n")):
+            with self.subTest(case=case):
+                self.write_prh_fixture(glossary=PRH_GLOSSARY_FIXTURE + "\n" + block)
+                self.assert_section_passes("prh-glossary")
+
+    def test_prh_values_yaml_reads_differently_fail(self):
+        d = PRH_DICTIONARY_FIXTURE
+        prh_line = "    prh: 用語集の「確認する」の行\n"
+        cases = {"trailing space": (replaced(d, "from: 測定\n", "from: 測定 \n"), 17),
+                 "leading space": (replaced(d, "from: 測定\n", "from:  測定\n"), 17)}
+        for value in ("true", "False", "yes", "off", "null", "~", "12", "-1.5", "1e3", "0x1F", "0o17", ".inf", ".NaN",
+                      "1:30", "2026-12-22"):
+            cases[value] = (replaced(d, prh_line, f"    prh: {value}\n"), 7)
+        for case, (dictionary, lineno) in cases.items():
+            with self.subTest(case=case):
+                self.write_prh_fixture(dictionary=dictionary)
+                self.assert_section_fails("prh-glossary", f"textlint/prh.yml:{lineno}: ")
+
+    def test_prh_duplicate_expected_fails(self):
+        extra = "  - expected: 計測\n    pattern:\n      - /測/\n    specs:\n      - from: 測定\n        to: 計測\n"
+        self.write_prh_fixture(dictionary=PRH_DICTIONARY_FIXTURE + extra)
+        self.assert_section_fails("prh-glossary", "textlint/prh.yml:28: ", "計測")
+
 
 class SourceGuardRuntimeTests(unittest.TestCase):
     """検査が求める判定（SOURCE_GUARD。test_source_guard_forms_pass で check-repo.py が受け付けることを確かめている）を、

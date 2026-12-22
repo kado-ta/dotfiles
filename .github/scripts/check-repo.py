@@ -2234,6 +2234,14 @@ PRH_NEXT = {
 }
 PRH_LAST = {"rules", "to"}
 PRH_VALUE_FIRST = "'\"|>[{&*!%@`#-?"
+# YAML（prh が使う js-yaml の既定のスキーマと YAML 1.1）が、文字列ではなく null・真偽値・数・日時に読む値。
+PRH_NON_STRING = re.compile(
+    r"~|null|Null|NULL|true|True|TRUE|false|False|FALSE|y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF"
+    r"|[-+]?(?:[0-9][0-9_]*(?::[0-5]?[0-9])*(?:\.[0-9_]*)?|\.[0-9_]+)(?:[eE][-+]?[0-9]+)?"
+    r"|0x[0-9a-fA-F_]+|0o[0-7_]+|0b[01_]+|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN)"
+    r"|[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}(?:[Tt ].*)?")
+PACKAGE_LOCK = "textlint/package-lock.json"
+NPM_REGISTRY = "https://registry.npmjs.org/"
 
 
 def check_textlint_config(root):
@@ -2266,6 +2274,32 @@ def check_textlint_config(root):
                 errors.append(f"{rel}: package.json must not have a textlint key")
     if TEXTLINT_CONFIG in repo_files(root, include_deleted=True):
         errors += textlint_config_errors(root)
+    if PACKAGE_LOCK in repo_files(root):
+        errors += package_lock_errors(root)
+    return errors
+
+
+def package_lock_errors(root):
+    """textlint の lock の各パッケージが、npm の公開のレジストリの tarball を、sha512 の integrity で指すことを確認する。
+
+    npm ci は lock の resolved から取得するので、git の URL やほかのホストを指す項目を、レビューの見落としで通さない。
+    """
+    try:
+        data = json.loads((root / PACKAGE_LOCK).read_bytes().decode("utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return [f"{PACKAGE_LOCK}: cannot read it as UTF-8 JSON"]
+    packages = data.get("packages") if isinstance(data, dict) else None
+    if not isinstance(packages, dict):
+        return [f"{PACKAGE_LOCK}: has no packages object"]
+    errors = []
+    for name, entry in packages.items():
+        if name == "":
+            continue
+        resolved = entry.get("resolved") if isinstance(entry, dict) else None
+        integrity = entry.get("integrity") if isinstance(entry, dict) else None
+        if not (isinstance(resolved, str) and resolved.startswith(NPM_REGISTRY)
+                and isinstance(integrity, str) and integrity.startswith("sha512-")):
+            errors.append(f"{PACKAGE_LOCK}: {json.dumps(name)} is not a tarball on {NPM_REGISTRY} with a sha512 integrity")
     return errors
 
 
@@ -2306,18 +2340,34 @@ def glossary_terms(lines, errors):
     """用語集の「使わない表記」の各表記を、(その表記が先に出る行の用語, 行番号) に対応付ける。"""
     header = [cell.strip() for cell in GLOSSARY_CELL.split(GLOSSARY_HEADER)[1:-1]]
     terms, tables = {}, 0
-    in_code = in_table = False
+    fence, in_table = None, False
     for lineno, line in enumerate(lines, 1):
-        if line.startswith("```"):
-            in_code, in_table = not in_code, False
+        # prose_lines と同じく、開いたフェンスと同じ文字で、同じか長いフェンスだけが閉じる。
+        m = FENCE.match(line)
+        if fence is not None:
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not m.group(2).strip():
+                fence = None
             continue
-        if in_code:
+        if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
+            fence, in_table = m.group(1), False
             continue
         if line == GLOSSARY_HEADER:
             in_table, tables = True, tables + 1
             continue
-        if not (in_table and line.startswith("|")):
+        stripped = line.strip()
+        if stripped.startswith("|") and [cell.strip() for cell in GLOSSARY_CELL.split(stripped)[1:2]] == header[:1]:
+            # 見出しと少しだけ違う表は、表として読まずに、その表記を照合から漏らしてしまう。
+            errors.append(f"{GLOSSARY}:{lineno}: the table header is not exactly {GLOSSARY_HEADER}")
             in_table = False
+            continue
+        if not in_table:
+            continue
+        if not stripped:
+            in_table = False
+            continue
+        if not line.startswith("|"):
+            # GitHub は、表の直後の行を、先頭に | がなくても表の行として読む。表は空行で終える。
+            errors.append(f"{GLOSSARY}:{lineno}: the table row does not start with | (end a table with an empty line)")
             continue
         cells = [cell.strip() for cell in GLOSSARY_CELL.split(line)[1:-1]]
         if len(cells) != len(header):
@@ -2343,6 +2393,10 @@ def prh_value_error(value):
     """辞書の値が、YAML の引用符のない 1 行の文字列として、書いたとおりに読まれる形でなければ、理由を返す。"""
     if not value:
         return "the value is empty"
+    if value != value.strip():
+        return "the value has a leading or trailing space"
+    if PRH_NON_STRING.fullmatch(value):
+        return "YAML reads the value as null, a boolean, a number or a date"
     if value[0] in PRH_VALUE_FIRST:
         return f"the value starts with {value[0]!r}"
     if " #" in value or ": " in value or "\t" in value:
@@ -2353,7 +2407,7 @@ def prh_value_error(value):
 
 
 def prh_items(lines, errors):
-    """辞書の項目を [{"expected", "line", "froms": [(from, 行番号)]}] で返す。形が違えば errors に追加して None。"""
+    """辞書の項目を [{"expected", "line", "froms": [[from, 行番号, to]]}] で返す。形が違えば errors に追加して None。"""
     items, state = [], None
     for lineno, line in enumerate(lines, 1):
         if not line:
@@ -2375,7 +2429,9 @@ def prh_items(lines, errors):
         if kind == "expected":
             items.append({"expected": value, "line": lineno, "froms": []})
         elif kind == "from":
-            items[-1]["froms"].append((value, lineno))
+            items[-1]["froms"].append([value, lineno, None])
+        elif kind == "to":
+            items[-1]["froms"][-1][2] = value
         state = kind
     if state not in PRH_LAST:
         errors.append(f"{PRH_DICTIONARY}: ends after a {state} line")
@@ -2399,12 +2455,19 @@ def check_prh_glossary(root):
     items = prh_items(dictionary_lines, errors)
     if items is None:
         return errors
-    froms = {value for item in items for value, _ in item["froms"]}
+    first_line = {}
+    for item in items:
+        if item["expected"] in first_line:
+            errors.append(f"{PRH_DICTIONARY}:{item['line']}: the item {item['expected']} is also at line "
+                          f"{first_line[item['expected']]}")
+        first_line.setdefault(item["expected"], item["line"])
+    # to が from と同じ例は、その語を見つけないことの例なので、用語集の表記の from に数えない。
+    froms = {value for item in items for value, _, to in item["froms"] if to != value}
     for term, (owner, lineno) in terms.items():
         if term not in froms:
             errors.append(f"{GLOSSARY}:{lineno}: {term} has no from in {PRH_DICTIONARY}")
     for item in items:
-        hits = [(value, lineno) for value, lineno in item["froms"] if value in terms]
+        hits = [(value, lineno) for value, lineno, to in item["froms"] if value in terms and to != value]
         if not hits:
             errors.append(f"{PRH_DICTIONARY}:{item['line']}: the item {item['expected']} has no from that is a glossary term")
         for value, lineno in hits:

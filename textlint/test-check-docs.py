@@ -112,7 +112,7 @@ def glossary_terms(text):
         cells = [cell.strip() for cell in re.split(r"(?<!\\)\|", line)[1:-1]]
         if len(cells) != 5:
             raise AssertionError(f"unexpected glossary row: {line}")
-        if all(re.fullmatch(r"-+", cell) for cell in cells):
+        if all(re.fullmatch(r":?-+:?", cell) for cell in cells):
             continue
         if cells[3] != "—":
             for word in cells[3].split("、"):
