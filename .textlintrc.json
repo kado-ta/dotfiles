@@ -30,7 +30,7 @@
       "no-ai-list-formatting": { "severity": "info" },
       "no-ai-hype-expressions": { "severity": "info" },
       "no-ai-emphasis-patterns": { "severity": "info" },
-      "ai-tech-writing-guideline": { "severity": "info" },
+      "ai-tech-writing-guideline": false,
       "no-ai-colon-continuation": { "severity": "info" }
     },
     "prh": { "severity": "error", "rulePaths": ["./textlint/prh.yml"] }

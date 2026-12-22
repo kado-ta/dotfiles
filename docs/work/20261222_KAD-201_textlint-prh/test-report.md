@@ -424,6 +424,8 @@ info のルールの件数は、[Step 1](#task-5-measurement) の表のとおり
 - ほかの案 1: 点検スクリプトで、このルールの error を info として扱う。設計の「JSON の severity で判定する」を変え、ルールの名前に頼るコードが増える。
 - ほかの案 2: 6 か所を直し、error のまま残す。今後の文書でも、あいまいな表現の推測で CI が失敗する。
 
+2026-12-22 に、人間が、ルールを無効にする案を選んだ。エージェントは、`.textlintrc.json` の `ai-tech-writing-guideline` を `false` にした。
+
 <a name="task-5-result"></a>
 
 ### Step 5: 調整した後の結果
@@ -432,6 +434,8 @@ info のルールの件数は、[Step 1](#task-5-measurement) の表のとおり
 | --- | --- | --- |
 | `/usr/bin/python3 -I -B textlint/check-docs.py --all` | 1 | 12 秒。prh の error が 10905 件から 10903 件に減った。ほかのルールの件数は変わらなかった |
 | `CHECK_DOCS_REAL=1 /usr/bin/python3 -I -B textlint/test-check-docs.py` | 0 | 58 件がすべて成功した |
+| `ai-tech-writing-guideline` を無効にした後に、`--all` | 1 | 11 秒。このルールの指摘は 0 件になった。この記録の外のファイルでは、指摘がこのルールの 6 件だけ減った。この記録には、Task 5 のセクションを書いたことで info が 7 件増えた |
+| 同じ後に、`CHECK_DOCS_REAL=1 /usr/bin/python3 -I -B textlint/test-check-docs.py` | 0 | 58 件がすべて成功した |
 
 <a name="pitfall-candidates"></a>
 
