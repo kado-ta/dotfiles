@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-22
 ---
 
@@ -219,3 +219,20 @@ Claude は、Codex の指摘を `/review` の 1 回目のパスの指摘と合�
 14. モードが `full` で、review の目印がないまま途中終了の通知が来る。Claude は、貼るコマンドを示さず、タブを閉じて返信するよう頼む。返信の後に、Claude は `result` を実行し、review が終わっていれば challenge だけを渡し直し、終わっていなければ `prepare` をやり直す（D24）。
 
 クローズアウトで、Claude は、[1 回目のパス](#review-cycle-1)の 11（途中終了の前に、人間が「タブを閉じた」「停止した」と伝えたときの手順）も、KAD-47 に後続として書く。
+
+<a name="after-merge"></a>
+
+## マージの後の確認
+
+このセクションは、PR #375 のマージの後に、Claude がクローズアウトで記録した結果である。
+
+- 日付: 2026-12-22
+- Claude Code のバージョン: `claude --version` の結果は `2.1.354 (Claude Code)` だった。
+- 人間が pull した後の `~/dotfiles` の HEAD: `0bc475f`。ブランチは main で、このコミットは PR #375 のマージコミットである。
+
+| 手順 | 主体 | 結果 |
+| --- | --- | --- |
+| この Mac の通常のターミナルで `git -C ~/dotfiles pull` を実行する（plan の[人間が sandbox の外で行う手順](plan.md#human-steps)） | 人間 | 済んだ。人間の答えは「merged, pulled」だった |
+| ほかの Mac で同じ pull を実行する | 人間 | このクローズアウトでは行わない。ほかの Mac でも、pull だけで変更が効く |
+
+plan は、マージの後の手順として、pull のほかに確認を書いていない。SKILL.md の手順は、[KAD-47 の E2E に追加する確認の項目](#kad-47-e2e)のとおり、KAD-47 の E2E で確認する。
