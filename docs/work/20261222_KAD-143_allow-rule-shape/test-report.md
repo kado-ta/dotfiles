@@ -45,6 +45,26 @@ created: 2026-12-22
 | 実装の前 | `tool_name_globs` の 12 個の subTest と `tool_glob_collapses_repeated_wildcards` が失敗。`other_tool_globs` は通る |
 | 実装の後 | `-k codex_handoff -k tool_glob` のテストが 16 件 OK。`check-repo.py` は終了コード 0 |
 
+<a name="task-3"></a>
+
+## Task 3: 全体の確認
+
+変異のコピーでは、`codex_handoff` と `tool_glob` を名前に含む 16 件のテストを実行した。
+
+| コピー | 失敗した件数 | 失敗したテスト |
+| --- | --- | --- |
+| 変異なし | 0 | なし |
+| M1 | 2 | `broad_allow_shapes` と `rules_matching_the_script` の `Bash` |
+| M2 | 1 | `plain_command_allow` |
+| M3 | 27 | `broad_allow_shapes` の 15 個、`rules_matching_the_script` の 10 個、`broad_skills_rule`、`wildcard_rule` |
+| M4 | 12 | `tool_name_globs` のすべて |
+
+| 確認 | 結果 |
+| --- | --- |
+| 全件のテスト（6 つに分けて並列に実行） | 435 件 OK、130.1 秒 |
+| `python3 -B .github/scripts/check-repo.py` | 終了コード 0 |
+| `actionlint`、`zizmor --offline .`、`shellcheck -S warning` | 終了コード 0 |
+
 <a name="challenge"></a>
 
 ## plan の challenge（Codex、1 回目）
