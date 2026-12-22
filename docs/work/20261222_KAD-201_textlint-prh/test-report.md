@@ -437,6 +437,54 @@ info のルールの件数は、[Step 1](#task-5-measurement) の表のとおり
 | `ai-tech-writing-guideline` を無効にした後に、`--all` | 1 | 11 秒。このルールの指摘は 0 件になった。この記録の外のファイルでは、指摘がこのルールの 6 件だけ減った。この記録には、Task 5 のセクションを書いたことで info が 7 件増えた |
 | 同じ後に、`CHECK_DOCS_REAL=1 /usr/bin/python3 -I -B textlint/test-check-docs.py` | 0 | 58 件がすべて成功した |
 
+<a name="task-6"></a>
+
+## Task 6: 常設の文書と用語集
+
+- 日付: 2026-12-22。
+- 環境: Task 2 と同じ。エージェントが Claude Code の sandbox の中で実行した。
+
+<a name="task-6-before"></a>
+
+### 直す前の常設の点検
+
+エージェントは、`/usr/bin/python3 -I -B textlint/check-docs.py --standing` を実行した。点検したファイルは 15 個で、終了コードは 1 だった。`error` は 48 件で、すべて prh の指摘だった。
+
+- 用語集の 43 件: 用語集は使わない表記を挙げる文書なので、エージェントは、直さずに、本文を prh の無効化のコメントで囲んだ。
+- ほかの 5 件: 設計の 9 の 4 の 5 か所（ADR 0001 の 56・73・92 行目、`docs/specs/compact-language.md` の 257 行目、`obsidian/README.md` の 129 行目）と一致した。違いはなかった。
+
+ADR 0001 には、設計の 9 の 5 の 4 か所のほかの `error` はなかった。Task 5 で `error` にした 5 個のルールの指摘は、常設の文書になかった。
+
+<a name="task-6-fixes"></a>
+
+### 直した箇所
+
+<!-- textlint-disable prh -->
+
+| ファイル・行 | 直す前 | 直した後 |
+| --- | --- | --- |
+| `docs/specs/glossary.md` | 本文に無効化のコメントがない | 1 行目の見出しの後から最後の行までを、`<!-- textlint-disable prh -->` と `<!-- textlint-enable prh -->` で囲んだ |
+| `docs/specs/glossary.md` の「語の追加」のセクション | KAD-201 の作業で辞書を作るという段落 | plan の Task 6 の Step 2 の文。辞書の場所、用語集と辞書を同じ PR で変える規則、`prh-glossary` の検査、無効化のコメントを書いた |
+| `docs/decisions/0001-claude-clones-over-checkout-guard.md`:56 | 受け入れたリスクは 20 項目になった | 受容したリスクは 20 項目になった |
+| `docs/decisions/0001-claude-clones-over-checkout-guard.md`:58 | git の版 | git のバージョン |
+| `docs/decisions/0001-claude-clones-over-checkout-guard.md`:73 | 確認も遅れも足さない | 確認も遅れも追加しない |
+| `docs/decisions/0001-claude-clones-over-checkout-guard.md`:92 | 確かめる一覧にする | 確認する一覧にする |
+| `docs/specs/compact-language.md`:257 | 標準出力を許容していたため | 標準出力を、失敗にしていなかったため |
+| `obsidian/README.md`:129 | Vault 内の `.html` ファイルをサンドボックス内で表示する | Vault 内の `.html` ファイルを隔離して表示する |
+
+<!-- textlint-enable prh -->
+
+ADR 0001 は、2026-12-22 に人間が決めた 4 か所の表記だけを変えた。決定・理由・YAML ヘッダーは変えていない。`obsidian/README.md` の表は、列の表示の幅がそろったままであることを確認した。
+
+<a name="task-6-after"></a>
+
+### 直した後の点検
+
+| 実行 | 終了コード | 結果 |
+| --- | --- | --- |
+| `/usr/bin/python3 -I -B textlint/check-docs.py --standing` | 0 | 15 個のファイルで、`error` は 0 件、info は 377 件だった |
+| この作業のディレクトリの `design.md`・`plan.md`・`test-report.md` を渡した点検 | 0 | `error` は 0 件だった。PR 1 の CI の差分の点検で、この 3 つの文書が失敗しないことを確認した |
+
 <a name="pitfall-candidates"></a>
 
 ## 落とし穴の候補
