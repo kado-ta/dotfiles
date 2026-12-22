@@ -19,7 +19,8 @@ project=${CLAUDE_PROJECT_DIR:-}
 config="$project/.textlintrc.json"
 case "$project" in
   /*)
-    if [ -f "$config" ] && [ ! -L "$config" ]; then
+    # -L（symlink をたどらない）を先に調べ、symlink の先を stat しない。
+    if [ ! -L "$config" ] && [ -f "$config" ]; then
       # Command Line Tools がないと /usr/bin/python3 は導入を促すダイアログを出すので、xcode-select -p
       # （DEVELOPER_DIR が優先）の先の python3 を直接使う（check-vault-note.sh と同じ）。
       dev=$(/usr/bin/xcode-select -p 2>/dev/null)

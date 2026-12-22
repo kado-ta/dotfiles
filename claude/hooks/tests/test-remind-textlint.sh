@@ -105,9 +105,13 @@ expect "reminds (MultiEdit docs/a.md)" reminder
 
 # Nothing for other paths. Names are compared case-sensitively, and a path with an empty, . or .. element, a path in a
 # sibling directory whose name starts with the project's name, and a relative path are not documents of the project.
+# The paths on the last two lines differ from a document only in an empty or . element, or at the boundary of docs/,
+# .md and README.md, so each of them is shown only when that one check is weakened.
 for path in "$P/docs/a.txt" "$P/notes/a.md" "$P/CLAUDE.md" "$P/README.MD" "$P/docs/A.MD" "$P/README.md.bak" \
   "$P/Docs/a.md" "$T/other/docs/a.md" "$P-backup/docs/a.md" "$P-backup/README.md" "$P/docs/../README.md" \
-  "$P//docs/a.md" "$P/./docs/a.md" docs/a.md; do
+  "$P//docs/a.md" "$P/./docs/a.md" docs/a.md \
+  "$P/docs//a.md" "$P/docs/./a.md" "$P/./README.md" "$P/sub//README.md" \
+  "$P/docs.md" "$P/docs-old/a.md" "$P/nested/docs/a.md" "$P/docs/a.md.bak" "$P/docs/amd" "$P/xREADME.md" "$P/sub/xREADME.md"; do
   run "$P" "$(edit_input "$path")"
   expect "nothing for the path (${path#"$T"/})" nothing
 done
@@ -168,6 +172,41 @@ if [ ! -e "$T/marker-cwd" ] && [ ! -e "$T/marker-path" ]; then
 else
   ng "Python ignores json.py in the current directory and PYTHONPATH (a planted json.py was imported)"
 fi
+# A script run puts the script's own folder, not the current directory, on sys.path, so the json.py next to the helper
+# is the one that -I keeps out.
+mkdir "$T/p6dir"
+cp "$H" "$T/hooks/remind-textlint.py" "$T/p6dir/" 2>/dev/null
+printf 'open("%s/marker-dir", "w").close()\n' "$T" >"$T/p6dir/json.py"
+run "$P" "$(edit_input "$P/docs/a.md")" "$T" "$T/p6dir/remind-textlint.sh"
+if [ ! -e "$T/marker-dir" ]; then
+  expect "Python ignores json.py next to the helper" reminder
+else
+  ng "Python ignores json.py next to the helper (a planted json.py was imported)"
+fi
+
+# The hook starts its commands by absolute paths: an xcode-select, dirname or cat that comes first in PATH is not run.
+# Each fake command leaves a marker and exits 0 without output.
+mkdir "$T/fakebin"
+for cmd in xcode-select dirname cat; do
+  printf '#!/bin/sh\n: >"%s/marker-%s"\n' "$T" "$cmd" >"$T/fakebin/$cmd"
+  chmod +x "$T/fakebin/$cmd"
+done
+(printf '%s' "$(edit_input "$P/docs/a.md")" | env CLAUDE_PROJECT_DIR="$P" PATH="$T/fakebin:$PATH" "$RUN_BASH" "$H" \
+  >"$T/out" 2>"$T/err"; exit "${PIPESTATUS[1]}")
+code=$?
+if [ ! -e "$T/marker-xcode-select" ] && [ ! -e "$T/marker-dirname" ] && [ ! -e "$T/marker-cat" ]; then
+  expect "starts xcode-select, dirname and cat by absolute paths" reminder
+else
+  ng "starts xcode-select, dirname and cat by absolute paths (a command in PATH was run)"
+fi
+
+# The hook discards what Python prints: a helper that writes to stdout and stderr and exits 0 still gives exactly the
+# reminder, with nothing on stderr.
+mkdir "$T/noisy"
+cp "$H" "$T/noisy/remind-textlint.sh" 2>/dev/null
+printf 'import sys\nsys.stdout.write("planted\\n")\nsys.stderr.write("planted\\n")\n' >"$T/noisy/remind-textlint.py"
+run "$P" "$(edit_input "$P/docs/a.md")" "$T" "$T/noisy/remind-textlint.sh"
+expect "discards what the helper prints" reminder
 
 # A stdout or stderr that is closed when the hook starts does not change the exit code, and nothing goes to stderr.
 (printf '%s' "$(edit_input "$P/docs/a.md")" | env CLAUDE_PROJECT_DIR="$P" "$RUN_BASH" "$H" >&- 2>"$T/err"; exit "${PIPESTATUS[1]}")
