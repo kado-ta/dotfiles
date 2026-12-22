@@ -1,0 +1,10 @@
+# Claude 用の git の設定（KAD-253）。/usr/local/etc/claude-git/gitconfig に root 所有でインストールし、
+# ユーザー設定の env の GIT_CONFIG_SYSTEM で、Claude が起動する git にだけ、システムの設定として読ませる。
+# git は普段のシステムの設定を読まなくなるので、Homebrew の git のシステムの設定のキーと値を直接書く。include は置かない。
+[credential]
+	helper = osxkeychain
+# 保護するブランチへの、リモートにないコミットが入る ref の更新を、ブランチの検査でブロックする
+[hook "claude-protected-branches"]
+	event = reference-transaction
+	command = /bin/bash -p /usr/local/libexec/claude-git/cc-git-branch-check.sh
+	enabled = true
