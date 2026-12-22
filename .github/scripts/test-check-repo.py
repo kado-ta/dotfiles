@@ -227,6 +227,10 @@ AGENT_DEF = ("---\nname: docs-researcher\ndescription: Use for official docs.\n"
 README = "## Foo Bar\n\n[x](#foo-bar)\n\n"
 PARANOID_CONFIG = '[settings]\nparanoid = ["config", "env_files"]\n'
 GITCONFIG = "[merge]\n\tff = false\n[rerere]\n\tenabled = false\n"
+# Claude が起動する git に Claude 用の git の設定を渡す env（claude-git）。check-repo.py の定数と同じ値。
+CLAUDE_GIT_CONFIG = "/usr/local/etc/claude-git/gitconfig"
+CLAUDE_GIT_ENV_ERROR = 'claude/settings.json: env.GIT_CONFIG_SYSTEM must be "/usr/local/etc/claude-git/gitconfig"'
+CLAUDE_GIT_HOOK_ERROR = "bin/.gitconfig: must not have a hook section"
 # リンク用のスクリプト（aws/link.sh の形）の部品。判定は SCRIPT_DIR= の後に置き、その前には空行・コメント・先頭の source の
 # 判定・set・SCRIPT_DIR=・if/echo/exit/fi の確認だけを置く。
 SOURCE_GUARD = ('if [ -z "${BASH_SOURCE[0]:-}" ] || [ "${BASH_SOURCE[0]}" != "$0" ] || [ "${0%.sh}" = "$0" ] || '
@@ -287,6 +291,7 @@ def linear_archive_settings():
 
 def settings():
     return {
+        "env": {"GIT_CONFIG_SYSTEM": CLAUDE_GIT_CONFIG},
         "permissions": {
             "allow": [f"Bash({c})" for c in WRAPPER_COMMANDS] + CODEX_HANDOFF_RULES + list(CONNECTOR_READS),
             "deny": list(DENY_PUSH) + CRIT_DENY + LIMA_DENY + EDIT_DENY + MISE_EDIT_DENY + PLAYWRIGHT_DENY + OBSIDIAN_DENY
@@ -371,7 +376,7 @@ def settings():
 def workbook_settings():
     """workbook-intake のマーケットプレイスと、受取用フォルダ・uv の守りを足した設定。"""
     data = settings()
-    data["env"] = {"WORKBOOK_INTAKE_DIR": WORKBOOK_DUMMY}
+    data["env"]["WORKBOOK_INTAKE_DIR"] = WORKBOOK_DUMMY
     data["extraKnownMarketplaces"] = {
         "workbook-intake": {
             "source": {"source": "github", "repo": "kado-ta/workbook-intake", "ref": WORKBOOK_SHA},
@@ -3149,6 +3154,94 @@ class CheckRepoTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.write("bin/.gitconfig", text)
                 self.assert_passes()
+
+    def assert_claude_git(self, *errors):
+        """claude-git の節の行の集合が、errors を出す FAIL の節（errors がなければ PASS の節だけ）と完全一致するか。"""
+        code, out = self.check()
+        expected = {"FAIL claude-git", *(f"  {error}" for error in errors)} if errors else {"PASS claude-git"}
+        self.assertEqual(set(check_section(out, "claude-git").splitlines()), expected, out)
+        self.assertEqual(code, 1 if errors else 0, out)
+
+    def test_claude_git_clean_passes(self):
+        self.assert_claude_git()
+
+    def test_claude_git_env_missing_fails(self):
+        # GIT_CONFIG_SYSTEM がないと、Claude が起動する git は Claude 用の git の設定を読まず、この層が黙って効かない。
+        for case in ("key", "env"):
+            with self.subTest(case=case):
+                data = settings()
+                if case == "key":
+                    del data["env"]["GIT_CONFIG_SYSTEM"]
+                else:
+                    del data["env"]
+                self.write_settings(data)
+                self.assert_claude_git(CLAUDE_GIT_ENV_ERROR)
+
+    def test_claude_git_env_value_fails(self):
+        # git は、GIT_CONFIG_SYSTEM が指すファイルがなくても失敗せず、この層だけが黙って効かなくなる。完全一致で比べる。
+        for value in (CLAUDE_GIT_CONFIG + "/", "~" + CLAUDE_GIT_CONFIG, CLAUDE_GIT_CONFIG.upper(), " " + CLAUDE_GIT_CONFIG,
+                      CLAUDE_GIT_CONFIG + " ", "", 1, None, [CLAUDE_GIT_CONFIG], {"path": CLAUDE_GIT_CONFIG}):
+            with self.subTest(value=value):
+                data = settings()
+                data["env"]["GIT_CONFIG_SYSTEM"] = value
+                self.write_settings(data)
+                self.assert_claude_git(CLAUDE_GIT_ENV_ERROR)
+
+    def test_claude_git_env_not_object_fails(self):
+        for env in ([CLAUDE_GIT_CONFIG], f"GIT_CONFIG_SYSTEM={CLAUDE_GIT_CONFIG}"):
+            with self.subTest(env=env):
+                data = settings()
+                data["env"] = env
+                self.write_settings(data)
+                self.assert_claude_git("claude/settings.json: env must be an object")
+
+    def test_claude_git_other_git_env_fails(self):
+        # システムの設定を読ませなくするか、ほかの設定を足す変数で、この層を一つで無効にさせない。
+        # 小文字の名前も、大文字にして比べる。
+        for key in ("GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_COUNT", "git_config_nosystem",
+                    "git_config_system"):
+            with self.subTest(key=key):
+                data = settings()
+                data["env"][key] = "1"
+                self.write_settings(data)
+                self.assert_claude_git("claude/settings.json: env must not set GIT_ variables other than GIT_CONFIG_SYSTEM")
+
+    def test_claude_git_other_env_passes(self):
+        data = settings()
+        data["env"].update({"DISABLE_ERROR_REPORTING": "1", "SF_DISABLE_PLUGIN_MATCH": "1", "X_GIT_CONFIG_NOSYSTEM": "1"})
+        self.write_settings(data)
+        self.assert_claude_git()
+
+    def test_claude_git_duplicate_key_fails(self):
+        # Python の json.loads は後の値を使うが、Claude Code が同じ値を使うかは確認していない。後の値が正しくても失敗する。
+        text = json.dumps(settings(), indent=2)
+        for case, new in (("env", '"env": {"GIT_CONFIG_SYSTEM": "/dev/null"},\n  "env": {'),
+                          ("GIT_CONFIG_SYSTEM", '"env": {"GIT_CONFIG_SYSTEM": "/dev/null",')):
+            with self.subTest(case=case):
+                self.write("claude/settings.json", replaced(text, '"env": {', new))
+                self.assert_claude_git("claude/settings.json: env and its keys must not be duplicated")
+
+    def test_claude_git_gitconfig_hook_fails(self):
+        # 全体の設定の hook のセクションは、Claude が起動する git も読む。git は section の名前を小文字で出す。
+        for case, text in (('[hook "x"]', '[hook "x"]\n\tcommand = true\n' + GITCONFIG),
+                           ("[Hook]", "[Hook]\n\tevent = pre-commit\n" + GITCONFIG),
+                           ('[HOOK "a.b"]', '[HOOK "a.b"]\n\tenabled = false\n' + GITCONFIG),
+                           ('[hook "x"] after other keys', GITCONFIG + '[hook "x"]\n\tcommand = true\n')):
+            with self.subTest(case=case):
+                self.write("bin/.gitconfig", text)
+                self.assert_claude_git(CLAUDE_GIT_HOOK_ERROR)
+
+    def test_claude_git_gitconfig_unreadable_fails(self):
+        # git が読めないファイルでは、hook のセクションがないことを確認できない。
+        self.write("bin/.gitconfig", GITCONFIG + "[core\n")
+        self.assert_claude_git("bin/.gitconfig: git config cannot read it")
+
+    def test_claude_git_gitconfig_hooks_path_passes(self):
+        # core.hooksPath は hook のセクションではない。キーのない [hook "x"] は、git config --list に出ない。
+        for text in (GITCONFIG + "[core]\n\thooksPath = x\n", GITCONFIG + '[hook "x"]\n'):
+            with self.subTest(text=text):
+                self.write("bin/.gitconfig", text)
+                self.assert_claude_git()
 
     def test_link_guard_forms_pass(self):
         # 今の 10 本の判定は、$SCRIPT_DIR と ${SCRIPT_DIR}、空白とタブのインデントで書き方が分かれている。

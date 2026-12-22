@@ -575,7 +575,7 @@ CI のジョブのうち、`test-cc-git-branch-check.sh` を動かすのは macO
 **受け渡し（Interfaces）:**
 - 渡すもの（Produces）: `check_claude_git(root) -> list[str]`。`CHECKS` の `rerere` の後に `("claude-git", check_claude_git)` で登録する。定数は `CLAUDE_GIT_ENV = "GIT_CONFIG_SYSTEM"`、`CLAUDE_GIT_CONFIG = "/usr/local/etc/claude-git/gitconfig"`。
 
-- [ ] **Step 1: テストを書く**
+- [x] **Step 1: テストを書く**
 
 `test-check-repo.py` の土台の `settings()` に `"env": {"GIT_CONFIG_SYSTEM": "/usr/local/etc/claude-git/gitconfig"}` を追加する。失敗の行は `check_section` で、`claude-git` のセクションの行の集合を完全一致で比べる。
 
@@ -592,19 +592,19 @@ CI のジョブのうち、`test-cc-git-branch-check.sh` を動かすのは macO
 | `test_claude_git_gitconfig_unreadable_fails` | `bin/.gitconfig` に、git が読めない行（`[core`）を追加 | `bin/.gitconfig: git config cannot read it` |
 | `test_claude_git_gitconfig_hooks_path_passes` | `[core] hooksPath = x` と、キーのない `[hook "x"]` | 失敗しない |
 
-- [ ] **Step 2: テストが失敗することを確認する**
+- [x] **Step 2: テストが失敗することを確認する**
 
 実行（Run）: `python3 -B .github/scripts/test-check-repo.py`。期待する結果（Expected）: 追加した `*_fails` のテストと `test_claude_git_clean_passes`（`PASS claude-git` の行がない）が失敗する。`*_passes` のほかのテストは、実装の前にも通りうる。土台に `env` を追加したので、ほかの検査のテストは通る。
 
-- [ ] **Step 3: 検査と `env` を実装する**
+- [x] **Step 3: 検査と `env` を実装する**
 
 `check_claude_git` は、`load_settings(root)` の `env` がオブジェクトであること、`GIT_CONFIG_SYSTEM` の値が文字列で `CLAUDE_GIT_CONFIG` と完全一致すること、`GIT_CONFIG_SYSTEM` と完全一致するキーのほかに、大文字にすると `GIT_` で始まるキーがないことを確認する。`env` がないとき、キーがないとき、値が文字列でないときは、どれも `env.GIT_CONFIG_SYSTEM must be` の文を出す。`env` があってオブジェクトでないときは、`env must be an object` の文を出す。重複は、`claude/settings.json` を `object_pairs_hook` 付きの `json.loads` で読み直して確認する。Python の `json.loads` は重複したキーの後の値を使い（[Claude の実測（4 回目）](test-report.md#claude-measurements-4)）、Claude Code が同じ値を使うかは確認していないためである。`bin/.gitconfig` は、`git config --file bin/.gitconfig --null --name-only --list` の出力を NUL で分け、`hook.` で始まるキーがないことを確認する（git は section の名前を小文字で出す）。git が 0 以外で終われば FAIL にする。`claude/settings.json` の `env` の `WORKBOOK_INTAKE_DIR` の前に、`"GIT_CONFIG_SYSTEM": "/usr/local/etc/claude-git/gitconfig",` を 1 行で追加する。`claude/setup.sh` の、`settings.json` をリンクする行より前に、2 つのインストール先のどちらかが symlink でない通常のファイルでなければ、`claude/README.md` の `claude-git-install` を案内する警告を出す。判定は `[ -f <パス> ] && [ ! -L <パス> ]` で行い、ファイルがないときも警告を出す。警告の後も中断せず、終了コードも変えない。CLAUDE.md の禁止事項に、`env.GIT_CONFIG_SYSTEM` を変えないことと、`bin/.gitconfig` に `hook` のセクションを置かないことを、`check-repo.py` の `claude-git` が失敗すると添えて追加する。`CLAUDE_CONFIG.md` と `claude/README.md`（新しい Mac では、ユーザー設定をリンクする前にインストールする）を直す。
 
-- [ ] **Step 4: テストを動かす**
+- [x] **Step 4: テストを動かす**
 
 実行（Run）: `python3 -B .github/scripts/test-check-repo.py`、`python3 -B .github/scripts/check-repo.py`、shellcheck。期待する結果（Expected）: すべて通る。
 
-- [ ] **Step 5: 弱めた判定でテストが失敗することを確認する**
+- [x] **Step 5: 弱めた判定でテストが失敗することを確認する**
 
 `$TMPDIR` に置いた改変版で、完全一致を前方一致・部分一致・大文字と小文字を区別しない比較に変えたもの、型の確認を除いたもの、`GIT_` のキーの確認を大文字にせずに行うもの、重複の確認を除いたもの、`hook.` の確認を除いたもの、git の出力を改行で分けて最初のキーだけを見るもの、git の終了コードを見ないものを 1 つずつ作る。それぞれで、除いた確認を調べる Step 1 の表のテストが失敗することを確認し、test-report に記録する。
 

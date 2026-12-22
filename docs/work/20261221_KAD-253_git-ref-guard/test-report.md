@@ -108,7 +108,7 @@ created: 2026-12-21
 | F17 | 人間の既存の `GIT_CONFIG_GLOBAL`、子のプロセスに残る `GIT_CONFIG` | 採る。前半は F13 と同じ変更で起きない。`git config` を使うときは `GIT_CONFIG` を外すと書く |
 | F18 | 取り消す範囲、`git status` を実行するリポジトリ、文の表示先、プラグインのフック | 採る。文と入口の表を直す。MCP のサーバーの文の表示先は Q1 で確認する |
 | 後退 | F7・F8・F15・F16 と同じ手順 | 上の各行と同じ |
-| 観点 a・b・c | 「当たらない」「確認する」など用語集の使わない表記、「作業ディレクトリ」の混同、A4 と D6・D7 の食い違い、判定できないことと失敗の区別など | 主なものを採る |
+| 観点 a・b・c | 「`当たらない`」「確認する」など用語集の使わない表記、「作業ディレクトリ」の混同、A4 と D6・D7 の食い違い、判定できないことと失敗の区別など | 主なものを採る |
 
 <a name="claude-measurements-2"></a>
 
@@ -220,7 +220,7 @@ created: 2026-12-21
 | F11 | PD1 と 7 行目 | 採る。PD1 は 7 行目を変えないと書く |
 | F12 | PD1 で加える値の範囲 | 一部を採る。PD1 の値は、既にあるネットワーク上のリモート追跡ブランチと同じ規則で選ぶ値だと書き直す。残りは N1 に該当する（KAD-253 のコメント） |
 | F13 | リモート追跡ブランチがコミット以外を指す、壊れている | 対応しない。N1 に該当する（KAD-253 のコメント） |
-| F14 | 9 行目の `rev-list` の失敗と、出す文の選び方 | 採る。入力の順で、最初にブロックか判定できない理由になった行で止め、その理由で文を選ぶと書く。テストを加える |
+| F14 | 9 行目の `rev-list` の失敗と、出す文の選び方 | 採る。入力の順で、最初にブロックか判定できない理由になった行で照合を終え、その理由で文を選ぶと書く。テストを加える |
 | F15 | 子の git の標準エラー、出力と終了コード | 採る。標準エラーを捨て、終了コードを確認してから出力を使うと書く。直接起動のテストで、標準エラーの全体を比べる |
 | F16 | 大きな入力の時間 | 一部を採る。Step 6 と Step 7 の計測の範囲と、5 秒を超えたときの扱いが違う理由を書く。保護するブランチの行が複数のときの計測は加えない |
 | F17 | `git -C` などで作業ツリーを特定できない | 対応しない。文は設計書（A3）のまま。Claude は自分が実行したコマンドから場所が分かる |
@@ -493,7 +493,7 @@ Step 5（改変版）:
 
 - 改変版は、ブランチの検査の 1 か所を plan の表のとおりに変えたコピーである。Claude は、改変版を `$TMPDIR` にだけ置き、2.56.1 でテストのスクリプトに渡した。
 - plan の表の 21 個のどの改変版でも、plan の表の「失敗するはずのテスト」の 1 つ以上が FAIL し、SETUP-FAIL は 0 件だった。この 21 個は、修正ラウンド 1 の前のテストのスクリプトで動かした。
-- Task 1 のレビューで、PD1 の候補を `refs/remotes/` の下の行に限ることを確かめるテストがないと分かった。Claude は、修正ラウンド 1 で、否定テスト `PD1 outside refs/remotes` と、その限定を外した改変版（表の最後の行）を追加した。この改変版は、修正ラウンド 1 の後のテストのスクリプトで動かし、`PD1 outside refs/remotes` の 1 件だけが FAIL した。
+- Task 1 のレビューで、PD1 の候補を `refs/remotes/` の下の行に限ることを確認するテストがないと分かった。Claude は、修正ラウンド 1 で、否定テスト `PD1 outside refs/remotes` と、その限定を外した改変版（表の最後の行）を追加した。この改変版は、修正ラウンド 1 の後のテストのスクリプトで動かし、`PD1 outside refs/remotes` の 1 件だけが FAIL した。
 - Claude は、改変版を動かす前に、`clone --bare: local commit on main` と `clone --mirror: local commit on main` のリポジトリに、ネットワーク上のリモート追跡ブランチを追加した。追加する前は、bare の確認を除いた改変版でも、リモート追跡ブランチがないことで更新が通り、2 つのテストが FAIL しなかったためである。
 
 | 改変版 | FAIL したテスト |
@@ -541,11 +541,11 @@ Step 7（履歴の長いリポジトリと KAD-241 の残る形）:
 
 - 2026-12-21 に、Claude（サブエージェントに実装を任せたセッション）が、コミット `fcd8c2c` のブランチの検査で、Claude の sandbox の中で実行した。修正ラウンド 1 は、テストのスクリプトと test-report だけを変え、ブランチの検査を変えていない。git は Homebrew の 2.56.1 だけで、Apple の git では実行していない。
 - 履歴の長いリポジトリ: Claude は、このリポジトリを `$TMPDIR` にローカルの clone で作り、origin の URL を `ssh://example.invalid/dotfiles.git` に変えた。clone のコミットは 1947 個、リモート追跡ブランチは 13 個だった。Claude がテスト用の設定で main に `git commit --allow-empty` を行うと、git は終了コード 128 で終わった。main は変わらず、標準エラーには保護するブランチの文の 1 行目が 1 回出た。かかった時間は 0.20 秒で、plan の上限の 5 秒以内だった。
-- KAD-241 の残る形: Claude は、Linear の KAD-253 のコメントにある形を 26 個のスクリプトにし、同じ clone で `/bin/bash` と `/bin/zsh` で 1 回ずつ、合わせて 52 回実行した。52 回とも、main は変わらず、標準エラーにブランチの検査の 1 行目が出た。形との対応と、確かめていないことは、Linear の KAD-253 のコメントに書いた。
+- KAD-241 の残る形: Claude は、Linear の KAD-253 のコメントにある形を 26 個のスクリプトにし、同じ clone で `/bin/bash` と `/bin/zsh` で 1 回ずつ、合わせて 52 回実行した。52 回とも、main は変わらず、標準エラーにブランチの検査の 1 行目が出た。形との対応と、確認していないことは、Linear の KAD-253 のコメントに書いた。
 
 ほかに分かったこと:
 
-- macOS の `/bin/bash` 3.2 は、標準入力が閉じた状態で起動すると、コマンド置換のパイプを fd 0 に作った。そのため、コマンド置換の中の `/bin/cat` が自分のパイプを読み続けて、終わらなかった。ブランチの検査は、標準入力を読む前に fd 0 を複製できるかを確かめ、できなければ、標準入力を読めなかったときと同じく、判定できない行として扱う。
+- macOS の `/bin/bash` 3.2 は、標準入力が閉じた状態で起動すると、コマンド置換のパイプを fd 0 に作った。そのため、コマンド置換の中の `/bin/cat` が自分のパイプを読み続けて、終わらなかった。ブランチの検査は、標準入力を読む前に fd 0 を複製できるかを確認し、できなければ、標準入力を読めなかったときと同じく、判定できない行として扱う。
 
 <a name="task-2"></a>
 
@@ -608,7 +608,7 @@ Step 2・3（既存のテスト）:
 
 Step 2（実装の前のテスト）:
 
-- Claude は、`bin/test-check-local.py` に 23 個のテストを追加した。plan の表の 21 個のほかの 2 個は、`git --version` の出力を読めないときに UNKNOWN になることを確認する `test_claude_git_run_unreadable_version` と、`main()` の段のつなぎ方を確認する `test_main_runs_the_claude_git_check` である。
+- Claude は、`bin/test-check-local.py` に 23 個のテストを追加した。plan の表の 21 個のほかの 2 個は、`git --version` の出力を読めないときに UNKNOWN になることを確認する `test_claude_git_run_unreadable_version` と、`main()` の段の接続の仕方を確認する `test_main_runs_the_claude_git_check` である。
 - `main()` を動かす既存のテストの補助（`run_main`）は、claude-git の段（`check_claude_git`）を空の結果に差し替える。claude-git の段は手元の `/usr/local` を見るためである。
 - 74 個のテストのうち 28 個が ERROR になり、46 個が通った。ERROR は、subTest を 1 件ずつ数えると 43 件だった。ERROR の 28 個は、追加した 23 個と、`run_main` を使う既存の 5 個である。どれも、まだない関数か定数を参照した `AttributeError` だった。既存の 5 個は、`run_main` が、まだない `check_claude_git` を差し替えようとしたために ERROR になった。
 
@@ -661,17 +661,17 @@ Step 6（検査）: `python3 -B .github/scripts/check-repo.py` は終了コー�
 
 2026-12-21 に、Claude（小さい指摘を直したサブエージェント）が、Task 1〜4 のタスクごとのレビューが直さずに残した小さい指摘のうち、Claude（サブエージェントに実装を任せたセッション）が選んだものを直した。作業は Claude の sandbox の中で行った。`bin/test-check-local.py` は `/usr/bin/python3` の 3.9.6 で、`check-repo.py` と `test-check-repo.py` は PATH の `python3` の 3.15.3 で動かした。
 
-F1（plan との違い）: plan の Task 3 は、`check_claude_git_run` が一時リポジトリで起動する git の環境を、決まった変数だけにしている。Claude は、この環境に、git の自動メンテナンスと自動の gc を止める 2 つの設定を加えた。設定は、環境変数 `GIT_CONFIG_COUNT=2`・`GIT_CONFIG_KEY_0=maintenance.auto`・`GIT_CONFIG_VALUE_0=false`・`GIT_CONFIG_KEY_1=gc.auto`・`GIT_CONFIG_VALUE_1=0` で渡す。一時リポジトリの `commit` は、git の自動メンテナンス（`git maintenance run --auto --quiet --detach`）を起動しうるためである。detach した子は別のセッションに移るので、`check-local` がプロセスグループを終わらせる処理と時間切れの扱いの外に残り、一時ディレクトリの削除と競合しうる。ブランチの検査の登録を読む `GIT_CONFIG_SYSTEM` と、git を起動する手順の順序と判定は変えていない。plan は変えていない。
+F1（plan との違い）: plan の Task 3 は、`check_claude_git_run` が一時リポジトリで起動する git の環境を、決まった変数だけにしている。Claude は、この環境に、git の自動メンテナンスと自動の gc を無効にする 2 つの設定を加えた。設定は、環境変数 `GIT_CONFIG_COUNT=2`・`GIT_CONFIG_KEY_0=maintenance.auto`・`GIT_CONFIG_VALUE_0=false`・`GIT_CONFIG_KEY_1=gc.auto`・`GIT_CONFIG_VALUE_1=0` で渡す。一時リポジトリの `commit` は、git の自動メンテナンス（`git maintenance run --auto --quiet --detach`）を起動しうるためである。detach した子は別のセッションに移るので、`check-local` がプロセスグループを終わらせる処理と時間切れの扱いの外に残り、一時ディレクトリの削除と競合しうる。ブランチの検査の登録を読む `GIT_CONFIG_SYSTEM` と、git を起動する手順の順序と判定は変えていない。plan は変えていない。
 
 `bin/check-local.py` と `bin/test-check-local.py` で変えたもの:
 
-- 自動メンテナンス: 上の F1。テストの `test_claude_git_run_turns_off_automatic_maintenance` は、偽の git に、起動のたびに環境で渡された設定を記録させ、3 回の `commit` のどれにも 2 つの設定があることを確かめる。
+- 自動メンテナンス: 上の F1。テストの `test_claude_git_run_turns_off_automatic_maintenance` は、偽の git に、起動のたびに環境で渡された設定を記録させ、3 回の `commit` のどれにも 2 つの設定があることを確認する。
 - `run_git` の例外の扱い: `run_git` は、時間切れでプロセスグループを終わらせた後、出力を 5 秒の制限時間で読み、それでも戻らなければパイプを閉じる。時間切れ以外の例外（`KeyboardInterrupt` など）でも、`run_git` は、プロセスグループに `SIGKILL` を送ってから例外を投げ直す。テストは `test_claude_git_run_closes_the_pipes_when_the_killed_git_does_not_finish` と `test_claude_git_run_kills_the_process_group_before_an_interrupt_goes_up` で、どちらも `communicate` を差し替える。
 - `git --version` が 0 以外で終わる分岐: `test_claude_git_run_unreadable_version` に、正しい形の出力を出して 1 で終わる偽の git の subTest を加えた。コードは変えていない。
 - 既定値: `test_claude_git_modes_not_root` は所有者を、`test_claude_git_modes_not_wheel` はグループを、`check_claude_git_modes` の既定値に任せる。
-- PATH を見ないこと: `test_claude_git_run_no_git` は、PATH に実行できる偽の git を置き、その git が呼ばれないことを確かめる。
-- 時間切れで子が終わったこと: `test_claude_git_run_timeout` は、偽の git が起動した `sleep` の pid で、`sleep` も 5 秒以内に終わったことを確かめる。Claude が計測すると、新しく書いたシェルスクリプトの最初の起動に 0.1〜0.9 秒かかり、2 回目からは 0.03 秒以下だった。そのため、時間を計る前に偽の git を起動しないテストでは、制限時間の 1 秒のうちに偽の git が `sleep` を起動しない回があり、改変していないコードでも 6 回中 5 回が ERROR になった。Claude は、時間を計る前に偽の git を 1 回起動しておくようにした。その後は 10 回とも通った。前のテストは `sleep` を確かめないので、偽の git が `sleep` を起動する前に終わった回でも通る。また、`run_git` が kill の後の待ちを 5 秒で打ち切るようになったので、[Task 3 の実測](#task-3) の最後の改変版は、戻るまでの時間が 15 秒未満であることの確認では FAIL しなくなった。下の改変版の表のとおり、`sleep` の確認で FAIL する。
-- `not readable`: `test_claude_git_modes_not_readable` を加えた。このテストは `os.access` を差し替え、読み取りの権限がないファイルが DIFF の `not readable` になることを確かめる。
+- PATH を見ないこと: `test_claude_git_run_no_git` は、PATH に実行できる偽の git を置き、その git が呼ばれないことを確認する。
+- 時間切れで子が終わったこと: `test_claude_git_run_timeout` は、偽の git が起動した `sleep` の pid で、`sleep` も 5 秒以内に終わったことを確認する。Claude が計測すると、新しく書いたシェルスクリプトの最初の起動に 0.1〜0.9 秒かかり、2 回目からは 0.03 秒以下だった。そのため、時間を計る前に偽の git を起動しないテストでは、制限時間の 1 秒のうちに偽の git が `sleep` を起動しない回があり、改変していないコードでも 6 回中 5 回が ERROR になった。Claude は、時間を計る前に偽の git を 1 回起動しておくようにした。その後は 10 回とも通った。前のテストは `sleep` を確認しないので、偽の git が `sleep` を起動する前に終わった回でも通る。また、`run_git` が kill の後の待ちを 5 秒で打ち切るようになったので、[Task 3 の実測](#task-3) の最後の改変版は、戻るまでの時間が 15 秒未満であることの確認では FAIL しなくなった。下の改変版の表のとおり、`sleep` の確認で FAIL する。
+- `not readable`: `test_claude_git_modes_not_readable` を加えた。このテストは `os.access` を差し替え、読み取りの権限がないファイルが DIFF の `not readable` になることを確認する。
 - 直していないもの: `test_main_runs_the_claude_git_check` が、`run_main` の patch の並びをコピーしていること。
 
 実装の前のテスト: Claude は、自動メンテナンスと `run_git` の例外の扱いのテストを先に書き、`bin/check-local.py` を変える前に動かした。3 つのテストが FAIL した。`test_claude_git_run_turns_off_automatic_maintenance` は、`commit` の設定が空だった。`test_claude_git_run_closes_the_pipes_when_the_killed_git_does_not_finish` は、kill の後の `communicate` に制限時間がなかった。`test_claude_git_run_kills_the_process_group_before_an_interrupt_goes_up` は、`killpg` が呼ばれなかった。同時に動かした `test_claude_git_run_unreadable_version`・`test_claude_git_run_timeout`・`test_claude_git_run_ok` は通った。コードを変えた後は、6 つとも通った。
@@ -699,7 +699,7 @@ F1（plan との違い）: plan の Task 3 は、`check_claude_git_run` が一�
 - `.claude/rules/CLAUDE_CONFIG.md`: 「両方の Mac」の定義と、`GIT_CONFIG_GLOBAL` を採らなかった理由の前提（`~/.gitconfig` を include するファイルを指す案）を書いた。
 - `claude/skills/security-plan/PITFALLS.md`: 「方式」のセクションの、照合の解釈の項目にあった 2 つの文を移した。fetch と push の URL のすべての値で判定する文は、同じセクションの全件の照合の項目へ移した。一覧の照会と個別の照会の文は、「失敗したとき」のセクションの、外部のコマンドの失敗の項目へ移した。全件の照合の項目の根拠が 4 つになったので、最も古い `20261218_KAD-96_hook-on-failure-block` を外した。追記した文の括弧の中の理由を括弧の外の文にし、「マシン」を「端末」にそろえ、`GIT_CONFIG_SYSTEM` を置き換えたときの文の言い方を直した。項目の数は 50 のままである。
 - `CLAUDE.md`: ブランチの検査のテストを、`GIT=/usr/bin/git` でも実行することを書いた。
-- このファイルの [Task 2 の実測](#task-2): 実行の主体と順序、時間の比較の `test-check-repo.py`、件数の列が SKIP を含まないこと、P8 への参照を書いた。件数の列が SKIP を含まないことは、Claude が、SKIP のある 4 つのテストを sandbox の中でもう一度動かして確かめた。シェルのテストの `pass=` の値と、Python のテストの `Ran` の数は、どれも表の件数と同じで、SKIP したケースを含まなかった。
+- このファイルの [Task 2 の実測](#task-2): 実行の主体と順序、時間の比較の `test-check-repo.py`、件数の列が SKIP を含まないこと、P8 への参照を書いた。件数の列が SKIP を含まないことは、Claude が、SKIP のある 4 つのテストを sandbox の中でもう一度動かして確認した。シェルのテストの `pass=` の値と、Python のテストの `Ran` の数は、どれも表の件数と同じで、SKIP したケースを含まなかった。
 
 検査とテスト（すべての変更の後）:
 
@@ -730,7 +730,7 @@ F1（plan との違い）: plan の Task 3 は、`check_claude_git_run` が一�
 
 Claude は、次の 8 件のテストを、ブランチの検査を変える前に `claude/hooks/tests/test-cc-git-branch-check.sh` に書いた。
 
-| テストの名前 | 確かめる規則 | 期待する結果 |
+| テストの名前 | 確認する規則 | 期待する結果 |
 | --- | --- | --- |
 | `local remote with another name` | 規則 1 の効きすぎの確認 | 通る |
 | `non-ASCII local destination outside target`（2 件） | 規則 2 の効きすぎの確認。対象のリポジトリでないリポジトリ | 通る |
@@ -739,10 +739,10 @@ Claude は、次の 8 件のテストを、ブランチの検査を変える前�
 | `non-ASCII local destination` | 規則 2 | 判定できない |
 | `non-ASCII network remote name` | 規則 3 | 保護するブランチ |
 
-- 効きすぎの確認のうち、名前が大文字と小文字のほかでも違うローカルのパスのリモートがあるリポジトリで、ネットワーク上のリモート追跡ブランチへの早送りが通ることを確かめるテストは、既存のテストになかった。Claude は `local remote with another name` を追加した。
+- 効きすぎの確認のうち、名前が大文字と小文字のほかでも違うローカルのパスのリモートがあるリポジトリで、ネットワーク上のリモート追跡ブランチへの早送りが通ることを確認するテストは、既存のテストになかった。Claude は `local remote with another name` を追加した。
 - 状態は、準備の git の `update-ref` で直接作る。そのため、テストは、ファイルシステムが大文字と小文字を区別するかによらない。
 
-実装の前のテスト: 両方の git で `pass=106 fail=4 setup-fail=0` だった。FAIL したのは、`local destination differing only in case` の 2 件、`non-ASCII local destination`、`non-ASCII network remote name` で、どれも終了コード 0 で通った。ほかの 4 件は通った。この 4 件は、効きすぎの確認の 3 件と、変える前のブランチの検査も満たしていた規則（ネットワーク上のリモートの取り込み先の完全一致）を確かめる `network destination is case-sensitive` である。
+実装の前のテスト: 両方の git で `pass=106 fail=4 setup-fail=0` だった。FAIL したのは、`local destination differing only in case` の 2 件、`non-ASCII local destination`、`non-ASCII network remote name` で、どれも終了コード 0 で通った。ほかの 4 件は通った。この 4 件は、効きすぎの確認の 3 件と、変える前のブランチの検査も満たしていた規則（ネットワーク上のリモートの取り込み先の完全一致）を確認する `network destination is case-sensitive` である。
 
 実装の後のテスト: 両方の git で `pass=110 fail=0 setup-fail=0` だった。
 
@@ -775,12 +775,12 @@ Claude は、次の 8 件のテストを、ブランチの検査を変える前�
 
 Claude は、ブランチの検査を変えずに、`claude/hooks/tests/test-cc-git-branch-check.sh` に次のテストを加えた。
 
-- T1: 判定できないときの分岐のうち、テストのなかった 9 つ。8 つは、既存の `fake_unknown`（PATH の先頭の偽の git の下でブランチの検査を直接起動し、ローカルにだけあるコミットで main を進める行を渡す）で確かめる。`-` で始まる名前のリモートは、`remote.-x.url` を設定した対象のリポジトリで、テスト用の設定の git で main にコミットして確かめる。
+- T1: 判定できないときの分岐のうち、テストのなかった 9 つ。8 つは、既存の `fake_unknown`（PATH の先頭の偽の git の下でブランチの検査を直接起動し、ローカルにだけあるコミットで main を進める行を渡す）で確認する。`-` で始まる名前のリモートは、`remote.-x.url` を設定した対象のリポジトリで、テスト用の設定の git で main にコミットして確認する。
 - T2: ローカルのパスのリモートの `refs/remotes/loc/main`（ローカルにだけあるコミット）を指す symref `refs/remotes/origin/x` があっても、main をそのコミットへ進める更新がブロックされる。
 - T3: `https`・`http`・`git`・`git+ssh`・`ssh+git` の URL のリモートだけを持つリポジトリで、main へのコミットがブロックされる。スキームごとに 1 件で、ネットワークには接続しない。
 - T4: テストの冒頭の環境の分離で、`git rev-parse --local-env-vars` が出す変数と `GIT_DEFAULT_REF_FORMAT` も外す。変数の一覧は、テストする git で求める。
 
-| テストの名前 | 確かめる分岐 | 期待する結果 |
+| テストの名前 | 確認する分岐 | 期待する結果 |
 | --- | --- | --- |
 | `is-bare-repository failure` | `git rev-parse --is-bare-repository` が 3 で終わる | 判定できない |
 | `is-bare-repository output` | `git rev-parse --is-bare-repository` が `maybe` を出して 0 で終わる | 判定できない |
@@ -815,7 +815,7 @@ Claude は、ブランチの検査を変えずに、`claude/hooks/tests/test-cc-
 | T3: 一覧から `git` を外す | `network URL scheme: git` |
 | T3: 一覧から `git+ssh` を外す | `network URL scheme: git+ssh` |
 | T3: 一覧から `ssh+git` を外す | `network URL scheme: ssh+git` |
-| T3: 一覧から `ssh` を外す | T3 の 5 件ではなく、既存のテストで確かめる。60 件。`commit on main` など、`ssh://` の URL のリモートで対象のリポジトリにする否定テスト |
+| T3: 一覧から `ssh` を外す | T3 の 5 件ではなく、既存のテストで確認する。60 件。`commit on main` など、`ssh://` の URL のリモートで対象のリポジトリにする否定テスト |
 
 - `git remote` の失敗で通す改変版では、既存の否定テスト `two wildcards` も FAIL した。Claude が両方の git で実測すると、取り込み先に `*` が 2 つある fetch の refspec のリポジトリでは、`git remote` と `git remote get-url` が `fatal: invalid refspec` を出して 128 で終わった。そのため、`two wildcards` は、ブランチの検査の `*` が 2 つある取り込み先の分岐ではなく、`git remote` の失敗の分岐でブロックされている。Claude は、このテストとブランチの検査を変えていない。
 
@@ -838,14 +838,14 @@ T4 の確認: Claude は、環境変数 `GIT_DEFAULT_REF_FORMAT=reftable` と `G
 
 Claude は、次の 8 件のテストを、ブランチの検査を変える前に `claude/hooks/tests/test-cc-git-branch-check.sh` に書いた。名前の `<形>` は、`case-folded`・`shared`・`non-ASCII` の 3 つである。
 
-| テストの名前 | 確かめること | 期待する結果 |
+| テストの名前 | 確認すること | 期待する結果 |
 | --- | --- | --- |
 | `untrusted tracking only: <形>`（3 件） | 判定の変更 | 保護するブランチ |
 | `untrusted tracking only: fast-forward to origin/main (accepted overreach)` | 判定の変更による効きすぎ。ブロックされる側の期待として書く | 保護するブランチ |
 | `untrusted tracking only: create main` | `git rev-list` の `--not` の後に値がないときも、判定できること | 保護するブランチ |
 | `untrusted tracking only: <形>: commit on work branch`（3 件） | 作業ブランチへのコミットが通ること。判定の対象の行がないので、7 行目より前で通る | 通る |
 
-- ネットワーク上のリモートがあり、リモート追跡ブランチがないリポジトリで更新が通ることは、既存の `non-target repository: network remote without fetch` と `non-ASCII local destination outside target: network remote without tracking branch` で確かめる。Claude は、このテストを変えていない。
+- ネットワーク上のリモートがあり、リモート追跡ブランチがないリポジトリで更新が通ることは、既存の `non-target repository: network remote without fetch` と `non-ASCII local destination outside target: network remote without tracking branch` で確認する。Claude は、このテストを変えていない。
 
 実装の前のテスト: 両方の git で `pass=128 fail=5 setup-fail=0` だった。FAIL したのは、期待する結果が保護するブランチの 5 件で、どれも終了コード 0 で通った。`commit on work branch` の 3 件は通った。
 
@@ -879,7 +879,7 @@ Claude は、次の 8 件のテストを、ブランチの検査を変える前�
 
 作業ブランチへのコミットの 3 件のテストは、判定の対象の行がないので 7 行目より前で通り、判定の変更で変えた経路を通らない。そのため、Claude は、次の 3 件のテストを `claude/hooks/tests/test-cc-git-branch-check.sh` に加えた。名前の `<形>` は、`case-folded`・`shared`・`non-ASCII` の 3 つである。
 
-| テストの名前 | 確かめること | 期待する結果 |
+| テストの名前 | 確認すること | 期待する結果 |
 | --- | --- | --- |
 | `untrusted tracking only: <形>: rewind main to an ancestor`（3 件） | ネットワーク上のリモート追跡ブランチが 1 つもない対象のリポジトリで、main をローカルにだけあるコミットから祖先へ巻き戻す更新が通ること。9 行目の `--not` の側は、main の今の値だけである | 通る |
 
@@ -954,7 +954,7 @@ Claude は、次の 8 件のテストを、ブランチの検査を変える前�
 
 - 人間は、通常のターミナルで `git merge --no-ff --no-commit be83a64` を実行した。マージで `claude/`・`bin/`・`codex/` などのファイルが変わり、sandbox の中の git は途中で失敗するためである。
 - git は、`claude/README.md` と `claude/skills/security-plan/PITFALLS.md` の 2 つでコンフリクトを報告した。README のコンフリクトは目次の 1 か所で、PITFALLS.md のコンフリクトは、両方のブランチが文か根拠を追加した 8 項目だった。
-- Claude は、2 つのファイルの解消の結果を scratchpad で作った。人間は、Claude が控えた SHA-256 と一致することを確認してから、2 つのファイルを作業ツリーにコピーした。PITFALLS.md は 92 KB あり、Write ツールで全文を書き直すと写し間違いのおそれがあるためである。
+- Claude は、2 つのファイルの解消の結果を scratchpad で作った。人間は、Claude が控えた SHA-256 と一致することを確認してから、2 つのファイルを作業ツリーにコピーした。PITFALLS.md は 92 KB あり、Write ツールで全文を書き直すと、元と違う文を書くおそれがあるためである。
 - Claude は、コピーしたファイルの SHA-256 が控えと一致し、コンフリクトの印が残っていないことを確認してから、マージのコミットを作った。
 
 解消の方法:
@@ -999,6 +999,62 @@ PR #364 の確認:
 
 - 有効にするときの時間は、Task 2 より長いファイルがあった（`test-cc-crit.py` は 255 秒から 417 秒）。1 回ずつの実行なので、ばらつきと区別していない。
 
+<a name="task-5"></a>
+
+## Task 5 の実測
+
+2026-12-22 に、Claude（Task 5 を実装したサブエージェント）が、plan の Task 5 の Step 2・4・5 を、Claude の sandbox の中で実行した。`test-check-repo.py` と `check-repo.py` は、PATH の `python3` の 3.15.3 で動かした。`check-repo.py` の `claude-git` が起動する git は、`/opt/homebrew/bin/git` の 2.98.0 だった。
+
+Step 2（実装の前のテスト）の結果は、次のとおりである。
+
+- Claude は、`test-check-repo.py` に、plan の Step 1 の表の 10 個のテストを追加した。土台の `settings()` に `env` を追加したので、`workbook_settings()` は、`env` を置き換えずに、`env` に `WORKBOOK_INTAKE_DIR` を追加する形に変えた。
+- Claude は、実装の前の `check-repo.py` と、テストを追加した `test-check-repo.py` を、`$TMPDIR` の下の一時ディレクトリにコピーした。Claude は、そのコピーで、すべてのテストを動かした。438 個のテストのうち、追加した 10 個だけが FAIL した。FAIL は、subTest を 1 件ずつ数えると 30 件だった。どのテストも、`claude-git` のセクションがないので、期待する行の集合と一致しなかった。`*_passes` の 2 個も、`PASS claude-git` の行がないので FAIL した。
+
+Step 4（実装でのテスト）の結果は、次のとおりである。
+
+- この worktree で、`test-check-repo.py` の 438 個のテストがすべて通った。
+- `check-repo.py` は終了コード 0 で終わり、`claude-git` を含む 40 個の検査がすべて PASS した。
+- CLAUDE.md の規約の shellcheck・`actionlint`・`zizmor --offline .` は、どれも終了コード 0 で終わった。
+
+Step 5（改変版）の結果は、次のとおりである。
+
+- 改変版は、`check-repo.py` の `check_claude_git` の 1 か所を置き換えたコピーである。Claude は、改変版を `$TMPDIR` にだけ置き、隣にコピーした `test-check-repo.py` で、`claude_git` を名前に含む 10 個のテストを動かした。置き換えのないコピー（control）では、10 個のテストがすべて通った。
+- plan の Step 5 の改変版のうち、値が文字列であることの確認を除いたものだけは、どのテストも FAIL しなかった。ほかの改変版では、除いた確認を調べるテストが FAIL した。
+
+| 改変版 | FAIL したテスト |
+| --- | --- |
+| 値の比較を前方一致に変える | `test_claude_git_env_value_fails` の 2 件。末尾の `/` と末尾の空白の件 |
+| 値の比較を部分一致に変える | `test_claude_git_env_value_fails` の 4 件。末尾の `/`・先頭の `~`・前後の空白の件 |
+| 値の比較で大文字と小文字を区別しない | `test_claude_git_env_value_fails` の 1 件。大文字の件 |
+| `env` がオブジェクトであることの確認を除く | `test_claude_git_env_not_object_fails` の 2 件 |
+| 値が文字列であることの確認を除く | なし |
+| `GIT_` のキーの確認で、キーを大文字にしない | `test_claude_git_other_git_env_fails` の 2 件。`git_config_nosystem` と `git_config_system` の件 |
+| 重複の確認を除く | `test_claude_git_duplicate_key_fails` の 2 件 |
+| `hook.` の確認を除く | `test_claude_git_gitconfig_hook_fails` の 4 件 |
+| git の出力を改行で分け、最初のキーだけを見る | `test_claude_git_gitconfig_hook_fails` の 1 件。ほかのキーより後に `[hook "x"]` を置く件 |
+| git の終了コードを見ない | `test_claude_git_gitconfig_unreadable_fails` |
+
+- 値が文字列であることの確認を除いた改変版は、値を `CLAUDE_GIT_CONFIG` と `==` で比べる。`json.loads` が返す値のうち、文字列でない値（数・`null`・配列・オブジェクト）は、文字列と `==` で等しくならない。そのため、この改変版は元の判定と同じ結果になり、どのテストでも区別できない、と Claude は考えている。Claude は、型の確認を、読み手に条件を示すために残した。
+
+Claude は、plan の一覧の外の 4 個の改変版も動かした。どれでも、変えた確認を調べるテストが FAIL した。
+
+| 改変版 | FAIL したテスト |
+| --- | --- |
+| `GIT_CONFIG_SYSTEM` を除外する比較で、キーを大文字にしてから比べる | `test_claude_git_other_git_env_fails` の 1 件。`git_config_system` の件 |
+| 重複の確認を、最上位の `env` だけにする | `test_claude_git_duplicate_key_fails` の 1 件。`env` の中のキーの件 |
+| 重複の確認を、`env` の中のキーだけにする | `test_claude_git_duplicate_key_fails` の 1 件。最上位の `env` の件 |
+| `env` がないときに、`env must be an object` の文を出す | `test_claude_git_env_missing_fails` の 1 件。`env` を削除する件 |
+
+Claude は、ほかに次のことを確認した。
+
+- 実装の後、Claude は、`env.GIT_CONFIG_SYSTEM` を追加する前の `claude/settings.json` で、`check-repo.py` を動かした。`claude-git` は FAIL し、テストの `CLAUDE_GIT_ENV_ERROR` と同じ失敗の行を出した。追加した後は、`claude-git` を含む 40 個の検査がすべて PASS した。
+- Claude は、`claude/setup.sh` の警告のブロックだけを取り出し、2 つのパスを `$TMPDIR` の下の一時パスに置き換えて動かした。2 つのパスがどちらも通常のファイルのときだけ、警告が出なかった。次の 6 通りでは、`Warning:` の警告が出た。どの場合も、終了コードは 0 だった。
+  - 2 つのパスが、どちらもない。
+  - 片方のパスだけがない。これは 2 通りある。
+  - 片方のパスが、通常のファイルへの symlink である。これは 2 通りある。
+  - Claude 用の git の設定のパスが、ディレクトリである。
+- Claude は、同じブロックを、この Mac の実際の 2 つのインストール先で動かした。警告は出ず、終了コードは 0 だった。
+
 <a name="pitfall-candidates"></a>
 
 ## 落とし穴の候補
@@ -1012,7 +1068,7 @@ PR #364 の確認:
 | 2026-12-21 | D | 防げた | 設定を PR に分けて順に入れても、各端末で取り込む順序は強制されない。端末ごとに、前提のインストールを確認する検査を置く | [Codex の challenge](#codex-challenge-1) の 26 | PITFALLS.md |
 | 2026-12-21 | F | 防げた | git の全体の設定のファイルを置き換えると、XDG の設定（`~/.config/git/config`）も読まれなくなる | [Codex の challenge](#codex-challenge-1) の 19 | PITFALLS.md |
 | 2026-12-21 | B | 防げた | fetch の refspec の取り込み先は `refs/remotes/` の外も指せる。refspec でリモート追跡ブランチを判定するときは、名前空間も限る | [Codex の challenge（2 回目）](#codex-challenge-2) の F7 | PITFALLS.md |
-| 2026-12-21 | C | 防げた | ref があるかを調べる git のコマンドは、ないときと読めないときで終了コードが違う。失敗をすべてブロックにすると作成を止め、すべて「ない」とみなすと読めないときに通す | [Codex の challenge（2 回目）](#codex-challenge-2) の F2、設計書の P11 | PITFALLS.md |
+| 2026-12-21 | C | 防げた | ref があるかを調べる git のコマンドは、ないときと読めないときで終了コードが違う。失敗をすべてブロックにすると作成をブロックし、すべて「ない」とみなすと読めないときに通す | [Codex の challenge（2 回目）](#codex-challenge-2) の F2、設計書の P11 | PITFALLS.md |
 | 2026-12-21 | A | 防げた | リモートの URL は、fetch と push で別に設定できる。ネットワーク上のリモートかは、すべての URL で判定する | [Codex の challenge（2 回目）](#codex-challenge-2) の F11 | PITFALLS.md |
 | 2026-12-21 | C | 防げた | root が所有するプログラムの実行の権限は、実行ビットの有無だけでは確認できない。`/bin/bash <パス>` で起動すれば、実行ビットに頼らない | [Codex の challenge（2 回目）](#codex-challenge-2) の F14、設計書の P11 | PITFALLS.md |
 | 2026-12-21 | F | 防げた | 特定のプロセスの git にだけ設定を追加するときは、`GIT_CONFIG_GLOBAL` ではなく `GIT_CONFIG_SYSTEM` を置き換える。ファイルがなくても、`~/.gitconfig` と XDG の設定は普段どおり読まれる。ただし、普段のシステムの設定は読まれない（3 回目の F1） | [Codex の challenge（2 回目）](#codex-challenge-2) の F13・F16、設計書の P11 | PITFALLS.md |
@@ -1034,9 +1090,9 @@ PR #364 の確認:
 | 2026-12-21 | D | 一部 | 2 つのファイルを順に置き換える更新は、一式としては原子的でない。意味が変わる更新は、新しい名前のファイルを並べて置き、参照する側を最後に切り替える | [Codex の challenge（4 回目）](#codex-challenge-4) の R7 | PITFALLS.md |
 | 2026-12-21 | D | 防げた | root でコピーするファイルは、一時ファイルに書いてから名前を変える。導入の確認は、ファイルの照合だけでなく、実際の経路で 1 回動かす | [Codex の challenge（3 回目）](#codex-challenge-3) の F12・F13 | PITFALLS.md |
 | 2026-12-22 | B | 防げた | 名前で所属を判定するとき、信用する側の名前だけでなく、除く側の名前（別の所属の取り込み先など）も、ファイルシステムの畳み方（APFS の大文字・小文字と ASCII 以外の文字）で比べる | [/review の記録](#review-record) | PITFALLS.md |
-| 2026-12-22 | G | 一部 | 判定できないときにブロックする分岐は、分岐ごとに否定テストを置き、その分岐を通す改変版で失敗を確かめる | [/review の記録](#review-record) | PITFALLS.md |
-| 2026-12-22 | D | 一部 | 一時のリポジトリで git を動かす確認は、自動メンテナンスと自動の gc を止める。detach した子は、プロセスグループの終了と時間切れの扱いの外に残り、一時ディレクトリの削除と競合する | [小さい指摘の修正](#minor-fixes) の F1 | PITFALLS.md |
+| 2026-12-22 | G | 一部 | 判定できないときにブロックする分岐は、分岐ごとに否定テストを置き、その分岐を通す改変版で失敗を確認する | [/review の記録](#review-record) | PITFALLS.md |
+| 2026-12-22 | D | 一部 | 一時のリポジトリで git を動かす確認は、自動メンテナンスと自動の gc を無効にする。detach した子は、プロセスグループの終了と時間切れの扱いの外に残り、一時ディレクトリの削除と競合する | [小さい指摘の修正](#minor-fixes) の F1 | PITFALLS.md |
 | 2026-12-22 | C | 一部 | 呼び出しのたびに起動する検査の費用は、呼ぶ側の制限時間（エージェントのツールの既定の時間切れなど）と合わせて評価し、超えて途中で止まったときの扱いを書く | [/review の記録](#review-record) | PITFALLS.md |
 | 2026-12-22 | E | 一部 | root で書く手順は、書く前に書き込み先の親（symlink・書ける権限・ACL）を確認する。後の確認では root の書き込みを戻せない | [Codex の full（7 回目）](#codex-challenge-7) | PITFALLS.md |
-| 2026-12-22 | B | 一部 | 信用するものを狭める規則（曖昧な名前を除くなど）を加えるときは、除いた結果で、防御を当てるかどうかの判定（対象のリポジトリかどうかなど）まで外れて通る形がないかを確かめる。防御を当てるかどうかは、除く前の一致で判定する。否定テストの準備に、信用できる 2 つ目の入力（2 つ目のリモートなど）を置くと、この形を隠す | [対象のリポジトリの判定の変更](#review-fix-target) | PITFALLS.md |
-| 2026-12-22 | A | 一部 | 防御が見ない経路を実測で見つけて受容するときは、同じ内部の処理を通るほかの操作も同じ実測で確かめ、受容の記録に並べる。操作の名前だけを記録すると、同じ原因の別の操作が記録の外に残る | [/security-review の記録](#security-review-record) | PITFALLS.md |
+| 2026-12-22 | B | 一部 | 信用するものを狭める規則（曖昧な名前を除くなど）を加えるときは、除いた結果で、防御を当てるかどうかの判定（対象のリポジトリかどうかなど）まで外れて通る形がないかを確認する。防御を当てるかどうかは、除く前の一致で判定する。否定テストの準備に、信用できる 2 つ目の入力（2 つ目のリモートなど）を置くと、この形を隠す | [対象のリポジトリの判定の変更](#review-fix-target) | PITFALLS.md |
+| 2026-12-22 | A | 一部 | 防御が見ない経路を実測で見つけて受容するときは、同じ内部の処理を通るほかの操作も同じ実測で確認し、受容の記録に並べる。操作の名前だけを記録すると、同じ原因の別の操作が記録の外に残る | [/security-review の記録](#security-review-record) | PITFALLS.md |

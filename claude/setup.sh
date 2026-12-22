@@ -43,6 +43,15 @@ link() {
   ln -snfv "${src}" "${dest}"
 }
 
+# settings.json の env.GIT_CONFIG_SYSTEM は、Claude 用の git の設定を指す。2 つのファイルのどちらかがないと、Claude が起動する
+# git で、ブランチの検査が黙って効かないか（Claude 用の git の設定がないとき）、ref の更新がすべて失敗する（Claude 用の git の
+# 設定だけがあるとき）。リンクは止めずに、インストールの手順を案内する。
+CLAUDE_GIT_CHECK=/usr/local/libexec/claude-git/cc-git-branch-check.sh
+CLAUDE_GIT_CONFIG=/usr/local/etc/claude-git/gitconfig
+if ! { [ -f "${CLAUDE_GIT_CHECK}" ] && [ ! -L "${CLAUDE_GIT_CHECK}" ] && [ -f "${CLAUDE_GIT_CONFIG}" ] && [ ! -L "${CLAUDE_GIT_CONFIG}" ]; }; then
+  echo "Warning: ${CLAUDE_GIT_CHECK} or ${CLAUDE_GIT_CONFIG} is not installed as a regular file. Before starting Claude Code, install both as in claude-git-install of ${SCRIPT_DIR}/README.md." >&2
+fi
+
 [ -d "${CLAUDE_DIR}" ] || mkdir -p "${CLAUDE_DIR}"
 link "${SCRIPT_DIR}/settings.json" "${CLAUDE_DIR}/settings.json"
 link "${SCRIPT_DIR}/CLAUDE.md" "${CLAUDE_DIR}/CLAUDE.md"
