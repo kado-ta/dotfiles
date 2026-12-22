@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-22
 ---
 
@@ -133,6 +133,26 @@ Claude は、2026-12-22 に、指摘を直した後の差分（`a6b19e1` から 
 PR を作った後に、KAD-201 の PR が main にマージされ、`PITFALLS.md` の 2 項目が衝突した。Claude は、2026-12-22 に、main の `7d001a1` を取り込み、両方の追記を残した。1 項目の根拠は 3 つまでなので、それぞれ最も古いものを外した。
 
 KAD-201 が追加した文書の点検（`textlint/check-docs.py`）では、この PR で変えた 5 つの文書に `error` が 4 件あった。Claude は、4 件を用語集の語に直し、長い文を分けた。直した後の `error` は 0 件である。
+
+<a name="post-merge"></a>
+
+## マージの後の確認
+
+人間は、2026-12-22 に PR 371 をマージし、2 台の Mac で、plan の [Task 5](plan.md#task-5) の Step 1 と Step 2 を行った。2 台とも、インストールには main の `5cc4512`（PR 371 のマージ）のファイルを使った。この記録を書いた時点の Claude Code は 2.1.354 で、1 台目の main のチェックアウトの HEAD は `b308bcc` である。
+
+| 確認 | 1 台目の Mac | 2 台目の Mac |
+| --- | --- | --- |
+| インストールした 2 つのファイルと `5cc4512` のファイルの照合。Claude が `cmp` で比べた | 一致 | 一致 |
+| `mise run local:check` の `copy` の 2 行 | `OK` | `OK` |
+| `claude-git mode` の 7 行 | `OK` | `OK` |
+| `claude-git run /opt/homebrew/bin/git` | `OK` | `OK` |
+| `claude-git run /usr/bin/git` | `OK` | `DIFF`。Apple の git が 2.39.5 で、人間が KAD-253 で受容した 1 行である |
+
+2 台とも、`claude/README.md` の条件を満たした。2 台目では、インストールしていない Terraform の検査の 3 つのファイルの行も `DIFF` になった。人間はこの 3 行も受容しており、ブランチの検査には関係しない。
+
+D1〜D5 の動作は、`mise run local:check` では確認していない。ユーザー設定の `env.GIT_CONFIG_SYSTEM` はまだないので、Claude が起動する git の振る舞いは変わっていない。
+
+マージの後の main の CI では、`Repository checks` のジョブが上限の 5 分を超えてキャンセルされた。失敗したテストはなかった。上限を延ばす作業は、KAD-290 で扱う。
 
 <a name="pitfall-candidates"></a>
 
