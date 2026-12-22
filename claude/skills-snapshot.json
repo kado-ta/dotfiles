@@ -935,8 +935,16 @@
       "provider": "gstack",
       "user_invocable": true
     },
+    "salesforce-dev-docs": {
+      "description": "sha256:991d1a7db56788fe",
+      "dmi": false,
+      "hooks": null,
+      "override": "on",
+      "provider": "personal",
+      "user_invocable": true
+    },
     "salesforce-help": {
-      "description": "sha256:ceeb55e5c061f510",
+      "description": "sha256:a5b029325f67fe8f",
       "dmi": false,
       "hooks": null,
       "override": "on",
