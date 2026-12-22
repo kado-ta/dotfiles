@@ -469,6 +469,45 @@ t_clone_bare() {
   done
 }
 
+# mk_bare <bare のリポジトリ>: 取得元から、ネットワーク上のリモートとリモート追跡ブランチを持つ bare のリポジトリを作る。
+# main は refs/heads/main にあり、LOCAL はリモートにないコミット
+mk_bare() {
+  mk_origin && sg clone -q --bare "$ORIGIN_URL" "$1" &&
+    sg -C "$1" config --add remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*' &&
+    sg -C "$1" update-ref refs/remotes/origin/main "$BASE" && mk_local "$1"
+}
+# mk_bare_worktree <bare のリポジトリ>: mk_bare に、作業ブランチ work の worktree $D/wt を加える
+mk_bare_worktree() {
+  mk_bare "$1" && sg -C "$1" worktree add -q -b work "$D/wt" main
+}
+
+# worktree を持つ bare のリポジトリで通る操作（KAD-283）
+t_bare_worktree_pass() {
+  local name='bare with worktree'
+  newdir
+  mk_bare_worktree "$D/b.git" && advance_origin a 1 || { sf "$name: fetched main"; return; }
+  expect_pass "$name: fetched main" "$D/b.git" "refs/heads/main=$NEW" fetch -q origin main:main
+  newdir
+  mk_bare_worktree "$D/b.git" || { sf "$name: worktree add"; return; }
+  expect_pass "$name: worktree add" "$D/b.git" "refs/heads/work2=$BASE" worktree add -q -b work2 "$D/wt2" main
+  # リモート追跡ブランチがなければ、対象のリポジトリではない
+  newdir
+  mk_origin && sg clone -q --bare "$ORIGIN_URL" "$D/b.git" && sg -C "$D/b.git" worktree add -q -b work "$D/wt" main &&
+    mk_local "$D/b.git" || { sf "$name: no remote-tracking branch"; return; }
+  expect_pass "$name: no remote-tracking branch" "$D/b.git" "refs/heads/main=$LOCAL" update-ref refs/heads/main "$LOCAL"
+  # リモート追跡ブランチの取り込み先を設定していても、同じ
+  newdir
+  mk_bare_worktree "$D/b.git" && sg -C "$D/b.git" update-ref -d refs/remotes/origin/main ||
+    { sf "$name: refspec without remote-tracking branch"; return; }
+  expect_pass "$name: refspec without remote-tracking branch" "$D/b.git" "refs/heads/main=$LOCAL" \
+    update-ref refs/heads/main "$LOCAL"
+  # 最後の worktree を削除すると、git が worktrees も削除する
+  newdir
+  mk_bare_worktree "$D/b.git" && sg -C "$D/b.git" worktree remove "$D/wt" && [ ! -e "$D/b.git/worktrees" ] ||
+    { sf 'bare after worktree remove'; return; }
+  expect_pass 'bare after worktree remove' "$D/b.git" "refs/heads/main=$LOCAL" update-ref refs/heads/main "$LOCAL"
+}
+
 t_linked_worktree() {
   local name='linked worktree' w before
   newdir
@@ -658,6 +697,54 @@ t_non_ascii_deeper() {
   expect_pass "$name" "$D/w" "refs/heads/feat/日本語=$BASE" branch feat/日本語
 }
 
+# ASCII だけの要素が refs・heads・保護するブランチの名前と違えば、ASCII 以外を含む名前でも通す（KAD-283）
+t_non_ascii_tag() {
+  local name='non-ASCII tag' mode err rc
+  newdir
+  mk_neg "$D/w" || { sf "$name"; return; }
+  expect_pass "$name: create" "$D/w" "refs/tags/作業=$BASE" tag 作業
+  newdir
+  mk_neg "$D/w" && sg -C "$D/w" tag 作業 || { sf "$name: delete"; return; }
+  expect_pass "$name: delete" "$D/w" "refs/tags/作業=none" tag -d 作業
+  newdir
+  mk_neg "$D/w" && sg -C "$D/w" tag 作業 && [ -e "$D/w/.git/refs/tags/作業" ] || { sf "$name: pack-refs --all"; return; }
+  err=$(run_tg "$D/w" pack-refs --all)
+  rc=$?
+  if [ -e "$D/w/.git/refs/tags/作業" ]; then
+    ng "$name: pack-refs --all" "exit $rc, the loose ref of the tag is left"
+    show "$err"
+  else
+    judge_pass "$name: pack-refs --all" "$rc" "$err" "$D/w" "refs/tags/作業=$BASE"
+  fi
+  for mode in '--depth 1' --single-branch; do
+    newdir
+    mk_origin && sg -C "$D/seed" tag 作業 && sg -C "$D/seed" push -q "$D/origin.git" 作業 ||
+      { sf "$name: clone $mode"; continue; }
+    # shellcheck disable=SC2086 # --depth 1 を 2 つの引数に分ける
+    err=$(run_tg "$D" clone -q $mode "$ORIGIN_URL" "$D/c")
+    rc=$?
+    judge_pass "$name: clone $mode" "$rc" "$err" "$D/c" "refs/heads/main=$BASE refs/tags/作業=$BASE"
+  done
+}
+
+t_non_ascii_remote_tracking() {
+  local name='non-ASCII remote-tracking name'
+  newdir
+  mk_neg "$D/w" || { sf "$name"; return; }
+  expect_pass "$name" "$D/w" "refs/remotes/作業=$BASE" update-ref refs/remotes/作業 "$BASE"
+}
+
+# 1 つ目か 3 つ目の要素だけが違っても通す（2 つ目の要素は、上のタグとリモート追跡ブランチで確かめる）
+t_non_ascii_one_element_differs() {
+  local ref
+  newdir
+  mk_neg "$D/w" && mk_local "$D/w" || { sf 'non-ASCII name with one different element'; return; }
+  for ref in other/heads/作業 "ref${LS}/heads/work" "refs/head${LS}/work"; do
+    direct "$D/w/.git" "$Z $LOCAL $ref$NL" prepared
+    judge_direct "non-ASCII name with one different element: $ref" 0 ''
+  done
+}
+
 t_non_ascii_outside_target() {
   local name='non-ASCII name outside target'
   newdir
@@ -732,6 +819,74 @@ t_non_ascii_three_part() {
   for ref in "refs/heads/ma${LS}ter" "refs/head${LS}/master" "ref${LS}/heads/master"; do
     expect_block "non-ASCII three-part name: $ref" "$D/w" "refs/heads/master $ref" "$FIRST_UNKNOWN" \
       update-ref "$ref" "$LOCAL"
+  done
+}
+
+# ASCII の要素は、大文字と小文字を区別せずに refs・heads・保護するブランチの名前と比べる
+t_non_ascii_uppercase_elements() {
+  local ref
+  newdir
+  mk_neg "$D/w" && mk_local "$D/w" || { sf 'non-ASCII name with uppercase elements'; return; }
+  for ref in "REFS/heads/ma${LS}ter" "refs/HEADS/ma${LS}ter" "ref${LS}/heads/MASTER" \
+    "ref${LS}/heads/MAIN" "refs/head${LS}/STAGING"; do
+    direct "$D/w/.git" "$Z $LOCAL $ref$NL" prepared
+    judge_direct "non-ASCII name with uppercase elements: $ref" 1 "$MSG_UNKNOWN"
+  done
+}
+
+t_non_ascii_under_heads() {
+  local name='non-ASCII name directly under refs/heads'
+  newdir
+  mk_neg "$D/w" || { sf "$name"; return; }
+  expect_block "$name" "$D/w" refs/heads/日本語 "$FIRST_UNKNOWN" branch 日本語
+}
+
+# 名前に ASCII 以外を含むリモート追跡ブランチの行の値は、同じ更新の中で main を通す根拠にしない（KAD-283 の D5）
+t_non_ascii_same_update() {
+  local name='non-ASCII tracking value in the same update' ref
+  for ref in refs/remotes/作業 refs/remotes/origin/作業 refs/remotes/起点/main refs/remotes/origin/feat/日本語; do
+    newdir
+    mk_neg "$D/w" && sg -C "$D/w" config remote.origin.fetch '+refs/heads/*:refs/remotes/*' && mk_local "$D/w" ||
+      { sf "$name: $ref"; continue; }
+    TG_IN="start${NL}update refs/heads/main $LOCAL${NL}update $ref $LOCAL${NL}commit$NL"
+    expect_block "$name: $ref" "$D/w" "refs/heads/main $ref" "$(first_protected main)" update-ref --stdin
+    TG_IN=
+  done
+}
+
+# worktree を持つ bare のリポジトリで、main にリモートにないコミットが入る更新（KAD-283）
+t_bare_worktree_block() {
+  local name='bare with worktree' where dir b
+  for where in 'git file directory' 'bare directory' subdirectory; do
+    newdir
+    b=$D/b.git
+    mk_bare_worktree "$b" && mkdir "$D/top" && printf 'gitdir: %s\n' "$b" >"$D/top/.git" ||
+      { sf "$name: $where"; continue; }
+    case $where in
+      'git file directory') dir=$D/top ;;
+      'bare directory') dir=$b ;;
+      *) dir=$b/refs ;;
+    esac
+    expect_block "$name: $where" "$dir" refs/heads/main "$(first_protected main)" update-ref refs/heads/main "$LOCAL"
+  done
+  # 改行で終わる名前。下のディレクトリで動かすと、git は共通のディレクトリを絶対パスで返す。
+  # 改行を除いた名前の、worktrees のないディレクトリと取り違えないことも確かめる
+  newdir
+  b=$D/b.git$NL
+  mk_bare_worktree "$b" && mkdir "$D/b.git" || { sf "$name: trailing newline"; return; }
+  expect_block "$name: trailing newline" "$b/refs" refs/heads/main "$(first_protected main)" update-ref refs/heads/main "$LOCAL"
+  # worktrees は、あるかだけを見る。リンク先のない symlink・通常のファイル・空のディレクトリも、あるとみなす
+  for where in 'dangling symlink' 'regular file' 'empty directory'; do
+    newdir
+    b=$D/b.git
+    mk_bare "$b" &&
+      case $where in
+        'dangling symlink') ln -s "$D/none" "$b/worktrees" ;;
+        'regular file') : >"$b/worktrees" ;;
+        *) mkdir "$b/worktrees" ;;
+      esac || { sf "$name: $where"; continue; }
+    direct "$b" "$BASE $LOCAL refs/heads/main$NL" prepared
+    judge_direct "$name: $where" 1 "$(msg_protected main)"
   done
 }
 
@@ -1077,6 +1232,19 @@ t_fake_failures() {
   fake_unknown 'is-bare-repository failure' 'case "$1 $2" in "rev-parse --is-bare-repository") exit 3 ;; esac'
   fake_unknown 'is-bare-repository output' \
     'case "$1 $2" in "rev-parse --is-bare-repository") echo maybe; exit 0 ;; esac'
+  # bare のリポジトリで、worktrees があるかを確かめられないとき
+  local bare='case "$1 $2" in "rev-parse --is-bare-repository") echo true; exit 0 ;; "rev-parse --git-common-dir")'
+  fake_unknown 'git-common-dir failure' "$bare exit 3 ;; esac"
+  fake_unknown 'git-common-dir failure after output' "$bare echo .; exit 3 ;; esac"
+  # 番兵の x を、x という名前のディレクトリと取り違えないことも確かめる
+  fake_unknown 'git-common-dir output' "$bare /bin/mkdir -p x; exit 0 ;; esac"
+  fake_unknown 'git-common-dir not a directory' "$bare echo /nonexistent/b.git; exit 0 ;; esac"
+  fake_unknown 'git-common-dir regular file' "$bare echo /bin/sh; exit 0 ;; esac"
+  fake_unknown 'git-common-dir not searchable' "$bare /bin/mkdir -m 600 nox; echo nox; exit 0 ;; esac"
+  # ディレクトリは調べられるが、/worktrees を付けるとパスの長さの上限（1024 バイト）を超える。
+  # 「ない」ときのエラーの文がパスの途中にあっても、「ない」とみなさないことも確かめる
+  fake_unknown 'worktrees lookup failure' \
+    "$bare"' p="a: No such file or directory"; /bin/mkdir "$p"; while [ ${#p} -lt 1015 ]; do p=$p/.; done; echo "$p"; exit 0 ;; esac'
   fake_unknown 'remote list failure' 'case "$*" in remote) exit 3 ;; esac'
   # --all だけの get-url は本物の git に渡し、その後の --push の get-url だけを失敗させる
   fake_unknown 'push URL failure' 'case "$1 $2 $3" in "remote get-url --push") exit 3 ;; esac'
@@ -1173,18 +1341,27 @@ t_non_commit_object() {
 
 # 子の git の環境: どの起動にも 3 つの変数があり、git config の起動には GIT_CONFIG がない
 t_child_environment() {
-  local name='child git environment' lazy replace graft config cmd n=0 configs=0 bad=
   newdir
-  mk_neg "$D/w" && mk_local "$D/w" && printf '[x]\n\ty = 1\n' >"$D/config" && : >"$D/env.log" &&
-    mk_fake_git "$D/fake" 'printf "%s|%s|%s|%s|%s\n" "${GIT_NO_LAZY_FETCH-unset}" "${GIT_NO_REPLACE_OBJECTS-unset}" "${GIT_GRAFT_FILE-unset}" "${GIT_CONFIG-unset}" "$1" >>"$FAKE_LOG"' ||
+  mk_neg "$D/w" && mk_local "$D/w" || { sf 'child git environment'; return; }
+  child_environment 'child git environment' "$D/w/.git" ''
+  newdir
+  mk_bare_worktree "$D/b.git" || { sf 'child git environment: bare'; return; }
+  child_environment 'child git environment: bare' "$D/b.git" --git-common-dir
+}
+# child_environment <name> <git-dir> <arg>: <arg> が空でなければ、rev-parse <arg> を起動したことも確かめる
+child_environment() {
+  local name=$1 gitdir=$2 want=$3 lazy replace graft config cmd arg n=0 configs=0 seen=0 bad=
+  printf '[x]\n\ty = 1\n' >"$D/config" && : >"$D/env.log" &&
+    mk_fake_git "$D/fake" 'printf "%s|%s|%s|%s|%s|%s\n" "${GIT_NO_LAZY_FETCH-unset}" "${GIT_NO_REPLACE_OBJECTS-unset}" "${GIT_GRAFT_FILE-unset}" "${GIT_CONFIG-unset}" "$1" "${2-}" >>"$FAKE_LOG"' ||
     { sf "$name"; return; }
   FAKE_PATH=$D/fake
   export FAKE_LOG=$D/env.log GIT_CONFIG=$D/config
-  direct "$D/w/.git" "$BASE $LOCAL refs/heads/main$NL" prepared
+  direct "$gitdir" "$BASE $LOCAL refs/heads/main$NL" prepared
   unset FAKE_LOG GIT_CONFIG
   FAKE_PATH=
-  while IFS='|' read -r lazy replace graft config cmd; do
+  while IFS='|' read -r lazy replace graft config cmd arg; do
     n=$((n + 1))
+    if [ "$cmd $arg" = "rev-parse $want" ]; then seen=1; fi
     [ "$lazy|$replace|$graft" = '1|1|/dev/null/none' ] || bad="$bad $cmd:$lazy|$replace|$graft"
     if [ "$cmd" = config ]; then
       configs=$((configs + 1))
@@ -1193,10 +1370,12 @@ t_child_environment() {
   done <"$D/env.log"
   if [ "$n" = 0 ] || [ "$configs" = 0 ]; then
     ng "$name" "git was started $n time(s), git config $configs time(s)"
+  elif [ -n "$want" ] && [ "$seen" = 0 ]; then
+    ng "$name" "git rev-parse $want was not started"
   elif [ -n "$bad" ]; then
     ng "$name" "$bad"
   else
-    ok "$name"
+    judge_direct "$name" 1 "$(msg_protected main)"
   fi
 }
 
@@ -1213,6 +1392,7 @@ t_rewind
 t_create_from_tracking
 t_delete_main
 t_clone_bare
+t_bare_worktree_pass
 t_linked_worktree
 t_hookdir_hooks
 t_instead_of
@@ -1227,6 +1407,9 @@ t_get_url_exit_2
 t_no_line_to_check
 t_malformed_outside_target
 t_non_ascii_deeper
+t_non_ascii_tag
+t_non_ascii_remote_tracking
+t_non_ascii_one_element_differs
 t_non_ascii_outside_target
 t_other_local_remote
 t_non_ascii_destination_outside_target
@@ -1235,6 +1418,10 @@ t_commit_on_main
 t_master_and_staging
 t_uppercase_name
 t_non_ascii_three_part
+t_non_ascii_uppercase_elements
+t_non_ascii_under_heads
+t_non_ascii_same_update
+t_bare_worktree_block
 t_commit_main_worktree
 t_merge_no_ff
 t_pull_rebase
