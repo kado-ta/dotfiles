@@ -86,15 +86,8 @@ WRAPPER_RULE_PREFIX = "Bash(/usr/local/libexec/claude-"
 CODEX_HANDOFF = "~/.claude/skills/codex-handoff/scripts/codex-handoff"
 CODEX_HANDOFF_ARGS = ("prepare review", "prepare full", "prepare challenge", "wait", "result")
 CODEX_HANDOFF_SCRIPT = "claude/skills/codex-handoff/scripts/codex-handoff"
-# ワイルドカードの規則がスクリプトに当たるかを確かめるためのコマンド（決まった形そのもの、その外の引数、~ 以外の
-# 書き方）。決まった 5 つの規則のほかは、スクリプトにどの形で当たっても止める。
-CODEX_HANDOFF_PROBES = tuple(
-    f"{form} {args}{extra}"
-    for form in (CODEX_HANDOFF, "$HOME/.claude/skills/codex-handoff/scripts/codex-handoff",
-                 "/Users/example/.claude/skills/codex-handoff/scripts/codex-handoff")
-    for args in CODEX_HANDOFF_ARGS + ("prepare", "x")
-    for extra in ("", " --over-limit", " x")
-)
+# 普通のコマンド名（git・gh など）。* を含む Bash の allow ルールは、この形の語と空白で始まるものだけを通す。
+PLAIN_COMMAND = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
 # 完了の目印の場所。sandbox の外で動く貼ったコマンドが書き、wait が信頼するので、sandbox（denyWrite）からも
 # Edit・Write ツール（deny）からも書かせない。~ で起動したセッションでは allowWrite の "." に入るので、両方を置く。
 CODEX_HANDOFF_MARKERS = "~/Library/Caches/codex-handoff"
@@ -998,6 +991,29 @@ def check_bash_guard_hooks(root):
     return errors
 
 
+def broad_bash_allow(rule):
+    """Bash の allow ルールが、スクリプトのパスで始まるコマンドにマッチしうる形か。パスの書き方（~・$HOME・絶対パス
+    など）は列挙せず、* を含むルールは、先頭の語が普通のコマンド名のものだけを通す。"""
+    if rule == "Bash":
+        return True
+    m = re.fullmatch(r"Bash\((.*)\)", rule, re.S)
+    if not m or "*" not in m.group(1):
+        return False
+    # 末尾の :* は ` *` と同じ意味なので、git:* の先頭の語は git になる。空白がなければ、全体が先頭の語になる。
+    pattern = re.sub(r":\*\Z", " *", m.group(1))
+    return not PLAIN_COMMAND.fullmatch(pattern.split(" ", 1)[0])
+
+
+def tool_glob_hits_bash(rule):
+    """deny・ask ルールのツール名が、Bash にマッチする glob（*・B* など）か。glob の文字は * だけとみなす。"""
+    tool = rule.split("(", 1)[0]
+    if "*" not in tool:
+        return False
+    # 連続する * は 1 つと同じ意味。まとめないと、正規表現のバックトラックが急に増える。
+    parts = re.sub(r"\*+", "*", tool).split("*")
+    return re.fullmatch(".*".join(re.escape(part) for part in parts), "Bash") is not None
+
+
 def check_codex_handoff(root):
     settings = load_settings(root)
     permissions = settings.get("permissions", {})
@@ -1010,14 +1026,15 @@ def check_codex_handoff(root):
     named = sorted(rule for rule in allow if rule.startswith("Bash(") and "codex-handoff/scripts/codex-handoff" in rule)
     if named != expected:
         errors.append(f"{SETTINGS}: permissions.allow has codex-handoff rules {named}, expected {expected}")
-    # 名前を含まないワイルドカードの規則（Bash(~/*) など）も、スクリプトの任意の引数に当たる。
-    broad = sorted(rule for rule in allow
-                   if rule not in expected and any(bash_rule_matches(rule, c) for c in CODEX_HANDOFF_PROBES))
-    if broad:
-        errors.append(f"{SETTINGS}: permissions.allow rules {broad} also match the codex-handoff script")
+    # 名前を含まない allow ルール（Bash(~/*) など）も、スクリプトの任意の引数にマッチしうる。
+    # 値はユーザー名を含みうるので、公開の CI のログには添字だけを出す。
+    errors += [f"{SETTINGS}: permissions.allow[{i}] is too broad for the codex-handoff script "
+               "(start wildcard rules with a plain command name followed by a space or a trailing :*)"
+               for i, rule in enumerate(allow) if broad_bash_allow(rule)]
     # deny・ask は allow より先に評価されるので、当たると待ち受けが確認や拒否で止まる。
     for key in ("deny", "ask"):
-        hit = sorted(rule for rule in permissions.get(key, []) if any(bash_rule_matches(rule, c) for c in exact))
+        hit = sorted(rule for rule in permissions.get(key, [])
+                     if tool_glob_hits_bash(rule) or any(bash_rule_matches(rule, c) for c in exact))
         if hit:
             errors.append(f"{SETTINGS}: permissions.{key} rules {hit} match the codex-handoff forms")
     if sandbox.get("enabled") is not True:
