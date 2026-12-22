@@ -914,7 +914,7 @@ Notion の確認で気をつけること:
 
 codex-handoff は、Claude が Codex のレビューを人間に渡し、結果を読むためのスキルである。人間が貼ったコマンドの Codex は、結果を `~/Library/Caches/codex-handoff/<セッション>/<受け渡し>/` の `review.txt` と `challenge.txt` に書く。結果には、Codex が読んだファイルの内容が入りうる。
 
-codex-handoff は、このファイルを自動では削除しない。要らなくなったら、人間が、Codex の受け渡しをしていないときに、通常のターミナルで次のコマンドを順に実行する。
+codex-handoff は、このファイルを自動では削除しない。要らなくなったら、人間が、通常のターミナルで次のコマンドを順に実行する。コマンドは、すべての worktree とセッションの受け渡しを対象にし、結果を読んだかは区別しない。そのため、人間は、どの worktree でも Codex の受け渡しをしておらず、必要な結果を読み終えたときに実行する。
 
 1. 削除の対象を確認する。最後に変わってから 31 日以上たった受け渡しのディレクトリが出る。
 
@@ -922,19 +922,19 @@ codex-handoff は、このファイルを自動では削除しない。要らな
    find ~/Library/Caches/codex-handoff -mindepth 2 -maxdepth 2 -type d -mtime +30 -print
    ```
 
-2. 確認した対象を削除する。
+2. 確認した対象を削除する。受け渡しのディレクトリにある、Codex の終了コードを書いたファイル（`review` と `challenge`）も、一緒に削除される。
 
    ```sh
    find ~/Library/Caches/codex-handoff -mindepth 2 -maxdepth 2 -type d -mtime +30 -exec /bin/rm -r {} +
    ```
 
-3. 空のセッションのディレクトリを削除する。
+3. 空のセッションのディレクトリを削除する。手順 2 で空になったものだけでなく、もともと空だったものも削除される。
 
    ```sh
    find ~/Library/Caches/codex-handoff -mindepth 1 -maxdepth 1 -type d -empty -delete
    ```
 
-同じ内容は、Codex の記録（`~/.codex/sessions`）にも残る。上のコマンドは、Codex の記録を削除しない。
+同じ内容は、Codex の記録にも残る。記録の場所は `~/.codex/sessions` で、環境変数 `CODEX_HOME` を設定していれば `$CODEX_HOME/sessions` である。上のコマンドは、Codex の記録を削除しない。
 
 [目次に戻る](#toc)
 
