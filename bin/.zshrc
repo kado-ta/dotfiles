@@ -2,6 +2,7 @@
 # 環境変数
 ########################################
 export LANG=ja_JP.UTF-8
+export LC_MESSAGES=en_US.UTF-8 # git などのメッセージは英語にする
 export PATH=/usr/local/bin:/usr/sbin:$PATH
 export HOMEBREW_AUTO_UPDATE_SECS=259200 # 3日毎
 export HOMEBREW_NO_ENV_HINTS=1
