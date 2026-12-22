@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-21
 ---
 
@@ -1153,6 +1153,55 @@ Claude は、このパスを、`/review` の記録に `completed:false`・`conve
 - サブエージェントは、報告の基準（悪用できる確信が 80% を超え、深刻度が High か Medium）に達する脆弱性はないと報告した。
 - 候補は 3 件で、信頼度はどれも 10 段階の 2 以下だった。1 件は、受容したリスク（設計書の N1）の範囲である。どれも基準に達しないので、偽陽性の判定には回していない。
 - 採った指摘はないので、落とし穴の候補の表には追加していない。
+
+<a name="task-6"></a>
+
+## Task 6 の実測（両方の Mac）
+
+2026-12-22 に、PR 2（PR #384）が main にマージされた。マージのコミットは `3f4cdf2` である。人間は、両方の Mac で main のチェックアウトを `3f4cdf2` まで更新した。その後に始めた新しいセッションで、Claude と人間は、plan の [Task 6](plan.md#task-6) の Step 2 と Step 3 を行った。1 台目の Mac では 2026-12-22 に、2 台目の Mac では 2026-12-22 から 2026-12-23 にかけて行った。どちらの Mac でも、結果はすべて plan の期待する結果と一致した。2 台目の Mac の結果は、2 台目の Mac の Claude が Linear の KAD-253 に書いたものである。
+
+| 環境 | 1 台目の Mac | 2 台目の Mac |
+| --- | --- | --- |
+| Claude Code | 2.1.354 | 2.1.354 |
+| macOS | 26.7.4 | 15.7.9 |
+| `/opt/homebrew/bin/git` | 2.98.0 | 2.98.0 |
+| `/usr/bin/git` | 2.54.0 | 2.39.5。人間が受容した |
+| `~/dotfiles` の HEAD | `3f4cdf2` | `3f4cdf2` |
+| `mise run local:check` | `claude-git` の 9 行と `copy` の 2 行を含め、すべて `OK` だった | `claude-git` の 8 行と `copy` の 2 行が `OK` だった。`DIFF` は、人間が受容した `claude-git run /usr/bin/git` の行と、インストールしないと決めた claude-tf の `copy` の 3 行だけだった |
+
+[導入の手順](plan.md#rollout-steps)の 4 と違った点は、次の 2 つである。
+
+- 1 台目の Mac では、Claude が確認したときに、ほかの 23 個のセッションが一覧に残っていた。人間は、作業中なので閉じないと決めた。Claude は、残っているセッションでこの層が効いているかを確認していない。
+- 2 台目の Mac では、人間は `mise run local:check` を pull の後に実行した。pull の前に実行したかは、確認していない。確認を始めた時点で残っていた 2 つのセッションは、人間が Step 2 の 3 のテストの実行中に閉じた。
+
+Step 2 の結果は、次のとおりである。
+
+- 1（入口）: Bash のツール・Monitor のツール・サブエージェントの Bash のツールの結果は、両方の Mac で同じだった。`printenv GIT_CONFIG_SYSTEM` は `/usr/local/etc/claude-git/gitconfig` を出した。`command -v git` は `/opt/homebrew/bin/git` を、`git --version` は 2.98.0 を出した。
+- 2（ブロック）: Claude は、`$TMPDIR` に、偽の ssh で対象のリポジトリを作った。git のコマンドは、Bash のツールから起動したスクリプトの中で実行した。両方の Mac で、次の結果になった。
+  - 作業ブランチへのコミットは通った。
+  - `git update-ref refs/heads/main <ローカルにだけあるコミット>` は、終了コード 128 でブロックされた。main の値は変わらず、ブロックするときの文の 1 行目がツールの結果に出た。
+  - `GIT_CONFIG_SYSTEM=/dev/null` を付けた同じ更新は通った。そのため、ブロックしたのはこの層である。
+- 3（P8 の 7 つのテスト）: 両方の Mac で、7 つのテストがすべて終了コード 0 で終わった。テストは、セッションに届いた `GIT_CONFIG_SYSTEM` のまま、sandbox の中で 1 回ずつ実行した。件数は、両方の Mac で同じだった。
+
+| テスト | 件数 | 1 台目の Mac の時間 | 2 台目の Mac の時間 |
+| --- | --- | --- | --- |
+| `test-cc-safe-push.py` | 100 | 74 秒 | 44 秒 |
+| `test-cc-safe-pr.py` | 88 | 49 秒 | 30 秒 |
+| `test-protect-main-branch.sh` | 244 | 46 秒 | 38 秒 |
+| `test-cc-crit.py` | 249 | 244 秒 | 178 秒 |
+| `test-codex-handoff.py` | 299 | 154 秒 | 138 秒 |
+| `test-ask-shared-tree-git.sh` | 112。ほかに SKIP が 1 件ある | 11 秒 | 6 秒 |
+| `test-ask-gh-pr-write.sh` | 100 | 7 秒 | 5 秒 |
+
+Step 3 では、人間が `printenv GIT_CONFIG_SYSTEM; echo "exit=$?"` を実行した。結果は、両方の Mac で同じだった。
+
+| 入口 | 出力 | 判定 |
+| --- | --- | --- |
+| `!` | `/usr/local/etc/claude-git/gitconfig` と `exit=0` | `env` が届いた。plan は、届いても届かなくてもよいとしている |
+| 通常のターミナル | `exit=1` だけ | 期待どおり |
+| IDE の統合ターミナル | `exit=1` だけ | 期待どおり |
+
+Task 6 とは別に、Claude は、1 台目の Mac で、pull より前に始まって動き続けていた 1 つのセッションを確認した。そのセッションの Bash のツールにも、pull の後に `GIT_CONFIG_SYSTEM` が届いた。Monitor のツールとサブエージェントでは確認していない。
 
 <a name="pitfall-candidates"></a>
 
