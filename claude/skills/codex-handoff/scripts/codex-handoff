@@ -21,6 +21,7 @@ session_meta の時刻とコミット、task_complete の last_agent_message、r
 終了コード: 0 成功、1 待った実行に失敗がある、2 拒否（引数・環境・前提が足りない）、
 3 要確認（実行回数が上限を超える、またはどの回の記録かが分からない記録の組があって回数が確かでない）。
 """
+import concurrent.futures
 import json
 import os
 import posixpath
@@ -37,6 +38,8 @@ from decimal import Decimal
 from pathlib import Path
 
 LIMIT = 5
+# 記録の 1 行目の読み取りと全部読みを並列に行うスレッドの数。同時に動く zstd の数の上限でもある。
+READ_THREADS = 4
 # 回の分からない .jsonl の記録の組を、書きかけの組とみなす長さ（ナノ秒。5 分ちょうどを含む）。
 WRITING_WINDOW_NS = 300 * 10**9
 POLL_SECONDS = 2
@@ -463,12 +466,25 @@ def read_record(path):
 
 
 def first_meta(path):
-    """.jsonl の記録の 1 行目（先頭から最初の \\n まで）が session_meta で、payload がオブジェクト、payload の id が文字列なら、
-    その payload を返す。開けない・読めない・空白だけの行・UTF-8 か JSON として読めない・条件を満たさないときは None
-    （その記録は全部読む）。"""
+    """記録の 1 行目（先頭から最初の \\n まで。\\n がなければ中身の終わりまで）が session_meta で、payload がオブジェクト、
+    payload の id が文字列なら、その payload を返す。.jsonl.zst の記録は zstd -dcq の出力の 1 行目を読み、起動した zstd は、
+    返るときも例外を出すときも、終了させて終わるのを待つ。開けない・zstd を起動できない・読めない・空白だけの行・UTF-8 か
+    JSON として読めない・条件を満たさないときは None（その記録は全部読む）。"""
     try:
-        with open(path, "rb") as f:
-            line = f.readline()
+        if path.name.endswith(".zst"):
+            # 標準エラーは捨てる。PIPE にして読まないと、多く書かれたときに zstd が書き込みを待ち続け、1 行目が出ない。
+            proc = subprocess.Popen(["zstd", "-dcq", str(path)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL)
+            try:
+                line = proc.stdout.readline()
+            finally:
+                # 残りを解凍させない。zstd は子のプロセスを作らないので、プロセスのグループは作らない。
+                proc.kill()
+                proc.wait()
+                proc.stdout.close()
+        else:
+            with open(path, "rb") as f:
+                line = f.readline()
     except OSError:
         return None
     try:
@@ -551,10 +567,11 @@ def load_runs(home, toplevel, branch, now_ns=None):
     review の回には、依頼文から読んだ merge-base も付ける。依頼文がないか、食い違えば "unknown"。子のない回の依頼文は
     使わない。challenge の依頼文には作業ツリーのファイルの中身が入り、review の依頼文と同じ文にもなりうる。
 
-    全部読むのは、1 行目の meta（first_meta）がない記録（.jsonl.zst を含む）と、1 行目の meta の id がこのブランチの親か
+    全部読むのは、1 行目の meta（first_meta）がない記録と、1 行目の meta の id がこのブランチの親か
     その子の id の記録だけ。読めない行と途中まで解凍した記録は、全部読んだ記録だけで数える。1 行目の meta で選んだ記録を
     全部読めなかったときは、1 行目の meta の id で、最終メッセージも最後のエージェントのメッセージもない記録として数える。
     回の分からない記録と、zstd を起動できずに読めなかった記録は、1 つずつではなく、記録の組で数える（record_groups）。
+    記録の 1 行目の読み取りと全部読みは、READ_THREADS 本のスレッドで並列に行い、結果をパスに結び付けて、パスの順にまとめる。
     """
     if now_ns is None:
         now_ns = time.time_ns()
@@ -562,18 +579,23 @@ def load_runs(home, toplevel, branch, now_ns=None):
     notes = {"bad_lines": 0, "unknown_groups": 0, "unknown_paths": [], "in_progress": 0, "partial": 0, "no_zstd": 0}
     # 保存の途中やバックアップのファイル（.jsonl.tmp など）は読まない。
     paths = sorted([*home.glob("sessions/*/*/*/rollout-*.jsonl"), *home.glob("sessions/*/*/*/rollout-*.jsonl.zst")])
-    firsts = {path: None if path.name.endswith(".zst") else first_meta(path) for path in paths}
-    done = {path: read_record(path) for path in paths if firsts[path] is None}
-    metas = [*filter(None, firsts.values()), *(r[0]["meta"] for r in done.values() if r[0] is not None)]
-    parents = {m["id"] for m in metas if is_branch_parent(m, toplevel, branch)}
-    selected = parents | {m["id"] for m in metas if is_review_child(m) and m["parent_thread_id"] in parents}
+    # 例外で終わるときも、始めた読み取りは with の終わりで待つ（それぞれの zstd は first_meta と read_record が待つ）。
+    with concurrent.futures.ThreadPoolExecutor(max_workers=READ_THREADS) as pool:
+        firsts = dict(zip(paths, pool.map(first_meta, paths)))
+        unread = [path for path in paths if firsts[path] is None]
+        done = dict(zip(unread, pool.map(read_record, unread)))
+        metas = [*filter(None, firsts.values()), *(r[0]["meta"] for r in done.values() if r[0] is not None)]
+        parents = {m["id"] for m in metas if is_branch_parent(m, toplevel, branch)}
+        selected = parents | {m["id"] for m in metas if is_review_child(m) and m["parent_thread_id"] in parents}
+        chosen = [path for path in paths if firsts[path] is not None and firsts[path]["id"] in selected]
+        done.update(zip(chosen, pool.map(read_record, chosen)))
     # 回の分かる記録。1 行目の meta で回の分かった記録は、全部読まなくても含める。
     known = {path for path in paths if firsts[path] is not None}
     unstarted = set()
     for path in paths:
         if firsts[path] is not None and firsts[path]["id"] not in selected:
             continue
-        record, bad, partial, no_zstd = done[path] if path in done else read_record(path)
+        record, bad, partial, no_zstd = done[path]
         notes["bad_lines"] += bad
         notes["partial"] += partial
         if no_zstd:
