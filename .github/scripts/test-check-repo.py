@@ -38,7 +38,7 @@ CODEX_HANDOFF_RULES = [f"Bash({CODEX_HANDOFF} {args})"
 CODEX_HANDOFF_SCRIPT = "claude/skills/codex-handoff/scripts/codex-handoff"
 CODEX_HANDOFF_MARKERS = "~/Library/Caches/codex-handoff"
 CODEX_HANDOFF_EDIT_DENY = f"Edit({CODEX_HANDOFF_MARKERS}/**)"
-CODEX_HANDOFF_TOO_BROAD = "are too broad for the codex-handoff script"
+CODEX_HANDOFF_TOO_BROAD = "is too broad for the codex-handoff script"
 DENY_PUSH = ["Bash(git push)", "Bash(git push *)", "Bash(git -C * push *)", "Bash(git -c * push *)"]
 CRIT_DENY = ["Read(~/.cc-crit/**)", "Edit(~/.crit/**)", "Edit(~/.crit.config.json)", "Edit(~/.cc-crit/**)"]
 CRIT_DENY_READ = ["~/.cc-crit"]
@@ -1180,6 +1180,27 @@ class CheckRepoTests(unittest.TestCase):
                 self.write_settings(data)
                 self.assert_fails("FAIL codex-handoff", CODEX_HANDOFF_TOO_BROAD)
 
+    def test_codex_handoff_broad_allow_reports_index(self):
+        # ルールの値はユーザー名を含みうるので、公開の CI のログには配列の添字だけを出す。
+        data = settings()
+        data["permissions"]["allow"].append("Bash(/Users/example/*)")
+        self.write_settings(data)
+        code, out = self.check()
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"permissions.allow[{len(data['permissions']['allow']) - 1}] {CODEX_HANDOFF_TOO_BROAD}", out)
+        self.assertNotIn("/Users/example", out)
+
+    def test_broad_bash_allow_shapes(self):
+        # 関数を直接呼ぶ。改行などを含むルールは connector-mcp も失敗にし、終了コードでは区別できない。
+        broad = load_check_repo().broad_bash_allow
+        for rule, expected in (
+                ("Bash(/Users/example/tool *)", True), ("Bash($HOME/tool *)", True), ("Bash(${HOME}/tool:*)", True),
+                ("Bash(~/tool *)", True), ("Bash(. *)", True), ("Bash(_git *)", True), ("Bash(git* status)", True),
+                ("Bash( git *)", True), ("Bash(git\t*)", True), ("Bash(git\u3000*)", True), ("Bash(\n*)", True),
+                ("Bash(git:*\n)", True), ("Bash(1a_b+c *)", False), ("Bash(ls status:*:*)", False)):
+            with self.subTest(rule=rule):
+                self.assertIs(broad(rule), expected)
+
     def test_codex_handoff_plain_command_allow_passes(self):
         data = settings()
         data["permissions"]["allow"] += ["Bash(git status *)", "Bash(git:*)", "Bash(npm run *)", "Bash(docker-compose *)",
@@ -1208,6 +1229,15 @@ class CheckRepoTests(unittest.TestCase):
             with self.subTest(rule=rule, command=command):
                 self.assertEqual(matches(rule, command), expected)
 
+    def test_bash_rule_matches_other_shapes(self):
+        # ドキュメントの例にない形。* は改行にもマッチし、* のないルールは全体と照合する。
+        matches = load_check_repo().bash_rule_matches
+        for rule, command, expected in (
+                ("Bash(* wait:*)", "./tool wait x", True), ("Bash(* --version)", "node\n --version", True),
+                ("Bash(./tool wa)", "./tool wait", False)):
+            with self.subTest(rule=rule, command=command):
+                self.assertEqual(matches(rule, command), expected)
+
     def test_codex_handoff_deny_or_ask_conflict_fails(self):
         # deny・ask は allow より先に評価されるので、当たると待ち受けが確認や拒否で止まる。
         # 末尾が 1 つの " *" だけの規則は、引数のない形にも当たる（Claude Code の仕様。厳しい側に倒す）。
@@ -1218,6 +1248,16 @@ class CheckRepoTests(unittest.TestCase):
                 data["permissions"][key].append(rule)
                 self.write_settings(data)
                 self.assert_fails("FAIL codex-handoff")
+
+    def test_codex_handoff_deny_or_ask_shapes_fail(self):
+        # 括弧のない Bash と、末尾の :* のルール。allow の検査が照合をやめたので、deny・ask で確認する。
+        for key in ("deny", "ask"):
+            for rule in ("Bash", f"Bash({CODEX_HANDOFF} wait:*)", "Bash(~/* prepare:*)"):
+                with self.subTest(key=key, rule=rule):
+                    data = settings()
+                    data["permissions"][key].append(rule)
+                    self.write_settings(data)
+                    self.assert_fails("FAIL codex-handoff", f"permissions.{key} rules ['{rule}'] match")
 
     def test_codex_handoff_tool_name_globs_fail(self):
         # ツール名の glob の deny ルールと ask ルールも、決まった 5 つの allow ルールより先に評価される（KAD-143 の D6）。
@@ -1237,6 +1277,15 @@ class CheckRepoTests(unittest.TestCase):
                 data["permissions"][key] += ["Read", "mcp__*", "Web*", "BashOutput*", "[B]ash*", "B?sh*", "sh*"]
                 self.write_settings(data)
                 self.assert_passes()
+
+    def test_tool_glob_hits_bash_shapes(self):
+        # 最初の ( より前を、そのまま Bash の全体と照合する。
+        hits = load_check_repo().tool_glob_hits_bash
+        for rule, expected in (
+                ("B*(", True), ("B**a***sh", True), ("B*a", False), ("B*\t(x)", False), ("b*", False), ("B.sh*", False),
+                ("Bash", False), ("Bash(*)", False)):
+            with self.subTest(rule=rule):
+                self.assertIs(hits(rule), expected)
 
     def test_tool_glob_collapses_repeated_wildcards(self):
         # まとめないと、照合の時間が * の数とともに急に増える。

@@ -1027,10 +1027,10 @@ def check_codex_handoff(root):
     if named != expected:
         errors.append(f"{SETTINGS}: permissions.allow has codex-handoff rules {named}, expected {expected}")
     # 名前を含まない allow ルール（Bash(~/*) など）も、スクリプトの任意の引数にマッチしうる。
-    broad = sorted(rule for rule in allow if broad_bash_allow(rule))
-    if broad:
-        errors.append(f"{SETTINGS}: permissions.allow rules {broad} are too broad for the codex-handoff script "
-                      "(start wildcard rules with a plain command name)")
+    # 値はユーザー名を含みうるので、公開の CI のログには添字だけを出す。
+    errors += [f"{SETTINGS}: permissions.allow[{i}] is too broad for the codex-handoff script "
+               "(start wildcard rules with a plain command name followed by a space or a trailing :*)"
+               for i, rule in enumerate(allow) if broad_bash_allow(rule)]
     # deny・ask は allow より先に評価されるので、当たると待ち受けが確認や拒否で止まる。
     for key in ("deny", "ask"):
         hit = sorted(rule for rule in permissions.get(key, [])
