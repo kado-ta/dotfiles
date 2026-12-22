@@ -727,6 +727,106 @@ ADR 0001 は、2026-12-22 に人間が決めた 4 か所の表記だけを変え
 | `/usr/bin/python3 -I -B textlint/check-docs.py --standing` | 0 | 15 ファイルで、`error` は 0 件、`info` は 398 件だった |
 | `/usr/bin/python3 -I -B textlint/check-docs.py --diff 0535bd7064e370916287acc816b211b3010f9975 HEAD` | 0 | HEAD が `adecb6e` のときに実行した。18 ファイルで、`error` は 0 件、`info` は 601 件だった |
 
+<a name="task-9"></a>
+
+## Task 9: 案内フック
+
+- 日付: 2026-12-22。
+- 環境: macOS（Darwin 25.6.0）、`/bin/bash` 3.2.57、Command Line Tools の `python3` 3.9.6。エージェントが Claude Code の sandbox の中で実行した。
+- ブランチ: `feat/KAD-201-textlint-hook`。エージェントは、PR 1 のマージのコミット `7d001a1` から作った。
+
+<a name="task-9-red"></a>
+
+### Step 2: 仮のフックでの失敗
+
+エージェントは、テスト（`claude/hooks/tests/test-remind-textlint.sh`、41 件）を、2 つの仮のフックで実行した。どちらの仮のフックも、入力を読み切ってから終わる。
+
+| 仮のフック | 終了コード | 失敗したテスト |
+| --- | --- | --- |
+| 常に案内を出す | 1 | 32 件。「何も返さない」のテストのすべてと、起動したときに標準出力が閉じているテスト、source で読み込むテスト |
+| 何も出さない | 1 | 10 件。「案内を返す」のテストのすべてと、Python の起動の方法（P6）のテスト、起動したときに標準エラーが閉じているテスト、source で読み込むテスト |
+
+仮のフックは source のガードを持たないので、source で読み込むテストは、どちらでも失敗した。常に案内を出す仮のフックは、閉じた標準出力への `printf` の失敗を標準エラーに出したので、標準出力が閉じているテストも失敗した。
+
+<a name="task-9-tests"></a>
+
+### Step 1 と Step 4: テストとその結果
+
+エージェントは、plan の表の入力に、次の 3 種類の入力を加えた。
+
+- 兄弟のディレクトリの `README.md`（`<プロジェクト>-backup/README.md`）。plan の表の `<プロジェクト>-backup/docs/a.md` では、接頭辞を `<プロジェクト>` で照合するコピー（Step 5 の M3）を検出できない。そのコピーでも、接頭辞の後の相対パスが `backup/docs/a.md` になり、もともと案内の対象にならないためである。
+- `tool_input` が配列の入力。plan の「オブジェクトでない」の条件を確認する。
+- 起動したときに標準出力か標準エラーが閉じている場合。渡すものの「標準エラーには何も出さない」「終了コードは 0」を、閉じた出力でも保つことを確認する。フックは、`printf` の標準エラーを `/dev/null` に向ける。
+
+フックは、Python の標準出力と標準エラーも `/dev/null` に向ける。plan は Python が何も出力しないとするが、Python の起動の失敗や traceback が標準エラーに出ると、渡すものの約束を破るためである。
+
+| 実行 | 終了コード | 結果 |
+| --- | --- | --- |
+| `bash claude/hooks/tests/test-remind-textlint.sh` | 0 | 41 件がすべて成功した |
+| 3 つのファイルをステージしてから、`CLAUDE.md` の規約の shellcheck のコマンド | 0 | 指摘はなかった |
+
+<a name="task-9-mutation"></a>
+
+### Step 5: 防御を削除したコピー
+
+エージェントは、フックの防御を 1 つずつ削除したコピーを作り、それぞれでテストを実行した。どのコピーでも、1 件のテストが失敗した。plan の 7 つのコピーに、`printf` の標準エラーを `/dev/null` に向けることを削除したコピー（M8）を加えた。
+
+| コピー | 削除した防御 | 失敗したテスト |
+| --- | --- | --- |
+| M1 | `..` の要素の判定 | `nothing for the path (proj/docs/../README.md)` |
+| M2 | `.textlintrc.json` が symlink でないことの判定 | `nothing when .textlintrc.json is missing, a symlink or a directory (linkconf)` |
+| M3 | 接頭辞の照合の `/`。`<プロジェクト>` で照合する | `nothing for the path (proj-backup/README.md)` |
+| M4 | `README.md` の比較で大文字と小文字を区別すること | `nothing for the path (proj/README.MD)` |
+| M5 | Python の `-I` | `Python ignores json.py in the current directory and PYTHONPATH` |
+| M6 | Python を起動した後の読み切り | `reads a large input to the end (Python fails before reading)` |
+| M7 | Python を起動しないときの読み切り | `reads a large input to the end (no config, Python not started)` |
+| M8 | `printf` の標準エラーを `/dev/null` に向けること | `exits 0 when stdout is closed` |
+
+M6 と M7 では、書き手の `printf` の終了コードが 1 になった。
+
+<a name="task-9-commit"></a>
+
+### Step 6: 検査
+
+3 つのファイルをステージしてから `python3 -B .github/scripts/check-repo.py` を実行した。終了コードは 0 で、PASS は 39 件だった。`PASS source-guard` と `PASS hook-scripts` が出た。コミットは `814fa31` である。
+
+<a name="task-10"></a>
+
+## Task 10: 案内フックの登録と文書
+
+- エージェントは、worktree の `claude/settings.json` の PostToolUse に、案内フックの項目を追加した。`matcher` は `Edit|Write|MultiEdit` で、`timeout` は 10 である。command は `/bin/bash ~/.claude/hooks/remind-textlint.sh` である。位置は、`matcher` が `Bash` の項目と、`check-vault-note.sh` の項目の間である。`~/dotfiles` のチェックアウトの設定は変えていない。
+- エージェントは、2 つのテストの一覧に `test-remind-textlint.sh` を追加した。1 つはルートの `CLAUDE.md` の規約の、フックを変更したら実行するテストの一覧で、もう 1 つは `claude/README.md` の回帰テストのコマンドの一覧である。`claude/README.md` のフックの表には、`check-vault-note.sh` の行の前に、案内フックの行を追加した。
+- コミットは `5bd0b92` である。
+
+| 実行 | 終了コード | 結果 |
+| --- | --- | --- |
+| `test-check-vault-note.sh` を挙げる一覧の照合 | なし | `CLAUDE.md` の一覧と、`claude/README.md` のコマンドの一覧の両方に、`test-remind-textlint.sh` もある。`claude/README.md` のもう 1 か所は、Vault の点検の Seatbelt を説明する文で、テストの一覧ではない |
+| 3 つのファイルをステージしてから `python3 -B .github/scripts/check-repo.py` | 0 | PASS は 39 件だった。`PASS hook-scripts` と `PASS connector-mcp` が出た |
+| `python3 -B .github/scripts/test-check-repo.py` | 0 | 426 件がすべて成功した |
+| `/usr/bin/python3 -I -B textlint/check-docs.py claude/README.md` | 0 | `error` は 0 件だった。`info` は先頭の 20 件だけが出るので、追加した 2 か所の `info` は Task 11 の Step 1 で確認した |
+
+<a name="task-11"></a>
+
+## Task 11: PR 2 の仕上げ
+
+<a name="task-11-checks"></a>
+
+### Step 1: 検査
+
+エージェントは、HEAD が `5bd0b92` の作業ツリーで、Claude Code の sandbox の中で次のコマンドを実行した。`check-repo.py` と `test-check-repo.py` の結果は、Task 10 の表のとおりである。
+
+| 実行 | 終了コード | 結果 |
+| --- | --- | --- |
+| `CLAUDE.md` の規約の、フックを変更したら実行する 12 個のテスト | すべて 0 | どのテストも、失敗は 0 件だった。`test-check-vault-note.sh` の Seatbelt の部分（1 件）と、`test-ask-shared-tree-git.sh` の実物の `ps` を使う部分は、sandbox の中なのでスキップされた |
+| `CLAUDE.md` の規約の shellcheck のコマンド・`actionlint`・`zizmor --offline .` | 0 | 指摘はなかった |
+| `python3 -B .github/scripts/test-detect-hook-test-changes.py` | 0 | 13 件がすべて成功した |
+| `/usr/bin/python3 -I -B textlint/test-check-docs.py` | 0 | 77 件のうち、65 件が成功し、実物の 12 件をスキップした |
+| `CHECK_DOCS_REAL=1 /usr/bin/python3 -I -B textlint/test-check-docs.py` | 0 | 77 件がすべて成功した |
+| `/usr/bin/python3 -I -B textlint/check-docs.py docs/work/20261222_KAD-201_textlint-prh/test-report.md` | 0 | `error` は 0 件だった。ファイルを指定した点検は、`info` を行の順に先頭の 20 件だけ出す |
+| `/usr/bin/python3 -I -B textlint/check-docs.py --all` | 1 | 全体の計測で、`info` をすべて出した。終了コードの 1 は、ほかの文書の `error` による。テスト記録と `claude/README.md` の `error` は 0 件だった。ルートの `CLAUDE.md` は点検の対象でない。1 回目は、このセクションと Task 10 のセクションに `info` が 4 か所あったので、直した |
+
+`test-check-vault-note.sh` の Seatbelt の部分が動いたことは、Step 4 で確認する。確認には、PR の CI の macOS のジョブ（`CHECK_VAULT_NOTE_SEATBELT_REQUIRED=1`）のログを使う。
+
 <a name="pitfall-candidates"></a>
 
 ## 落とし穴の候補
