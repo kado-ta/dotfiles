@@ -623,6 +623,33 @@ ADR 0001 は、2026-12-22 に人間が決めた 4 か所の表記だけを変え
 | `/usr/bin/python3 -I -B textlint/check-docs.py --standing` | 0 | 15 ファイルで、`error` は 0 件、`info` は 398 件だった |
 | `/usr/bin/python3 -I -B textlint/check-docs.py --diff 0535bd7064e370916287acc816b211b3010f9975 HEAD` | 0 | 18 ファイルで、`error` は 0 件、`info` は 600 件だった |
 
+エージェントは、このテスト記録と PITFALLS.md をコミットした後（HEAD は `52ca55f`）に、次のとおり検査し直した。
+
+| 実行 | 終了コード | 結果 |
+| --- | --- | --- |
+| `python3 -B .github/scripts/check-repo.py` | 0 | PASS は 39 件だった。`security-plan` も PASS だった |
+| `python3 -B .github/scripts/test-check-repo.py` | 0 | 423 件が成功した。ほかの処理と並行して動いたので、1054 秒かかった |
+| `CLAUDE.md` の規約の shellcheck のコマンド・`actionlint`・`zizmor --offline .` | 0 | 指摘はなかった |
+| `/usr/bin/python3 -I -B textlint/check-docs.py docs/work/20261222_KAD-201_textlint-prh/test-report.md` | 0 | `error` は 0 件だった |
+
+- エージェントは、GitHub の main（`426e8c7`）を取得し、`git merge-tree` で衝突がないことを確認した。main の側の変更は、常設でない作業文書と `claude/` の下のファイルだけだった。
+
+<a name="task-8-security-review"></a>
+
+### Step 2: `/security-review`
+
+- 方法: エージェントは、レビューの指摘を直した後に、`/security-review` で、merge-base の `0535bd7` から HEAD の `52ca55f` までの差分を読ませた。
+- 結果: 確信度が 8 以上の指摘はなかった。誤検出を除く手順は、候補がないので行っていない。
+- 見た範囲は、次の 7 つである。
+  - CI の `Document lint` のジョブのトリガーと権限。
+  - 依存のインストール。
+  - `.gitignore` の `node_modules/`。
+  - textlint の設定の読み込み。
+  - prh の辞書の YAML。
+  - `check-repo.py` の新しい検査。
+  - 点検スクリプトのパスと出力。
+- エージェントは、CI のトリガーが `pull_request` だけであることと、権限が `contents: read` であることを、`ci.yaml` で確認した。
+
 <a name="pitfall-candidates"></a>
 
 ## 落とし穴の候補
