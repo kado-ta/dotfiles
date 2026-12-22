@@ -33,6 +33,6 @@
       "ai-tech-writing-guideline": false,
       "no-ai-colon-continuation": { "severity": "info" }
     },
-    "prh": { "severity": "error", "rulePaths": ["./textlint/prh.yml"] }
+    "prh": { "severity": "error", "rulePaths": ["./textlint/prh.yml"], "checkLink": true, "checkBlockQuote": true, "checkEmphasis": true }
   }
 }

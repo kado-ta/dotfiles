@@ -926,6 +926,14 @@ class RealTests(unittest.TestCase):
                                                              cp.stdout))
         self.assertEqual(lines, [1, 3, 5], cp.stdout)
 
+    def test_real_quote_emphasis_and_link_text_are_checked(self):
+        text = ("> 引用の中で確かめる。\n\n*強調の中で確かめる* 文である。\n\n**強い強調の中で確かめる** 文である。\n\n"
+                "[リンクの中で確かめる](https://example.com/) 文である。\n")
+        cp = self.run_check(text)
+        self.assertEqual(cp.returncode, 1, cp.stderr + cp.stdout)
+        lines = sorted(int(m.group(1)) for m in re.finditer(r"(?m)^docs/a\.md:(\d+):\d+: error prh: 確かめ", cp.stdout))
+        self.assertEqual(lines, [1, 3, 5, 7], cp.stdout)
+
     def test_real_code_is_not_checked(self):
         cp = self.run_check("インラインのコードの `確かめる` は点検しない。\n\n```text\n確かめる\n```\n")
         self.assertEqual(cp.returncode, 0, cp.stderr + cp.stdout)
