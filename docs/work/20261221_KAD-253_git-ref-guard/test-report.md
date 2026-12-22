@@ -999,6 +999,34 @@ PR #364 の確認:
 
 - 有効にするときの時間は、Task 2 より長いファイルがあった（`test-cc-crit.py` は 255 秒から 417 秒）。1 回ずつの実行なので、ばらつきと区別していない。
 
+<a name="rollout-step-2"></a>
+
+## 導入の手順の 2（両方の Mac のインストール）
+
+2026-12-22 に、PR 1（PR #365）が main にマージされた。マージのコミットは `a6b19e1` である。その後、人間は、両方の Mac の通常のターミナルで、plan の[導入の手順](plan.md#rollout-steps)の 2 を行った。人間は、`claude/README.md` の claude-git のインストールの 1〜6 の手順で、GitHub の main から取り出した `a6b19e1` のファイルをインストールした。
+
+| 確認 | 1 台目の Mac | 2 台目の Mac |
+| --- | --- | --- |
+| sudo の前の `/bin/ls -lde` | `/usr/local`・`/usr/local/libexec`・`/usr/local/etc` は、所有者が root、グループが wheel、権限が `drwxr-xr-x` で、`+` を出さなかった。claude-git の 2 つのディレクトリは、`No such file or directory` だった | 1 台目の Mac と同じ |
+| インストールのブロック | エラーを出さなかった | エラーを出さなかった |
+| main のチェックアウト | ブランチは main で、`git status --porcelain` は何も出さず、HEAD と FETCH_HEAD は `a6b19e1` だった | 下の 1 つ目の箇条 |
+| `cmp` | 何も出さなかった | 2 回とも、何も出さなかった |
+| インストールの後の `/bin/ls -lde` | 2 つのディレクトリは `0755`、2 つのファイルは `0644` で、大きさは 769 バイトと 15914 バイトだった。どれも、所有者が root、グループが wheel で、`+` を出さなかった | 1 台目の Mac と同じ |
+| `mise run local:check` | `claude-git mode` の 7 行、`claude-git run` の 2 行（`/opt/homebrew/bin/git`・`/usr/bin/git`）、`copy` の 2 行が、すべて `OK` だった | 下の 2 つ目の箇条 |
+
+- 2 台目の Mac では、人間は、1 回目の 3〜5 を、main のチェックアウトを更新する前に行った。そのときの main のチェックアウトは `49aeba9` だった。人間は、`claude/README.md` のインストールの 5 の最後の箇条に従い、pull で main のチェックアウトを `a6b19e1` まで更新した。その後、人間は、取り出しと 3〜5 をやり直した。インストールのブロックは、やり直していない。
+- 2 台目の Mac の `mise run local:check` では、`claude-git mode` の 7 行と `copy` の 2 行が `OK` だった。`claude-git run` の 2 行のうち、`/opt/homebrew/bin/git` の行も `OK` だった。`DIFF` は、`claude-git run` の `/usr/bin/git` の行と、claude-tf の `copy` の 3 行だった。2 台目の Mac の `/usr/bin/git` は 2.39.5 で、人間は、この 1 行を条件から除くと決めていた。claude-tf は、人間が 2 台目の Mac にインストールしないと決めた。タスクは `ERROR task failed` で終わった。この 4 行は、人間が決めたとおりの結果なので、条件を満たした。
+- 2 台目の Mac の結果は、2 台目の Mac の Claude が Linear の KAD-253 に書いた。
+
+両方の Mac の Homebrew の git は、2026-12-22 の 10:49 JST に、2.56.1 から 2.98.0 に更新された。1 台目の Mac の 1 回目の `mise run local:check` は、更新の前に動いた。そのため、その `claude-git run` の `/opt/homebrew/bin/git` の行は、2.56.1 での結果である。2.98.0 での結果を得るため、1 台目の Mac で次を確認した。
+
+- Claude は、`GIT=/opt/homebrew/bin/git bash claude/hooks/tests/test-cc-git-branch-check.sh` を実行した。実行した場所は、HEAD が `f3f9791` の、この worktree である。git は 2.98.0 で、結果は `pass=136 fail=0 setup-fail=0` だった。`f3f9791` と `a6b19e1` の間で、ブランチの検査・Claude 用の git の設定・そのテスト・`bin/check-local.py` は変わっていない。
+- 人間は、通常のターミナルで `mise run local:check` を実行し直した。`claude-git` の行と `copy` の 2 行は、すべて `OK` だった。
+
+2 台目の Mac の Claude は、`a6b19e1` の `test-cc-git-branch-check.sh` を 2.98.0 で実行し、136 件がすべて通った。2 台目の Mac の `mise run local:check` は、11:01 JST からの手順で、更新の後に動いた。
+
+その後、KAD-283（PR #371）がブランチの検査を変えた。マージのコミットは `5cc4512` である。人間は、両方の Mac で `5cc4512` のファイルをインストールし直し、`mise run local:check` は、インストールの 5 の条件を満たした。記録は Linear の KAD-283 にある。PR 2 のブランチは、main の `0bc475f` から切った。`5cc4512` と `0bc475f` の間で、ブランチの検査・Claude 用の git の設定・そのテスト・`bin/check-local.py` は変わっていない。
+
 <a name="task-5"></a>
 
 ## Task 5 の実測

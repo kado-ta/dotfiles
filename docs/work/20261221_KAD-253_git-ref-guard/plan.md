@@ -557,7 +557,7 @@ git add claude/README.md .claude/rules/CLAUDE_CONFIG.md claude/skills/security-p
 git commit  # docs(KAD-253): document the install steps and the design notes
 ```
 
-- [ ] **Step 7: レビューと PR**
+- [x] **Step 7: レビューと PR**
 
 リスクが高リスク（`SKILL_ROUTING.md` の定義）なので、次の順に進める: `/review --deep`（Claude は、始める前に人間に Codex のレビューを提案し、並行して動かす）→ 指摘の採否と修正 → `/security-review` → test-report に記録 → `/crit-review` のブランチの差分のレビュー → push のレビュー → `cc-safe-push` → `cc-safe-pr create` → `gh pr checks`。
 
