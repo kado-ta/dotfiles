@@ -24,6 +24,18 @@ created: 2026-12-22
 | `python3 -B .github/scripts/check-repo.py` | FAIL なし |
 | `python3 -B .github/scripts/test-check-repo.py` | 428 件 OK、367.8 秒 |
 
+<a name="task-1"></a>
+
+## Task 1: allow ルールの形
+
+テストのコマンドは `python3 -B .github/scripts/test-check-repo.py -k codex_handoff -k documented_examples` である。
+
+| 時点 | 結果 |
+| --- | --- |
+| 実装の前 | 14 件のテストのうち、`broad_allow_shapes` の 16 個の subTest と `wildcard_rule` が失敗 |
+| 実装の後 | 14 件 OK |
+| 今の `claude/settings.json` で `check-repo.py` を実行 | 終了コード 0、`PASS codex-handoff`（A1 が成立） |
+
 <a name="challenge"></a>
 
 ## plan の challenge（Codex、1 回目）

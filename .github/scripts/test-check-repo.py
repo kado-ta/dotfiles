@@ -38,6 +38,7 @@ CODEX_HANDOFF_RULES = [f"Bash({CODEX_HANDOFF} {args})"
 CODEX_HANDOFF_SCRIPT = "claude/skills/codex-handoff/scripts/codex-handoff"
 CODEX_HANDOFF_MARKERS = "~/Library/Caches/codex-handoff"
 CODEX_HANDOFF_EDIT_DENY = f"Edit({CODEX_HANDOFF_MARKERS}/**)"
+CODEX_HANDOFF_TOO_BROAD = "are too broad for the codex-handoff script"
 DENY_PUSH = ["Bash(git push)", "Bash(git push *)", "Bash(git -C * push *)", "Bash(git -c * push *)"]
 CRIT_DENY = ["Read(~/.cc-crit/**)", "Edit(~/.crit/**)", "Edit(~/.crit.config.json)", "Edit(~/.cc-crit/**)"]
 CRIT_DENY_READ = ["~/.cc-crit"]
@@ -1132,7 +1133,7 @@ class CheckRepoTests(unittest.TestCase):
         data = settings()
         data["permissions"]["allow"].append(f"Bash({CODEX_HANDOFF} *)")
         self.write_settings(data)
-        self.assert_fails("FAIL codex-handoff")
+        self.assert_fails("FAIL codex-handoff", "permissions.allow has codex-handoff rules", CODEX_HANDOFF_TOO_BROAD)
 
     def test_codex_handoff_broad_skills_rule_fails(self):
         # スキルの置き場所を指すワイルドカードの規則は、codex-handoff の名前を含まなくてもスクリプトに当たる。
@@ -1163,9 +1164,49 @@ class CheckRepoTests(unittest.TestCase):
     def test_codex_handoff_prefix_rule_needs_word_boundary(self):
         # :* は空白の区切りまでの前方一致（Claude Code の仕様）。codex-hand:* は codex-handoff に当たらない。
         data = settings()
-        data["permissions"]["allow"].append("Bash(~/.claude/skills/codex-hand:*)")
+        data["permissions"]["deny"].append("Bash(~/.claude/skills/codex-hand:*)")
         self.write_settings(data)
         self.assert_passes()
+
+    def test_codex_handoff_broad_allow_shapes_fail(self):
+        # 括弧のない Bash と、先頭の語が普通のコマンド名でない、* を含む allow ルール（KAD-143 の D1・D2）。
+        for rule in ("Bash", "Bash(*)", "Bash(ls*)", "Bash(ls:*:*)", "Bash(* --version)", "Bash(~/* --foo)",
+                     "Bash(/Users/example/*)", "Bash(${HOME}/*)", "Bash($HOME/* x)", "Bash(~/.claude/skills/other/*)",
+                     "Bash(~/.claude/skills/codex-hand:*)", "Bash( ~/* x)", "Bash(\t~/* x)", "Bash(git:* push)",
+                     "Bash(FOO=1 *)", "Bash(ｇｉｔ *)"):
+            with self.subTest(rule=rule):
+                data = settings()
+                data["permissions"]["allow"].append(rule)
+                self.write_settings(data)
+                self.assert_fails("FAIL codex-handoff", CODEX_HANDOFF_TOO_BROAD)
+
+    def test_codex_handoff_plain_command_allow_passes(self):
+        data = settings()
+        data["permissions"]["allow"] += ["Bash(git status *)", "Bash(git:*)", "Bash(npm run *)", "Bash(docker-compose *)",
+                                         "Bash(python3.12 *)", "Bash(git commit -m ' *)",
+                                         "Bash(~/.claude/skills/other/scripts/tool status)"]
+        self.write_settings(data)
+        self.assert_passes()
+
+    def test_codex_handoff_reading_rule_fails(self):
+        # スクリプトを実行しない allow ルールにも、例外を作らない（KAD-143 の D8）。
+        data = settings()
+        data["permissions"]["allow"].append(f"Bash(cat {CODEX_HANDOFF})")
+        self.write_settings(data)
+        self.assert_fails("FAIL codex-handoff", "permissions.allow has codex-handoff rules")
+
+    def test_bash_rule_matches_documented_examples(self):
+        # 公式ドキュメントの permissions のページの例（KAD-143 の F1・F2）。
+        matches = load_check_repo().bash_rule_matches
+        for rule, command, expected in (
+                ("Bash(* --version)", "node --version", True), ("Bash(* --version)", "node -v", False),
+                ("Bash(ls *)", "ls", True), ("Bash(ls *)", "ls -la", True), ("Bash(ls *)", "lsof", False),
+                ("Bash(ls:*)", "ls", True), ("Bash(ls:*)", "lsof", False), ("Bash(ls*)", "lsof", True),
+                ("Bash(* --help *)", "npm --help x", True), ("Bash(* --help *)", "npm --help", False),
+                ("Bash(git:* push)", "git push", False), ("Bash(git:* push)", "git status push", False),
+                ("Bash(git:* push)", "git:x push", True)):
+            with self.subTest(rule=rule, command=command):
+                self.assertEqual(matches(rule, command), expected)
 
     def test_codex_handoff_deny_or_ask_conflict_fails(self):
         # deny・ask は allow より先に評価されるので、当たると待ち受けが確認や拒否で止まる。
