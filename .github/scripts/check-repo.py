@@ -2238,10 +2238,15 @@ PRH_VALUE_FIRST = "'\"|>[{&*!%@`#-?"
 PRH_NON_STRING = re.compile(
     r"~|null|Null|NULL|true|True|TRUE|false|False|FALSE|y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF"
     r"|[-+]?(?:[0-9][0-9_]*(?::[0-5]?[0-9])*(?:\.[0-9_]*)?|\.[0-9_]+)(?:[eE][-+]?[0-9]+)?"
-    r"|0x[0-9a-fA-F_]+|0o[0-7_]+|0b[01_]+|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN)"
+    r"|[-+]?(?:0x[0-9a-fA-F_]+|0o[0-7_]+|0b[01_]+)|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN)"
     r"|[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}(?:[Tt ].*)?")
+PACKAGE_JSON = "textlint/package.json"
 PACKAGE_LOCK = "textlint/package-lock.json"
 NPM_REGISTRY = "https://registry.npmjs.org/"
+# npm が lock に書く形。registry のパッケージの tarball の URL と、1 つの sha512 の値（64 バイトの base64）。
+NPM_TARBALL = re.compile(r"https://registry\.npmjs\.org/(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*/-/"
+                         r"[A-Za-z0-9._-]+\.tgz")
+NPM_INTEGRITY = re.compile(r"sha512-[A-Za-z0-9+/]{86}==")
 
 
 def check_textlint_config(root):
@@ -2274,8 +2279,11 @@ def check_textlint_config(root):
                 errors.append(f"{rel}: package.json must not have a textlint key")
     if TEXTLINT_CONFIG in repo_files(root, include_deleted=True):
         errors += textlint_config_errors(root)
-    if PACKAGE_LOCK in repo_files(root):
+    if PACKAGE_LOCK in present:
         errors += package_lock_errors(root)
+    elif PACKAGE_JSON in present:
+        # npm ci は lock がないと失敗する。点検の CI を待たずに見つける。
+        errors.append(f"{PACKAGE_LOCK}: is missing ({PACKAGE_JSON} needs it for npm ci)")
     return errors
 
 
@@ -2283,6 +2291,7 @@ def package_lock_errors(root):
     """textlint の lock の各パッケージが、npm の公開のレジストリの tarball を、sha512 の integrity で指すことを確認する。
 
     npm ci は lock の resolved から取得するので、git の URL やほかのホストを指す項目を、レビューの見落としで通さない。
+    npm が書く形だけを通す。npm が書かない形（sha512- だけの integrity など）を npm がどう扱うかは、確認していない。
     """
     try:
         data = json.loads((root / PACKAGE_LOCK).read_bytes().decode("utf-8"))
@@ -2297,8 +2306,8 @@ def package_lock_errors(root):
             continue
         resolved = entry.get("resolved") if isinstance(entry, dict) else None
         integrity = entry.get("integrity") if isinstance(entry, dict) else None
-        if not (isinstance(resolved, str) and resolved.startswith(NPM_REGISTRY)
-                and isinstance(integrity, str) and integrity.startswith("sha512-")):
+        if not (isinstance(resolved, str) and NPM_TARBALL.fullmatch(resolved)
+                and isinstance(integrity, str) and NPM_INTEGRITY.fullmatch(integrity)):
             errors.append(f"{PACKAGE_LOCK}: {json.dumps(name)} is not a tarball on {NPM_REGISTRY} with a sha512 integrity")
     return errors
 
@@ -2342,8 +2351,11 @@ def glossary_terms(lines, errors):
     terms, tables = {}, 0
     fence, in_table = None, False
     for lineno, line in enumerate(lines, 1):
-        # prose_lines と同じく、開いたフェンスと同じ文字で、同じか長いフェンスだけが閉じる。
-        m = FENCE.match(line)
+        # prose_lines と同じく、開いたフェンスと同じ文字で、同じか長いフェンスだけが閉じる。CommonMark では、空白 4 つ
+        # 以上かタブで字下げした行はフェンスではない（字下げのコードブロックか、段落の続き）。フェンスとみなすと、
+        # その後の表を読まずに、表記を照合から漏らしてしまう。
+        indent = len(line) - len(line.lstrip(" "))
+        m = FENCE.match(line) if indent <= 3 and line[indent:indent + 1] in ("`", "~") else None
         if fence is not None:
             if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not m.group(2).strip():
                 fence = None
@@ -2355,8 +2367,10 @@ def glossary_terms(lines, errors):
             in_table, tables = True, tables + 1
             continue
         stripped = line.strip()
-        if stripped.startswith("|") and [cell.strip() for cell in GLOSSARY_CELL.split(stripped)[1:2]] == header[:1]:
-            # 見出しと少しだけ違う表は、表として読まずに、その表記を照合から漏らしてしまう。
+        cells = [cell.strip() for cell in GLOSSARY_CELL.split(stripped[1:] if stripped.startswith("|") else stripped)]
+        if "|" in stripped and (cells[:1] == header[:1] or "使わない表記" in cells):
+            # 見出しと少しだけ違う表は、表として読まずに、その表記を照合から漏らしてしまう。GitHub は、先頭に | のない
+            # 見出しの行も表として読む。「使わない表記」の列を持つ表は、最初の列の名前が違っても用語集の表とみなす。
             errors.append(f"{GLOSSARY}:{lineno}: the table header is not exactly {GLOSSARY_HEADER}")
             in_table = False
             continue
