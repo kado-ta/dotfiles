@@ -338,7 +338,8 @@ def install_base():
             raise CannotCheck("RUNNER_TEMP is not an absolute path")
         if is_inside_root(value):
             raise CannotCheck("RUNNER_TEMP points inside the repository")
-        return Path(os.path.normpath(value))
+        # 確認した値（symlink を解決した後の場所）を使う。normpath は .. を文字列のまま畳むので、確認と違う場所になりうる。
+        return Path(os.path.realpath(value))
     base = ROOT / "tmp"
     if lstat_or_none(base) is None:
         try:
@@ -350,7 +351,10 @@ def install_base():
     st = lstat_or_none(base)
     if st is None or not stat.S_ISDIR(st.st_mode):
         raise CannotCheck("tmp/ in the repository is not a directory (or is a symlink)")
-    cp = run_child(["git", "-C", str(ROOT), "check-ignore", "-q", "--no-index", "--", "tmp/check-docs-probe/"],
+    # tmp/ そのものを無視しているかを確認する。git は無視したディレクトリの中を読まないので、中のすべての名前
+    # （インストール先・一時ディレクトリ・npm のキャッシュ）も無視される。末尾に / を付けた tmp/ を渡すと、
+    # git は tmp/* の行（中の名前だけを無視する）にもマッチしたと答えるので、付けずに渡す。
+    cp = run_child(["git", "-C", str(ROOT), "check-ignore", "-q", "--no-index", "--", "tmp"],
                    ROOT, GIT_TIMEOUT, "git")
     if cp.returncode == 1:
         raise CannotCheck("git does not ignore tmp/ in the repository (add tmp/ to .gitignore)")
@@ -570,6 +574,9 @@ def run(argv):
 
 
 def write(stream, text):
+    if stream is None:
+        # 起動したときにその番号のファイルが閉じていると、Python は sys.stdout・sys.stderr を None にする。
+        raise OSError("the stream is closed")
     buffer = getattr(stream, "buffer", None)
     if buffer is None:
         stream.write(text)
@@ -579,28 +586,35 @@ def write(stream, text):
         buffer.flush()
 
 
+def warn(reason):
+    """点検できない理由を、1 行の見た目のとおりの文字で標準エラーに出す。出せなくても、終了コードは変えない。"""
+    try:
+        write(sys.stderr, f"check-docs: cannot check: {one_line(reason)}\n")
+    except (OSError, ValueError):
+        pass
+
+
 def main(argv):
     try:
         lines, code = run(argv)
     except CannotCheck as error:
-        write(sys.stderr, f"check-docs: cannot check: {error}\n")
+        warn(str(error))
         return 2
     except BaseException as error:  # KeyboardInterrupt を含め、traceback を出さずに 2 にする。
-        write(sys.stderr, f"check-docs: cannot check: unexpected {type(error).__name__}\n")
+        warn(f"unexpected {type(error).__name__}")
         return 2
     # 標準出力の行は、すべて作ってから最後にまとめて出す。
     try:
         write(sys.stdout, "".join(line + "\n" for line in lines))
-    except OSError as error:  # 読む側が先に終わった（BrokenPipeError）など。結果を渡せていないので 2 にする。
+    except (OSError, ValueError) as error:
+        # 読む側が先に終わった（BrokenPipeError）、起動したときに閉じていた、など。結果を渡せていないので 2 にする。
         # 終了の処理で、書き残しを同じ出力にもう一度書こうとして、警告を出さないようにする。
-        try:
-            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
-        except (OSError, ValueError):
-            pass
-        try:
-            write(sys.stderr, f"check-docs: cannot check: cannot write the report: {type(error).__name__}\n")
-        except OSError:
-            pass
+        if sys.stdout is not None:
+            try:
+                os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+            except (OSError, ValueError):
+                pass
+        warn(f"cannot write the report: {type(error).__name__}")
         return 2
     return code
 

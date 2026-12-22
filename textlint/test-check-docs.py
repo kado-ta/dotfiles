@@ -125,6 +125,7 @@ import os, sys
 with open(os.environ["FAKE_LOG"], "a", encoding="utf-8") as f:
     f.write("npm " + " ".join(sys.argv[1:]) + "\n")
 if os.environ.get("FAKE_NPM_FAIL") == "1":
+    sys.stderr.write(os.environ.get("FAKE_NPM_STDERR", ""))
     sys.exit(1)
 if sys.argv[1:2] != ["ci"] or not os.path.exists("package-lock.json"):
     sys.exit(1)
@@ -224,6 +225,16 @@ def real_install_base():
     return base
 
 
+# 偽の git。check-ignore のときだけ、終了コード 128 で失敗する。ほかは本物の git に渡す。
+FAKE_GIT_CHECK_IGNORE_FAILS = r'''#!/usr/bin/python3 -I
+import os, sys
+if "check-ignore" in sys.argv[1:]:
+    sys.stderr.write("fatal: check-ignore broke\n")
+    sys.exit(128)
+os.execv(os.environ["REAL_GIT"], ["git", *sys.argv[1:]])
+'''
+
+
 def load_module(path):
     """点検スクリプトのコピーを、モジュールとして読み込む。"""
     spec = importlib.util.spec_from_file_location("check_docs_copy", path)
@@ -278,14 +289,15 @@ class Base(unittest.TestCase):
 
     # 補助
 
-    def make_tools(self, npm=True, node=True):
-        """偽の npm・node と、本物の git だけを置いた PATH を作る。"""
+    def make_tools(self, npm=True, node=True, git=None):
+        """偽の npm・node と、本物の git（git を渡せば偽の git）だけを置いた PATH を作る。"""
         bin_dir = self.tmp / "bin"
         if bin_dir.exists():
             shutil.rmtree(bin_dir)
         bin_dir.mkdir()
-        (bin_dir / "git").symlink_to(Path(shutil.which("git")).resolve())
-        for name, text, wanted in (("npm", FAKE_NPM, npm), ("node", FAKE_NODE, node)):
+        if git is None:
+            (bin_dir / "git").symlink_to(Path(shutil.which("git")).resolve())
+        for name, text, wanted in (("npm", FAKE_NPM, npm), ("node", FAKE_NODE, node), ("git", git, git is not None)):
             if wanted:
                 (bin_dir / name).write_text(text, encoding="utf-8")
                 (bin_dir / name).chmod(0o755)
@@ -312,9 +324,10 @@ class Base(unittest.TestCase):
     def set_table(self, table):
         self.table.write_text(json.dumps(table), encoding="utf-8")
 
-    def run_check(self, *args, env=None, npm=True, node=True):
+    def run_check(self, *args, env=None, npm=True, node=True, git=None):
         full = dict(self.env)
-        full["PATH"] = self.make_tools(npm=npm, node=node)
+        full["PATH"] = self.make_tools(npm=npm, node=node, git=git)
+        full["REAL_GIT"] = str(Path(shutil.which("git")).resolve())
         full.update(env or {})
         full = {k: v for k, v in full.items() if v is not None}
         cmd = [sys.executable, "-I", "-B", str(self.root / "textlint" / "check-docs.py"), *args]
@@ -407,6 +420,25 @@ class ExitCodeTests(Base):
         self.assertIn("check-docs: cannot check: ", err)
         self.assertNotIn("Traceback", err)
         self.assertNotIn("Exception ignored", err)
+
+    def test_closed_stdout_or_stderr_exits_2(self):
+        """起動したときに標準出力か標準エラーが閉じていても、1（error あり）ではなく 2 で終わる。"""
+        self.write("docs/a.md", "a\n")
+        full = dict(self.env, PATH=self.make_tools())
+        script = str(self.root / "textlint" / "check-docs.py")
+        # 閉じた標準出力では結果を渡せない。閉じた標準エラーでは、点検できない理由を出せないまま 2 で終わる。
+        cases = {"stdout": (1, "docs/a.md"), "stderr": (2, "docs/missing.md")}
+        for name, (fd, arg) in cases.items():
+            with self.subTest(closed=name):
+                kept = subprocess.PIPE if fd == 1 else subprocess.DEVNULL
+                p = subprocess.Popen([sys.executable, "-I", "-B", script, arg], cwd=self.root, env=full,
+                                     stdout=subprocess.DEVNULL if fd == 2 else None, stderr=kept,
+                                     preexec_fn=lambda fd=fd: os.close(fd))
+                _, err = p.communicate(timeout=120)
+                self.assertEqual(p.returncode, 2, err)
+                if err is not None:
+                    self.assertIn(b"check-docs: cannot check: cannot write the report", err)
+                    self.assertNotIn(b"Traceback", err)
 
     def test_non_json_output_exits_2(self):
         self.write("docs/a.md", "a\n")
@@ -538,6 +570,15 @@ class ResultTests(Base):
         self.assert_exit(cp, 0)
         self.assertIn("docs/a.md:1:1: info r\\u0085x: a\\u001b[31mb\\u2028c\\u009bd / e", cp.stdout.splitlines())
 
+    def test_control_characters_in_rule_counts_are_escaped(self):
+        self.git("add", "-A")
+        self.commit("docs")
+        self.set_table({"messages": {"docs/a.md": [msg("r\x85x", 3, 1, 1)]}})
+        cp = self.run_check("--all")
+        self.assert_exit(cp, 0)
+        self.assertIn("rule r\\u0085x: error=0 warning=0 info=1", cp.stdout.splitlines())
+        self.assertNotIn("\x85", cp.stdout)
+
     def test_info_capped_per_file(self):
         self.set_table({"messages": {"docs/a.md": [msg("r", 3, i + 1) for i in range(25)]}})
         cp = self.run_check("docs/a.md")
@@ -596,6 +637,14 @@ class InstallTests(Base):
         self.assertFalse(self.install_dir()[0].exists())
         self.assert_exit(self.run_check("docs/a.md"), 0)
         self.assertEqual(self.npm_ci_count(), 2)
+
+    def test_control_characters_in_reasons_are_escaped(self):
+        # 最後の行は splitlines() で選ぶので、U+2028 などは行の区切りになる。行の中に残る制御文字を書き換える。
+        cp = self.run_check("docs/a.md", env={"FAKE_NPM_FAIL": "1", "FAKE_NPM_STDERR": "x\nboom\x1b[31m\x9by\x7f\n"})
+        self.assert_cannot_check(cp)
+        self.assertIn("npm ci failed with exit code 1: boom\\u001b[31m\\u009by\\u007f", cp.stderr)
+        self.assertEqual(cp.stderr.count("\n"), 1)
+        self.assertFalse(any(c in cp.stderr for c in "\x1b\x9b\x7f"))
 
     def test_install_reused_when_lock_unchanged(self):
         self.assert_exit(self.run_check("docs/a.md"), 0)
@@ -671,18 +720,33 @@ class InstallTests(Base):
         link = self.tmp / "link-to-repo-tmp"
         link.symlink_to(self.base_dir)
         cases = {
-            "relative": "rel/tmp",
-            "inside": str(self.base_dir),
-            "root": str(self.root),
-            "symlink to inside": str(link),
+            "relative": ("rel/tmp", "RUNNER_TEMP is not an absolute path"),
+            "inside": (str(self.base_dir), "RUNNER_TEMP points inside the repository"),
+            "root": (str(self.root), "RUNNER_TEMP points inside the repository"),
+            "symlink to inside": (str(link), "RUNNER_TEMP points inside the repository"),
             # 大文字と小文字を区別しないファイルシステムでは、同じディレクトリを指す。区別するなら、存在しない場所になる。
-            "case variant": str(self.base_dir).upper(),
+            # どちらでも終了コード 2 になるが、理由は違うので照合しない。
+            "case variant": (str(self.base_dir).upper(), ""),
         }
-        for name, value in cases.items():
+        for name, (value, reason) in cases.items():
             with self.subTest(case=name):
-                self.assert_cannot_check(self.run_check("docs/a.md", env={"RUNNER_TEMP": value}))
+                cp = self.run_check("docs/a.md", env={"RUNNER_TEMP": value})
+                self.assert_cannot_check(cp)
+                self.assertIn(reason, cp.stderr)
         self.assertEqual(self.log_lines("npm"), [])
         self.assertEqual(sorted(p.name for p in self.base_dir.iterdir()), [])
+
+    def test_runner_temp_is_used_as_checked(self):
+        """RUNNER_TEMP は、symlink を解決して確認した場所をそのまま使う。.. を文字列のまま畳んだ場所は使わない。"""
+        outside = self.tmp / "outside"
+        (outside / "a").mkdir(parents=True)
+        (outside / "scratch").mkdir()
+        (self.root / "link").symlink_to(outside / "a")
+        (self.root / "scratch").mkdir()
+        cp = self.run_check("docs/a.md", env={"RUNNER_TEMP": f"{self.root}/link/../scratch"})
+        self.assert_exit(cp, 0)
+        self.assertTrue(self.install_dir(outside / "scratch")[0].is_dir())
+        self.assertEqual(sorted(p.name for p in (self.root / "scratch").iterdir()), [])
 
     def test_repository_tmp_not_a_directory_exits_2(self):
         other = self.tmp / "elsewhere"
@@ -694,15 +758,24 @@ class InstallTests(Base):
                 make()
                 cp = self.run_check("docs/a.md")
                 self.assert_cannot_check(cp)
-                self.assertIn("tmp", cp.stderr)
+                self.assertIn("tmp/ in the repository is not a directory", cp.stderr)
         self.assertEqual(self.log_lines("npm"), [])
         self.assertEqual(sorted(p.name for p in other.iterdir()), [])
 
     def test_repository_tmp_not_ignored_exits_2(self):
-        self.write(".gitignore", "")
-        cp = self.run_check("docs/a.md")
+        # tmp/ そのものを無視しないとき。中の一部の名前だけを無視していても、インストール先の名前は無視されない。
+        for text in ("", "tmp/check-docs-probe/\n", "tmp/*\n!tmp/check-docs-*/\n"):
+            with self.subTest(gitignore=text):
+                self.write(".gitignore", text)
+                cp = self.run_check("docs/a.md")
+                self.assert_cannot_check(cp)
+                self.assertIn("git does not ignore tmp/ in the repository", cp.stderr)
+        self.assertEqual(self.log_lines("npm"), [])
+
+    def test_git_check_ignore_failure_exits_2(self):
+        cp = self.run_check("docs/a.md", git=FAKE_GIT_CHECK_IGNORE_FAILS)
         self.assert_cannot_check(cp)
-        self.assertIn("ignore", cp.stderr)
+        self.assertIn("git check-ignore failed: fatal: check-ignore broke", cp.stderr)
         self.assertEqual(self.log_lines("npm"), [])
 
     def test_npm_or_node_missing_exits_2(self):
@@ -724,11 +797,22 @@ class ConfigTests(Base):
                 self.assert_cannot_check(self.run_check("docs/a.md"))
 
     def test_config_not_strict_json_exits_2(self):
-        for text in ('{"rules": {}, "rules": {}}\n', '{"rules": {"a": NaN}}\n', '{"rules": {"a": -Infinity}}\n',
-                     "[]\n", '"x"\n', '{"rules": {}} // c\n', "{\n"):
-            with self.subTest(text=text):
-                self.write(".textlintrc.json", text)
-                self.assert_cannot_check(self.run_check("docs/a.md"))
+        cases = {
+            b'{"rules": {}, "rules": {}}\n': "has a duplicate key",
+            b'{"rules": {"a": NaN}}\n': "has NaN, which is not JSON",
+            b'{"rules": {"a": -Infinity}}\n': "has -Infinity, which is not JSON",
+            b"[]\n": "is not a JSON object",
+            b'"x"\n': "is not a JSON object",
+            b'{"rules": {}} // c\n': "is not UTF-8 JSON",
+            b"{\n": "is not UTF-8 JSON",
+            b'{"rules": {"\xff": true}}\n': "is not UTF-8 JSON",
+        }
+        for data, reason in cases.items():
+            with self.subTest(data=data):
+                (self.root / ".textlintrc.json").write_bytes(data)
+                cp = self.run_check("docs/a.md")
+                self.assert_cannot_check(cp)
+                self.assertIn(f".textlintrc.json {reason}", cp.stderr)
         self.assertEqual(self.log_lines("npm"), [])
 
     def test_other_textlintrc_at_root_exits_2(self):
@@ -747,11 +831,22 @@ class ConfigTests(Base):
             for name in bad:
                 with self.subTest(key=key, name=name):
                     self.write(".textlintrc.json", json.dumps({key: {name: True}}))
-                    self.assert_cannot_check(self.run_check("docs/a.md"))
-        for config in ({"plugins": ["../p"]}, {"plugins": [1]}, {"rules": 1}, {"filters": "comments"}):
+                    cp = self.run_check("docs/a.md")
+                    self.assert_cannot_check(cp)
+                    self.assertIn(f"a name in {key} is not a package name", cp.stderr)
+        # 配列で書けるのは plugins だけで、要素は文字列の名前だけ。
+        cases = [({"plugins": ["../p"]}, "a name in plugins is not a package name"),
+                 ({"plugins": [1]}, "a name in plugins is not a package name"),
+                 ({"rules": 1}, "rules has an unexpected type"),
+                 ({"rules": ["prh"]}, "rules has an unexpected type"),
+                 ({"filters": "comments"}, "filters has an unexpected type"),
+                 ({"plugins": "markdown"}, "plugins has an unexpected type")]
+        for config, reason in cases:
             with self.subTest(config=config):
                 self.write(".textlintrc.json", json.dumps(config))
-                self.assert_cannot_check(self.run_check("docs/a.md"))
+                cp = self.run_check("docs/a.md")
+                self.assert_cannot_check(cp)
+                self.assertIn(reason, cp.stderr)
         self.assertEqual(self.log_lines("npm"), [])
         good = {"rules": {"preset-ja-technical-writing": {"x": 1}, "@textlint-ja/preset-ai-writing": {}, "prh": {}},
                 "filters": {"comments": True}, "plugins": ["markdown"]}
@@ -1044,9 +1139,14 @@ class RealTests(unittest.TestCase):
         failed = sorted({e["failed"] for e in entries
                          if "failed" in e and not e["failed"].startswith((".", "/", "file:", "node:"))})
         self.assertEqual(failed, [])
-        install_prefix = str(real_install_base().resolve() / "check-docs-")
+        # 今回のインストール先だけを内側とみなす。check-docs- で始まるほかのインストール先も外側である。
+        module = load_module(self.root / "textlint" / "check-docs.py")
+        key = module.install_key((self.root / "textlint/package.json").read_bytes(),
+                                 (self.root / "textlint/package-lock.json").read_bytes())
+        install = real_install_base().resolve() / f"check-docs-{key[:16]}"
+        self.assertTrue(install.is_dir())
         outside = sorted({e["url"] for e in entries if "url" in e and not e["url"].startswith("node:")
-                          and not str(Path(url2pathname(urlparse(e["url"]).path)).resolve()).startswith(install_prefix)})
+                          and install not in Path(url2pathname(urlparse(e["url"]).path)).resolve().parents})
         self.assertEqual(outside, [])
 
     def test_real_unloadable_rule_exits_2(self):
