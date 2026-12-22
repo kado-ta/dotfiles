@@ -1,0 +1,205 @@
+---
+status: in-progress
+created: 2026-12-22
+---
+
+# textlint と prh の点検のテスト記録
+
+<a name="related"></a>
+
+## 関連
+
+- Linear: KAD-201 はこの作業である。
+- [設計書](design.md)と [plan](plan.md)。この記録の「plan の行」は、Codex が読んだ時点の plan の行番号である。
+
+<a name="plan-challenge-1"></a>
+
+## Codex の plan の challenge（1 回目）
+
+- 日付: 2026-12-22。
+- 方法: `/codex-handoff challenge`。人間が通常のターミナルで `codex exec` を実行した。このブランチの Codex の実行は 5 回の上限のうち 1 回目である。
+- 依頼: plan の不変条件（目的・全体の制約・セキュリティの確認）を満たさない設計上の欠陥を、入力・状態・順序の観点で全件挙げる。あわせて、ja-doc-reader の観点 a・b・c で plan を読む。設計書の受容するリスク R1〜R5 は除く。
+- 結果: 不変条件を満たさない欠陥が 41 件、文書の読み方の指摘が 54 件（a が 26 件、b が 10 件、c が 18 件）。Codex は、ファイルを変えていないと報告した。
+- エージェントの確認: 指摘 30 の `PITFALLS.md` の項目の数を、リポジトリで数えた。上限と同じ 50 項目だった。指摘 38 の close-out スキルの手順を、`claude/skills/close-out/SKILL.md` で確認した。
+
+<a name="plan-challenge-1-defects"></a>
+
+### 不変条件を満たさない欠陥
+
+| 番号 | 要点 | 採否 | plan の対応 |
+| --- | --- | --- | --- |
+| 1 | 点検スクリプトが使う `node`・`npm` のバージョンを確認する手順がない | 採る | 全体の制約に、点検スクリプトは PATH の `node`・`npm` を使い、バージョンを確認しないこと、CI の結果を正とすることを書いた |
+| 2 | テスト記録に書く出力が、未修正の穴・一時のパス・使わない表記を含みうる | 採る | 全体の制約に、出力をテスト記録に書くときの決まりを追加した |
+| 3 | PR の CI の結果は push の後にしか得られず、同じタスクのコミットに含められない | 採る | CI の結果は Task 12 のクローズアウトの PR で書き、確認した run の HEAD の SHA を書く |
+| 4 | Task 6 の後に変えた文書の点検がない。ルートの `CLAUDE.md` は対象の文書でない | 採る | Task 8 の push の前に差分の点検を加えた。全体の制約に、`error` を 0 件にするのは対象の文書だけと書いた |
+| 5 | Task 0 と Task 1 で `--before` の日付が違いうる。設計の C2・C4 の確認がない | 採る | Task 1 は Task 0 と同じ日付を使う。Task 0 に項目 h・i を追加した |
+| 6 | P3 の実機の確認が、PR 2 のマージの後になる | 一部を採る | 実機の確認を前に移すことは採らない。マージの前に登録すると、sandbox から書ける worktree のスクリプトが sandbox の外で動くためである。理由の文を直した |
+| 7 | 改行を含む名前で出力の行が分かれる。`SKIPPED` の順序が決まらない | 採る | 制御文字を含む対象の文書は終了コード 2 にした。行の順序を決めた |
+| 8 | 実装の前の失敗は、判定が動いたことを示さない | 採る | 否定テストのセクションに、判定は防御を削除したコピーで確認することを書いた |
+| 9 | symlink の文書と FIFO の扱いが決まらない | 採る | 分類は引数の相対パスで行い、対象の文書が通常のファイルでなければ終了コード 2 にした |
+| 10 | `.textlintignore` のディレクトリの名前を、Python と textlint が違う形で読みうる | 採る | ディレクトリの名前に使える文字を限った |
+| 11 | `package.json` だけを変えても、前のインストール先を使う | 採る | インストール先の名前を、`package.json` と lock ファイルの SHA-256 で決める |
+| 12 | 完了の印のないインストール先を、2 つのセッションが削除し合う | 採る | 削除せずに終了コード 2 にした。完了の印は rename の前に書くので、通常はこの状態にならない |
+| 13 | 一時の場所の環境変数が、相対パスかリポジトリの中を指しうる | 採る | 絶対パスでリポジトリの外でなければ、終了コード 2 にした |
+| 14 | 追跡しているが作業ツリーにないファイルの扱いが決まらない | 採る | 一覧から除く |
+| 15 | textlint がファイルの引数を glob として読みうる | 採る | glob の特殊文字を含む対象の文書は終了コード 2 にした |
+| 16 | 結果の欠けと重複を、パスの有無だけでは見つけられない | 採る | 結果のパスの集合が、渡したファイルの集合と一致することを求めた |
+| 17 | prh が `error` でない重大度で指摘しても、自己確認が成り立つ | 一部を採る | 自己確認で、prh の指摘の重大度が `error` であることを確認する。Task 5 で `error` にしたルールの確認は採らない。設定の変更は常設の文書をすべて点検し、PR のレビューで見るためである |
+| 18 | 用語集から自己確認の表記を除くと、すべての点検が終了コード 2 になる | 採る | 終了コード 2 の理由に、自己確認の表記と直す場所を出す |
+| 19 | base の側で名前を変えると、差分の点検の名前がマージの結果と合わない | 採る | 差分の点検は、2 つのコミットのツリーを直接比べる。CI は `HEAD^1` と `HEAD` を渡す |
+| 20 | `.gitattributes` の変更が、文書の中身を変えうる | 採る | 名前が `.gitattributes` のファイルの変更も、常設の文書をすべて点検する理由にした |
+| 21 | 用語集のセルの `\|`、辞書の値の `#`、CR の扱いが決まらない | 採る | 検査の決まりに書いた |
+| 22 | 最上位の `package.json` を、`textlint` のキーがなければ許す | 採る | 最上位の `package.json` があれば失敗にした |
+| 23 | `.textlintrc.json` がない、symlink である、JSON でない、を見つけない | 採る | 通常のファイルで、JSON のオブジェクトとして読めることを求めた |
+| 24 | 用語集から除いた表記が、辞書の同じ項目に残っても通る | 採らない | 点検が弱くなる向きではなく、指摘が多く出る向きに倒れる。PR のレビューで見る |
+| 25 | 用語集のコードブロックと、辞書の複数行の値を、実際の項目と読みうる | 採る | 用語集のコードブロックを読まない。辞書は決めた行の形だけを許す |
+| 26 | ADR 0001 に、承認した 4 か所のほかの `error` が出たときの扱いがない | 採る | 人間に聞く |
+| 27 | 直した後に点検をやり直す条件がない | 採る | 案内の文と `CLAUDE.md` の文を、`error` がなくなるまで実行し直す形にした |
+| 28 | `Document lint` を必須にすると、文書を変えない PR も外部のサービスに依存する | 一部を採る | H3 の判断の材料に書いた。ジョブの分け方は変えない |
+| 29 | レビューで直した後に、検査を実行し直す段階がない | 採る | Task 8 に、push のレビューの前の再実行を加えた |
+| 30 | `PITFALLS.md` は上限の 50 項目で、1 行を追記すると `security-plan` の検査が失敗する | 採る | 同じ種類の項目にまとめるか、まとめられなければ人間に聞く |
+| 31 | source のガードの位置を、ファイルの先頭と読みうる | 採る | シバンとコメントの後に置くと書いた |
+| 32 | 案内フックの Python の選び方が、環境に左右される | 採らない | 既存の `check-vault-note.sh` と同じ選び方である。その環境は人間とユーザー設定が決め、sandbox の中からは変えられない |
+| 33 | 絶対パスを `/` で分けると、先頭が空の要素になる | 採る | 先頭の `/` を除いてから分けると書いた |
+| 34 | 起動できないときとタイムアウトのときの終了コードと、標準エラーの扱いが決まらない | 採る | 契約を、スクリプトが最後まで動いたときに限り、標準エラーも空にした |
+| 35 | 大きな入力のテストが、読み切りの防御を削除したコピーで失敗しない | 採る | Python を起動しない場合の大きな入力を加えた |
+| 36 | 新しいシェルスクリプトを、ステージの前の shellcheck が検査しない | 採る | 先にステージする |
+| 37 | Seatbelt の部分のテストを、どこで実行するかが決まらない | 採る | sandbox の中ですべて実行し、Seatbelt の部分は PR の CI の macOS のジョブで確認する |
+| 38 | close-out スキルは、main のチェックアウトのセッションでは終了する | 採る | Task 12 を、H2 の後に `claude -w` で始めたセッションで行う。P4 もそこで実測する |
+| 39 | `git switch -c` が途中で失敗しても、終了コード 0 で終わりうる | 採る | H1 で、終了コードによらず出力を確認する。直す手順を書いた |
+| 40 | 子プロセスに制限時間がない | 採る | npm・textlint・git に制限時間を設け、超えたら終了コード 2 にした |
+| 41 | 必須のチェックにした後、PR 1 の revert の PR が、そのチェックを待ち続ける | 採る | 戻す順序に、必須のチェックから外す手順を書いた |
+
+<a name="plan-challenge-1-reading"></a>
+
+### 文書の読み方の指摘
+
+- 欠陥と同じ内容の指摘は、欠陥の番号の対応に含めた: A2（1）、A3（34）、A4（2）、A5（12）、A9（7）、A12（9）、A13（10）、A14（12）、A15（16）、A16（19）、A17（21・25）、A21（26）、A22（27）、A23（37）、A24（33）、A25（38）、B3（14）、B6（38）、C2（22）、C3（34）、C4（3）、C5（4）、C6（12）、C8（7・A10）、C9（12）、C10（16・19）、C12（24）、C13（26）、C14（33）、C15（35）、C16（38）、C17（41）。
+- 採って plan を直した指摘: A1（`--before` の日付の決め方）、A6（Task 0 の観測の扱い）、A7（前提の判定）、A8（preset のソースとの違いの扱い）、A10（`summary` の数え方）、A11（テストの表のパスと、実物のテストの設定）、A18（活用の例の決め方）、A19（用語集と辞書の両方がないときの意味）、A20（誤検出の判定と、人間の判断を待つ範囲）、A26（「必須にする」の 2 つの意味）、B7（最上位とプロジェクトのディレクトリの表記）、B10（再計測）、C1（対象がないときの自己確認）、C7（A6・A7 と同じ）、C11（効きすぎの確認の文）、C18（D10 のメッセージの扱い）。
+- 採らなかった指摘:
+  - B1・B4・B5: スキルとラッパーの名前である。plan を実行するエージェントは、スキルと `CLAUDE.md` から意味を知る。
+  - B2: 既存の検査の名前である。実装するエージェントは `check-repo.py` を読む。
+  - B8: 「落とし穴の候補」の表は、security-plan のセクション 6 が列を決めている。
+  - B9: 承認した設計書が、Task 0 の作業を「前提の実測」と呼んでいる。
+
+<a name="task-0"></a>
+
+## Task 0: 前提の実測
+
+- 日付: 2026-12-22。
+- 環境: macOS（Darwin 25.6.0）、Node 26.15.1、npm 11.21.3。エージェントが Claude Code の sandbox の中で実行した。
+- `BEFORE`: 2026-12-08。Step 1 を実行した日の UTC の日付は 2026-12-22 で、`BEFORE` はその 14 日前である。Task 1 も同じ値を使う。
+
+<a name="task-0-install"></a>
+
+### Step 1: インストール
+
+エージェントは、`$TMPDIR/kad201-probe/p` に plan の Task 1 の `package.json` と同じ依存を書き、`npm install --ignore-scripts --before=2026-12-08 --cache "$TMPDIR/kad201-npm-cache"` を実行した。終了コードは 0 だった。`npm ls --depth=0` の出力は次のとおりである。
+
+```text
+├── @textlint-ja/textlint-rule-preset-ai-writing@1.7.2
+├── textlint-filter-rule-comments@1.3.0
+├── textlint-rule-preset-ja-technical-writing@12.1.0
+├── textlint-rule-prh@6.1.1
+└── textlint@16.1.4
+```
+
+間接の依存のうち、設定の読み込みに使うものは、`@textlint/config-loader` 16.1.4 と `rc-config-loader` 4.2.0 だった。技術文書の preset 12.1.0 の `lib/textlint-rule-preset-ja-technical-writing.js` は、23 個のルールを持ち、`rulesConfig` のオプションの値は plan の Task 1 の JSON と一致した。`no-mix-dearu-desumasu` の `preferInBody` は、preset では `ですます` で、plan は設計の 3 の 3 のとおり `である` にする。
+
+<a name="task-0-p1"></a>
+
+### Step 2: P1（a〜i）
+
+実測の方法: エージェントは、`$TMPDIR/kad201-probe/w` の下に項目ごとのディレクトリを作り、plan の Task 1 の `.textlintrc.json` と同じ設定、小さな prh の辞書、小さな Markdown を置いた。textlint は、そのディレクトリをカレントディレクトリにして、`node <インストール先>/node_modules/textlint/bin/textlint.js --config .textlintrc.json --rules-base-directory <インストール先>/node_modules --format json <文書>` で起動した。
+
+| 項目 | 結果 | 判定 |
+| --- | --- | --- |
+| a | 感嘆符で終わる文に、`severity` が 3 の指摘が 1 件だけ出て、終了コードは 0 だった | 成り立つ |
+| b | `max-kanji-continuous-len` を選んだ。ルールの既定値は 5（`lib/textlint-rule-max-kanji-continuous-len.js` の `defaultOptions`）、preset の値は 6 である。漢字が 6 字続く文は、`{"severity": "info", "max": 6}` では指摘されず、`{"severity": "info"}` だけでは指摘された | 成り立つ。preset の値ではなく、ルールの既定値が使われる |
+| c | 前後に空行を置いた無効化のコメントの中の行には prh の指摘が出ず、範囲の外の 2 行には出た | 成り立つ |
+| c（観測） | 前後に空行がないときも、無効化のコメントの中の行には prh の指摘が出なかった | 観測 |
+| d | カレントディレクトリに `node_modules` がない状態で、技術文書の preset・AI の文の preset・prh の指摘が出た。filter は、c で無効化のコメントが効いたことで、読み込まれたことを確認した | 成り立つ |
+| e | `claude/skills/x/**` の 1 行を持つファイルを `--ignore-path` に渡し、`claude/skills/x/a.md` と `docs/b.md` を引数にした。JSON には `docs/b.md` だけが出た | 成り立つ |
+| f | インラインのコードとコードブロックの中の使わない表記に、指摘が出ず、終了コードは 0 だった | 成り立つ |
+| g | `ruleId` は、prh が `prh`、技術文書の preset が `ja-technical-writing/<ルール>`、AI の文の preset が `@textlint-ja/ai-writing/<ルール>` だった。技術文書の preset の接頭辞は、設定のキーの `preset-ja-technical-writing` と違う | 観測 |
+| h | 下の「h の根拠」のとおり、設計の 8 の 1 の記述と一致した | 成り立つ |
+| i | 否定の後読み `/(?<!ア)ンプル/` は、「ア」の後の「ンプル」を指摘しなかった。`/github/i` は `Github` と `GITHUB` を指摘した。不要なエスケープ `/\-/` では、textlint が終了コード 1 で終わり、標準出力は空で、標準エラーに正規表現の誤りが出た。点検スクリプトは、JSON として読めないことで終了コード 2 にできる | 成り立つ |
+
+i の不要なエスケープの標準エラーの先頭は次のとおりである。メッセージの `/gmu` は、prh が `g`・`m`・`u` のフラグを付けたことを示す（設計の C4）。
+
+```text
+Unexpected error during file processing: SyntaxError: Error while loading rule 'prh': Invalid regular expression: /\-/gmu: Invalid escape
+```
+
+h の根拠: textlint の `lib/src/cli.js` の 114 行目は、`--config` の値を `configFilePath` として渡す。`@textlint/config-loader` の `lib/src/config-loader.js` の 111〜117 行目は、それを `rc-config-loader` の `rcFile` の `configFileName` に渡し、`package.json` の `textlint` のキーも探すように指定する。`rc-config-loader` の `lib/rc-config-loader.js` の `findConfig`（116〜166 行目）は、ディレクトリごとに、`configFileName` に `.cjs`・`.js`・`.json`・`.yaml`・`.yml` を付けた名前を探し、次に `configFileName` そのもの、次に `package.json` の `textlint` のキーを探し、なければ親のディレクトリに上がる。拡張子の順は、16〜22 行目の `defaultLoaderByExt` のキーの順と、52 行目で最後に加える空の拡張子で決まる。
+
+JSON の出力の形（観測）: 出力は、ファイルごとの項目の配列で、各項目は `filePath` と `messages` を持つ。`filePath` は絶対パスで、カレントディレクトリの symlink を解決したパスだった。カレントディレクトリを `$TMPDIR` の下のパスで指定しても、`filePath` は `/private/tmp/` で始まった。`messages` の各項目は、`ruleId`・`severity`・`line`・`column`・`message` を持つ。
+
+<a name="task-0-p2"></a>
+
+### Step 3: P2
+
+| 実測 | 終了コード | 標準出力 | 標準エラー |
+| --- | --- | --- | --- |
+| (1) `specs` の `to` が誤った辞書 | 1 | 空 | `Error while loading rule 'prh': ウェブ spec failed.` で始まる行と、スタックトレース |
+| (2) `--rules-base-directory` にルールのないディレクトリ | 1 | JSON でない文。先頭は `== No rules found, textlint hasn’t done anything ==` | 空 |
+
+どちらも終了コードは 1 で、0 と 1 のどちらでもない値ではなかった。どちらも標準出力を JSON として読めないので、点検スクリプトは終了コード 2 にできる。設計の 5 の 7 も、ルールを読み込めないときの textlint の終了コードを 1 と書いている。
+
+<a name="task-0-docs"></a>
+
+### Step 4: P3〜P6
+
+claude-code-guide のサブエージェントが、2026-12-22 に、公式ドキュメントの hooks のページ（`https://code.claude.com/docs/en/hooks`）を読んだ。引用は、サブエージェントが取得した本文からのものである。
+
+- P3: Hook input and output の JSON output のセクションと、その中の Add context for Claude のセクションに書かれている。`hookSpecificOutput` は、`hookEventName` にイベントの名前を入れることを求める（"It requires a `hookEventName` field set to the event name."）。`additionalContext` の文字列は、Claude の文脈に渡る（"The `additionalContext` field passes a string from your hook into Claude's context window."）。終了コード 0 のフックの標準エラーは、Claude に見えない。文字列が 10,000 文字を超えると、ファイルに保存され、プレビューに置き換えられる。
+- P4: Configuration の Reference scripts by path のセクションに書かれている。`CLAUDE_PROJECT_DIR` は、セッションを始めたディレクトリで、`--worktree` で始めたときは worktree である（"the directory the session started in, which is the worktree when you start with the `--worktree` flag."）。セッションの途中で worktree に入っても変わらない。`cd` の後のディレクトリは、入力の JSON の `cwd` が表す。
+- P5: Configuration の Hook locations のセクションに書かれている。設定ファイルのフックは、サブエージェントの中でも動き、サブエージェントのツールの呼び出しでも `PostToolUse` などのフックが起動する（"Hooks from settings files, managed policy settings, and plugins also run inside subagents."）。
+- P3 の文が届くこと、P4、P5 は、plan の Task 12 で、人間が `claude -w` で始めた worktree のセッションで実測する。
+- P6 は、plan の Task 9 のテストで確認する。
+
+<a name="task-0-self-check"></a>
+
+### 自己確認の文と ruleId
+
+エージェントは、g の結果から、自己確認に使うルールを次の 3 つに決めた。
+
+- prh: `prh`。
+- 技術文書の preset: `ja-technical-writing/no-exclamation-question-mark`。
+- AI の文の preset: `@textlint-ja/ai-writing/no-ai-hype-expressions`。
+
+自己確認の文の候補は次のとおりである。エージェントは、plan の Task 3 の例の `確認する` の項目だけの辞書でこの文を点検し、1 行目に prh の `severity` 2 の指摘、3 行目に `no-exclamation-question-mark`、5 行目に `no-ai-hype-expressions` の指摘が出て、9 行目には指摘が出ないことを確認した。
+
+```markdown
+1 行目は、手順を確かめる文である。
+
+3 行目は、感嘆符で終わる文である!
+
+5 行目は、革命的な機能を説明する文である。
+
+<!-- textlint-disable prh -->
+
+9 行目は、無効化の中で手順を確かめる文である。
+
+<!-- textlint-enable prh -->
+```
+
+<a name="task-0-result"></a>
+
+### Step 5: 判定
+
+Task 0 で確認した前提（P1、P2、P3〜P5 の公式ドキュメントの記述）は成り立った。P4 の、`cd` しても変わらないことは、公式ドキュメントが `cd` について直接は書いていない。エージェントは、`CLAUDE_PROJECT_DIR` を「セッションを始めたディレクトリ」と定義する文から、成り立つと判定した。
+
+<a name="pitfall-candidates"></a>
+
+## 落とし穴の候補
+
+| 記録日 | 分類 | plan で防げたか | 一般化した 1 行 | 根拠 | 戻し先 |
+| --- | --- | --- | --- | --- | --- |
+| 2026-12-22 | B | 防げた | 名前で選ぶ判定は、外部のツールがその名前を glob・別の書式・リンクの先として読むかを確認し、読み方が分かれる名前を拒否する | [欠陥](#plan-challenge-1-defects)の 9・10・15・21・25 | Task 8 で判断する |
+| 2026-12-22 | C | 防げた | 子プロセスの結果は、制限時間と、結果の集合と渡した集合の一致で判定する | 欠陥の 16・40 | Task 8 で判断する |
+| 2026-12-22 | D | 防げた | 共有の場所の不完全な状態は、別のプロセスが作り直している途中でありうるので、削除せずに処理を中断する | 欠陥の 12 | Task 8 で判断する |
+| 2026-12-22 | D | 防げた | 差分の名前は、点検する中身と同じ 2 つのツリーを比べて得る | 欠陥の 19 | Task 8 で判断する |
+| 2026-12-22 | F | 防げた | plan の手順が使う既存の検査とスキルの前提（項目の上限、起動の場所）を、手順ごとに照合する | 欠陥の 30・38 | Task 8 で判断する |
+| 2026-12-22 | G | 防げた | 防御を削除したコピーのテストには、その防御だけが働く入力を含める | 欠陥の 8・35 | Task 8 で判断する |
+| 2026-12-22 | H | 防げた | 全体の制約の文と、検査の条件を 1 つずつ照合する | 欠陥の 22・31 | Task 8 で判断する |
