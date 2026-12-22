@@ -118,7 +118,7 @@ rules:
 
   - expected: ブロックする
     pattern:
-      - /(?<!受け|突き|歯)止め/
+      - /(?<!受け|突き|食い|引き|差し|呼び|歯)止め/
     prh: 用語集の「ブロックする」の行
     specs:
       - from: 止める
@@ -145,10 +145,18 @@ rules:
         to: 突き止める
       - from: 歯止め
         to: 歯止め
+      - from: 食い止める
+        to: 食い止める
+      - from: 引き止める
+        to: 引き止める
+      - from: 差し止める
+        to: 差し止める
+      - from: 呼び止める
+        to: 呼び止める
 
   - expected: マッチする
     pattern:
-      - /(?<!見)当た(?:[らるれろっ]|り(?!前))/
+      - /(?<!\p{Script=Han}|差し|突き|行き|八つ)当た(?:[らるれろっ]|り(?!前))/
     prh: 用語集の「マッチする」の行。条件・基準・区分が対象に含む意味なら、用語集の「該当する」の行
     specs:
       - from: 当たる
@@ -173,10 +181,22 @@ rules:
         to: 見当たらない
       - from: 当たり前
         to: 当たり前
+      - from: 1 日当たり
+        to: 1 日当たり
+      - from: 1 件当たり
+        to: 1 件当たり
+      - from: 差し当たり
+        to: 差し当たり
+      - from: 突き当たり
+        to: 突き当たり
+      - from: 行き当たる
+        to: 行き当たる
+      - from: 八つ当たり
+        to: 八つ当たり
 
   - expected: 照合する
     pattern:
-      - /照ら[さしすせそ]/
+      - /照ら(?:[さすせそ]|し(?!出))/
       - /突き合わ[さしすせそ]/
     prh: 用語集の「照合する」の行
     specs:
@@ -234,6 +254,8 @@ rules:
         to: 照合するた
       - from: 突き合わせ
         to: 照合する
+      - from: 照らし出す
+        to: 照らし出す
 
   - expected: 権限のルール
     pattern:
@@ -253,11 +275,13 @@ rules:
 
   - expected: sandbox の中
     pattern:
-      - /sandbox ?内/
+      - /sandbox ?内(?!容)/
     prh: 用語集の「sandbox の中」の行
     specs:
       - from: sandbox 内
         to: sandbox の中
+      - from: sandbox 内容
+        to: sandbox 内容
 
   - expected: 通常のターミナル
     pattern:
@@ -273,7 +297,7 @@ rules:
 
   - expected: 接続する
     pattern:
-      - /つな(?:が(?=な|せ)|[ぎぐご]|げ(?=ば|。)|い[でだ])/
+      - /つな(?:が(?=な|せ)|ぎ(?!目)|[ぐご]|げ(?=ば)|げ(?![\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}ー])|い[でだ])/
     prh: 用語集の「接続する」の行
     specs:
       - from: つなぐ
@@ -288,6 +312,10 @@ rules:
         to: 接続するば
       - from: つなげ。
         to: 接続する。
+      - from: つなげ、
+        to: 接続する、
+      - from: 「つなげ」
+        to: 「接続する」
       - from: つなごう
         to: 接続するう
       - from: つないで
@@ -324,6 +352,10 @@ rules:
         to: 2 つないこと
       - from: 1 つなら
         to: 1 つなら
+      - from: つなぎ目
+        to: つなぎ目
+      - from: つなげ方
+        to: つなげ方
 
   - expected: 読み取り専用トークン
     pattern:
@@ -335,11 +367,13 @@ rules:
 
   - expected: ユーザー設定
     pattern:
-      - /user ?設定/
+      - /(?<![A-Za-z])user ?設定/
     prh: 用語集の「ユーザー設定」の行
     specs:
       - from: user 設定
         to: ユーザー設定
+      - from: superuser 設定
+        to: superuser 設定
 
   - expected: 作業ツリー
     pattern:
@@ -367,7 +401,7 @@ rules:
 
   - expected: ツリー
     pattern:
-      - /(?<!\p{Script=Han})木(?!\p{Script=Han})/
+      - /(?<!\p{Script=Han})木(?!\p{Script=Han}|こり)/
     prh: 用語集の「ツリー」の行
     specs:
       - from: 木
@@ -378,10 +412,12 @@ rules:
         to: 樹木
       - from: 木曜日
         to: 木曜日
+      - from: 木こり
+        to: 木こり
 
   - expected: コピー
     pattern:
-      - /(?<!書き)写[さしすせそ]/
+      - /(?<!\p{Script=Han}|書き)写[さしすせそ]/
     prh: 用語集の「コピー」の行
     specs:
       - from: 写し
@@ -404,10 +440,14 @@ rules:
         to: コピーた
       - from: 書き写す
         to: 書き写す
+      - from: 描写する
+        to: 描写する
+      - from: 複写した
+        to: 複写した
 
   - expected: 追加する
     pattern:
-      - /(?<![補不満])足[さしすせそ]/
+      - /(?<!\p{Script=Han}|買い)足[さしすせそ]/
     prh: 用語集の「追加する」の行
     specs:
       - from: 足す
@@ -470,10 +510,14 @@ rules:
         to: 不足している
       - from: 満足して
         to: 満足して
+      - from: 発足して
+        to: 発足して
+      - from: 買い足す
+        to: 買い足す
 
   - expected: 削除する
     pattern:
-      - /(?<!取り|打ち|解)消[さしすせそ]/
+      - /(?<!\p{Script=Han}|取り|打ち|かき)消[さしすせそ]/
     prh: 用語集の「削除する」の行
     specs:
       - from: 消す
@@ -502,10 +546,14 @@ rules:
         to: 打ち消す
       - from: 解消した
         to: 解消した
+      - from: 抹消する
+        to: 抹消する
+      - from: かき消す
+        to: かき消す
 
   - expected: 記載する
     pattern:
-      - /(?<![記掲])載せ/
+      - /(?<!\p{Script=Han})載せ/
     prh: 用語集の「記載する」の行
     specs:
       - from: 載せる
@@ -530,6 +578,8 @@ rules:
         to: 記載せず
       - from: 掲載せず
         to: 掲載せず
+      - from: 搭載せず
+        to: 搭載せず
 
   - expected: テンプレート
     pattern:
@@ -559,7 +609,7 @@ rules:
 
   - expected: 受容する
     pattern:
-      - /受け入れ(?!条件)/
+      - /受け入れ(?!条件|テスト)/
       - /許容(?:す[るれべ]|し|せ[ずよ]|さ[れせ]|でき)/
     prh: 用語集の「受容する」の行
     specs:
@@ -605,5 +655,7 @@ rules:
         to: 受容するる
       - from: 受け入れ条件
         to: 受け入れ条件
+      - from: 受け入れテスト
+        to: 受け入れテスト
       - from: 許容の範囲
         to: 許容の範囲

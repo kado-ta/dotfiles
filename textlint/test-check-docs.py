@@ -76,7 +76,17 @@ EXCLUDED_WORDS = [
     "補足して", "不足している", "満足して", "見当たらない", "当たり前", "受け止める", "突き止める", "歯止め",
     "打ち消す", "解消した", "書き写す", "つなげる", "つなげて", "2 つないこと", "1 つなら", "部分木", "樹木", "木曜日",
     "検証の結果", "許容の範囲", "記載せず", "掲載せず",
+    # 使わない表記の漢字が、前の漢字と 1 つの語になるもの。
+    "描写する", "複写した", "発足して", "抹消する", "搭載せず", "1 日当たり", "1 件当たり",
+    # 使わない表記の動詞が、前の動詞の連用形と 1 つの語になるもの、後ろの語と 1 つの語になるもの。
+    "食い止める", "引き止める", "差し止める", "呼び止める", "差し当たり", "突き当たり", "行き当たる", "八つ当たり",
+    "照らし出す", "買い足す", "かき消す", "受け入れテスト", "つなぎ目", "つなげ方", "木こり",
+    # 英語の語の一部と、後ろの漢字と 1 つの語になるもの。
+    "superuser 設定", "sandbox 内容",
 ]
+
+# 「つなげ」（つなぐの命令形）は、句点のほかに、読点・かぎ括弧・段落の終わりが続いても見つける。
+TSUNAGE_IMPERATIVE = "つなげ、次に進む。\n\n「つなげ」と書く。\n\n手順をつなげ\n"
 
 
 def glossary_terms(text):
@@ -908,6 +918,13 @@ class RealTests(unittest.TestCase):
         for word, found in self.prh_messages_by_line(EXCLUDED_WORDS).items():
             with self.subTest(word=word):
                 self.assertEqual(found, [])
+
+    def test_real_tsunage_imperative_is_found(self):
+        cp = self.run_check(TSUNAGE_IMPERATIVE)
+        self.assertEqual(cp.returncode, 1, cp.stderr + cp.stdout)
+        lines = sorted(int(m.group(1)) for m in re.finditer(r"(?m)^docs/a\.md:(\d+):\d+: error prh: つなげ => 接続する / ",
+                                                             cp.stdout))
+        self.assertEqual(lines, [1, 3, 5], cp.stdout)
 
     def test_real_code_is_not_checked(self):
         cp = self.run_check("インラインのコードの `確かめる` は点検しない。\n\n```text\n確かめる\n```\n")
