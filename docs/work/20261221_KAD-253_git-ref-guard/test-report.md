@@ -944,6 +944,61 @@ Claude は、次の 8 件のテストを、ブランチの検査を変える前�
 - 誤検知の確認では、確信度を 2/10 とし、この PR が弱くした経路ではないと判定した。1 つ目の層も、この PR の前からこの経路をブロックしていないためである。
 - 人間は 2026-12-22 に、この経路を、設計書の[受容するリスク](design.md#accepted-risks)の「この層で扱わない ref の更新の経路」と同じ種類として受容すると決めた。詳細は Linear の KAD-253 にある。
 
+<a name="merge-main"></a>
+
+## main の取り込み
+
+2026-12-22 に、PR #365 が main とコンフリクトしたので、人間と Claude は main（`be83a64`）を作業ブランチに取り込んだ。マージのコミットは `2acca05` である。
+
+取り込みの手順:
+
+- 人間は、通常のターミナルで `git merge --no-ff --no-commit be83a64` を実行した。マージで `claude/`・`bin/`・`codex/` などのファイルが変わり、sandbox の中の git は途中で失敗するためである。
+- git は、`claude/README.md` と `claude/skills/security-plan/PITFALLS.md` の 2 つでコンフリクトを報告した。README のコンフリクトは目次の 1 か所で、PITFALLS.md のコンフリクトは、両方のブランチが文か根拠を追加した 8 項目だった。
+- Claude は、2 つのファイルの解消の結果を scratchpad で作った。人間は、Claude が控えた SHA-256 と一致することを確認してから、2 つのファイルを作業ツリーにコピーした。PITFALLS.md は 92 KB あり、Write ツールで全文を書き直すと写し間違いのおそれがあるためである。
+- Claude は、コピーしたファイルの SHA-256 が控えと一致し、コンフリクトの印が残っていないことを確認してから、マージのコミットを作った。
+
+解消の方法:
+
+- README: Claude は、両方のブランチの行を残した。
+- PITFALLS.md: Claude は、両方のブランチの文をすべて残した。根拠は、security-plan のセクション 6 の規則（1 項目 3 つまで、超えたら古いものを削除する）に従い、作業ディレクトリの日付が新しい 3 つを残した。同じ日付の根拠は、項目の中で先に書かれていたものを古いとみなした。
+- この規則で、2 つの項目から KAD-93 の根拠が外れた。外れた根拠の項目の文は残る。人間は 2026-12-22 に、この扱いのままにすると決めた。
+
+PR #364 の確認:
+
+- 人間は、PR #364（KAD-271）の内容も考慮して解消するよう指示した。PR #364 は、その時点でマージされていなかった。
+- Claude は、PR #364 を作業ブランチに取り込まず、PR #364 と両立するかを確認すると解釈した。PR #364 は codex-handoff のスクリプトとテストと KAD-271 の作業文書だけを変え、PR #365 と同じファイルを変えていなかったためである。
+- Claude は、PR #364 の版（`81ae5cb`）の `test-codex-handoff.py` を、この層を有効にしないときと有効にするときで 1 回ずつ実行した。どちらも 288 件が通った（154 秒と 147 秒）。
+- `2acca05` と PR #364 のブランチの `git merge-tree --write-tree` は、終了コード 0 だった。
+- その後、PR #364 は main にマージされた（`87bc006`）。main の codex-handoff のスクリプトとテストは、Claude が確認した版と同じだった。
+- main は、その後 `49aeba9` まで進んだ（PR #366・PR #367）。人間は、取り込まずに push すると決めた。`2acca05` と `49aeba9` の `git merge-tree --write-tree` は、終了コード 0 だった。
+
+取り込みの後の検査:
+
+2026-12-22 に、Claude が sandbox の中で、HEAD `2acca05` で実行した。git は Homebrew の 2.56.1、`/usr/bin/python3` は 3.9.6 である。
+
+| 検査 | 結果 |
+| --- | --- |
+| `test-cc-git-branch-check.sh`（Homebrew の 2.56.1） | pass=136 fail=0 setup-fail=0 |
+| `test-cc-git-branch-check.sh`（`/usr/bin/git`、Apple の 2.54.0） | pass=136 fail=0 setup-fail=0 |
+| `bin/test-check-local.py` | 78 件が通った |
+| `check-repo.py` | 終了コード 0、PASS 37 |
+| `test-check-repo.py` | 399 件が通った |
+| shellcheck・actionlint・zizmor | 終了コード 0。zizmor の指摘は 0 件 |
+
+設計書の [P8](design.md#p8) の 7 つのテストを、[Task 2 の実測](#task-2)と同じ 2 つの条件で 1 回ずつ実行した。有効にするときのテスト用の設定は、Task 2 と同じく、`claude/bin/cc-git.gitconfig` のコピーで、ブランチの検査のパスだけをこの worktree のブランチの検査に置き換えた。置き換えたパスは、ファイルに 1 回だけ出た。どのファイルも、終了コードは両方 0 で、件数の違いはなかった。件数が Task 2 と違うのは、取り込んだ main がテストを追加したためである。
+
+| テストのファイル | 件数 | 時間（有効にしない） | 時間（有効にする） |
+| --- | --- | --- | --- |
+| `test-cc-safe-push.py` | 100 | 28 秒 | 78 秒 |
+| `test-cc-safe-pr.py` | 88 | 25 秒 | 48 秒 |
+| `test-protect-main-branch.sh` | 244 | 45 秒 | 47 秒 |
+| `test-cc-crit.py` | 249 | 199 秒 | 417 秒 |
+| `test-codex-handoff.py` | 273 | 142 秒 | 225 秒 |
+| `test-ask-shared-tree-git.sh` | 112 | 11 秒 | 12 秒 |
+| `test-ask-gh-pr-write.sh` | 100 | 7 秒 | 7 秒 |
+
+- 有効にするときの時間は、Task 2 より長いファイルがあった（`test-cc-crit.py` は 255 秒から 417 秒）。1 回ずつの実行なので、ばらつきと区別していない。
+
 <a name="pitfall-candidates"></a>
 
 ## 落とし穴の候補
