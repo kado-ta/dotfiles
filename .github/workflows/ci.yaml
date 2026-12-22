@@ -19,7 +19,8 @@ jobs:
     name: Repository checks
     # ubuntu-slim（1 CPU）は、PR #174 の run で 236 秒と 465 秒と速さが揺れ、上限に近づいたので使わない。
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # 成功した run でも 184〜300 秒と揺れ、上限が 5 分のときは、超えて打ち切られることがあった（KAD-290）。
+    timeout-minutes: 10
     env:
       SHELLCHECK_VERSION: v0.12.0
       SHELLCHECK_SHA256: 28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754

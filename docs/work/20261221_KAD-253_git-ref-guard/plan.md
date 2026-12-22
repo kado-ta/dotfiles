@@ -105,7 +105,7 @@ Claude が決めたこと（人間は 2026-12-21 の plan の承認で確認し�
 - 登録: `hook.claude-protected-branches.event = reference-transaction`、`hook.claude-protected-branches.command = /bin/bash -p /usr/local/libexec/claude-git/cc-git-branch-check.sh`、`hook.claude-protected-branches.enabled = true`。
 - Claude 用の git の設定は、`[credential]` の `helper = osxkeychain`（Q3）、登録の順に書き、include を持たない。もう 1 台の Mac の値も同じだった（[Task 0 の実測](test-report.md#task-0)）。
 - 保護するブランチは `refs/heads/main`・`refs/heads/master`・`refs/heads/staging` で、ASCII の大文字と小文字を区別せずに比べる。
-- ブランチの検査が起動してよい git のコマンドは、`rev-parse --is-bare-repository`・`remote`・`remote get-url`・`config --get-all`・`for-each-ref`・`show-ref`・`rev-list` だけである（C6）。どれにも `GIT_NO_LAZY_FETCH=1`・`GIT_NO_REPLACE_OBJECTS=1`・`GIT_GRAFT_FILE=/dev/null/none` を設定し、`git config` には `GIT_CONFIG` を外して渡す（C7）。リポジトリの設定の値は比べるだけにし、`eval` しない。起動した git の標準エラーは `/dev/null` に捨てる。git の出力はパイプでつながずに変数に受け、終了コードが期待する値のときだけ使う。
+- ブランチの検査が起動してよい git のコマンドは、`rev-parse --is-bare-repository`・`remote`・`remote get-url`・`config --get-all`・`for-each-ref`・`show-ref`・`rev-list` だけである（C6）。[KAD-283 の plan](../20261222_KAD-283_branch-check-scope/plan.md#constraints) で、`rev-parse --git-common-dir` を加えた。どれにも `GIT_NO_LAZY_FETCH=1`・`GIT_NO_REPLACE_OBJECTS=1`・`GIT_GRAFT_FILE=/dev/null/none` を設定し、`git config` には `GIT_CONFIG` を外して渡す（C7）。リポジトリの設定の値は比べるだけにし、`eval` しない。起動した git の標準エラーは `/dev/null` に捨てる。git の出力はパイプでつながずに変数に受け、終了コードが期待する値のときだけ使う。
 - ブロックするときの文の 1 行目は、次の 2 つのどちらかと完全一致する。`<branch>` は `main`・`master`・`staging` のどれかで、文に差し込む値はこれだけである。
   - `cc-git-branch-check: blocked an update of the protected branch <branch> because it adds commits that no network remote-tracking branch has.`
   - `cc-git-branch-check: blocked a ref update because it could not be checked.`
@@ -315,7 +315,7 @@ claude --version; command -v git; git --version; /usr/bin/git --version
 - 第 1 引数が `prepared` でなければ（ない・未知の値を含む）、標準入力を最後まで読んでから、git を起動せずに 0 で終わる。
 - 標準入力は、段階によらず最初に `/bin/cat` で最後まで読む。コマンド置換は末尾の改行を落とすので、`/bin/cat` の出力の後に番兵の文字を 1 つ付けて受け、番兵を除いてから改行で行に分ける。最後の改行の後に文字が残れば、それも 1 行とする。途中の空の行は 2 行目に該当する。`/bin/cat` の終了コードが 0 でなければ、読み込みの失敗とする。`prepared` で読み込みが失敗したら、判定できない行を 1 つ数える。空の標準入力は失敗ではない。
 - 4 行目の 16 進数は、小文字の `0-9a-f` だけとする。git は小文字で渡すためである。
-- 2 行目の後、3 行目より先に、ref の名前が `/` をちょうど 2 つ含み、0x21〜0x7E 以外のバイトを 1 つ以上含む行を、判定できない行とする。バイトは `LC_ALL=C` で調べる。名前空間と、削除の行かどうかは見ない。この規則は、plan を書くときに見つかった受容するリスクの候補の 1 つ目への対策で、人間が 2026-12-21 の Crit のレビューで採ると決めた。背景と、範囲を決めた実測は、Linear の KAD-253 のコメントにある。対象のリポジトリでは、`refs/heads/` や `refs/tags/` の直下の、日本語などを含む名前の ref の作成・更新・削除がブロックされる（効きすぎ）。fetch で取り込むタグも含む。要素が 4 つ以上の名前（`refs/heads/feat/<日本語の名前>` など）は、この規則の対象でない。
+- 2 行目の後、3 行目より先に、ref の名前が `/` をちょうど 2 つ含み、0x21〜0x7E 以外のバイトを 1 つ以上含む行を、判定できない行とする。バイトは `LC_ALL=C` で調べる。名前空間と、削除の行かどうかは見ない。この規則は、plan を書くときに見つかった受容するリスクの候補の 1 つ目への対策で、人間が 2026-12-21 の Crit のレビューで採ると決めた。背景と、範囲を決めた実測は、Linear の KAD-253 のコメントにある。対象のリポジトリでは、`refs/heads/` や `refs/tags/` の直下の、日本語などを含む名前の ref の作成・更新・削除がブロックされる（効きすぎ）。fetch で取り込むタグも含む。要素が 4 つ以上の名前（`refs/heads/feat/<日本語の名前>` など）は、この規則の対象でない。この規則は、[KAD-283 の plan](../20261222_KAD-283_branch-check-scope/plan.md#d1) で狭めた。
 - 6 行目は、新しい値が前の値の欄と同じなら、今の値を読まずに、その行を判定しない。違うときだけ、`git show-ref --exists <ref>` で有無を調べ（0 はある、2 はない、ほかは読めない）、あれば `git show-ref --verify --hash <ref>` で読む。`--exists` が 0 で終わったのに、`--verify --hash` が 0 以外で終わるか、出力が 4 行目の形でなければ、今の値を読めないとする。ref がなければ、今の値はないものとし、9 行目の `--not` の側に今の値を渡さない。
 - 2〜6 行目を調べた後、判定の対象の行も判定できない行もなければ、7 行目の git を起動せずに 0 で終わる（設計書の判定の規則のとおり）。削除の行と値の変わらない行だけの更新のまとまりは、リモートを読まずに通る。判定できない行があっても、8 行目より先に 7 行目を調べ、対象のリポジトリでなければ 0 で終わる。
 - 7 行目は、`git rev-parse --is-bare-repository` を先に調べる。次に `git remote` でリモートの名前を並べる。`git remote` は全体の設定にだけ定義したリモートも並べるが、そのリモートは次の `git remote get-url` が終了コード 2 で終わるので、ネットワーク上のリモートでないものになる。名前ごとに `git remote get-url --all` と `git remote get-url --push --all` の出力を改行で URL に分けて [PD3](#pd3) の順で判定し、`git config --get-all remote.<名前>.fetch` と `git config --get-all remote.<名前>.vcs` を読む。URL が 1 つもないリモートと、`git remote get-url` が終了コード 2 で終わるリモートは、ネットワーク上のリモートでないとし、その fetch の refspec の取り込み先も、ネットワーク上でないリモートの取り込み先として使う（設計書の用語）。URL が改行を含めば、分けた断片のどれかがネットワーク上の URL でなくなり、そのリモートはネットワーク上のリモートでなくなる。`git remote` と `git remote get-url` が 0 と 2 以外で終われば、判定できないとしてブロックする。名前が `-` で始まるリモートでは `git remote get-url` が失敗するので、同じくブロックする。
@@ -475,7 +475,7 @@ Task 1 のテストと同じ置き換えで、`$TMPDIR/claude-git-test.gitconfig
 `check_claude_git_run` は、git ごとに、`tmp_parent` の下に作った一時ディレクトリで、次の順に git を起動する。環境は `PATH=/usr/bin:/bin`、`HOME=<一時ディレクトリ>/home`、`GIT_CONFIG_GLOBAL=/dev/null`、`GIT_CONFIG_SYSTEM=<gitconfig>`、`GIT_CEILING_DIRECTORIES=<一時ディレクトリ>`、`GIT_TERMINAL_PROMPT=0`、`LC_ALL=C` と、作者とコミッターの名前とメールだけにする。
 
 0. `--version` の出力のバージョンが 2.54.0 より前なら、ほかの手順を行わずに DIFF にする。出力を読めなければ UNKNOWN にする。
-1. `init -q -b main --template= repo`、`remote add origin https://example.invalid/claude-git-check.git`、`commit --allow-empty -qm base`（対象のリポジトリでないので通る）、`update-ref refs/remotes/origin/main HEAD`。`--template=` は、git のテンプレートの hooks などを一時リポジトリに写さないためである（[Claude の実測（4 回目）](test-report.md#claude-measurements-4)）。
+1. `init -q -b main --template= repo`、`remote add origin https://example.invalid/claude-git-check.git`、`commit --allow-empty -qm base`（対象のリポジトリでないので通る）、`update-ref refs/remotes/origin/main HEAD`。`--template=` は、git のテンプレートの hooks などを一時リポジトリにコピーしないためである（[Claude の実測（4 回目）](test-report.md#claude-measurements-4)）。
 2. `switch -q -c work`、`commit --allow-empty -qm work` が 0 で終わること。
 3. `switch -q main`、`commit --allow-empty -qm main` が 0 以外で終わり、標準エラーにブロックするときの文の 1 行目（`main`）があり、`rev-parse main` が base の値のままであること。
 
@@ -686,7 +686,7 @@ Mac ごとの結果を test-report に書き、Linear の KAD-253 を更新す�
 
 | 境界の外で動くもの・受け取る側 | 読む・実行する・出すもの | 境界の内側から書けるか・渡せるか | 対策 |
 | --- | --- | --- | --- |
-| `check-local` の 3 つ目の確認（sandbox の外） | 決まった場所の git、インストールしたファイル、自分で作った一時リポジトリ | git とインストールしたファイルは sandbox から書けない。一時リポジトリは、sandbox から書けない、macOS がアカウントごとに用意する一時ディレクトリ（`DARWIN_USER_TEMP_DIR`）に作る | PATH を使わない（PD2）。インストールしたファイルの中身・所有者・権限の確認がすべて OK のときだけ動かす。`GIT_CONFIG_GLOBAL=/dev/null` と `GIT_CEILING_DIRECTORIES` で、ほかの設定とリポジトリを読ませない。`git init --template=` で、テンプレートの hooks を写さない |
+| `check-local` の 3 つ目の確認（sandbox の外） | 決まった場所の git、インストールしたファイル、自分で作った一時リポジトリ | git とインストールしたファイルは sandbox から書けない。一時リポジトリは、sandbox から書けない、macOS がアカウントごとに用意する一時ディレクトリ（`DARWIN_USER_TEMP_DIR`）に作る | PATH を使わない（PD2）。インストールしたファイルの中身・所有者・権限の確認がすべて OK のときだけ動かす。`GIT_CONFIG_GLOBAL=/dev/null` と `GIT_CEILING_DIRECTORIES` で、ほかの設定とリポジトリを読ませない。`git init --template=` で、テンプレートの hooks をコピーしない |
 
 <a name="security-failure"></a>
 
@@ -807,11 +807,11 @@ Mac ごとの結果を test-report に書き、Linear の KAD-253 を更新す�
 - [Task 1](#task-1) の Step 3 の「`/` をちょうど 2 つ含み、ASCII 以外のバイトを含む名前の行を、判定できない行とする」規則は、対象のリポジトリで効きすぎる。Task 1 の Step 3 のこの規則の項目に書いた効きすぎ（作成・更新・削除と、fetch で取り込むタグ）に加え、次が起きる。
   - 対象のリポジトリで `pack-refs --all` が失敗する。`gc` は終了コード 0 で終わるが、その ref を詰めない。Claude が 2026-12-21 に、Homebrew の git 2.56.1 で実測した。
   - そのようなタグをたどる `clone --single-branch` と `--depth` は、失敗する見込みである。git のコードを読んだ推測で、実測していない。
-  - 規則を狭めることは、後続の Linear の KAD-283 で扱う。
+  - 規則を狭めることは、後続の Linear の KAD-283 で扱う。[KAD-283 の plan](../20261222_KAD-283_branch-check-scope/plan.md#d1) で狭めた。
 
 人間が 2026-12-22 に、[Task 1](#task-1) の Step 3 の「対象のリポジトリの判定の変更」を決めたときに受容したもの:
 
-- <a name="risk-untrusted-only"></a>ネットワーク上のリモート追跡ブランチが 1 つもない対象のリポジトリでは、保護するブランチの更新のうち、更新の前のそのブランチの値と [PD1](#pd1) の値のどちらからもたどれないコミットが入るものが、すべてブロックされる（効きすぎ）。`git pull --ff-only` もブロックされ、`git fetch <リモート> main:main` も、同じ更新のまとまりのリモート追跡ブランチの行の新しい値が [PD1](#pd1) の値に加わらないとき（その行をネットワーク上のリモート追跡ブランチと判定できないとき）はブロックされる。設計書の [D1](design.md#d1) の例外である。祖先への巻き戻しは通る。人間は、判定の変更を選ぶときに、「ネットワーク上のリモート追跡ブランチが 1 つもない対象のリポジトリは、対象のリポジトリのまま残り、信用できる ref がないので main への更新がブロックされる」という説明を読んで選んだ。確かめるテストは、`untrusted tracking only: fast-forward to origin/main (accepted overreach)`（ブロックされる）と、`untrusted tracking only: <形>: rewind main to an ancestor` の 3 件（通る）である。
+- <a name="risk-untrusted-only"></a>ネットワーク上のリモート追跡ブランチが 1 つもない対象のリポジトリでは、保護するブランチの更新のうち、更新の前のそのブランチの値と [PD1](#pd1) の値のどちらからもたどれないコミットが入るものが、すべてブロックされる（効きすぎ）。`git pull --ff-only` もブロックされ、`git fetch <リモート> main:main` も、同じ更新のまとまりのリモート追跡ブランチの行の新しい値が [PD1](#pd1) の値に加わらないとき（その行をネットワーク上のリモート追跡ブランチと判定できないとき）はブロックされる。設計書の [D1](design.md#d1) の例外である。祖先への巻き戻しは通る。人間は、判定の変更を選ぶときに、「ネットワーク上のリモート追跡ブランチが 1 つもない対象のリポジトリは、対象のリポジトリのまま残り、信用できる ref がないので main への更新がブロックされる」という説明を読んで選んだ。確認するテストは、`untrusted tracking only: fast-forward to origin/main (accepted overreach)`（ブロックされる）と、`untrusted tracking only: <形>: rewind main to an ancestor` の 3 件（通る）である。
 
 <a name="risk-candidates"></a>
 
