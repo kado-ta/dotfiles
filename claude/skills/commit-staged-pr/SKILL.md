@@ -22,6 +22,12 @@ description: Use when the user asks to commit only the currently staged git chan
    gh repo view --json defaultBranchRef -q .defaultBranchRef.name
    ```
 
+   続けて、`/codex-handoff` の SKILL.md の「始める前に: 進行中の受け渡しを確認する」のセクションのとおりに、進行中の受け渡しがあるかを確認する（Codex が読んでいる作業ツリーを、ブランチの切り替えやコミットで変えないため）。次の点だけが違う。
+
+   - 「1 に進む」の行では、手順 2 に進む。
+   - 前のコマンドを取り下げたときは、手順 5 の Codex の項目で、まだ提案していないものとして扱う。
+   - 3 つの選択肢の代わりに、次の 2 つから選んでもらう。待つ: Codex が終わり、`/codex-handoff` の 6 を済ませてから、手順 2 に進む。停止して進む: ユーザーに Codex を停止して（既に終わっていれば不要）知らせてもらい、前のコマンドを取り下げてから、手順 2 に進む。
+
 2. ステージにシークレット（`.env`、認証情報、`*.tfstate` など）が含まれていたら、コミットせずに中断して確認する。
 3. ブランチを決める。下の表の最初の 2 行（detached HEAD と、default branch / main / master / staging）は、PR を探す前に判定し、当てはまればその行に従う（PR は探さない）。どちらにも当てはまらなければ、現在のブランチの PR を探す。現在のブランチの PR は `gh pr list --repo github.com/<探すリポジトリ> --head '<branch>' --state all --limit 100 --json number,state,url,headRepository,headRepositoryOwner` で調べる。探すリポジトリの決め方（origin。fork なら親のリポジトリも）と、head のリポジトリの owner と名前が origin と一致する PR だけを選ぶ絞り込みは、`/codex-handoff` の SKILL.md の「review の渡し方を決める」の手順 1〜3 と同じにする。一致する PR が 2 件以上のときと、一致しない PR があるときの扱いは、開いている PR にだけ適用する。`gh` が失敗して default branch や PR の有無が分からないときは、推測で進めずに確認する。表は、絞り込んだ PR の状態で上から順に判定し、最初に当てはまる行に従う。
 
