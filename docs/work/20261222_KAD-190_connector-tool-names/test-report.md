@@ -27,8 +27,11 @@ created: 2026-12-22
 ## Task 0: 前提の実測
 
 - plan の承認: 2026-12-22 に、人間が Crit で plan と調査を承認した。コメントはなかった。
-- Step 1（MCP の注記）: 未実施。
-- Step 2（2 台の Mac の一覧）: この Mac では、2026-12-22 に Claude Code 2.1.354 のセッションで、Linear の 146 個と Notion の 64 個を名前で記録した。Linear の 146 個は、調査の 3 つの表の名前（読み取り 43、確認 95、拒否の新しい 8）と過不足なく一致した。もう 1 台の Mac は未実施。
+- Step 1（MCP の注記）: 2026-12-22 に、人間がこの Mac の `/mcp` の画面の一覧を Claude に渡した。Linear の `read-only` は 47 個で、読み取りの表の 43 個と、URL を取る読み取りの 4 個の和と一致した。読み取りの表に入れる Linear の 43 個と Notion の 26 個に、`read-only` でないものと `destructive` のものはなかった。
+  - `open-world` のものは 8 個あった。Linear の `GetPullRequestDiff`・`GetPullRequestFile` と、Notion の `notion-search`・`notion-calendar-list-` で始まる 5 個である。
+  - `GetPullRequestDiff` と `GetPullRequestFile` は、PR の ID・コミットの SHA・ファイルのパスだけを受け取る。取得する先の URL を渡す引数がないので、読み取りの表に入れる。Linear のサーバーが GitHub から取る見込みである。
+  - Notion の 6 個は、前の分類のまま読み取りの表に置く。
+- Step 2（2 台の Mac の一覧）: この Mac では、2026-12-22 に Claude Code 2.1.354 のセッションで、Linear の 146 個と Notion の 64 個を名前で記録した。Linear の 146 個は、調査の 3 つの表の名前（読み取り 43、確認 95、拒否の新しい 8）と過不足なく一致した。もう 1 台の Mac では、同じ日に人間が `/mcp` の画面で、Linear のツールが新しい名前で出ることを確認した。
 
 <a name="pitfall-candidates"></a>
 

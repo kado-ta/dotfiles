@@ -101,19 +101,19 @@ created: 2026-12-22
 
 人間が plan を承認した後、実装の前に行う。
 
-- [ ] **Step 1: MCP の注記と照合する**
+- [x] **Step 1: MCP の注記と照合する**
 
   人間が `/mcp` の画面で、Linear の[読み取りの表に入れる 43 個](research-connector-tools.md#linear-read)と、Notion の読み取りの表の 26 個に、`read-only` でないもの、`destructive` のもの、`open-world` のものがないかを確認する。
 
   期待する結果（Expected）: `read-only` でないものと `destructive` のものはない。あれば、Claude がそのツールの説明を読み直し、確認の表に移すかを人間に聞く。`open-world` のものは名前を記録し、外の URL を取得する引数があるかを Claude が読み直す。注記はサーバーの申告なので、注記だけでは分類を決めない。
 
-- [ ] **Step 2: 2 台の Mac の一覧を記録する**
+- [x] **Step 2: 2 台の Mac の一覧を記録する**
 
   Claude が、この Mac のセッションの一覧を記録する。人間が、もう 1 台の Mac の `/mcp` の画面で、Linear のツールが新しい名前（`RetrieveEntities` など）で出ることを確認する。
 
   期待する結果（Expected）: 2 台とも新しい名前である。もう 1 台が古い名前なら、実装の前に中断し、D4 を人間に聞く。
 
-- [ ] **Step 3: 結果を `test-report.md` に記録する**
+- [x] **Step 3: 結果を `test-report.md` に記録する**
 
 <a name="task-1"></a>
 
