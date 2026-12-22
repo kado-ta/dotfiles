@@ -1,0 +1,11 @@
+version: 1
+rules:
+  - expected: 確認する
+    pattern:
+      - /確かめ(?:る|た|て|ない)?/
+    prh: 用語集の「確認する」の行
+    specs:
+      - from: 確かめる
+        to: 確認する
+      - from: 確かめた
+        to: 確認する

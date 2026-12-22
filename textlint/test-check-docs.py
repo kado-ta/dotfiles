@@ -1,0 +1,738 @@
+"""textlint/check-docs.py のテスト（KAD-201）。
+
+/usr/bin/python3 -I -B textlint/test-check-docs.py で実行する。テストは、テストごとに一時ディレクトリに git の
+リポジトリを作り、点検スクリプトのコピーと設定と文書を置いて、サブプロセスで実行する。npm と node は偽のツールに
+置き換える。本物の npm と textlint を使う実物のテストは、環境変数 CHECK_DOCS_REAL が 1 のときだけ動く。
+"""
+import contextlib
+import importlib.util
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent
+SCRIPT = HERE / "check-docs.py"
+REAL = os.environ.get("CHECK_DOCS_REAL") == "1"
+
+# Task 0 で決めた自己確認のルール。点検スクリプトの定数を読まずに、ここに書く（同じ誤りを共有しないため）。
+TECH_RULE = "ja-technical-writing/no-exclamation-question-mark"
+AI_RULE = "@textlint-ja/ai-writing/no-ai-hype-expressions"
+SELF_OK = [
+    {"ruleId": "prh", "severity": 2, "line": 1, "column": 10, "message": "x => y"},
+    {"ruleId": TECH_RULE, "severity": 3, "line": 3, "column": 18, "message": 'Disallow to use "!".'},
+    {"ruleId": AI_RULE, "severity": 3, "line": 5, "column": 7, "message": "hype"},
+]
+
+IGNORE_TEXT = "claude/skills/modern-web-guidance/**\nclaude/skills/chrome-extensions/**\n"
+
+# 偽の npm。第 1 引数が ci で、カレントディレクトリに package-lock.json があるときだけ、textlint の入り口を作る。
+FAKE_NPM = r'''#!/usr/bin/python3 -I
+import os, sys
+with open(os.environ["FAKE_LOG"], "a", encoding="utf-8") as f:
+    f.write("npm " + " ".join(sys.argv[1:]) + "\n")
+if os.environ.get("FAKE_NPM_FAIL") == "1":
+    sys.exit(1)
+if sys.argv[1:2] != ["ci"] or not os.path.exists("package-lock.json"):
+    sys.exit(1)
+other = os.environ.get("FAKE_NPM_CREATE_DIR")
+if other:
+    # 別のセッションが、先にインストールを終えた状態を作る。
+    os.makedirs(os.path.join(other, "node_modules", "textlint", "bin"))
+    open(os.path.join(other, "node_modules", "textlint", "bin", "textlint.js"), "w").close()
+    marker = os.environ.get("FAKE_NPM_CREATE_MARKER")
+    if marker:
+        with open(os.path.join(other, ".check-docs-complete"), "w", encoding="utf-8") as f:
+            f.write(marker)
+os.makedirs("node_modules/textlint/bin")
+open("node_modules/textlint/bin/textlint.js", "w").close()
+'''
+
+# 偽の node。第 1 引数が node_modules/textlint/bin/textlint.js で終わるときだけ、表に従って textlint の JSON を出す。
+FAKE_NODE = r'''#!/usr/bin/python3 -I
+import json, os, sys, time
+args = sys.argv[1:]
+if not args or not args[0].endswith("node_modules/textlint/bin/textlint.js"):
+    sys.exit(99)
+with open(os.environ["FAKE_LOG"], "a", encoding="utf-8") as f:
+    f.write("node " + " ".join(args) + "\n")
+table = {}
+if os.path.exists(os.environ["FAKE_TABLE"]):
+    with open(os.environ["FAKE_TABLE"], encoding="utf-8") as f:
+        table = json.load(f)
+time.sleep(table.get("sleep", 0))
+if "stdout" in table:
+    sys.stdout.write(table["stdout"])
+    sys.exit(table.get("exit", 1))
+files, i = [], 1
+while i < len(args):
+    if args[i] in ("--format", "--config", "--rules-base-directory", "--ignore-path"):
+        i += 2
+        continue
+    files.append(args[i])
+    i += 1
+self_ok = json.loads(os.environ["FAKE_SELF_OK"])
+results = []
+for name in files:
+    if os.path.isabs(name):
+        results.append({"filePath": name, "messages": table.get("self", self_ok)})
+    else:
+        key = os.path.normpath(name)
+        results.append({"filePath": os.path.join(os.getcwd(), name), "messages": table.get("messages", {}).get(key, [])})
+mode = table.get("mode")
+targets = [r for r in results if not os.path.isabs(r["filePath"]) or r["filePath"].startswith(os.getcwd() + "/")]
+if mode == "drop_target":
+    results = [r for r in results if r is not targets[0]]
+elif mode == "extra_path":
+    results.append({"filePath": os.path.join(os.getcwd(), "docs/other.md"), "messages": []})
+elif mode == "dup_target":
+    results.append(dict(targets[0]))
+elif mode == "no_messages":
+    del targets[0]["messages"]
+sys.stdout.write(json.dumps(results))
+errors = any(m.get("severity") == 2 for r in results for m in r.get("messages", []))
+sys.exit(table.get("exit", 1 if errors else 0))
+'''
+
+
+def load_module(path):
+    """点検スクリプトのコピーを、モジュールとして読み込む。"""
+    spec = importlib.util.spec_from_file_location("check_docs_copy", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def msg(rule, severity, line=1, column=1, message="m"):
+    return {"ruleId": rule, "severity": severity, "line": line, "column": column, "message": message}
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="check-docs-test-")
+        self.addCleanup(tmp.cleanup)
+        # 点検スクリプトは自分のパスを resolve() するので、テストも symlink を解決したパスで扱う。
+        self.tmp = Path(tmp.name).resolve()
+        self.root = self.tmp / "repo"
+        self.root.mkdir()
+        self.tmpdir = self.tmp / "t"
+        self.tmpdir.mkdir()
+        self.log = self.tmp / "log.txt"
+        self.table = self.tmp / "table.json"
+        self.env = {
+            "HOME": str(self.tmp / "home"),
+            "TMPDIR": str(self.tmpdir),
+            "LANG": "C.UTF-8",
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_AUTHOR_NAME": "t",
+            "GIT_AUTHOR_EMAIL": "t@example.com",
+            "GIT_COMMITTER_NAME": "t",
+            "GIT_COMMITTER_EMAIL": "t@example.com",
+            "FAKE_LOG": str(self.log),
+            "FAKE_TABLE": str(self.table),
+            "FAKE_SELF_OK": json.dumps(SELF_OK),
+        }
+        self.git("init", "-q")
+        self.write("textlint/check-docs.py", SCRIPT.read_text(encoding="utf-8"))
+        self.write("textlint/package.json", '{"private": true}\n')
+        self.write("textlint/package-lock.json", '{"lockfileVersion": 3}\n')
+        self.write("textlint/prh.yml", "version: 1\n")
+        self.write(".textlintrc.json", "{}\n")
+        self.write(".textlintignore", IGNORE_TEXT)
+        self.git("add", "-A")
+        self.commit("init")
+
+    # 補助
+
+    def make_tools(self, npm=True, node=True):
+        """偽の npm・node と、本物の git だけを置いた PATH を作る。"""
+        bin_dir = self.tmp / "bin"
+        if bin_dir.exists():
+            shutil.rmtree(bin_dir)
+        bin_dir.mkdir()
+        (bin_dir / "git").symlink_to(Path(shutil.which("git")).resolve())
+        for name, text, wanted in (("npm", FAKE_NPM, npm), ("node", FAKE_NODE, node)):
+            if wanted:
+                (bin_dir / name).write_text(text, encoding="utf-8")
+                (bin_dir / name).chmod(0o755)
+        return str(bin_dir)
+
+    def git(self, *args):
+        env = dict(os.environ)
+        env.update({k: v for k, v in self.env.items() if k.startswith("GIT_")})
+        cp = subprocess.run(["git", "-C", str(self.root), *args], capture_output=True, text=True, env=env)
+        if cp.returncode:
+            raise AssertionError(cp.stderr)
+        return cp.stdout.strip()
+
+    def commit(self, message):
+        self.git("-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", message)
+        return self.git("rev-parse", "HEAD")
+
+    def write(self, rel, text):
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def set_table(self, table):
+        self.table.write_text(json.dumps(table), encoding="utf-8")
+
+    def run_check(self, *args, env=None, npm=True, node=True):
+        full = dict(self.env)
+        full["PATH"] = self.make_tools(npm=npm, node=node)
+        full.update(env or {})
+        full = {k: v for k, v in full.items() if v is not None}
+        cmd = [sys.executable, "-I", "-B", str(self.root / "textlint" / "check-docs.py"), *args]
+        return subprocess.run(cmd, cwd=self.root, capture_output=True, text=True, encoding="utf-8", env=full, timeout=120)
+
+    def log_lines(self, prefix):
+        if not self.log.exists():
+            return []
+        return [line for line in self.log.read_text(encoding="utf-8").splitlines() if line.startswith(prefix)]
+
+    def npm_ci_count(self):
+        return len(self.log_lines("npm ci"))
+
+    def assert_exit(self, cp, code):
+        self.assertEqual(cp.returncode, code, f"stdout={cp.stdout!r} stderr={cp.stderr!r}")
+
+    def assert_cannot_check(self, cp):
+        self.assert_exit(cp, 2)
+        self.assertEqual(cp.stdout, "")
+        self.assertIn("check-docs: cannot check: ", cp.stderr)
+
+    def install_dir(self, base=None):
+        module = load_module(self.root / "textlint" / "check-docs.py")
+        key = module.install_key((self.root / "textlint/package.json").read_bytes(),
+                                 (self.root / "textlint/package-lock.json").read_bytes())
+        return Path(base or self.tmpdir) / f"check-docs-{key[:16]}", key
+
+    def checked(self, cp):
+        return [line[len("CHECKED "):] for line in cp.stdout.splitlines() if line.startswith("CHECKED ")]
+
+    def leftover_temp_dirs(self, base=None):
+        return sorted(p.name for p in Path(base or self.tmpdir).glob("check-docs-tmp-*"))
+
+
+class ExitCodeTests(Base):
+    def test_no_error_exits_0(self):
+        self.write("docs/a.md", "a\n")
+        cp = self.run_check("docs/a.md")
+        self.assert_exit(cp, 0)
+        self.assertIn("CHECKED docs/a.md", cp.stdout.splitlines())
+
+    def test_error_exits_1(self):
+        self.write("docs/a.md", "a\n")
+        self.set_table({"messages": {"docs/a.md": [msg("prh", 2, 1, 2, "x => y")]}})
+        cp = self.run_check("docs/a.md")
+        self.assert_exit(cp, 1)
+        self.assertIn("docs/a.md:1:2: error prh: x => y", cp.stdout.splitlines())
+
+    def test_info_and_warning_only_exit_0(self):
+        self.write("docs/a.md", "a\n")
+        self.set_table({"messages": {"docs/a.md": [msg("r1", 1), msg("r3", 3, 2)]}})
+        cp = self.run_check("docs/a.md")
+        self.assert_exit(cp, 0)
+        self.assertIn("docs/a.md:1:1: warning r1: m", cp.stdout.splitlines())
+        self.assertIn("docs/a.md:2:1: info r3: m", cp.stdout.splitlines())
+
+    def test_error_decided_by_json_not_exit_code(self):
+        self.write("docs/a.md", "a\n")
+        self.set_table({"exit": 0, "messages": {"docs/a.md": [msg("prh", 2)]}})
+        self.assert_exit(self.run_check("docs/a.md"), 1)
+
+    def test_unknown_severity_exits_2(self):
+        self.write("docs/a.md", "a\n")
+        for severity in (0, 4):
+            with self.subTest(severity=severity):
+                self.set_table({"messages": {"docs/a.md": [msg("r", severity)]}})
+                self.assert_cannot_check(self.run_check("docs/a.md"))
+
+    def test_usage_errors_exit_2(self):
+        for args in ((), ("--all", "--standing"), ("--diff", "HEAD")):
+            with self.subTest(args=args):
+                self.assert_cannot_check(self.run_check(*args))
+
+    def test_textlint_exit_other_than_0_1_exits_2(self):
+        self.write("docs/a.md", "a\n")
+        for code in (2, 9):
+            with self.subTest(code=code):
+                self.set_table({"exit": code})
+                self.assert_cannot_check(self.run_check("docs/a.md"))
+
+    def test_non_json_output_exits_2(self):
+        self.write("docs/a.md", "a\n")
+        self.set_table({"exit": 1, "stdout": "== No rules found ==\n"})
+        self.assert_cannot_check(self.run_check("docs/a.md"))
+
+
+class ArgumentTests(Base):
+    def test_missing_file_exits_2_without_install(self):
+        for arg in ("docs/x.md", "notes/x.md"):
+            with self.subTest(arg=arg):
+                self.assert_cannot_check(self.run_check(arg))
+        self.assertEqual(self.log_lines("npm"), [])
+
+    def test_directory_argument_exits_2(self):
+        self.write("docs/a.md", "a\n")
+        self.assert_cannot_check(self.run_check("docs/"))
+
+    def test_non_regular_target_exits_2(self):
+        self.write("docs/a.md", "a\n")
+        (self.root / "docs/l.md").symlink_to("a.md")
+        os.mkfifo(self.root / "docs/f.md")
+        self.write("real/a.md", "a\n")
+        (self.root / "docs/link").symlink_to("../real")
+        for arg in ("docs/l.md", "docs/f.md", "docs/link/a.md"):
+            with self.subTest(arg=arg):
+                self.assert_cannot_check(self.run_check(arg))
+        self.assertEqual(self.log_lines("npm"), [])
+
+    def test_target_decided_by_argument_text(self):
+        self.write("docs/a.md", "a\n")
+        (self.root / "notes").symlink_to("docs")
+        cp = self.run_check("notes/a.md")
+        self.assert_exit(cp, 0)
+        self.assertIn("SKIPPED notes/a.md (not a target document)", cp.stdout.splitlines())
+        self.assertEqual(self.checked(cp), [])
+
+    def test_control_character_in_name_exits_2(self):
+        for rel in ("docs/a\nb.md", "notes/a\nb.md"):
+            with self.subTest(rel=rel):
+                self.write(rel, "a\n")
+                self.assert_cannot_check(self.run_check(rel))
+
+    def test_glob_characters_in_target_exit_2(self):
+        for rel in ("docs/a*.md", "docs/a?.md", "docs/[a].md", "docs/{a}.md", "docs/(a).md", "docs/!a.md", "docs/a\\b.md"):
+            with self.subTest(rel=rel):
+                self.write(rel, "a\n")
+                self.assert_cannot_check(self.run_check(rel))
+        self.assertEqual(self.log_lines("npm"), [])
+
+    def test_no_target_exits_0_without_install(self):
+        self.write("CLAUDE.md", "a\n")
+        cp = self.run_check("CLAUDE.md")
+        self.assert_exit(cp, 0)
+        self.assertIn("SKIPPED CLAUDE.md (not a target document)", cp.stdout.splitlines())
+        self.assertEqual(self.log_lines("npm"), [])
+
+    def test_skipped_files_are_listed(self):
+        outside = self.tmp / "outside" / "README.md"
+        outside.parent.mkdir()
+        outside.write_text("a\n", encoding="utf-8")
+        args = ["CLAUDE.md", "notes/a.md", "docs/a.txt", "sub/README.MD", "README.md.bak", "docs-backup/a.md",
+                "claude/skills/modern-web-guidance/README.md"]
+        for rel in args:
+            self.write(rel, "a\n")
+        cp = self.run_check(*args, str(outside))
+        self.assert_exit(cp, 0)
+        for arg in args + [str(outside)]:
+            self.assertIn(f"SKIPPED {arg} (not a target document)", cp.stdout.splitlines())
+        self.assertEqual(self.log_lines("node"), [])
+
+    def test_targets_include_docs_and_readme(self):
+        rels = ["docs/a.md", "docs/sub/b.md", "README.md", "sub/README.md"]
+        for rel in rels:
+            self.write(rel, "a\n")
+        cp = self.run_check(*rels)
+        self.assert_exit(cp, 0)
+        self.assertEqual(sorted(self.checked(cp)), sorted(rels))
+
+    def test_names_with_spaces_and_japanese(self):
+        self.write("docs/名前 空白.md", "a\n")
+        cp = self.run_check("docs/名前 空白.md")
+        self.assert_exit(cp, 0)
+        self.assertIn("CHECKED docs/名前 空白.md", cp.stdout.splitlines())
+
+    def test_duplicate_arguments_checked_once(self):
+        self.write("docs/a.md", "a\n")
+        cp = self.run_check("docs/a.md", "./docs/a.md")
+        self.assert_exit(cp, 0)
+        self.assertEqual(self.checked(cp), ["docs/a.md"])
+
+
+class ResultTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.write("docs/a.md", "a\n")
+
+    def assert_self_check_fails(self, messages):
+        self.set_table({"self": messages})
+        cp = self.run_check("docs/a.md")
+        self.assert_cannot_check(cp)
+        self.assertIn("SELF_CHECK_MARKDOWN", cp.stderr)
+
+    def test_self_check_missing_prh_exits_2(self):
+        self.assert_self_check_fails([m for m in SELF_OK if m["ruleId"] != "prh"])
+
+    def test_self_check_prh_not_error_exits_2(self):
+        self.assert_self_check_fails([dict(m, severity=1) if m["ruleId"] == "prh" else m for m in SELF_OK])
+
+    def test_self_check_missing_technical_writing_exits_2(self):
+        self.assert_self_check_fails([m for m in SELF_OK if m["ruleId"] != TECH_RULE])
+
+    def test_self_check_missing_ai_writing_exits_2(self):
+        self.assert_self_check_fails([m for m in SELF_OK if m["ruleId"] != AI_RULE])
+
+    def test_self_check_disabled_prh_reported_exits_2(self):
+        self.assert_self_check_fails(SELF_OK + [msg("prh", 2, 9, 12, "x => y")])
+
+    def test_results_not_matching_targets_exit_2(self):
+        for mode in ("drop_target", "extra_path", "dup_target", "no_messages"):
+            with self.subTest(mode=mode):
+                self.set_table({"mode": mode})
+                self.assert_cannot_check(self.run_check("docs/a.md"))
+
+    def test_info_capped_per_file(self):
+        self.set_table({"messages": {"docs/a.md": [msg("r", 3, i + 1) for i in range(25)]}})
+        cp = self.run_check("docs/a.md")
+        self.assert_exit(cp, 0)
+        lines = cp.stdout.splitlines()
+        self.assertEqual(len([line for line in lines if " info r: " in line]), 20)
+        self.assertIn("docs/a.md: 5 more info messages", lines)
+        self.assertIn("summary: 1 files, 0 errors, 0 warnings, 25 info", lines)
+
+    def test_all_does_not_cap_and_counts_rules(self):
+        self.git("add", "-A")
+        self.commit("docs")
+        self.set_table({"messages": {"docs/a.md": [msg("r", 3, i + 1) for i in range(25)] + [msg("prh", 2, 30)]}})
+        cp = self.run_check("--all")
+        self.assert_exit(cp, 1)
+        lines = cp.stdout.splitlines()
+        self.assertEqual(len([line for line in lines if " info r: " in line]), 25)
+        self.assertIn("rule prh: error=1 warning=0 info=0", lines)
+        self.assertIn("rule r: error=0 warning=0 info=25", lines)
+        self.assertLess(lines.index("rule prh: error=1 warning=0 info=0"), lines.index("rule r: error=0 warning=0 info=25"))
+        self.assertEqual(lines[-1], "summary: 1 files, 1 errors, 0 warnings, 25 info")
+
+    def test_output_line_format(self):
+        self.write("docs/b.md", "b\n")
+        self.write("notes/b.md", "b\n")
+        self.write("CLAUDE.md", "c\n")
+        self.set_table({"messages": {
+            "docs/b.md": [msg("r", 3, 2, 1, "one\ntwo"), msg("prh", 2, 1, 4, "x => y\nnote")],
+            "docs/a.md": [msg("w", 1, 3, 5, "warn")],
+        }})
+        cp = self.run_check("notes/b.md", "CLAUDE.md", "docs/b.md", "docs/a.md")
+        self.assert_exit(cp, 1)
+        self.assertEqual(cp.stdout, (
+            "CHECKED docs/a.md\n"
+            "CHECKED docs/b.md\n"
+            "SKIPPED CLAUDE.md (not a target document)\n"
+            "SKIPPED notes/b.md (not a target document)\n"
+            "docs/a.md:3:5: warning w: warn\n"
+            "docs/b.md:1:4: error prh: x => y / note\n"
+            "docs/b.md:2:1: info r: one / two\n"
+            "summary: 2 files, 1 errors, 1 warnings, 1 info\n"
+        ))
+        # 引数の順で textlint に渡す。
+        node_line = self.log_lines("node")[0]
+        self.assertLess(node_line.index(" docs/b.md "), node_line.index(" docs/a.md "))
+
+
+class InstallTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.write("docs/a.md", "a\n")
+
+    def test_npm_failure_exits_2_and_is_not_reused(self):
+        self.assert_cannot_check(self.run_check("docs/a.md", env={"FAKE_NPM_FAIL": "1"}))
+        self.assertEqual(self.leftover_temp_dirs(), [])
+        self.assertFalse(self.install_dir()[0].exists())
+        self.assert_exit(self.run_check("docs/a.md"), 0)
+        self.assertEqual(self.npm_ci_count(), 2)
+
+    def test_install_reused_when_lock_unchanged(self):
+        self.assert_exit(self.run_check("docs/a.md"), 0)
+        self.assert_exit(self.run_check("docs/a.md"), 0)
+        self.assertEqual(self.npm_ci_count(), 1)
+
+    def test_reinstalled_when_package_json_or_lock_changes(self):
+        for rel in ("textlint/package-lock.json", "textlint/package.json"):
+            with self.subTest(rel=rel):
+                shutil.rmtree(self.tmpdir)
+                self.tmpdir.mkdir()
+                if self.log.exists():
+                    self.log.unlink()
+                self.assert_exit(self.run_check("docs/a.md"), 0)
+                self.write(rel, (self.root / rel).read_text(encoding="utf-8") + " ")
+                self.assert_exit(self.run_check("docs/a.md"), 0)
+                self.assertEqual(self.npm_ci_count(), 2)
+
+    def test_install_dir_without_marker_exits_2(self):
+        target, key = self.install_dir()
+        for marker in (None, "0" * 64):
+            with self.subTest(marker=marker):
+                shutil.rmtree(target, ignore_errors=True)
+                (target / "node_modules").mkdir(parents=True)
+                if marker:
+                    (target / ".check-docs-complete").write_text(marker, encoding="utf-8")
+                cp = self.run_check("docs/a.md")
+                self.assert_cannot_check(cp)
+                self.assertIn(str(target), cp.stderr)
+                self.assertTrue((target / "node_modules").is_dir())
+        self.assertEqual(self.npm_ci_count(), 0)
+
+    def test_leftover_temp_dir_is_left_alone(self):
+        leftover = self.tmpdir / "check-docs-tmp-leftover"
+        leftover.mkdir()
+        (leftover / "file").write_text("x", encoding="utf-8")
+        self.assert_exit(self.run_check("docs/a.md"), 0)
+        self.assertTrue((leftover / "file").exists())
+        self.assertNotIn(str(leftover), "\n".join(self.log_lines("node")))
+        self.assertEqual(self.leftover_temp_dirs(), ["check-docs-tmp-leftover"])
+
+    def test_concurrent_install_uses_finished_one(self):
+        target, key = self.install_dir()
+        cp = self.run_check("docs/a.md", env={"FAKE_NPM_CREATE_DIR": str(target), "FAKE_NPM_CREATE_MARKER": key})
+        self.assert_exit(cp, 0)
+        self.assertIn(str(target / "node_modules/textlint/bin/textlint.js"), self.log_lines("node")[0])
+        self.assertEqual(self.leftover_temp_dirs(), [])
+
+    def test_concurrent_install_with_bad_marker_exits_2(self):
+        target, key = self.install_dir()
+        cp = self.run_check("docs/a.md", env={"FAKE_NPM_CREATE_DIR": str(target)})
+        self.assert_cannot_check(cp)
+        self.assertEqual(self.leftover_temp_dirs(), [])
+        self.assertTrue(target.is_dir())
+
+    def test_runner_temp_preferred_over_tmpdir(self):
+        runner = self.tmp / "runner"
+        runner.mkdir()
+        self.assert_exit(self.run_check("docs/a.md", env={"RUNNER_TEMP": str(runner)}), 0)
+        self.assertTrue(self.install_dir(runner)[0].is_dir())
+        self.assertFalse(self.install_dir()[0].exists())
+
+    def test_bad_temp_dir_exits_2(self):
+        cases = {
+            "unset": {"TMPDIR": None, "RUNNER_TEMP": None},
+            "empty": {"TMPDIR": "", "RUNNER_TEMP": ""},
+            "relative": {"TMPDIR": "rel/tmp"},
+            "inside": {"TMPDIR": str(self.root / "tmp")},
+        }
+        for name, env in cases.items():
+            with self.subTest(case=name):
+                self.assert_cannot_check(self.run_check("docs/a.md", env=env))
+        self.assertEqual(self.log_lines("npm"), [])
+
+    def test_npm_or_node_missing_exits_2(self):
+        for tools in ({"npm": False}, {"node": False}):
+            with self.subTest(tools=tools):
+                self.assert_cannot_check(self.run_check("docs/a.md", **tools))
+
+
+class ConfigTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.write("docs/a.md", "a\n")
+
+    def test_unsupported_ignore_line_exits_2(self):
+        lines = ["*.md", "./claude/**", "/claude/**", "claude/sk[i]lls/**", "!claude/**", "claude/** # x", "claude/**\r"]
+        for line in lines:
+            with self.subTest(line=line):
+                self.write(".textlintignore", IGNORE_TEXT + line + "\n")
+                self.assert_cannot_check(self.run_check("docs/a.md"))
+
+    def test_missing_config_exits_2(self):
+        for rel in (".textlintrc.json", ".textlintignore"):
+            with self.subTest(rel=rel):
+                saved = (self.root / rel).read_text(encoding="utf-8")
+                (self.root / rel).unlink()
+                self.assert_cannot_check(self.run_check("docs/a.md"))
+                self.write(rel, saved)
+
+
+class ListTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.write("docs/specs/x.md", "x\n")
+        self.write("docs/work/w.md", "w\n")
+        self.write("README.md", "r\n")
+        self.write("sub/README.md", "r\n")
+        self.write("notes/n.md", "n\n")
+        self.git("add", "-A")
+        self.base = self.commit("docs")
+
+    def test_standing_excludes_docs_work(self):
+        self.write("docs/specs/new.md", "n\n")
+        cp = self.run_check("--standing")
+        self.assert_exit(cp, 0)
+        self.assertEqual(sorted(self.checked(cp)), ["README.md", "docs/specs/new.md", "docs/specs/x.md", "sub/README.md"])
+
+    def test_deleted_tracked_file_is_not_listed(self):
+        self.write("docs/specs/gone.md", "g\n")
+        self.git("add", "-A")
+        self.commit("gone")
+        (self.root / "docs/specs/gone.md").unlink()
+        for mode in ("--all", "--standing"):
+            with self.subTest(mode=mode):
+                cp = self.run_check(mode)
+                self.assert_exit(cp, 0)
+                self.assertNotIn("docs/specs/gone.md", self.checked(cp))
+
+    def test_diff_renamed_and_deleted(self):
+        self.write("docs/del.md", "d\n")
+        self.write("docs/old.md", "o\n")
+        self.git("add", "-A")
+        base = self.commit("more")
+        self.git("mv", "docs/old.md", "docs/new.md")
+        self.git("rm", "-q", "docs/del.md")
+        head = self.commit("rename")
+        cp = self.run_check("--diff", base, head)
+        self.assert_exit(cp, 0)
+        self.assertEqual(self.checked(cp), ["docs/new.md"])
+
+    def test_diff_compares_two_trees(self):
+        self.write("docs/a.md", "a\n")
+        self.write("docs/b.md", "b\n")
+        self.git("add", "-A")
+        self.commit("common ancestor")
+        self.git("switch", "-q", "-c", "other")
+        self.write("docs/b.md", "b2\n")
+        self.git("add", "-A")
+        base = self.commit("base side")
+        self.git("switch", "-q", "-")
+        self.write("docs/a.md", "a2\n")
+        self.git("add", "-A")
+        head = self.commit("head side")
+        cp = self.run_check("--diff", base, head)
+        self.assert_exit(cp, 0)
+        self.assertEqual(sorted(self.checked(cp)), ["docs/a.md", "docs/b.md"])
+
+    def test_diff_head_must_be_current_head(self):
+        self.write("docs/a.md", "a\n")
+        self.git("add", "-A")
+        head = self.commit("a")
+        self.assert_cannot_check(self.run_check("--diff", self.base, self.base))
+        self.assert_cannot_check(self.run_check("--diff", self.base, head + "^"))
+
+    def test_diff_config_change_adds_standing(self):
+        for rel in (".textlintrc.json", "sub/.gitattributes"):
+            with self.subTest(rel=rel):
+                base = self.git("rev-parse", "HEAD")
+                self.write(rel, (self.root / rel).read_text(encoding="utf-8") + "\n" if (self.root / rel).exists() else "*.md text\n")
+                self.git("add", "-A")
+                head = self.commit(f"change {rel}")
+                cp = self.run_check("--diff", base, head)
+                self.assert_exit(cp, 0)
+                self.assertEqual(sorted(self.checked(cp)), ["README.md", "docs/specs/x.md", "sub/README.md"])
+
+    def test_diff_without_config_change(self):
+        self.write("docs/specs/x.md", "x2\n")
+        self.write("notes/n.md", "n2\n")
+        self.git("add", "-A")
+        head = self.commit("doc")
+        cp = self.run_check("--diff", self.base, head)
+        self.assert_exit(cp, 0)
+        self.assertEqual(self.checked(cp), ["docs/specs/x.md"])
+        self.assertIn("SKIPPED notes/n.md (not a target document)", cp.stdout.splitlines())
+
+
+class InProcessTests(Base):
+    """モジュールを読み込み、main() を同じプロセスで呼ぶテスト。"""
+
+    def setUp(self):
+        super().setUp()
+        self.write("docs/a.md", "a\n")
+        self.module = load_module(self.root / "textlint" / "check-docs.py")
+        env = dict(self.env)
+        env["PATH"] = self.make_tools()
+        # CI の RUNNER_TEMP に偽のインストール先を残さない（空の値は、ないものとみなされる）。
+        env["RUNNER_TEMP"] = ""
+        patcher = mock.patch.dict(os.environ, env)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def call_main(self):
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                code = self.module.main([str(self.root / "docs/a.md")])
+        except BaseException as error:  # KeyboardInterrupt がテストのランナーを止めず、失敗として出るようにする。
+            self.fail(f"main() raised {type(error).__name__}")
+        return code, err.getvalue()
+
+    def test_unexpected_exception_exits_2(self):
+        for error in (RuntimeError("boom"), KeyboardInterrupt()):
+            with self.subTest(error=type(error).__name__):
+                with mock.patch.object(self.module, "run", side_effect=error):
+                    code, err = self.call_main()
+                self.assertEqual(code, 2)
+                self.assertIn(type(error).__name__, err)
+                self.assertNotIn("Traceback", err)
+
+    def test_child_timeout_exits_2(self):
+        self.set_table({"sleep": 5})
+        with mock.patch.object(self.module, "TEXTLINT_TIMEOUT", 1):
+            code, err = self.call_main()
+        self.assertEqual(code, 2)
+        self.assertIn("timed out", err)
+
+
+@unittest.skipUnless(REAL, "set CHECK_DOCS_REAL=1 to run the tests with the real npm and textlint")
+class RealTests(unittest.TestCase):
+    """本物の npm と textlint で動かすテスト。リポジトリの設定と辞書を一時のリポジトリにコピーする。"""
+
+    def setUp(self):
+        missing = [name for name in ("npm", "node") if shutil.which(name) is None]
+        if missing:
+            self.fail(f"CHECK_DOCS_REAL=1 but not found in PATH: {', '.join(missing)}")
+        tmp = tempfile.TemporaryDirectory(prefix="check-docs-real-")
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        subprocess.run(["git", "-C", str(self.root), "init", "-q"], check=True, capture_output=True)
+        for rel in (".textlintrc.json", ".textlintignore", "textlint/package.json", "textlint/package-lock.json",
+                    "textlint/prh.yml", "textlint/check-docs.py"):
+            (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(REPO / rel, self.root / rel)
+
+    def run_check(self, text):
+        path = self.root / "docs" / "a.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        cmd = [sys.executable, "-I", "-B", str(self.root / "textlint" / "check-docs.py"), "docs/a.md"]
+        return subprocess.run(cmd, cwd=self.root, capture_output=True, text=True, encoding="utf-8", timeout=900)
+
+    def test_real_clean_document_exits_0(self):
+        cp = self.run_check("これは点検の例である。\n")
+        self.assertEqual(cp.returncode, 0, cp.stderr + cp.stdout)
+
+    def test_real_prh_error_exits_1(self):
+        cp = self.run_check("手順を確かめる文である。\n")
+        self.assertEqual(cp.returncode, 1, cp.stderr + cp.stdout)
+        self.assertRegex(cp.stdout, r"docs/a\.md:1:\d+: error prh: 確かめる => 確認する")
+
+    def test_real_disabled_comment_exits_0(self):
+        text = "<!-- textlint-disable prh -->\n\n手順を確かめる文である。\n\n<!-- textlint-enable prh -->\n"
+        cp = self.run_check(text)
+        self.assertEqual(cp.returncode, 0, cp.stderr + cp.stdout)
+
+    def test_real_wrong_specs_exits_2(self):
+        dictionary = self.root / "textlint" / "prh.yml"
+        text, count = re.subn(r"(?m)^(        to: ).*$", r"\1誤った直し先", dictionary.read_text(encoding="utf-8"), count=1)
+        self.assertEqual(count, 1)
+        dictionary.write_text(text, encoding="utf-8")
+        cp = self.run_check("これは点検の例である。\n")
+        self.assertEqual(cp.returncode, 2, cp.stderr + cp.stdout)
+
+    def test_real_unloadable_rule_exits_2(self):
+        config_path = self.root / ".textlintrc.json"
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        config["rules"]["kad201-no-such-rule"] = True
+        config_path.write_text(json.dumps(config), encoding="utf-8")
+        cp = self.run_check("これは点検の例である。\n")
+        self.assertEqual(cp.returncode, 2, cp.stderr + cp.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

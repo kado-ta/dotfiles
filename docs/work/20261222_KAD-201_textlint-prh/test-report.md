@@ -190,6 +190,53 @@ claude-code-guide のサブエージェントが、2026-12-22 に、公式ドキ
 
 Task 0 で確認した前提（P1、P2、P3〜P5 の公式ドキュメントの記述）は成り立った。P4 の、`cd` しても変わらないことは、公式ドキュメントが `cd` について直接は書いていない。エージェントは、`CLAUDE_PROJECT_DIR` を「セッションを始めたディレクトリ」と定義する文から、成り立つと判定した。
 
+<a name="task-2"></a>
+
+## Task 2: 点検スクリプト
+
+- 日付: 2026-12-22。
+- 環境: macOS（Darwin 25.6.0）、`/usr/bin/python3` 3.9.6、Node 26.15.1、npm 11.21.3。エージェントが Claude Code の sandbox の中で実行した。
+
+<a name="task-2-red"></a>
+
+### Step 2: 点検スクリプトがないときの失敗
+
+エージェントは、`textlint/check-docs.py` を置く前に `/usr/bin/python3 -I -B textlint/test-check-docs.py` を実行した。終了コードは 1 で、54 件のうち 49 件が `FileNotFoundError`（`textlint/check-docs.py` がない）で失敗し、実物のテストの 5 件は skip された。
+
+<a name="task-2-green"></a>
+
+### Step 5: テストの結果
+
+| 実行 | 終了コード | 結果 |
+| --- | --- | --- |
+| `/usr/bin/python3 -I -B textlint/test-check-docs.py` | 0 | 54 件を実行し、成功が 49 件、skip が 5 件 |
+| `CHECK_DOCS_REAL=1 /usr/bin/python3 -I -B textlint/test-check-docs.py` | 0 | 54 件を実行し、すべて成功した |
+
+実物のテストのうち、読み込めないルールを書いた設定では、textlint が JSON でない文を出し、点検スクリプトは終了コード 2 で終わった。エージェントは、このときの理由が、標準エラーの最後の行の URL だけでは分かりにくかったので、標準エラーの最初の行を理由に出すように直した。
+
+<a name="task-2-mutation"></a>
+
+### Step 6: 防御を削除したコピー
+
+エージェントは、点検スクリプトの防御を 1 つずつ削除したコピーを作り、それぞれでテストを実行した。どのコピーでも、1 件以上のテストが失敗した。
+
+| 削除した防御 | 失敗したテスト |
+| --- | --- |
+| 自己確認 | `test_self_check_missing_prh_exits_2`・`test_self_check_prh_not_error_exits_2`・`test_self_check_missing_technical_writing_exits_2`・`test_self_check_missing_ai_writing_exits_2`・`test_self_check_disabled_prh_reported_exits_2` |
+| 自己確認の prh の severity の確認 | `test_self_check_prh_not_error_exits_2` |
+| JSON による判定。代わりに textlint の終了コードで判定する | `test_error_decided_by_json_not_exit_code`・`test_no_error_exits_0`・`test_info_and_warning_only_exit_0` ほか、合わせて 19 件 |
+| 結果のパスの集合の照合。代わりに、渡した対象の文書が結果にあるかだけを確認する | `test_results_not_matching_targets_exit_2` |
+| 想定外の例外を終了コード 2 にする処理 | `test_unexpected_exception_exits_2` |
+| 完了の印の確認 | `test_install_dir_without_marker_exits_2`・`test_concurrent_install_with_bad_marker_exits_2` |
+| 印のないインストール先を残す処理。代わりに削除してインストールし直す | `test_install_dir_without_marker_exits_2` |
+| `lstat` による確認 | `test_non_regular_target_exits_2` |
+| glob の文字の確認 | `test_glob_characters_in_target_exit_2` |
+| 制御文字の確認 | `test_control_character_in_name_exits_2` |
+
+1 回目の実行では、想定外の例外の処理を削除したコピーで、`KeyboardInterrupt` でテストのランナーが途中で終わり、失敗したテストの名前が出なかった。エージェントは、`main()` から例外が出たときにテストを失敗にするよう、`test_unexpected_exception_exits_2` を直し、2 回目の実行で上の表の結果を得た。
+
+10 個のほかに、差分の点検で merge-base を使うコピー（`git diff` に `BASE...HEAD` を渡す）も作った。`test_diff_compares_two_trees` が失敗した。
+
 <a name="pitfall-candidates"></a>
 
 ## 落とし穴の候補
