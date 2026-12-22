@@ -70,7 +70,7 @@ created: 2026-12-22
 
 1. 名前に空白や日本語を含む文書: 点検スクリプトは、その文書を 1 つの引数として点検し、出力に正しい相対パスを出す。差分の点検では、点検スクリプトが `git diff -z` で名前を読む。Task 2 の `test_names_with_spaces_and_japanese`。
 2. ディレクトリを渡す、同じファイルを 2 回渡す: ディレクトリは終了コード 2 にし、理由を出す。同じファイルは 1 回だけ点検する。Task 2 の `test_directory_argument_exits_2` と `test_duplicate_arguments_checked_once`。
-3. 2 つのセッションが、同じ `TMPDIR` に同時にインストールする: 完了の印のないインストール先は、削除せずに終了コード 2 にする。別のセッションが先にインストールを終えたら、そのインストール先を使う。テストは 2 つのセッションを同時には動かさず、それぞれの状態を作って確認する。Task 2 の `test_install_dir_without_marker_exits_2` と `test_concurrent_install_uses_finished_one`。
+3. 2 つのセッションが、同時に、同じ置く場所でインストールする。sandbox の中の置く場所は、リポジトリの `tmp/` である: 完了の印のないインストール先は、削除せずに終了コード 2 にする。別のセッションが先にインストールを終えたら、そのインストール先を使う。テストは 2 つのセッションを同時には動かさず、それぞれの状態を作って確認する。Task 2 の `test_install_dir_without_marker_exits_2` と `test_concurrent_install_uses_finished_one`。
 4. PR で文書の名前を変える、文書を削除する: 差分の点検は、新しい名前を点検し、削除したファイルを渡さない。Task 2 の `test_diff_renamed_and_deleted`。
 5. 用語集の「使わない表記」だけを変え、辞書を変えない PR: リポジトリの検査が失敗する。Task 4 の `test_prh_glossary_term_missing_from_dictionary_fails`。
 
@@ -190,6 +190,8 @@ git commit  # docs(KAD-201): add the plan and premise measurements
 }
 ```
 
+実装の後のレビューを受けて、`dependencies` に `"supports-color": "8.1.1"` を追加した（設計の 5 の 3）。`description` も、インストール先をリポジトリの `tmp/` と CI の `RUNNER_TEMP` とする文に直した（設計の 5 の 4）。
+
 - [ ] **Step 2: lock ファイルを生成する**
 
 実行（Run）: `textlint/` で `npm install --package-lock-only --ignore-scripts --before=<BEFORE> --cache "$TMPDIR/kad201-npm-cache"`。`<BEFORE>` には、Task 0 の Step 1 と同じ値を渡す。
@@ -239,6 +241,8 @@ git commit  # docs(KAD-201): add the plan and premise measurements
   }
 }
 ```
+
+実装の後のレビューを受けて、prh の項目に 3 つのオプションを追加した（設計の 4 の 9）。追加したのは、`"checkLink": true`・`"checkBlockQuote": true`・`"checkEmphasis": true` である。
 
 `.textlintignore` は、`claude/skills/modern-web-guidance/**` と `claude/skills/chrome-extensions/**` の 2 行にする。`.gitignore` に `node_modules/` を追加する。
 
@@ -302,8 +306,11 @@ git commit  # docs(KAD-201): add the plan and premise measurements
 | `test_leftover_temp_dir_is_left_alone` | 名前が `check-docs-tmp-` で始まる、ほかのディレクトリが残っている | 終了コード 0。そのディレクトリを使わず、削除しない |
 | `test_concurrent_install_uses_finished_one` | 偽の `npm` が、`npm ci` の途中で、完了の印のあるインストール先を作る。別のセッションが先に終えた状態である | 終了コード 0。先にできたインストール先を使い、自分の一時ディレクトリを削除する |
 | `test_concurrent_install_with_bad_marker_exits_2` | 偽の `npm` が、`npm ci` の途中で、完了の印のないインストール先を作る | 終了コード 2。自分の一時ディレクトリを削除する |
-| `test_runner_temp_preferred_over_tmpdir` | `RUNNER_TEMP` と `TMPDIR` の両方 | `RUNNER_TEMP` の下にインストールする |
-| `test_bad_temp_dir_exits_2` | 2 つの環境変数がない、どちらも空の文字列、選んだ値が相対パス、選んだ値がリポジトリの中、を 1 つずつ | 終了コード 2 |
+| `test_installed_under_repository_tmp_not_tmpdir` | `RUNNER_TEMP` がない場合と、空の文字列の場合 | リポジトリの `tmp/` の下にインストールする。`TMPDIR` の下には何も作らない |
+| `test_runner_temp_preferred_over_repository_tmp` | `RUNNER_TEMP` がリポジトリの外の絶対パス | `RUNNER_TEMP` の下にインストールし、リポジトリの `tmp/` の下にはインストールしない |
+| `test_bad_runner_temp_exits_2` | `RUNNER_TEMP` が、相対パス、リポジトリの `tmp/`、リポジトリの最上位、リポジトリの `tmp/` を指す symlink、リポジトリの `tmp/` のパスを大文字にした値、を 1 つずつ | 終了コード 2。`npm ci` を呼ばない |
+| `test_repository_tmp_not_a_directory_exits_2` | リポジトリの `tmp/` が、リポジトリの外を指す symlink の場合と、通常のファイルの場合 | 終了コード 2。symlink の先に何も作らない |
+| `test_repository_tmp_not_ignored_exits_2` | git がリポジトリの `tmp/` を無視しない | 終了コード 2 |
 | `test_npm_or_node_missing_exits_2` | PATH に `npm` か `node` がない | 終了コード 2 |
 | `test_unsupported_ignore_line_exits_2` | `.textlintignore` に、`*.md`・`./claude/**`・`/claude/**`・`claude/sk[i]lls/**`・`!claude/**`・`claude/** # x`・行末に CR のある `claude/**` の行を 1 つずつ | 終了コード 2。対応する形は [D5](#d5) |
 | `test_missing_config_exits_2` | `.textlintrc.json` か `.textlintignore` がない | 終了コード 2 |
@@ -336,7 +343,7 @@ git commit  # docs(KAD-201): add the plan and premise measurements
 - 対象の文書は、最上位から最後の要素までの各要素を `os.lstat` で調べ、途中の要素がすべて symlink でないディレクトリで、最後の要素が通常のファイルのときだけ点検する。そうでなければ、終了コード 2 にする。
 - 対象の文書の相対パスに、glob の文字（`*`・`?`・`[`・`]`・`{`・`}`・`(`・`)`・`!`・`\`）があれば、終了コード 2 にする。textlint がファイルの引数を glob として読みうるためである。
 - 全体の計測と常設の点検は、`git ls-files --cached --others --exclude-standard -z` の一覧から、作業ツリーにないファイルを除いて、対象の文書を選ぶ。`check-repo.py` の `repo_files(root)` の既定と同じ範囲である。
-- インストール先とキャッシュを置く場所は、`RUNNER_TEMP` が空でなければその値、なければ `TMPDIR` の値とする。空の文字列の環境変数は、ないものとみなす。選んだ値が絶対パスでないか、正規化したパスがリポジトリの最上位の中を指せば、終了コード 2 にする。
+- インストール先とキャッシュを置く場所は、`RUNNER_TEMP` が空でなければその値、空か設定がなければリポジトリの `tmp/` とする（設計の 5 の 4）。`TMPDIR` は使わない。`RUNNER_TEMP` が絶対パスでないか、symlink を解決したパスがリポジトリの最上位かその下を指せば、終了コード 2 にする。リポジトリの最上位かは、パスの文字列ではなく、祖先のディレクトリごとに `(st_dev, st_ino)` で比べる。大文字と小文字を区別しないファイルシステムでは、綴りだけが違うパスも同じディレクトリを指すためである。リポジトリの `tmp/` がなければ作る。`tmp/` が symlink か通常のファイルなら、終了コード 2 にする。`git check-ignore -q --no-index -- tmp/check-docs-probe/` が、`tmp/` を無視しないと答えたときも、終了コード 2 にする。
 - インストール先は、`<置く場所>/check-docs-<SHA-256 の先頭 16 桁>` とする。SHA-256 は、`textlint/package.json` と `textlint/package-lock.json` の中身から求める。2 つのファイルの区切りが変わっても同じ値にならないよう、それぞれの長さも入れる。npm のキャッシュは `<置く場所>/check-docs-npm-cache` とする。インストールは、置く場所に `check-docs-tmp-` で始まる名前の一時ディレクトリを作り、そこで `npm ci --ignore-scripts --no-audit --no-fund --cache <キャッシュ>` を実行し、成功した後に完了の印（同じ SHA-256 の全体を書いたファイル）を書いてから、`os.rename` でインストール先にする。
 - インストール先があり、完了の印が SHA-256 と一致すれば、インストールせずに使う。完了の印がないか一致しなければ、インストール先を削除せずに、終了コード 2 にする。完了の印は rename の前に書くので、印のないインストール先は、このスクリプトの外で作られたものである。理由には、インストール先のパスを出す。`os.rename` の時点でインストール先ができていれば、別のセッションが先に終えたものとして、そのインストール先の完了の印を確認し、一致すれば使い、一致しなければ終了コード 2 にする。どちらでも、rename しなかった自分の一時ディレクトリは、終了する前に削除する。中断などで残った `check-docs-tmp-` のディレクトリは、ほかのセッションが使っているかもしれないので、削除しない（[D11](#d11)）。
 - textlint は、`node <インストール先>/node_modules/textlint/bin/textlint.js --format json --config <絶対パス> --rules-base-directory <絶対パス> --ignore-path <絶対パス> <対象の文書>... <自己確認の文のファイル>` で、リポジトリの最上位をカレントディレクトリにして起動する。対象の文書は、最上位からの相対パスで渡す。自己確認の文のファイルは、実行ごとに一時ディレクトリに書く。対象の文書が 1 つもなければ、インストールも textlint の起動も自己確認もしない。
@@ -901,6 +908,7 @@ sandbox・フック・権限がブロックする手順と、人間の判断が�
 - PITFALLS: 変える識別子を grep し、変えるファイルの表と照合する → Task 7・Task 10
 - PITFALLS: sandbox から書けるものを sandbox の外で動かさない、PATH と HOME の設定 → Task 9（絶対パスの Python と `-I`）、`CLAUDE.md`（人間は点検スクリプトを実行しない）
 - PITFALLS: 古いバージョンのツール（macOS の `/usr/bin/python3` 3.9） → Task 2（3.9 で動く構文だけを使い、sandbox の中で 3.9 でテストする）
+- PITFALLS: ツールが暗黙に読む場所（インストール先の外の親の `node_modules`） → Task 2。実装の後のレビューで当てはまると分かり、`test_real_modules_resolve_inside_the_install` を追加した。
 
 <a name="discrepancies"></a>
 
