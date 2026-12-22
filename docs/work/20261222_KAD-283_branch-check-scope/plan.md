@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-22
 ---
 
@@ -253,6 +253,8 @@ Claude は、2026-12-22 に、この Mac の Homebrew の git 2.98.0 と Apple �
 - [ ] **Step 1: AI のレビュー**: `/review`（`--deep`）と、人間が選べば Codex のレビューを並行に動かす。その後に `/security-review` を行う。採否を test-report に書き、`PITFALLS.md` に追記する。直した後に Task 1 の Step 4・Task 2 の Step 5・Task 3 の Step 2 をやり直してコミットする。
 - [ ] **Step 2: Crit のレビュー**: ブランチの差分のレビューを開き、承認された後に、push のレビューを別に開く。どちらも人間が承認する。push のレビューが承認されたら、Claude が `cc-safe-push` で push する。
 - [ ] **Step 3: PR を作り、CI の結果を確認する**: Claude が PR を作り、CI の結果を確認する。人間がマージする。
+
+<a name="task-5"></a>
 
 ### Task 5: マージの後
 
