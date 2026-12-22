@@ -3830,5 +3830,119 @@ class WaitTest(Base):
         self.assertIn("garbage", out.stdout)
 
 
+class WaitStallTest(Base):
+    """目印の状態が、起きている時間で 20 分変わらなければ、wait が 3 で途中終了する（KAD-140）。
+    20 分を待たないよう、スクリプトの時計（awake_ns）と待つ処理（time.sleep）を偽の時計に差し替える。"""
+
+    STALLED = "stalled: the markers have not changed for 20 minutes of awake time"
+
+    def run_wait(self, mode="review", events=None):
+        """偽の時計で cmd_wait を動かし、(終了コード, 出力の行, 終わったときの経過秒) を返す。偽の sleep は時計を進め、
+        進めた後の経過秒が events のキーにあれば、その関数を呼ぶ。"""
+        self.write_state("2026-12-22T09:00:00.000Z", mode=mode)
+        module = self.load_module()
+        ctx = {"top": self.top, "branch": BRANCH, "state_dir": self.state_dir, "marker_root": self.marker_root}
+        clock = {"t": 0}
+        events = events or {}
+
+        def fake_sleep(seconds):
+            clock["t"] += seconds
+            if clock["t"] > 7200:
+                raise AssertionError("wait did not end within 7200 seconds of the fake clock")
+            if clock["t"] in events:
+                events[clock["t"]]()
+
+        out = io.StringIO()
+        with mock.patch.object(module, "awake_ns", lambda: clock["t"] * 10**9), \
+                mock.patch.object(module.time, "sleep", fake_sleep), contextlib.redirect_stdout(out):
+            code = module.cmd_wait(ctx)
+        return code, out.getvalue().splitlines(), clock["t"]
+
+    def test_wait_stalls_after_twenty_awake_minutes(self):
+        # 経過秒がちょうど 1200 で終わる（1198 では終わらない）ことで、20 分を含む境目も確認する。
+        code, lines, elapsed = self.run_wait()
+        self.assertEqual((code, elapsed), (3, 1200))
+        self.assertEqual(lines, [f"nonce: {NONCE} (mode: review)", self.STALLED,
+                                 "marker directory: absent", "marker review: (none)"])
+
+    def test_wait_stall_shows_the_marker_directory(self):
+        self.marker_path("review").parent.mkdir(parents=True)
+        code, lines, elapsed = self.run_wait(mode="full")
+        self.assertEqual((code, elapsed), (3, 1200))
+        self.assertEqual(lines[1:], [self.STALLED, "marker directory: present",
+                                     "marker review: (none)", "marker challenge: (none)"])
+
+    def test_wait_restarts_the_count_when_the_marker_directory_appears(self):
+        code, lines, elapsed = self.run_wait(events={600: lambda: self.marker_path("review").parent.mkdir(parents=True)})
+        self.assertEqual((code, elapsed), (3, 1800))
+        self.assertIn("marker directory: present", lines)
+
+    def test_wait_restarts_the_count_when_a_marker_changes(self):
+        code, lines, elapsed = self.run_wait(mode="full", events={1100: lambda: self.write_marker("review", "exit=0\n")})
+        self.assertEqual((code, elapsed), (3, 2300))
+        self.assertEqual(lines[-2:], ["marker review: exit=0", "marker challenge: (none)"])
+
+    def test_wait_restarts_the_count_when_a_marker_disappears(self):
+        code, lines, elapsed = self.run_wait(mode="full", events={
+            600: lambda: self.write_marker("review", "exit=0\n"),
+            1000: lambda: self.marker_path("review").unlink()})
+        self.assertEqual((code, elapsed), (3, 2200))
+        self.assertIn("marker review: (none)", lines)
+
+    def test_wait_prefers_markers_that_arrive_with_the_stall(self):
+        for text, expected in (("exit=0\n", 0), ("exit=1\n", 1)):
+            with self.subTest(text=text):
+                shutil.rmtree(self.marker_path("review").parent, ignore_errors=True)
+                code, lines, elapsed = self.run_wait(events={1200: lambda: self.write_marker("review", text)})
+                self.assertEqual((code, elapsed), (expected, 1200))
+                self.assertIn(f"review: {text.strip()}", lines)
+                self.assertFalse(any(line.startswith("stalled:") for line in lines))
+
+    def test_wait_stall_lines_escape_the_marker_contents(self):
+        self.write_marker("review", "exit=0\n| forged\n")
+        code, lines, elapsed = self.run_wait(mode="full")
+        self.assertEqual((code, elapsed), (3, 1200))
+        self.assertIn("marker review: exit=0\\x0a| forged", lines)
+        self.assertFalse(any(line.startswith("| ") for line in lines))
+
+    def test_wait_reads_the_awake_clock(self):
+        module = self.load_module()
+        with mock.patch.object(module.time, "clock_gettime_ns", return_value=7) as clock:
+            self.assertEqual(module.awake_ns(), 7)
+        clock.assert_called_once_with(time.CLOCK_UPTIME_RAW)
+
+    def test_wait_does_not_read_the_clock_when_the_markers_are_complete(self):
+        # 目印が初めからそろっていれば、時計を読まずに、今と同じ出力で終わる。
+        self.write_state("2026-12-22T09:00:00.000Z")
+        self.write_marker("review", "exit=0\n")
+        module = self.load_module()
+        ctx = {"top": self.top, "branch": BRANCH, "state_dir": self.state_dir, "marker_root": self.marker_root}
+        out = io.StringIO()
+        with mock.patch.object(module, "awake_ns", side_effect=AssertionError("the clock was read")), \
+                contextlib.redirect_stdout(out):
+            code = module.cmd_wait(ctx)
+        self.assertEqual((code, out.getvalue().splitlines()), (0, [f"nonce: {NONCE} (mode: review)", "review: exit=0"]))
+
+    def test_wait_treats_an_unreadable_marker_directory_as_absent(self):
+        # 目印のディレクトリを調べられない（親のディレクトリに権限がない）ときは、ないとみなして待ち、途中終了する。
+        self.marker_root.mkdir(parents=True)
+        os.chmod(self.marker_root, 0)
+        try:
+            code, lines, elapsed = self.run_wait()
+        finally:
+            os.chmod(self.marker_root, 0o700)
+        self.assertEqual((code, elapsed), (3, 1200))
+        self.assertIn("marker directory: absent", lines)
+
+    def test_wait_treats_a_symlinked_marker_directory_as_absent(self):
+        # result と同じく、目印のディレクトリの symlink をたどらない。
+        target = self.marker_root / "elsewhere"
+        target.mkdir(parents=True)
+        self.marker_path("review").parent.symlink_to(target)
+        code, lines, elapsed = self.run_wait()
+        self.assertEqual((code, elapsed), (3, 1200))
+        self.assertIn("marker directory: absent", lines)
+
+
 if __name__ == "__main__":
     unittest.main()
