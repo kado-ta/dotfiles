@@ -1098,8 +1098,13 @@ def awake_ns():
 
 
 def marker_state(marker_dir, markers):
-    """目印の状態。目印のディレクトリがあるかと、目印の名前から read_marker の値への辞書の組。"""
-    return marker_dir.is_dir(), {name: read_marker(marker_dir / name) for name in markers}
+    """目印の状態。目印のディレクトリがあるかと、目印の名前から read_marker の値への辞書の組。ディレクトリは show_handoff と
+    同じく symlink をたどらずに調べ、lstat が失敗すれば、ないとみなす。"""
+    try:
+        present = stat.S_ISDIR(os.lstat(marker_dir).st_mode)
+    except OSError:
+        present = False
+    return present, {name: read_marker(marker_dir / name) for name in markers}
 
 
 def valid_state(state, ctx):
@@ -1201,8 +1206,9 @@ def cmd_wait(ctx):
     marker_dir = ctx["marker_root"] / nonce
     print(f"nonce: {nonce} (mode: {mode})", flush=True)
     # 空でない目印がそろったら判定する（echo は 1 回の書き込みなので、途中の中身は見えない見込み）。そろう前に、目印の状態が
-    # 起きている時間で STALL_NS 変わらなければ、Codex の停滞とみなして 3 で終わる。そろったかの判定を先に行う。
-    base, last = awake_ns(), None
+    # 起きている時間で STALL_NS 変わらなければ、Codex の停滞とみなして 3 で終わる。そろったかの判定を先に行い、時計は
+    # そろっていないときだけ読む。最初の読み取りで last と異なるので、base はそこで決まる。
+    last = None
     while True:
         present, values = marker_state(marker_dir, markers)
         if all(value is not None for value in values.values()):

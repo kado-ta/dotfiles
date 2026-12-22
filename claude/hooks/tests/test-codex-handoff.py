@@ -3911,6 +3911,38 @@ class WaitStallTest(Base):
             self.assertEqual(module.awake_ns(), 7)
         clock.assert_called_once_with(time.CLOCK_UPTIME_RAW)
 
+    def test_wait_does_not_read_the_clock_when_the_markers_are_complete(self):
+        # 目印が初めからそろっていれば、時計を読まずに、今と同じ出力で終わる。
+        self.write_state("2026-12-22T09:00:00.000Z")
+        self.write_marker("review", "exit=0\n")
+        module = self.load_module()
+        ctx = {"top": self.top, "branch": BRANCH, "state_dir": self.state_dir, "marker_root": self.marker_root}
+        out = io.StringIO()
+        with mock.patch.object(module, "awake_ns", side_effect=AssertionError("the clock was read")), \
+                contextlib.redirect_stdout(out):
+            code = module.cmd_wait(ctx)
+        self.assertEqual((code, out.getvalue().splitlines()), (0, [f"nonce: {NONCE} (mode: review)", "review: exit=0"]))
+
+    def test_wait_treats_an_unreadable_marker_directory_as_absent(self):
+        # 目印のディレクトリを調べられない（親のディレクトリに権限がない）ときは、ないとみなして待ち、途中終了する。
+        self.marker_root.mkdir(parents=True)
+        os.chmod(self.marker_root, 0)
+        try:
+            code, lines, elapsed = self.run_wait()
+        finally:
+            os.chmod(self.marker_root, 0o700)
+        self.assertEqual((code, elapsed), (3, 1200))
+        self.assertIn("marker directory: absent", lines)
+
+    def test_wait_treats_a_symlinked_marker_directory_as_absent(self):
+        # result と同じく、目印のディレクトリの symlink をたどらない。
+        target = self.marker_root / "elsewhere"
+        target.mkdir(parents=True)
+        self.marker_path("review").parent.symlink_to(target)
+        code, lines, elapsed = self.run_wait()
+        self.assertEqual((code, elapsed), (3, 1200))
+        self.assertIn("marker directory: absent", lines)
+
 
 if __name__ == "__main__":
     unittest.main()
