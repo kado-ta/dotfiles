@@ -87,6 +87,7 @@ jobs:
           python3 -B claude/scripts/test-skills-check.py
           python3 -B claude/scripts/test-skill-usage.py
           python3 -B claude/scripts/test-language-drift-stats.py
+          python3 -B claude/scripts/test-token-usage.py
           python3 -B claude/scripts/test-trust-audit.py
           python3 -B claude/scripts/test-salesforce-dev-docs.py
 

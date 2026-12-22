@@ -1,0 +1,188 @@
+"""token-usage.py の単体テスト。
+
+偽のトランスクリプトを HOME（一時ディレクトリ）に、偽の履歴を一時的な git リポジトリに作る。
+
+実行: python3 -B claude/scripts/test-token-usage.py
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parent / "token-usage.py"
+SECRET = "do-not-print-this-message-body"
+DAY = "2026-12-05T00:00:%02d.000Z"
+
+
+class TokenUsageTest(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp(prefix="token-usage-test."))
+        self.projects = self.home / ".claude" / "projects"
+        (self.projects / "p").mkdir(parents=True)
+        self.prs = self.home / "prs.json"
+        self.n = 0
+        self.write_prs([(1, "feat: a", "feat/a")])
+
+    def tearDown(self):
+        shutil.rmtree(self.home)
+
+    def write_prs(self, prs, merged="2026-12-06T00:00:00Z"):
+        self.prs.write_text(json.dumps([{"number": n, "title": t, "headRefName": b, "mergedAt": merged} for n, t, b in prs]))
+
+    def row(self, kind, message=None, branch="feat/a", cwd="/x/dotfiles", ts=None, **extra):
+        self.n += 1
+        return {"type": kind, "uuid": f"u{self.n}", "timestamp": ts or DAY % self.n, "sessionId": "s1", "gitBranch": branch,
+                "cwd": cwd, "message": message or {}, **extra}
+
+    def req(self, mid="m1", model="claude-opus-5-5", read=0, out=0, w5=0, w1=0, inp=0, content=(), **extra):
+        usage = {"input_tokens": inp, "cache_read_input_tokens": read, "output_tokens": out,
+                 "cache_creation": {"ephemeral_5m_input_tokens": w5, "ephemeral_1h_input_tokens": w1}}
+        return self.row("assistant", {"id": mid, "model": model, "usage": usage, "content": list(content)}, **extra)
+
+    def bash(self, tid, command, **extra):
+        return self.req(f"m-{tid}", content=[{"type": "tool_use", "id": tid, "name": "Bash", "input": {"command": command}}], **extra)
+
+    def write(self, rows, name="s1.jsonl"):
+        path = self.projects / "p" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+
+    def run_script(self, *args, cwd=None):
+        env = dict(os.environ, HOME=str(self.home), GIT_CONFIG_SYSTEM=os.devnull)
+        return subprocess.run([sys.executable, "-I", "-B", str(SCRIPT), *args], env=env, cwd=cwd,
+                              capture_output=True, text=True, check=False)
+
+    def usage(self, since="2026-12-01", until="2026-12-10"):
+        r = self.run_script("usage", since, until, str(self.prs))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn(SECRET, r.stdout + r.stderr)
+        return json.loads(r.stdout)
+
+    def test_prices_each_token_kind(self):
+        m = 1000000
+        self.write([self.req(inp=m, w5=m, w1=m, read=m, out=m)])
+        self.assertAlmostEqual(self.usage()["usd_total"], 4 + 5 + 8 + 0.2 + 20)
+
+    def test_haiku_costs_more_over_100k_prompt_tokens(self):
+        self.write([self.req("a", "claude-haiku-5-5", inp=100000), self.req("b", "claude-haiku-5-5", inp=100001)])
+        self.assertAlmostEqual(self.usage()["usd_total"], round(0.01 + 0.0500005, 2))
+
+    def test_unknown_model_is_reported_not_priced(self):
+        self.write([self.req(model="claude-new-9", out=1000000)])
+        d = self.usage()
+        self.assertEqual((d["usd_total"], d["unpriced_requests"]), (0, {"claude-new-9": 1}))
+
+    def test_one_request_is_counted_once_with_its_largest_output(self):
+        a = self.req(out=1)
+        b = self.req(out=1000000)
+        self.write([a, b])
+        self.write([a, b], "copy.jsonl")
+        d = self.usage()
+        self.assertEqual((d["requests"], d["usd_total"]), (1, 20))
+
+    def test_until_is_exclusive_and_since_is_inclusive(self):
+        self.write([self.req("a", ts="2026-12-01T00:00:00.000Z"), self.req("b", ts="2026-12-10T00:00:00.000Z"),
+                    self.req("c", ts="2026-11-30T23:59:59.000Z")])
+        self.assertEqual(self.usage()["requests"], 1)
+
+    def test_subagent_share_and_large_context_share(self):
+        self.write([self.req("a", read=300000, out=47000)])  # 0.06 + 0.94 = 1 ドル
+        self.write([self.req("b", out=50000)], "s1/subagents/agent-1.jsonl")
+        d = self.usage()
+        self.assertEqual((d["subagent_share"], d["over_200k_share"]), (0.5, 0.5))
+
+    def test_counts_each_kind_of_human_call(self):
+        ask = {"type": "tool_use", "id": "q", "name": "AskUserQuestion", "input": {"questions": []}}
+        result = lambda tid: {"content": [{"type": "tool_result", "tool_use_id": tid, "content": SECRET}]}
+        human = {"decision": "accept", "source": "user_temporary", "reasonCode": "rule:projectSettings"}
+        self.write([
+            self.row("user", {"content": SECRET}, origin={"kind": "human"}, promptSource="typed"),
+            self.row("user", {"content": SECRET}, origin={"kind": "human"}, isMeta=True),
+            self.row("user", {"content": SECRET}, origin={"kind": "task-notification"}, promptSource="system"),
+            self.req("m2", content=[ask]),
+            self.row("user", result("q"), permissionDecision={"decision": "accept", "source": "user_temporary", "reasonCode": "unknown"}),
+            self.req("m3", content=[{"type": "tool_use", "id": "e", "name": "Edit", "input": {}}]),
+            self.row("user", result("e"), permissionDecision=human),
+            self.row("user", result("x"), permissionDecision={"decision": "accept", "source": "config"}),
+            self.bash("c1", "/usr/local/libexec/claude-crit/cc-crit review"),
+            self.bash("c2", "grep -n 'cc-crit review' README.md"),
+            self.bash("c3", "~/.claude/skills/codex-handoff/scripts/codex-handoff prepare review"),
+        ])
+        d = self.usage()["dotfiles"]
+        self.assertEqual(d["prs"], 1)
+        self.assertEqual({k: v["mean"] for k, v in d["human_calls"].items()},
+                         {"permission": 1, "question": 1, "crit": 1, "codex": 1, "chat": 1, "total": 5})
+        self.assertEqual(self.usage()["permission_reasons"], {"rule:projectSettings Edit": 1})
+
+    def test_default_branch_rows_go_to_the_next_work_branch_of_the_session(self):
+        self.write([self.req("a", branch="worktree-x", out=50000), self.req("b", branch="feat/a", out=50000)])
+        self.assertEqual(self.usage()["dotfiles"]["usd"]["mean"], 2)
+
+    def test_merged_pr_without_records_is_reported(self):
+        self.write_prs([(1, "feat: a", "feat/a"), (2, "feat: b", "feat/b")])
+        self.write([self.req(out=50000)])
+        d = self.usage()["dotfiles"]
+        self.assertEqual((d["prs"], d["prs_without_records"]), (1, 1))
+
+    def test_other_repositories_are_counted_without_names(self):
+        self.write([self.bash("p", "gh pr create --head secret-branch", branch="secret-branch", cwd="/x/secret-repo")])
+        r = self.run_script("usage", "2026-12-01", "2026-12-10", str(self.prs))
+        self.assertEqual(json.loads(r.stdout)["other"]["prs"], 1)
+        self.assertNotIn("secret-", r.stdout + r.stderr)
+
+    def test_session_start_context(self):
+        self.write([self.req("a", read=100000, w1=7000), self.req("b", read=300000)])
+        self.assertEqual(self.usage()["session_start_tokens"], {"n": 1, "median": 107000})
+
+    def test_broken_lines_are_counted(self):
+        self.write([self.req()])
+        with open(self.projects / "p" / "s1.jsonl", "a", encoding="utf-8") as f:
+            f.write('{"type":"assistant", broken\n')
+        self.assertEqual(self.usage()["invalid_lines"], 1)
+
+    def test_bad_arguments(self):
+        for args in ((), ("usage", "2026-12-1", "2026-12-10", "x"), ("usage", "2026-12-10", "2026-12-01", "x"), ("other",)):
+            r = self.run_script(*args)
+            self.assertEqual((r.returncode, r.stdout), (2, ""), args)
+
+    def git(self, repo, *args, day=1):
+        date = f"2026-12-{day:02d}T00:00:00Z"
+        env = {"PATH": os.environ["PATH"], "HOME": str(self.home), "GIT_CONFIG_SYSTEM": os.devnull, "GIT_AUTHOR_DATE": date,
+               "GIT_COMMITTER_DATE": date}
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=repo, env=env, check=True,
+                       capture_output=True)
+
+    def test_rework_counts_fixes_of_recent_lines(self):
+        repo = self.home / "repo"
+        repo.mkdir()
+        self.git(repo, "init", "-b", "main")
+
+        def pr(number, day, name, text):
+            self.git(repo, "switch", "-c", f"b{number}", day=day)
+            (repo / name).parent.mkdir(exist_ok=True)
+            (repo / name).write_text(text)
+            self.git(repo, "add", ".", day=day)
+            self.git(repo, "commit", "-m", "x", day=day)
+            self.git(repo, "switch", "main", day=day)
+            self.git(repo, "merge", "--no-ff", "-m", f"Merge pull request #{number} from t/b{number}", f"b{number}", day=day)
+
+        self.git(repo, "commit", "--allow-empty", "-m", "init")
+        pr(1, 1, "a.sh", "old\n")
+        pr(2, 10, "b.sh", "new\n")
+        pr(3, 10, "docs/c.md", "new\n")
+        pr(4, 20, "b.sh", "fixed\n")       # 10 日前の行を直す
+        pr(5, 20, "a.sh", "fixed\n")       # 19 日前の行を直す
+        pr(6, 20, "docs/c.md", "fixed\n")  # 文書だけ
+        self.write_prs([(4, "fix: b", "b4"), (5, "fix: a", "b5"), (6, "fix(docs): c", "b6"), (7, "feat: d", "b7")],
+                       merged="2026-12-20T00:00:00Z")
+        r = self.run_script("rework", "2026-12-20", "2026-12-21", str(self.prs), "main", cwd=repo)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout), {"merged_prs": 4, "fix_prs": 3, "fix_prs_not_in_history": 0, "rework_prs": 1, "rework_share": 0.25})
+
+
+if __name__ == "__main__":
+    unittest.main()

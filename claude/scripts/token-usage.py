@@ -1,0 +1,292 @@
+"""Claude Code のトークンの使用量と、PR ごとに人間が呼ばれた回数を集計する（KAD-298。日付は UTC）。
+
+使い方（<since> <until> は YYYY-MM-DD。until は含まない）:
+  gh pr list --state merged --limit 1000 --json number,title,headRefName,mergedAt > <prs.json>
+  /usr/bin/python3 -I -B claude/scripts/token-usage.py usage <since> <until> <prs.json>
+  /usr/bin/python3 -I -B claude/scripts/token-usage.py rework <since> <until> <prs.json> [<ref>]
+
+usage: ~/.claude/projects の記録を読む。dotfiles の PR は prs.json で、ほかのリポジトリは PR を作ったブランチで数える。
+  main・worktree-* などの行は、同じセッションで次に使った（なければ最後に使った）作業ブランチの分にする。
+rework: 今のリポジトリの <ref>（既定は origin/main）の履歴で、変えた行の半分以上が直前 14 日以内の行である fix の PR を数える。
+  文書だけの変更は除く。
+
+会話の中身・ブランチ名・リポジトリ名は出さない。金額は、公開のリポジトリに書かない（KAD-298 の D15）。
+"""
+import collections
+import glob
+import json
+import os
+import re
+import statistics
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+
+# 100 万トークンあたりのドル（入力・5 分の書き込み・1 時間の書き込み・読み取り・出力）。2026-12-23 の公式の価格。
+# S10 でも同じ価格で比べる。新しいモデルは追加してよいが、今の値は変えない。
+PRICES = {
+    "claude-fable-5-2": (8, 10, 16, 0.2, 40),
+    "claude-opus-5-6": (4, 5, 8, 0.2, 20),
+    "claude-opus-5-5": (4, 5, 8, 0.2, 20),
+    "claude-opus-4-8": (5, 6.25, 10, 0.5, 25),
+    "claude-sonnet-5-6": (2, 2.5, 4, 0.1, 10),
+    "claude-sonnet-5-5": (2, 2.5, 4, 0.1, 10),
+    "claude-haiku-5-5": (0.1, 0.125, 0.2, 0.01, 0.5),
+}
+HAIKU_LONG = ("claude-haiku-5-5", 100000, 5)  # 入力が 10 万トークンを超えるリクエストは 5 倍
+DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+COMMANDS = (
+    ("crit", re.compile(r"(?:^|[\s/])cc-crit review\s*$")),
+    ("codex", re.compile(r"/codex-handoff prepare (?:review|full|challenge)\s*$")),
+    ("pr_create", re.compile(r"(?:^|[\s/])(?:cc-safe-pr|gh pr) create\b")),
+)
+CALLS = ("permission", "question", "crit", "codex", "chat")
+WORKERS = min(7, max(1, (os.cpu_count() or 2) // 2))
+DOCS = re.compile(r"(?:^|/)(?:docs/|README\.md$|SKILL_INVENTORY\.md$|skills-snapshot\.json$)")
+REWORK_DAYS = 14
+
+
+def transcripts():
+    root = os.path.expanduser("~/.claude/projects")
+    found = [(p, False) for p in glob.glob(f"{root}/*/*.jsonl")]
+    found += [(p, True) for p in glob.glob(f"{root}/*/*/subagents/**/agent-*.jsonl", recursive=True)]
+    # 大きい順に配ると、子の仕事の量がそろう。
+    return sorted(((os.path.getsize(p), p, sub) for p, sub in found if os.path.isfile(p) and not os.path.islink(p)), reverse=True)
+
+
+def scan(path, sub, since, until, emit):
+    """数える項目だけを emit する。項目は [種類, 重複を除くキー, 時刻, セッション, ブランチ, dotfiles か, サブエージェントか, …]。"""
+    tools = {}
+    first = True
+    with open(path, encoding="utf-8", errors="replace") as lines:
+        for line in lines:
+            if '"assistant"' not in line and '"user"' not in line:
+                continue
+            try:
+                d = json.loads(line)
+            except (ValueError, RecursionError):
+                emit(["invalid"])
+                continue
+            if not isinstance(d, dict) or d.get("type") not in ("assistant", "user") or not isinstance(d.get("message"), dict):
+                continue
+            ts, message = d.get("timestamp") or "", d["message"]
+            blocks = [b for b in message.get("content") or [] if isinstance(b, dict)] if isinstance(message.get("content"), list) else []
+            in_period = since <= ts[:10] < until
+            base = [ts, d.get("sessionId"), d.get("gitBranch") or "", "/dotfiles" in (d.get("cwd") or ""), sub]
+            if d["type"] == "assistant":
+                for b in blocks:
+                    if b.get("type") == "tool_use":
+                        tools[b.get("id")] = b.get("name")
+                usage = message.get("usage") or {}
+                if message.get("id") and message.get("model") != "<synthetic>":
+                    created = usage.get("cache_creation") or {}
+                    tokens = [usage.get("input_tokens") or 0, created.get("ephemeral_5m_input_tokens") or 0,
+                              created.get("ephemeral_1h_input_tokens") or 0, usage.get("cache_read_input_tokens") or 0,
+                              usage.get("output_tokens") or 0]
+                    if in_period:
+                        emit(["request", message["id"], *base, message.get("model"), d.get("effort"), tokens, first and not sub])
+                    first = False
+                if not in_period or sub:
+                    continue
+                for b in blocks:
+                    if b.get("type") != "tool_use":
+                        continue
+                    if b.get("name") == "AskUserQuestion":
+                        emit(["question", b.get("id"), *base])
+                    elif b.get("name") == "Bash":
+                        command = str((b.get("input") or {}).get("command") or "")
+                        for kind, pattern in COMMANDS:
+                            if pattern.search(command):
+                                emit([kind, b.get("id"), *base])
+            elif in_period:
+                decision = d.get("permissionDecision")
+                if isinstance(decision, dict) and str(decision.get("source")).startswith("user"):
+                    tool = next((tools.get(b.get("tool_use_id")) for b in blocks if b.get("type") == "tool_result"), None)
+                    # AskUserQuestion への回答は question で数える。
+                    if tool != "AskUserQuestion":
+                        emit(["permission", d.get("uuid"), *base, f"{decision.get('reasonCode')} {tool}"])
+                origin = d.get("origin")
+                typed = (isinstance(origin, dict) and origin.get("kind") == "human") or d.get("promptSource") in ("typed", "queued")
+                if typed and not d.get("isMeta") and not sub:
+                    emit(["chat", d.get("uuid"), *base])
+
+
+def worker(index, since, until):
+    for _, path, sub in transcripts()[index::WORKERS]:
+        try:
+            scan(path, sub, since, until, lambda row: print(json.dumps(row)))
+        except OSError:
+            print(json.dumps(["unreadable"]))
+
+
+def collect(since, until):
+    """子のプロセスに分けて読む。multiprocessing は、sandbox がセマフォを拒否するので使わない。"""
+    children = []
+    for i in range(WORKERS):
+        out = tempfile.TemporaryFile("w+", encoding="utf-8")
+        args = [sys.executable, "-I", "-B", os.path.abspath(__file__), "worker", str(i), since, until]
+        children.append((subprocess.Popen(args, stdout=out), out))
+    if any([child.wait() for child, _ in children]):
+        sys.exit("記録を読む子のプロセスが失敗しました")
+    rows, problems = {}, collections.Counter()
+    for _, out in children:
+        out.seek(0)
+        for line in out:
+            row = json.loads(line)
+            if len(row) == 1:
+                problems[row[0]] += 1
+                continue
+            # 再開や fork で複製された記録は 1 回だけ数える。リクエストは、出力がいちばん多い行を使う。
+            key = (row[0], row[1])
+            old = rows.get(key)
+            if old is None:
+                rows[key] = row
+            elif row[0] == "request":
+                best = max(old, row, key=lambda r: r[9][4])
+                rows[key] = best[:10] + [old[10] or row[10]]
+        out.close()
+    return sorted(rows.values(), key=lambda r: r[2]), problems
+
+
+def price(model, tokens):
+    model = re.sub(r"-[0-9]{8}$", "", model or "")
+    if model not in PRICES:
+        return None
+    usd = sum(n * p for n, p in zip(tokens, PRICES[model])) / 1e6
+    return usd * HAIKU_LONG[2] if model == HAIKU_LONG[0] and sum(tokens[:4]) > HAIKU_LONG[1] else usd
+
+
+def assign_units(rows):
+    """行ごとの (dotfiles か, 作業ブランチ) を返す。作業ブランチのないセッションは None。"""
+    def work(row):
+        return row[4] not in ("", "main", "master", "staging", "HEAD") and not row[4].startswith("worktree-")
+
+    sessions = collections.defaultdict(list)
+    for i, row in enumerate(rows):
+        sessions[row[3]].append(i)
+    units = [None] * len(rows)
+    for indexes in sessions.values():
+        unit = next(((rows[i][5], rows[i][4]) for i in reversed(indexes) if work(rows[i])), None)
+        for i in reversed(indexes):
+            if work(rows[i]):
+                unit = (rows[i][5], rows[i][4])
+            units[i] = unit
+    return units
+
+
+def summary(values):
+    values = sorted(values)
+    if not values:
+        return {"mean": None, "median": None}
+    return {"mean": round(statistics.mean(values), 2), "median": round(statistics.median(values), 2)}
+
+
+def merged_prs(path, since, until):
+    with open(path, encoding="utf-8") as f:
+        return [p for p in json.load(f) if since <= (p.get("mergedAt") or "")[:10] < until]
+
+
+def usage_report(since, until, prs_path):
+    rows, problems = collect(since, until)
+    units = assign_units(rows)
+    per_unit = collections.defaultdict(collections.Counter)
+    usd, share = collections.Counter(), collections.Counter()
+    reasons, unpriced, starts = collections.Counter(), collections.Counter(), []
+    for row, unit in zip(rows, units):
+        kind = row[0]
+        if kind != "request":
+            per_unit[unit][kind] += 1
+            if kind == "permission":
+                reasons[row[7]] += 1
+            continue
+        model, effort, tokens, first = row[7:11]
+        if first:
+            starts.append(sum(tokens[:4]))
+        cost = price(model, tokens)
+        if cost is None:
+            unpriced[str(model)] += 1
+            continue
+        usd["total"] += cost
+        usd["subagent"] += cost if row[6] else 0
+        usd["over_200k"] += cost if sum(tokens[:4]) > 200000 else 0
+        share[f"{model} {effort}"] += cost
+        per_unit[unit]["usd"] += cost
+    total = usd["total"]
+
+    def portion(value):
+        return round(value / total, 3) if total else 0
+
+    def group(names):
+        counted = [per_unit[n] for n in names]
+        calls = {k: summary([c[k] for c in counted]) for k in CALLS}
+        calls["total"] = summary([sum(c[k] for k in CALLS) for c in counted])
+        return {"prs": len(counted), "usd": summary([c["usd"] for c in counted]), "human_calls": calls}
+
+    merged = {(True, p["headRefName"]) for p in merged_prs(prs_path, since, until)}
+    known = [u for u in merged if u in per_unit]
+    return {
+        "period": [since, until], "requests": sum(r[0] == "request" for r in rows), "usd_total": round(total, 2),
+        "subagent_share": portion(usd["subagent"]), "over_200k_share": portion(usd["over_200k"]),
+        "model_effort_share": {k: portion(v) for k, v in share.most_common()},
+        "session_start_tokens": {"n": len(starts), "median": statistics.median(starts) if starts else None},
+        "dotfiles": {**group(known), "prs_without_records": len(merged) - len(known)},
+        "other": group([u for u, c in per_unit.items() if u and not u[0] and c["pr_create"]]),
+        "permission_reasons": dict(reasons.most_common(10)),
+        "unpriced_requests": dict(unpriced), "invalid_lines": problems["invalid"], "unreadable_files": problems["unreadable"],
+    }
+
+
+def git(*args):
+    return subprocess.run(["git", *args], capture_output=True, text=True, errors="replace", check=True).stdout
+
+
+def is_rework(sha, merged_at):
+    """マージコミットが変えた・削除した行のうち、半分以上が REWORK_DAYS 日以内の行か。"""
+    changed = recent = 0
+    for name in git("diff", "--name-only", "-z", "--diff-filter=MD", f"{sha}^1", sha).split("\0"):
+        if not name or DOCS.search(name):
+            continue
+        for start, count in re.findall(r"^@@ -(\d+)(?:,(\d+))? ", git("diff", "-U0", f"{sha}^1", sha, "--", name), re.M):
+            if count == "0":
+                continue
+            blame = git("blame", "--line-porcelain", "-L", f"{start},+{count or 1}", f"{sha}^1", "--", name)
+            for committed in re.findall(r"^committer-time (\d+)", blame, re.M):
+                changed += 1
+                recent += merged_at - int(committed) <= REWORK_DAYS * 86400
+    return changed > 0 and recent * 2 >= changed
+
+
+def rework_report(since, until, prs_path, ref):
+    merges = {}
+    for line in git("log", "--first-parent", "--merges", "--format=%H %ct %s", ref, "--").splitlines():
+        m = re.match(r"(\w+) (\d+) Merge pull request #(\d+) ", line)
+        if m:
+            merges[int(m[3])] = (m[1], int(m[2]))
+    prs = merged_prs(prs_path, since, until)
+    fixes = [p["number"] for p in prs if re.match(r"fix[(:!]", p["title"])]
+    found = [merges[n] for n in fixes if n in merges]
+    with ThreadPoolExecutor(WORKERS) as pool:
+        rework = sum(pool.map(lambda m: is_rework(*m), found))
+    return {"merged_prs": len(prs), "fix_prs": len(fixes), "fix_prs_not_in_history": len(fixes) - len(found),
+            "rework_prs": rework, "rework_share": round(rework / len(prs), 3) if prs else None}
+
+
+def main(argv):
+    if argv[:1] == ["worker"]:
+        worker(int(argv[1]), argv[2], argv[3])
+        return 0
+    size = {"usage": (4,), "rework": (4, 5)}.get(argv[0] if argv else "", ())
+    if len(argv) not in size or not all(DATE.fullmatch(a) for a in argv[1:3]) or argv[1] >= argv[2]:
+        print("使い方: token-usage.py usage|rework <since> <until> <prs.json>（UTC の YYYY-MM-DD、until は含まない）", file=sys.stderr)
+        return 2
+    if argv[0] == "usage":
+        report = usage_report(*argv[1:4])
+    else:
+        report = rework_report(*argv[1:4], argv[4] if len(argv) == 5 else "origin/main")
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
