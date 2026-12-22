@@ -36,6 +36,15 @@ created: 2026-12-22
 | 実装の後 | 14 件 OK |
 | 今の `claude/settings.json` で `check-repo.py` を実行 | 終了コード 0、`PASS codex-handoff`（A1 が成立） |
 
+<a name="task-2"></a>
+
+## Task 2: ツール名の glob
+
+| 時点 | 結果 |
+| --- | --- |
+| 実装の前 | `tool_name_globs` の 12 個の subTest と `tool_glob_collapses_repeated_wildcards` が失敗。`other_tool_globs` は通る |
+| 実装の後 | `-k codex_handoff -k tool_glob` のテストが 16 件 OK。`check-repo.py` は終了コード 0 |
+
 <a name="challenge"></a>
 
 ## plan の challenge（Codex、1 回目）

@@ -1004,6 +1004,16 @@ def broad_bash_allow(rule):
     return not PLAIN_COMMAND.fullmatch(pattern.split(" ", 1)[0])
 
 
+def tool_glob_hits_bash(rule):
+    """deny・ask ルールのツール名が、Bash にマッチする glob（*・B* など）か。glob の文字は * だけとみなす。"""
+    tool = rule.split("(", 1)[0]
+    if "*" not in tool:
+        return False
+    # 連続する * は 1 つと同じ意味。まとめないと、正規表現のバックトラックが急に増える。
+    parts = re.sub(r"\*+", "*", tool).split("*")
+    return re.fullmatch(".*".join(re.escape(part) for part in parts), "Bash") is not None
+
+
 def check_codex_handoff(root):
     settings = load_settings(root)
     permissions = settings.get("permissions", {})
@@ -1023,7 +1033,8 @@ def check_codex_handoff(root):
                       "(start wildcard rules with a plain command name)")
     # deny・ask は allow より先に評価されるので、当たると待ち受けが確認や拒否で止まる。
     for key in ("deny", "ask"):
-        hit = sorted(rule for rule in permissions.get(key, []) if any(bash_rule_matches(rule, c) for c in exact))
+        hit = sorted(rule for rule in permissions.get(key, [])
+                     if tool_glob_hits_bash(rule) or any(bash_rule_matches(rule, c) for c in exact))
         if hit:
             errors.append(f"{SETTINGS}: permissions.{key} rules {hit} match the codex-handoff forms")
     if sandbox.get("enabled") is not True:

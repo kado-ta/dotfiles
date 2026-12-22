@@ -1219,6 +1219,31 @@ class CheckRepoTests(unittest.TestCase):
                 self.write_settings(data)
                 self.assert_fails("FAIL codex-handoff")
 
+    def test_codex_handoff_tool_name_globs_fail(self):
+        # ツール名の glob の deny ルールと ask ルールも、決まった 5 つの allow ルールより先に評価される（KAD-143 の D6）。
+        for key in ("deny", "ask"):
+            for rule in ("*", "B*", "*sh", "B*h", "Bash*", "B*(x)"):
+                with self.subTest(key=key, rule=rule):
+                    data = settings()
+                    data["permissions"][key].append(rule)
+                    self.write_settings(data)
+                    self.assert_fails("FAIL codex-handoff", f"permissions.{key} rules ['{rule}'] match")
+
+    def test_codex_handoff_other_tool_globs_pass(self):
+        # 角括弧と ? は glob とみなさず、ツール名の全体と照合する。
+        for key in ("deny", "ask"):
+            with self.subTest(key=key):
+                data = settings()
+                data["permissions"][key] += ["Read", "mcp__*", "Web*", "BashOutput*", "[B]ash*", "B?sh*", "sh*"]
+                self.write_settings(data)
+                self.assert_passes()
+
+    def test_tool_glob_collapses_repeated_wildcards(self):
+        # まとめないと、照合の時間が * の数とともに急に増える。
+        module = load_check_repo()
+        self.assertTrue(module.tool_glob_hits_bash("*" * 5000 + "h"))
+        self.assertFalse(module.tool_glob_hits_bash("*" * 5000 + "z"))
+
     def test_codex_handoff_marker_dir_must_stay_protected(self):
         # 目印は sandbox の外のコマンドが書くので、sandbox からも Edit・Write ツールからも書かせない。
         cases = []
