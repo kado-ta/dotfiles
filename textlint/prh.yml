@@ -505,7 +505,7 @@ rules:
 
   - expected: 記載する
     pattern:
-      - /載せ/
+      - /(?<![記掲])載せ/
     prh: 用語集の「記載する」の行
     specs:
       - from: 載せる
@@ -526,6 +526,10 @@ rules:
         to: 記載するた
       - from: 載せ忘れ
         to: 記載する忘れ
+      - from: 記載せず
+        to: 記載せず
+      - from: 掲載せず
+        to: 掲載せず
 
   - expected: テンプレート
     pattern:

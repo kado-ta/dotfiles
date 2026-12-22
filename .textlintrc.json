@@ -13,18 +13,18 @@
       "no-doubled-conjunctive-particle-ga": { "severity": "info" },
       "no-double-negative-ja": { "severity": "info" },
       "no-doubled-joshi": { "severity": "info", "min_interval": 1 },
-      "no-dropping-the-ra": { "severity": "info" },
-      "no-nfd": { "severity": "info" },
+      "no-dropping-the-ra": { "severity": "error" },
+      "no-nfd": { "severity": "error" },
       "no-exclamation-question-mark": { "severity": "info" },
-      "no-hankaku-kana": { "severity": "info" },
-      "no-invalid-control-character": { "severity": "info" },
+      "no-hankaku-kana": { "severity": "error" },
+      "no-invalid-control-character": { "severity": "error" },
       "ja-no-weak-phrase": { "severity": "info" },
       "ja-no-successive-word": { "severity": "info" },
       "ja-no-abusage": { "severity": "info" },
       "ja-no-redundant-expression": { "severity": "info" },
       "ja-unnatural-alphabet": { "severity": "info" },
       "no-unmatched-pair": { "severity": "info" },
-      "no-zero-width-spaces": { "severity": "info" }
+      "no-zero-width-spaces": { "severity": "error" }
     },
     "@textlint-ja/preset-ai-writing": {
       "no-ai-list-formatting": { "severity": "info" },

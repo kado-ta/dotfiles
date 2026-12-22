@@ -327,6 +327,112 @@ Step 4 の最初の実行では、Task 2 の `test_real_prh_error_exits_1` が�
 
 最後の 3 行の防御は、plan の検査の決まりにない。エージェントは、空の表記の確認を、`、` が続くセルの誤りを行番号付きの理由で出すために追加した。この確認がなくても、空の表記に一致する `from` はないので、検査は失敗する。エージェントは、ほかの 2 行の確認を、YAML が別の構造や別の値に読む書き方を行の形だけで通さないために追加した。`pattern` の下に置いた `      - from: ` の行を、YAML は `pattern` の要素のマッピングに読み、`from` の値は `specs` に入らない。値の末尾の `:` とタブの後の `#` も、YAML は書いたとおりの文字列に読まない。辞書の行の順は、Task 3 で生成した辞書の順（`expected`・`pattern` とその要素・省いてよい `prh`・`specs` と `from` と `to` の組）に限る。エージェントは、`package.json` が JSON として読めないときに失敗することを確認するテストも、`test_package_json_textlint_key_fails` の subTest に追加した。
 
+<a name="task-5"></a>
+
+## Task 5: 計測と重大度
+
+- 日付: 2026-12-22。
+- 環境: Task 2 と同じ。エージェントが Claude Code の sandbox の中で実行した。
+
+<a name="task-5-measurement"></a>
+
+### Step 1: 全体の計測
+
+エージェントは、`/usr/bin/python3 -I -B textlint/check-docs.py --all` を実行した。出力は `$TMPDIR` に置き、コミットしていない。点検したファイルは 281 個で、終了コードは 1、かかった時間は 14 秒だった。ルールごとの件数は次の表のとおりである。表にないルールの指摘は 0 件だった。
+
+| ルール | error | info |
+| --- | --- | --- |
+| `prh` | 10905 | 0 |
+| `@textlint-ja/ai-writing/ai-tech-writing-guideline` | 6 | 0 |
+| `ja-technical-writing/sentence-length` | 0 | 3645 |
+| `ja-technical-writing/no-doubled-joshi` | 0 | 813 |
+| `ja-technical-writing/ja-no-mixed-period` | 0 | 541 |
+| `ja-technical-writing/max-ten` | 0 | 389 |
+| `@textlint-ja/ai-writing/no-ai-list-formatting` | 0 | 206 |
+| `@textlint-ja/ai-writing/no-ai-colon-continuation` | 0 | 203 |
+| `ja-technical-writing/ja-no-redundant-expression` | 0 | 134 |
+| `@textlint-ja/ai-writing/no-ai-hype-expressions` | 0 | 69 |
+| `ja-technical-writing/ja-unnatural-alphabet` | 0 | 39 |
+| `@textlint-ja/ai-writing/no-ai-emphasis-patterns` | 0 | 24 |
+| `ja-technical-writing/ja-no-successive-word` | 0 | 21 |
+| `ja-technical-writing/ja-no-weak-phrase` | 0 | 20 |
+| `ja-technical-writing/no-mix-dearu-desumasu` | 0 | 16 |
+| `ja-technical-writing/arabic-kanji-numbers` | 0 | 15 |
+| `ja-technical-writing/no-exclamation-question-mark` | 0 | 14 |
+| `ja-technical-writing/max-comma` | 0 | 9 |
+| `ja-technical-writing/no-doubled-conjunctive-particle-ga` | 0 | 6 |
+| `ja-technical-writing/no-unmatched-pair` | 0 | 5 |
+| `ja-technical-writing/ja-no-abusage` | 0 | 2 |
+| `ja-technical-writing/max-kanji-continuous-len` | 0 | 1 |
+
+`ai-tech-writing-guideline` の 6 件は、設定で info にしたのに error になった。原因と案は [Step 4](#task-5-info) に書く。
+
+<a name="task-5-candidates"></a>
+
+### Step 2: error の候補
+
+指摘が 0 件だった 5 個のルール（`no-invalid-control-character`・`no-zero-width-spaces`・`no-nfd`・`no-hankaku-kana`・`no-dropping-the-ra`）を、error にした。エージェントは、各ルールの誤りを 1 つずつ入れた一時ファイルを点検し、5 個のルールが severity 2 で報告することを確認した。
+
+`no-unmatched-pair` の 5 件は、どれも、ルールの説明する誤り（文の中の閉じ忘れた括弧）ではなかった。`no-unmatched-pair` は info のままにした。
+
+| ファイル・行 | 判定 | 理由 |
+| --- | --- | --- |
+| `docs/work/20261130_KAD-56_gh-api-read-auto/plan.md`:268 | 誤検出 | 「」の中で、文字列の一部の `deleteRef(` を挙げている |
+| `docs/work/20261130_KAD-56_gh-api-read-auto/plan.md`:269 | 誤検出 | 268 行目と同じ |
+| `docs/work/20261204_KAD-106_config-invariants/plan.md`:283 | 誤検出 | 「」の中で、エスケープシーケンスの `ESC[1;11A` を挙げている |
+| `docs/work/20261204_KAD-106_config-invariants/plan.md`:381 | 誤検出 | コードスパンの中のバッククォートで、コードスパンが途中で閉じた。括弧と引用符は、正規表現の一部である |
+| `docs/work/20261212_KAD-197_ja-writing-rules/test-report.md`:51 | 誤検出 | 「」の中で、全角の括弧の文字そのものを挙げている |
+
+<a name="task-5-prh"></a>
+
+### Step 3: prh の指摘
+
+prh の 10905 件の内訳は、次の表のとおりである。
+
+| 場所 | 件数 | 扱い |
+| --- | --- | --- |
+| `docs/specs/glossary.md` | 43 | 用語集は使わない表記を挙げる文書なので、Task 6 で、prh を無効化のコメントで除く |
+| `docs/decisions/0001-claude-clones-over-checkout-guard.md` | 3 | 56・73・92 行目。Task 6 で、承認した表記だけを直す |
+| `docs/specs/compact-language.md` | 1 | 257 行目。Task 6 で直す |
+| `obsidian/README.md` | 1 | 129 行目。Task 6 で直す |
+| `docs/work/` の下の 257 個のファイル | 10857 | 書き換えない。設計の 9 の 1 のとおり、その文書を変える PR で点検する |
+
+用語集を除く常設の文書の 5 件は、設計の 9 の 4 で探した 5 か所と一致した。
+
+エージェントは、常設の文書の 48 件を 1 件ずつ読んだ。`docs/work/` の下の 10857 件は、1 件ずつではなく、マッチした文字列の前の 2 文字と後ろの 3 文字の組で重複を除いた文脈（前の 2 文字では 3098 通り）と、語ごとに選んだ文を読んだ。マッチした文字列の前後の文字が、別の語になる組み合わせかを見るためである。
+
+<!-- textlint-disable prh -->
+
+- 別の語: 「記載せず」の「載せ」に、2 件がマッチした（`docs/work/20261218_KAD-232_ja-wording-pr5/test-report.md` の 74 行目）。エージェントは、「記載する」の項目のパターンを、前が「記」か「掲」のときにマッチしない形にし、「記載せず」「掲載せず」の `specs` と、`test_real_excluded_words_are_not_found` の入力を追加した。「掲載せず」は計測にはなかったが、同じ形の語なので加えた。
+- 使わない表記そのものを、別の意味で使う箇所: 子プロセスを終わらせる意味の「止める」があった（`docs/work/20261111_crit-sandbox/plan.md` の 142 行目など）。用語集の「ブロックする」の行の備考は、作業を途中でやめることを「中断する」と書くとしているが、プロセスを終わらせることは書いていない。用語集の備考への追加の案は、「プロセスやタスクを終わらせることは、『停止する』と書く」である。辞書では除かない。
+- ほかの指摘は、用語集の意味で使った使わない表記だった。たとえば、「当たる」は名前やパスを対象に含む意味で、「足す」は一覧や設定に項目を加える意味で使われていた。
+
+<!-- textlint-enable prh -->
+
+<a name="task-5-info"></a>
+
+### Step 4: info のルールと、無効にする案
+
+info のルールの件数は、[Step 1](#task-5-measurement) の表のとおりである。この作業では、info のルールを無効にしていない。
+
+`ai-tech-writing-guideline` は、設定で info にしても error で報告する。無効にする案を書き、人間の判断を待つ。
+
+- 原因: このルールは、`report` の第 2 引数に、`RuleError` ではなくオブジェクトを渡す。textlint 16.1.4 の kernel（`@textlint/kernel` の `src/context/TextlintRuleContextImpl.ts` の 46〜53 行目）は、第 2 引数がオブジェクトのときは、設定の severity を使わず、オブジェクトの `severity` か error を使う。AI の文の preset の既定の設定も、このルールを info にしているが、同じ理由で効かない。
+- ほかのルール: エージェントは、インストールしたルールのパッケージのソースを、`report(` と `RuleError` で探した。`report` の第 2 引数にオブジェクトを渡すのは、このルールの 3 か所だけだった。
+- 影響: `README.md` に 2 件、`codex/README.md` に 4 件の error がある。Task 7 の CI は、`.textlintrc.json` を変える PR で、すべての常設の文書を点検するので、このままでは PR 1 の CI が失敗する。
+- 案（推奨）: ルールを無効にする（`"ai-tech-writing-guideline": false`）。このルールの指摘は、あいまいな表現の推測で、Issue の「明らかな誤り」ではないので、error にしない。info にできないので、残すと error になる。
+- ほかの案 1: 点検スクリプトで、このルールの error を info として扱う。設計の「JSON の severity で判定する」を変え、ルールの名前に頼るコードが増える。
+- ほかの案 2: 6 か所を直し、error のまま残す。今後の文書でも、あいまいな表現の推測で CI が失敗する。
+
+<a name="task-5-result"></a>
+
+### Step 5: 調整した後の結果
+
+| 実行 | 終了コード | 結果 |
+| --- | --- | --- |
+| `/usr/bin/python3 -I -B textlint/check-docs.py --all` | 1 | 12 秒。prh の error が 10905 件から 10903 件に減った。ほかのルールの件数は変わらなかった |
+| `CHECK_DOCS_REAL=1 /usr/bin/python3 -I -B textlint/test-check-docs.py` | 0 | 58 件がすべて成功した |
+
 <a name="pitfall-candidates"></a>
 
 ## 落とし穴の候補
