@@ -53,7 +53,7 @@ created: 2026-12-22
 
 - <a name="d2"></a>D2: bare のリポジトリに `worktrees` があれば、ブランチの検査は、作業ツリーのあるリポジトリと同じく、リモートとリモート追跡ブランチを読んで 7 行目を判定する。ネットワーク上のリモートがなければ、対象のリポジトリでないので通す。`worktrees` がなければ、今と同じく通す。`git clone --bare` と `git clone --mirror` が作るリポジトリには worktree がないので、設計書の [D3](../20261221_KAD-253_git-ref-guard/design.md#d3) の理由は保てる。
 - <a name="d3"></a>D3: `worktrees` は、中の項目を数えず、あるかだけを見る。最後の worktree を `git worktree remove` で削除すると、git が `worktrees` も削除した（[M4](#m4)）ためである。通常のファイルと、リンク先のない symlink も、あるとみなす。
-- <a name="d4"></a>D4: `git rev-parse --git-common-dir` が失敗したとき、末尾の改行を 1 つ除いた出力が空のとき、その出力が探索できるディレクトリでないとき、`worktrees` の照会が「ない」以外の理由で失敗したときは、判定できないときとしてブロックする。3 つ目と 4 つ目の条件は、`worktrees` がないことと、あるかを確認できないことを分けるためである。4 つ目の条件は、`/review --deep` と並行した Codex のレビューの指摘で加えた。出力の末尾の改行は、git が付けた 1 つだけを除く。コマンド置換に任せると、改行で終わるディレクトリの名前が変わり、`worktrees` がないと誤って判定するためである。
+- <a name="d4"></a>D4: 次の 4 つの条件のどれかに該当すれば、判定できないときとしてブロックする。1 つ目は、`git rev-parse --git-common-dir` が失敗したときである。2 つ目は、末尾の改行を 1 つ除いた出力が空のときである。3 つ目は、その出力が探索できるディレクトリでないときである。4 つ目は、`worktrees` の照会が「ない」以外の理由で失敗したときである。3 つ目と 4 つ目の条件は、`worktrees` がないことと、あるかを確認できないことを分けるためである。4 つ目の条件は、`/review --deep` と並行した Codex のレビューの指摘で加えた。出力の末尾の改行は、git が付けた 1 つだけを除く。コマンド置換に任せると、改行で終わるディレクトリの名前が変わり、`worktrees` がないと誤って判定するためである。
 - <a name="d5"></a>D5: 同じ更新のまとまりの中のリモート追跡ブランチの行のうち、名前に ASCII 以外を含むものの新しい値は、保護するブランチの更新を通す根拠（ブランチの検査のコードの PD1）に使わない。要素が 4 つ以上の名前にも適用する。既存のリモート追跡ブランチの値を使うときの規則と同じである。D1 だけでは、今は判定できない行だったものが、通す根拠に加わるためである。
 
 <a name="measurements"></a>
@@ -250,7 +250,7 @@ Claude は、2026-12-22 に、この Mac の Homebrew の git 2.98.0 と Apple �
 
 ### Task 4: レビューと PR
 
-- [ ] **Step 1: AI のレビュー**: `/review`（`--deep`）と、人間が選べば Codex のレビューを並行に動かす。その後に `/security-review` を行い、採否を test-report に書き、`PITFALLS.md` に追記し、直した後に Task 1 の Step 4・Task 2 の Step 5・Task 3 の Step 2 をやり直してコミットする。
+- [ ] **Step 1: AI のレビュー**: `/review`（`--deep`）と、人間が選べば Codex のレビューを並行に動かす。その後に `/security-review` を行う。採否を test-report に書き、`PITFALLS.md` に追記する。直した後に Task 1 の Step 4・Task 2 の Step 5・Task 3 の Step 2 をやり直してコミットする。
 - [ ] **Step 2: Crit のレビュー**: ブランチの差分のレビューを開き、承認された後に、push のレビューを別に開く。どちらも人間が承認する。push のレビューが承認されたら、Claude が `cc-safe-push` で push する。
 - [ ] **Step 3: PR を作り、CI の結果を確認する**: Claude が PR を作り、CI の結果を確認する。人間がマージする。
 
@@ -260,7 +260,7 @@ Claude は、2026-12-22 に、この Mac の Homebrew の git 2.98.0 と Apple �
 
 - [ ] **Step 1:** 人間は、main のチェックアウトを、この PR のマージを含む main に更新する。その後、`claude/README.md` の claude-git の「更新するとき」の手順で、ブランチの検査をインストールし直す。
 - [ ] **Step 2:** 人間は、`mise run local:check` の `claude-git` の行と `copy` の 2 行が、`claude/README.md` の条件を満たすことを確認する。
-- [ ] **Step 3:** 2 台とも終わった後に、Claude は、結果を Linear の KAD-283 に書き、close-out の PR で、test-report に結果を書き、この plan の `status` を `done` にする。
+- [ ] **Step 3:** 2 台とも終わった後に、Claude は、結果を Linear の KAD-283 に書く。close-out の PR では、test-report に結果を書き、この plan の `status` を `done` にする。
 
 <a name="security"></a>
 
@@ -310,8 +310,8 @@ Claude は、2026-12-22 に、この Mac の Homebrew の git 2.98.0 と Apple �
 ## 受容するリスク（人間がこの plan の承認で決める）
 
 - 効きすぎ: 対象のリポジトリでは、D1 の表で 3 つの要素がすべて「同じになりうる」名前の更新を、引き続きすべてブロックする。主な例は、`refs/heads/日本語` のような、`refs/heads/` の直下のブランチである。作成・更新・削除と、そのブランチの ref のファイルを詰める `git pack-refs --all` が失敗する。`git gc` は、終了コード 0 で終わるが詰めない。ref の保存の形式が reftable でも同じである。`feat/日本語` のように `/` を含むブランチの名前は通る。
-- 効きすぎ: `worktrees` があり、リモート追跡ブランチを持つ bare のリポジトリは、作業ツリーのあるリポジトリと同じ条件でブロックされる。今は通る操作のうち、`日本語` のような名前のブランチを作る `git worktree add -b`、保護するブランチにリモートにないコミットを入れる `git worktree add -B`、リモートの設定を読めないときの保護するブランチの更新が、ブロックされるようになる。
-- 効きすぎ: `worktrees` があり、2 つ目のリモートだけがリモート追跡ブランチを持つ bare のリポジトリでは、origin から取得した main の取り込みもブロックされる。`git clone --bare` と `git clone --mirror` の後の origin は、取り込み先が `refs/remotes/` の下にないので、取得したコミットをたどれるリモート追跡ブランチがないためである。同じ `git fetch` のほかの更新も取り消される。人間が `remote.origin.fetch` を `+refs/heads/*:refs/remotes/origin/*` にすれば、取得したコミットが先に `refs/remotes/origin/` に入り、その後に main を進められる。`/review` の指摘で分かり、人間が 2026-12-22 に受容した。
+- 効きすぎ: `worktrees` があり、リモート追跡ブランチを持つ bare のリポジトリは、作業ツリーのあるリポジトリと同じ条件でブロックされる。今は通る操作のうち、3 つがブロックされるようになる。1 つ目は、`日本語` のような名前のブランチを作る `git worktree add -b` である。2 つ目は、リモートにないコミットを保護するブランチに入れる `git worktree add -B` である。3 つ目は、リモートの設定を読めないときの、保護するブランチの更新である。
+- 効きすぎ: `worktrees` があり、2 つ目のリモートだけがリモート追跡ブランチを持つ bare のリポジトリでは、origin から取得した main の取り込みもブロックされる。`git clone --bare` と `git clone --mirror` の後の origin は、取り込み先が `refs/remotes/` の下にない。そのため、取得したコミットをたどれるリモート追跡ブランチがない。同じ `git fetch` のほかの更新も取り消される。人間が `remote.origin.fetch` を `+refs/heads/*:refs/remotes/origin/*` にすれば、取得したコミットが先に `refs/remotes/origin/` に入る。その後に main を進められる。`/review` の指摘で分かり、人間が 2026-12-22 に受容した。
 - 効きすぎ: 使える worktree がないのに `worktrees` が残っている間も、同じ判定をする。例は、人間が worktree のディレクトリを直接削除し、`git worktree prune` をまだ実行していないときである。
 - 効きすぎ: D5 により、`feat/日本語` のような日本語のリモート追跡ブランチの値も、同じ更新の中では根拠に使わない。`git fetch origin feat/日本語:main` のように、日本語のブランチだけから main を進める取り込みが、ブロックされるようになる。
 - 保護しない範囲: `worktrees` のない bare のリポジトリと、リモート追跡ブランチのない bare のリポジトリは、今と同じく保護しない（設計書の D3）。`git clone --bare` は、リモート追跡ブランチの取り込み先を設定しない。最初の worktree の追加か最後の worktree の削除が、ほかの更新と同時に動くときは、判定した時点の `worktrees` の有無で決まる。

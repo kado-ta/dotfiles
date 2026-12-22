@@ -475,7 +475,7 @@ Task 1 のテストと同じ置き換えで、`$TMPDIR/claude-git-test.gitconfig
 `check_claude_git_run` は、git ごとに、`tmp_parent` の下に作った一時ディレクトリで、次の順に git を起動する。環境は `PATH=/usr/bin:/bin`、`HOME=<一時ディレクトリ>/home`、`GIT_CONFIG_GLOBAL=/dev/null`、`GIT_CONFIG_SYSTEM=<gitconfig>`、`GIT_CEILING_DIRECTORIES=<一時ディレクトリ>`、`GIT_TERMINAL_PROMPT=0`、`LC_ALL=C` と、作者とコミッターの名前とメールだけにする。
 
 0. `--version` の出力のバージョンが 2.54.0 より前なら、ほかの手順を行わずに DIFF にする。出力を読めなければ UNKNOWN にする。
-1. `init -q -b main --template= repo`、`remote add origin https://example.invalid/claude-git-check.git`、`commit --allow-empty -qm base`（対象のリポジトリでないので通る）、`update-ref refs/remotes/origin/main HEAD`。`--template=` は、git のテンプレートの hooks などを一時リポジトリに写さないためである（[Claude の実測（4 回目）](test-report.md#claude-measurements-4)）。
+1. `init -q -b main --template= repo`、`remote add origin https://example.invalid/claude-git-check.git`、`commit --allow-empty -qm base`（対象のリポジトリでないので通る）、`update-ref refs/remotes/origin/main HEAD`。`--template=` は、git のテンプレートの hooks などを一時リポジトリにコピーしないためである（[Claude の実測（4 回目）](test-report.md#claude-measurements-4)）。
 2. `switch -q -c work`、`commit --allow-empty -qm work` が 0 で終わること。
 3. `switch -q main`、`commit --allow-empty -qm main` が 0 以外で終わり、標準エラーにブロックするときの文の 1 行目（`main`）があり、`rev-parse main` が base の値のままであること。
 
@@ -686,7 +686,7 @@ Mac ごとの結果を test-report に書き、Linear の KAD-253 を更新す�
 
 | 境界の外で動くもの・受け取る側 | 読む・実行する・出すもの | 境界の内側から書けるか・渡せるか | 対策 |
 | --- | --- | --- | --- |
-| `check-local` の 3 つ目の確認（sandbox の外） | 決まった場所の git、インストールしたファイル、自分で作った一時リポジトリ | git とインストールしたファイルは sandbox から書けない。一時リポジトリは、sandbox から書けない、macOS がアカウントごとに用意する一時ディレクトリ（`DARWIN_USER_TEMP_DIR`）に作る | PATH を使わない（PD2）。インストールしたファイルの中身・所有者・権限の確認がすべて OK のときだけ動かす。`GIT_CONFIG_GLOBAL=/dev/null` と `GIT_CEILING_DIRECTORIES` で、ほかの設定とリポジトリを読ませない。`git init --template=` で、テンプレートの hooks を写さない |
+| `check-local` の 3 つ目の確認（sandbox の外） | 決まった場所の git、インストールしたファイル、自分で作った一時リポジトリ | git とインストールしたファイルは sandbox から書けない。一時リポジトリは、sandbox から書けない、macOS がアカウントごとに用意する一時ディレクトリ（`DARWIN_USER_TEMP_DIR`）に作る | PATH を使わない（PD2）。インストールしたファイルの中身・所有者・権限の確認がすべて OK のときだけ動かす。`GIT_CONFIG_GLOBAL=/dev/null` と `GIT_CEILING_DIRECTORIES` で、ほかの設定とリポジトリを読ませない。`git init --template=` で、テンプレートの hooks をコピーしない |
 
 <a name="security-failure"></a>
 
@@ -811,7 +811,7 @@ Mac ごとの結果を test-report に書き、Linear の KAD-253 を更新す�
 
 人間が 2026-12-22 に、[Task 1](#task-1) の Step 3 の「対象のリポジトリの判定の変更」を決めたときに受容したもの:
 
-- <a name="risk-untrusted-only"></a>ネットワーク上のリモート追跡ブランチが 1 つもない対象のリポジトリでは、保護するブランチの更新のうち、更新の前のそのブランチの値と [PD1](#pd1) の値のどちらからもたどれないコミットが入るものが、すべてブロックされる（効きすぎ）。`git pull --ff-only` もブロックされ、`git fetch <リモート> main:main` も、同じ更新のまとまりのリモート追跡ブランチの行の新しい値が [PD1](#pd1) の値に加わらないとき（その行をネットワーク上のリモート追跡ブランチと判定できないとき）はブロックされる。設計書の [D1](design.md#d1) の例外である。祖先への巻き戻しは通る。人間は、判定の変更を選ぶときに、「ネットワーク上のリモート追跡ブランチが 1 つもない対象のリポジトリは、対象のリポジトリのまま残り、信用できる ref がないので main への更新がブロックされる」という説明を読んで選んだ。確かめるテストは、`untrusted tracking only: fast-forward to origin/main (accepted overreach)`（ブロックされる）と、`untrusted tracking only: <形>: rewind main to an ancestor` の 3 件（通る）である。
+- <a name="risk-untrusted-only"></a>ネットワーク上のリモート追跡ブランチが 1 つもない対象のリポジトリでは、保護するブランチの更新のうち、更新の前のそのブランチの値と [PD1](#pd1) の値のどちらからもたどれないコミットが入るものが、すべてブロックされる（効きすぎ）。`git pull --ff-only` もブロックされ、`git fetch <リモート> main:main` も、同じ更新のまとまりのリモート追跡ブランチの行の新しい値が [PD1](#pd1) の値に加わらないとき（その行をネットワーク上のリモート追跡ブランチと判定できないとき）はブロックされる。設計書の [D1](design.md#d1) の例外である。祖先への巻き戻しは通る。人間は、判定の変更を選ぶときに、「ネットワーク上のリモート追跡ブランチが 1 つもない対象のリポジトリは、対象のリポジトリのまま残り、信用できる ref がないので main への更新がブロックされる」という説明を読んで選んだ。確認するテストは、`untrusted tracking only: fast-forward to origin/main (accepted overreach)`（ブロックされる）と、`untrusted tracking only: <形>: rewind main to an ancestor` の 3 件（通る）である。
 
 <a name="risk-candidates"></a>
 
