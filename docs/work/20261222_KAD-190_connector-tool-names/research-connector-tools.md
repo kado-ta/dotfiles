@@ -146,7 +146,7 @@ created: 2026-12-22
 | RunAutomation | 自動化の実行 | 同上 |
 | merge_diff、submit_diff_review、update_diff | 2026-12-02 の一覧にあった名前で、PR のマージ・承認・変更 | 今の一覧にない。名前が戻ったときと、ほかのサーバーの同じ名前のために残す |
 
-`DeleteAutomation` は、エージェントを起動しない。自動化を止める変更なので、確認の表に入れ、人間が許可の画面で判断する。
+`DeleteAutomation` は、エージェントを起動しない。自動化を無効にする変更なので、確認の表に入れ、人間が許可の画面で判断する。
 
 <a name="linear-removed"></a>
 

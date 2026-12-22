@@ -2227,6 +2227,299 @@ def strip_jsonc(text):
     return "".join(out)
 
 
+TEXTLINT_CONFIG = ".textlintrc.json"
+GLOSSARY = "docs/specs/glossary.md"
+PRH_DICTIONARY = "textlint/prh.yml"
+TEXTLINT_CONFIG_PREFIX = ".textlintrc"
+GLOSSARY_HEADER = "| 用語 | 1 文の定義 | コード上の名前 | 使わない表記 | 備考 |"
+GLOSSARY_CELL = re.compile(r"(?<!\\)\|")
+GLOSSARY_DELIMITER = re.compile(r":?-+:?")
+# 辞書の行の形（種類、行の初め、後ろに値があるか）。「      - from: 」は「      - 」より先に照合する。
+PRH_LINE_FORMS = (
+    ("version", "version: 1", False),
+    ("rules", "rules:", False),
+    ("expected", "  - expected: ", True),
+    ("pattern", "    pattern:", False),
+    ("from", "      - from: ", True),
+    ("item", "      - ", True),
+    ("prh", "    prh: ", True),
+    ("specs", "    specs:", False),
+    ("to", "        to: ", True),
+)
+# 各種類の行の次に来てよい行の種類。辞書は、行の順も Task 3 の生成した形に限る。YAML が別の構造に読む並び
+# （pattern の下の from など）を、行の形だけで通さないため。
+PRH_NEXT = {
+    None: {"version"},
+    "version": {"rules"},
+    "rules": {"expected"},
+    "expected": {"pattern"},
+    "pattern": {"item"},
+    "item": {"item", "prh", "specs"},
+    "prh": {"specs"},
+    "specs": {"from"},
+    "from": {"to"},
+    "to": {"from", "expected"},
+}
+PRH_LAST = {"rules", "to"}
+PRH_VALUE_FIRST = "'\"|>[{&*!%@`#-?"
+# YAML（prh が使う js-yaml の既定のスキーマと YAML 1.1）が、文字列ではなく null・真偽値・数・日時に読む値。
+PRH_NON_STRING = re.compile(
+    r"~|null|Null|NULL|true|True|TRUE|false|False|FALSE|y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF"
+    r"|[-+]?(?:[0-9][0-9_]*(?::[0-5]?[0-9])*(?:\.[0-9_]*)?|\.[0-9_]+)(?:[eE][-+]?[0-9]+)?"
+    r"|[-+]?(?:0x[0-9a-fA-F_]+|0o[0-7_]+|0b[01_]+)|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN)"
+    r"|[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}(?:[Tt ].*)?")
+PACKAGE_JSON = "textlint/package.json"
+PACKAGE_LOCK = "textlint/package-lock.json"
+NPM_REGISTRY = "https://registry.npmjs.org/"
+# npm が lock に書く形。registry のパッケージの tarball の URL と、1 つの sha512 の値（64 バイトの base64）。
+NPM_TARBALL = re.compile(r"https://registry\.npmjs\.org/(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*/-/"
+                         r"[A-Za-z0-9._-]+\.tgz")
+NPM_INTEGRITY = re.compile(r"sha512-[A-Za-z0-9+/]{86}==")
+
+
+def check_textlint_config(root):
+    """textlint の設定を、ルートの .textlintrc.json の 1 つだけにする。
+
+    textlint は、--config がなければ、ほかの名前の設定や package.json の textlint のキーを探す。名前はパスの側を
+    casefold() して比べる（macOS では大文字と小文字だけが違う名前が同じファイルになる）。.textlintrc.json との比較
+    だけは区別する（Linux の CI では、--config に渡す名前と大文字と小文字だけが違う名前は、別のファイルになる）。
+    """
+    errors = []
+    present = set(repo_files(root))
+    for rel in repo_files(root, include_deleted=True):
+        parts = PurePosixPath(rel).parts
+        name = parts[-1].casefold()
+        if name.startswith(TEXTLINT_CONFIG_PREFIX) and rel != TEXTLINT_CONFIG:
+            errors.append(f"{rel}: only {TEXTLINT_CONFIG} at the repository root may configure textlint")
+        if any(part.casefold() == "node_modules" for part in parts):
+            errors.append(f"{rel}: node_modules must not be tracked")
+        if name != "package.json":
+            continue
+        if len(parts) == 1:
+            errors.append(f"{rel}: no package.json at the repository root (textlint's is in textlint/)")
+        elif rel in present:
+            try:
+                data = json.loads((root / rel).read_bytes().decode("utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                errors.append(f"{rel}: cannot read it as UTF-8 JSON")
+                continue
+            if isinstance(data, dict) and "textlint" in data:
+                errors.append(f"{rel}: package.json must not have a textlint key")
+    if TEXTLINT_CONFIG in repo_files(root, include_deleted=True):
+        errors += textlint_config_errors(root)
+    if PACKAGE_LOCK in present:
+        errors += package_lock_errors(root)
+    elif PACKAGE_JSON in present:
+        # npm ci は lock がないと失敗する。点検の CI を待たずに見つける。
+        errors.append(f"{PACKAGE_LOCK}: is missing ({PACKAGE_JSON} needs it for npm ci)")
+    return errors
+
+
+def package_lock_errors(root):
+    """textlint の lock の各パッケージが、npm の公開のレジストリの tarball を、sha512 の integrity で指すことを確認する。
+
+    npm ci は lock の resolved から取得するので、git の URL やほかのホストを指す項目を、レビューの見落としで通さない。
+    npm が書く形だけを通す。npm が書かない形（sha512- だけの integrity など）を npm がどう扱うかは、確認していない。
+    """
+    try:
+        data = json.loads((root / PACKAGE_LOCK).read_bytes().decode("utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return [f"{PACKAGE_LOCK}: cannot read it as UTF-8 JSON"]
+    packages = data.get("packages") if isinstance(data, dict) else None
+    if not isinstance(packages, dict):
+        return [f"{PACKAGE_LOCK}: has no packages object"]
+    errors = []
+    for name, entry in packages.items():
+        if name == "":
+            continue
+        resolved = entry.get("resolved") if isinstance(entry, dict) else None
+        integrity = entry.get("integrity") if isinstance(entry, dict) else None
+        if not (isinstance(resolved, str) and NPM_TARBALL.fullmatch(resolved)
+                and isinstance(integrity, str) and NPM_INTEGRITY.fullmatch(integrity)):
+            errors.append(f"{PACKAGE_LOCK}: {json.dumps(name)} is not a tarball on {NPM_REGISTRY} with a sha512 integrity")
+    return errors
+
+
+def textlint_config_errors(root):
+    mode = tracked_modes(root).get(TEXTLINT_CONFIG)
+    if mode is not None and mode != "100644":
+        return [f"{TEXTLINT_CONFIG}: the mode in the index is {mode}, not 100644"]
+    path = root / TEXTLINT_CONFIG
+    try:
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            return [f"{TEXTLINT_CONFIG}: must be a regular file, not a symlink"]
+        data = json.loads(path.read_bytes().decode("utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return [f"{TEXTLINT_CONFIG}: cannot read it as UTF-8 JSON"]
+    if not isinstance(data, dict):
+        return [f"{TEXTLINT_CONFIG}: must be a JSON object"]
+    return []
+
+
+def read_lines(root, rel, errors):
+    """rel をバイトで読み、CR がなく UTF-8 として読めれば、\\n だけで分けた行を返す。読めなければ errors に追加して None。"""
+    try:
+        data = (root / rel).read_bytes()
+    except OSError as e:
+        errors.append(f"{rel}: cannot read it ({type(e).__name__})")
+        return None
+    if b"\r" in data:
+        errors.append(f"{rel}: has a CR (use LF line endings)")
+        return None
+    try:
+        return data.decode("utf-8").split("\n")
+    except UnicodeDecodeError:
+        errors.append(f"{rel}: is not UTF-8")
+        return None
+
+
+def glossary_terms(lines, errors):
+    """用語集の「使わない表記」の各表記を、(その表記が先に出る行の用語, 行番号) に対応付ける。"""
+    header = [cell.strip() for cell in GLOSSARY_CELL.split(GLOSSARY_HEADER)[1:-1]]
+    terms, tables = {}, 0
+    fence, in_table = None, False
+    for lineno, line in enumerate(lines, 1):
+        # prose_lines と同じく、開いたフェンスと同じ文字で、同じか長いフェンスだけが閉じる。CommonMark では、空白 4 つ
+        # 以上かタブで字下げした行はフェンスではない（字下げのコードブロックか、段落の続き）。フェンスとみなすと、
+        # その後の表を読まずに、表記を照合から漏らしてしまう。
+        indent = len(line) - len(line.lstrip(" "))
+        m = FENCE.match(line) if indent <= 3 and line[indent:indent + 1] in ("`", "~") else None
+        if fence is not None:
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not m.group(2).strip():
+                fence = None
+            continue
+        if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
+            fence, in_table = m.group(1), False
+            continue
+        if line == GLOSSARY_HEADER:
+            in_table, tables = True, tables + 1
+            continue
+        stripped = line.strip()
+        cells = [cell.strip() for cell in GLOSSARY_CELL.split(stripped[1:] if stripped.startswith("|") else stripped)]
+        if "|" in stripped and (cells[:1] == header[:1] or "使わない表記" in cells):
+            # 見出しと少しだけ違う表は、表として読まずに、その表記を照合から漏らしてしまう。GitHub は、先頭に | のない
+            # 見出しの行も表として読む。「使わない表記」の列を持つ表は、最初の列の名前が違っても用語集の表とみなす。
+            errors.append(f"{GLOSSARY}:{lineno}: the table header is not exactly {GLOSSARY_HEADER}")
+            in_table = False
+            continue
+        if not in_table:
+            continue
+        if not stripped:
+            in_table = False
+            continue
+        if not line.startswith("|"):
+            # GitHub は、表の直後の行を、先頭に | がなくても表の行として読む。表は空行で終える。
+            errors.append(f"{GLOSSARY}:{lineno}: the table row does not start with | (end a table with an empty line)")
+            continue
+        cells = [cell.strip() for cell in GLOSSARY_CELL.split(line)[1:-1]]
+        if len(cells) != len(header):
+            errors.append(f"{GLOSSARY}:{lineno}: the row has {len(cells)} cells, not {len(header)}")
+            continue
+        if all(GLOSSARY_DELIMITER.fullmatch(cell) for cell in cells):
+            continue
+        avoided = cells[header.index("使わない表記")]
+        if avoided == "—":
+            continue
+        for word in avoided.split("、"):
+            word = word.strip()
+            if not word:
+                errors.append(f"{GLOSSARY}:{lineno}: an empty term in the 使わない表記 cell")
+            else:
+                terms.setdefault(word, (cells[0], lineno))
+    if tables == 0:
+        errors.append(f"{GLOSSARY}: no table with the header {GLOSSARY_HEADER}")
+    return terms
+
+
+def prh_value_error(value):
+    """辞書の値が、YAML の引用符のない 1 行の文字列として、書いたとおりに読まれる形でなければ、理由を返す。"""
+    if not value:
+        return "the value is empty"
+    if value != value.strip():
+        return "the value has a leading or trailing space"
+    if PRH_NON_STRING.fullmatch(value):
+        return "YAML reads the value as null, a boolean, a number or a date"
+    if value[0] in PRH_VALUE_FIRST:
+        return f"the value starts with {value[0]!r}"
+    if " #" in value or ": " in value or "\t" in value:
+        return "the value has ' #', ': ' or a tab"
+    if value.endswith(":"):
+        return "the value ends with ':'"
+    return None
+
+
+def prh_items(lines, errors):
+    """辞書の項目を [{"expected", "line", "froms": [[from, 行番号, to]]}] で返す。形が違えば errors に追加して None。"""
+    items, state = [], None
+    for lineno, line in enumerate(lines, 1):
+        if not line:
+            continue
+        for kind, start, has_value in PRH_LINE_FORMS:
+            if (line.startswith(start) if has_value else line == start):
+                break
+        else:
+            errors.append(f"{PRH_DICTIONARY}:{lineno}: not one of the line forms of the dictionary")
+            return None
+        value = line[len(start):] if has_value else None
+        problem = prh_value_error(value) if has_value else None
+        if problem:
+            errors.append(f"{PRH_DICTIONARY}:{lineno}: {problem}")
+            return None
+        if kind not in PRH_NEXT[state]:
+            errors.append(f"{PRH_DICTIONARY}:{lineno}: a {kind} line cannot follow a {state} line")
+            return None
+        if kind == "expected":
+            items.append({"expected": value, "line": lineno, "froms": []})
+        elif kind == "from":
+            items[-1]["froms"].append([value, lineno, None])
+        elif kind == "to":
+            items[-1]["froms"][-1][2] = value
+        state = kind
+    if state not in PRH_LAST:
+        errors.append(f"{PRH_DICTIONARY}: ends after a {state} line")
+        return None
+    return items
+
+
+def check_prh_glossary(root):
+    """用語集の「使わない表記」と、prh の辞書の specs の from を照合する（両方がなければ照合しない）。"""
+    files = set(repo_files(root))
+    if GLOSSARY not in files and PRH_DICTIONARY not in files:
+        return []
+    if GLOSSARY not in files or PRH_DICTIONARY not in files:
+        return [f"{GLOSSARY} and {PRH_DICTIONARY} must both exist or both be absent"]
+    errors = []
+    glossary_lines = read_lines(root, GLOSSARY, errors)
+    dictionary_lines = read_lines(root, PRH_DICTIONARY, errors)
+    if glossary_lines is None or dictionary_lines is None:
+        return errors
+    terms = glossary_terms(glossary_lines, errors)
+    items = prh_items(dictionary_lines, errors)
+    if items is None:
+        return errors
+    first_line = {}
+    for item in items:
+        if item["expected"] in first_line:
+            errors.append(f"{PRH_DICTIONARY}:{item['line']}: the item {item['expected']} is also at line "
+                          f"{first_line[item['expected']]}")
+        first_line.setdefault(item["expected"], item["line"])
+    # to が from と同じ例は、その語を見つけないことの例なので、用語集の表記の from に数えない。
+    froms = {value for item in items for value, _, to in item["froms"] if to != value}
+    for term, (owner, lineno) in terms.items():
+        if term not in froms:
+            errors.append(f"{GLOSSARY}:{lineno}: {term} has no from in {PRH_DICTIONARY}")
+    for item in items:
+        hits = [(value, lineno) for value, lineno, to in item["froms"] if value in terms and to != value]
+        if not hits:
+            errors.append(f"{PRH_DICTIONARY}:{item['line']}: the item {item['expected']} has no from that is a glossary term")
+        for value, lineno in hits:
+            owner, glossary_line = terms[value]
+            if item["expected"] != owner:
+                errors.append(f"{PRH_DICTIONARY}:{lineno}: {value} is under {item['expected']}, "
+                              f"but {GLOSSARY}:{glossary_line} gives {owner}")
+    return errors
+
+
 def check_syntax(root):
     errors = []
     for rel in repo_files(root):
@@ -2368,6 +2661,8 @@ CHECKS = (
     ("link-sources", check_link_sources),
     ("ghostty-zsh-keys", check_ghostty_zsh_keys),
     ("herdr-sidebar", check_herdr_sidebar),
+    ("textlint-config", check_textlint_config),
+    ("prh-glossary", check_prh_glossary),
     ("syntax", check_syntax),
     ("markdown-names", check_markdown_names),
     ("markdown-links", check_markdown_links),
