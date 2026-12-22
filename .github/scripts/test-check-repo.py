@@ -423,6 +423,60 @@ def check_section(out, name):
     return ""
 
 
+PRH_GLOSSARY_HEADER = "| 用語 | 1 文の定義 | コード上の名前 | 使わない表記 | 備考 |"
+# 2 つの表と 3 つの行。「確かめる」は 2 つの行にあり、先に出る行の用語は「確認する」。
+PRH_GLOSSARY_FIXTURE = f"""# 用語集
+
+## A
+
+{PRH_GLOSSARY_HEADER}
+| --- | --- | --- | --- | --- |
+| 確認する | 調べる。 | — | 確かめる、検証する | — |
+| 計測 | 量を数える。 | — | 測定、確かめる | — |
+
+## B
+
+{PRH_GLOSSARY_HEADER}
+| --- | --- | --- | --- | --- |
+| ブロックする | 実行させない。 | — | 止める、遮る | — |
+"""
+PRH_DICTIONARY_FIXTURE = """version: 1
+rules:
+  - expected: 確認する
+    pattern:
+      - /確かめ/
+      - /検証/
+    prh: 用語集の「確認する」の行
+    specs:
+      - from: 確かめる
+        to: 確認するる
+      - from: 検証する
+        to: 確認するする
+  - expected: 計測
+    pattern:
+      - /測定/
+    specs:
+      - from: 測定
+        to: 計測
+  - expected: ブロックする
+    pattern:
+      - /止め/
+      - /遮/
+    specs:
+      - from: 止める
+        to: ブロックするる
+      - from: 遮る
+        to: ブロックするる
+"""
+
+
+def replaced(text, old, new):
+    """text の old（ちょうど 1 か所）を new に置き換える。old がなければ、置き換えずに通るテストにしないよう失敗させる。"""
+    if text.count(old) != 1:
+        raise AssertionError(f"{old!r} occurs {text.count(old)} times")
+    return text.replace(old, new)
+
+
 def project_settings():
     return {
         "claudeMdExcludes": ["**/dotfiles/claude/CLAUDE.md"],
@@ -4332,6 +4386,169 @@ class CheckRepoTests(unittest.TestCase):
         self.write("docs/a b.md", "# A\n")
         self.write("README.md", README + "[x](docs/a%20b.md)\n")
         self.assert_passes()
+
+    # textlint-config・prh-glossary
+
+    def write_prh_fixture(self, glossary=PRH_GLOSSARY_FIXTURE, dictionary=PRH_DICTIONARY_FIXTURE):
+        """用語集と辞書を書く。None のファイルは書かない。"""
+        if glossary is not None:
+            self.write("docs/specs/glossary.md", glossary)
+        if dictionary is not None:
+            self.write("textlint/prh.yml", dictionary)
+
+    def remove(self, rel):
+        """write() で書いて index に入れたファイルを、index と作業ツリーから削除する（subTest ごとに戻すため）。"""
+        self.git("rm", "-q", "--cached", "--", rel)
+        (self.root / rel).unlink()
+
+    def assert_section_passes(self, *names):
+        out = self.assert_passes()
+        for name in names:
+            self.assertEqual(check_section(out, name), f"PASS {name}\n", out)
+
+    def assert_section_fails(self, name, *fragments):
+        code, out = self.check()
+        self.assertEqual(code, 1, out)
+        section = check_section(out, name)
+        self.assertTrue(section.startswith(f"FAIL {name}\n"), out)
+        for fragment in fragments:
+            self.assertIn(fragment, section)
+
+    def test_textlint_config_passes(self):
+        self.write(".textlintrc.json", '{"rules": {}}\n')
+        self.write("textlint/package.json", '{"dependencies": {"textlint": "16.1.4"}}\n')
+        self.assert_section_passes("textlint-config", "prh-glossary")
+
+    def test_other_textlintrc_fails(self):
+        # Linux の CI では、大文字と小文字だけが違う名前は、--config に渡す .textlintrc.json と別のファイルになる。
+        for rel in (".textlintrc.js", "docs/.textlintrc", "docs/.textlintrc.json", ".TextlintRC.yml", ".TEXTLINTRC.JSON"):
+            with self.subTest(rel=rel):
+                self.write(rel, "{}\n")
+                self.assert_section_fails("textlint-config", f"{rel}: ")
+                self.remove(rel)
+
+    def test_package_json_textlint_key_fails(self):
+        for rel, text in (("sub/package.json", '{"textlint": {}}\n'), ("sub/Package.json", '{"textlint": {}}\n'),
+                          ("sub/package.json", "{\n")):
+            with self.subTest(rel=rel, text=text):
+                self.write(rel, text)
+                self.assert_section_fails("textlint-config", f"{rel}: ")
+                self.remove(rel)
+
+    def test_top_level_package_json_fails(self):
+        self.write("package.json", '{"name": "x"}\n')
+        self.assert_section_fails("textlint-config", "package.json: ")
+
+    def test_textlintrc_json_invalid_fails(self):
+        self.write("textlint/real.json", '{"rules": {}}\n')
+        cases = {
+            "symlink": None,
+            "not JSON": ("{\n", 0o644),
+            "JSON array": ("[]\n", 0o644),
+            "mode 100755": ('{"rules": {}}\n', 0o755),
+        }
+        for case, content in cases.items():
+            with self.subTest(case=case):
+                if content is None:
+                    (self.root / ".textlintrc.json").symlink_to("textlint/real.json")
+                    self.git("add", "--", ".textlintrc.json")
+                else:
+                    self.write(".textlintrc.json", *content)
+                self.assert_section_fails("textlint-config", ".textlintrc.json: ")
+                self.remove(".textlintrc.json")
+
+    def test_tracked_node_modules_fails(self):
+        self.write("node_modules/x/index.js", "x\n")
+        self.write("a/Node_Modules/y", "y\n")
+        self.assert_section_fails("textlint-config", "node_modules/x/index.js: ", "a/Node_Modules/y: ")
+
+    def test_node_modules_sibling_passes(self):
+        self.write("node_modules_backup/x", "x\n")
+        self.assert_section_passes("textlint-config")
+
+    def test_prh_glossary_passes(self):
+        self.write_prh_fixture()
+        self.assert_section_passes("textlint-config", "prh-glossary")
+
+    def test_prh_glossary_without_both_passes(self):
+        self.assert_section_passes("textlint-config", "prh-glossary")
+
+    def test_prh_glossary_only_one_file_fails(self):
+        for case, files in (("glossary only", (PRH_GLOSSARY_FIXTURE, None)), ("dictionary only", (None, PRH_DICTIONARY_FIXTURE))):
+            with self.subTest(case=case):
+                self.write_prh_fixture(*files)
+                self.assert_section_fails("prh-glossary", "both")
+                self.remove("docs/specs/glossary.md" if files[0] is not None else "textlint/prh.yml")
+
+    def test_prh_glossary_term_missing_from_dictionary_fails(self):
+        cases = {
+            "one term": (replaced(PRH_DICTIONARY_FIXTURE, "      - from: 検証する\n        to: 確認するする\n", ""), ["検証する"]),
+            "a term in the second table": (replaced(PRH_DICTIONARY_FIXTURE, "      - from: 遮る\n        to: ブロックするる\n", ""),
+                                           ["遮る"]),
+            "all terms": ("version: 1\nrules:\n", ["確かめる", "検証する", "測定", "止める", "遮る"]),
+        }
+        for case, (dictionary, terms) in cases.items():
+            with self.subTest(case=case):
+                self.write_prh_fixture(dictionary=dictionary)
+                self.assert_section_fails("prh-glossary", *[f"{term} has no from" for term in terms])
+
+    def test_prh_glossary_extra_item_fails(self):
+        extra = "  - expected: 削除する\n    pattern:\n      - /消す/\n    specs:\n      - from: 消す\n        to: 削除する\n"
+        self.write_prh_fixture(dictionary=PRH_DICTIONARY_FIXTURE + extra)
+        self.assert_section_fails("prh-glossary", "削除する has no from that is a glossary term")
+
+    def test_prh_glossary_replaced_term_fails(self):
+        # 部分一致や前方一致で照合すると、表記の前後に文字が付いた from も、表記の from とみなしてしまう。
+        for new in ("x検証する", "検証するx"):
+            with self.subTest(new=new):
+                self.write_prh_fixture(dictionary=replaced(PRH_DICTIONARY_FIXTURE, "from: 検証する\n", f"from: {new}\n"))
+                self.assert_section_fails("prh-glossary", "検証する has no from")
+
+    def test_prh_glossary_wrong_expected_fails(self):
+        # 「確かめる」は「確認する」と「計測」の 2 つの行にあり、先に出る行の用語は「確認する」。
+        self.write_prh_fixture(dictionary=replaced(PRH_DICTIONARY_FIXTURE, "  - expected: 確認する\n", "  - expected: 計測\n"))
+        self.assert_section_fails("prh-glossary", "確かめる is under 計測")
+
+    def test_prh_glossary_extra_specs_pass(self):
+        # 活用の例と、除く語の例（to が from と同じもの）は、用語集にない from でもよい。
+        extra = "      - from: 確かめない\n        to: 確認するない\n      - from: 確かな\n        to: 確かな\n"
+        dictionary = replaced(PRH_DICTIONARY_FIXTURE, "        to: 確認するする\n", "        to: 確認するする\n" + extra)
+        self.write_prh_fixture(dictionary=dictionary)
+        self.assert_section_passes("prh-glossary")
+
+    def test_prh_glossary_escaped_pipe_and_code_block_pass(self):
+        glossary = replaced(PRH_GLOSSARY_FIXTURE, "| 量を数える。 |", "| 量を数える。`a \\| b` と書く。 |")
+        glossary += f"\n```text\n{PRH_GLOSSARY_HEADER}\n| --- | --- | --- | --- | --- |\n| 何か | x | — | 載せる | — |\n```\n"
+        self.write_prh_fixture(glossary=glossary)
+        self.assert_section_passes("prh-glossary")
+
+    def test_prh_glossary_format_fails(self):
+        d, g = PRH_DICTIONARY_FIXTURE, PRH_GLOSSARY_FIXTURE
+        cases = {
+            "quoted from": (g, replaced(d, "from: 測定\n", 'from: "測定"\n'), "textlint/prh.yml:17: "),
+            "indented expected": (g, replaced(d, "  - expected: 計測\n", "   - expected: 計測\n"), "textlint/prh.yml:13: "),
+            "CR in the dictionary": (g, replaced(d, "rules:\n", "rules:\r\n"), "textlint/prh.yml: "),
+            "CR in the glossary": (replaced(g, "## B\n", "## B\r\n"), d, "docs/specs/glossary.md: "),
+            "no table": (g.replace(PRH_GLOSSARY_HEADER, "| 語 | 定義 | 名前 | 表記 | 備考 |"), d, "docs/specs/glossary.md: "),
+            "cell count": (replaced(g, "| 量を数える。 | — |", "| 量を数える。 |"), d, "docs/specs/glossary.md:8: "),
+            "empty term": (replaced(g, "| 確かめる、検証する |", "| 確かめる、、検証する |"), d, "glossary.md:7: an empty term"),
+            "value with ' #'": (g, replaced(d, "    prh: 用語集の「確認する」の行\n", "    prh: 用語集の #行\n"), "textlint/prh.yml:7: "),
+            "value starting with '|'": (g, replaced(d, "    prh: 用語集の「確認する」の行\n", "    prh: |行\n"), "textlint/prh.yml:7: "),
+            "multi-line value": (g, replaced(d, "    prh: 用語集の「確認する」の行\n", "    prh: 用語集の\n      行\n"),
+                                 "textlint/prh.yml:8: "),
+            "other line form": (g, replaced(d, "rules:\n", "rules:\n# comment\n"), "textlint/prh.yml:3: "),
+            # 以下は、YAML が別の値や別の構造に読むのに、行の形だけでは通る書き方。
+            "value ending with ':'": (g, replaced(d, "    prh: 用語集の「確認する」の行\n", "    prh: 用語集:\n"),
+                                      "textlint/prh.yml:7: "),
+            "value with a tab": (g, replaced(d, "    prh: 用語集の「確認する」の行\n", "    prh: 用語集\t#行\n"),
+                                 "textlint/prh.yml:7: "),
+            "from under pattern": (g, replaced(d, "      - /測定/\n", "      - /測定/\n      - from: 測定\n"),
+                                   "textlint/prh.yml:16: "),
+        }
+        for case, (glossary, dictionary, fragment) in cases.items():
+            with self.subTest(case=case):
+                self.write_prh_fixture(glossary, dictionary)
+                self.assert_section_fails("prh-glossary", fragment)
 
 
 class SourceGuardRuntimeTests(unittest.TestCase):

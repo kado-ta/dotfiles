@@ -280,6 +280,53 @@ Step 4 の最初の実行では、Task 2 の `test_real_prh_error_exits_1` が�
 
 <!-- textlint-enable prh -->
 
+<a name="task-4"></a>
+
+## Task 4: リポジトリの検査
+
+- 日付: 2026-12-22。
+- 環境: macOS（Darwin 25.6.0）、PATH の `python3` 3.15.3。エージェントが Claude Code の sandbox の中で実行した。
+
+<a name="task-4-red"></a>
+
+### Step 2: 検査を書く前の失敗
+
+エージェントは、2 つの検査を書く前に、Task 4 の 17 件のテストを実行した。終了コードは 1 で、subTest を含めて 42 件が失敗した。失敗の理由は、どれも `textlint-config` と `prh-glossary` の PASS か FAIL の行がないことだった。違反を入れた土台で `check-repo.py` の終了コードが 0 になったものが 34 件、出力にその検査の行がなかったものが 8 件である。
+
+<a name="task-4-green"></a>
+
+### Step 4: テストの結果
+
+| 実行 | 終了コード | 結果 |
+| --- | --- | --- |
+| `python3 -B .github/scripts/test-check-repo.py` | 0 | 416 件がすべて成功した |
+| 2 つのファイルをステージしてから `python3 -B .github/scripts/check-repo.py` | 0 | 39 件の検査がすべて PASS になり、`PASS textlint-config` と `PASS prh-glossary` が出た |
+
+<a name="task-4-mutation"></a>
+
+### Step 5: 防御を削除したコピー
+
+エージェントは、`check-repo.py` の防御を 1 つずつ削除したコピーを作り、それぞれで Task 4 の 17 件のテストを実行した。どのコピーでも、1 件以上のテストが失敗した。
+
+| 削除した防御 | 失敗したテスト |
+| --- | --- |
+| パスの側の `casefold()` | `test_other_textlintrc_fails`・`test_package_json_textlint_key_fails`・`test_tracked_node_modules_fails` |
+| `.textlintrc.json` との比較で大文字と小文字を区別すること。代わりに `casefold()` して比べる | `test_other_textlintrc_fails` |
+| 最上位の `package.json` の判定 | `test_top_level_package_json_fails` |
+| `.textlintrc.json` の中身の確認 | `test_textlintrc_json_invalid_fails` |
+| `from` の完全一致の照合。代わりに部分一致で照合する | `test_prh_glossary_replaced_term_fails` |
+| `from` の完全一致の照合。代わりに前方一致で照合する | `test_prh_glossary_replaced_term_fails` |
+| 2 つ目の表を読むこと。代わりに最初の表だけを読む | `test_prh_glossary_passes`・`test_prh_glossary_term_missing_from_dictionary_fails`・`test_prh_glossary_extra_specs_pass`・`test_prh_glossary_escaped_pipe_and_code_block_pass` |
+| コードブロックを飛ばすこと | `test_prh_glossary_escaped_pipe_and_code_block_pass` |
+| 2 つ目の向きの照合 | `test_prh_glossary_extra_item_fails` |
+| `expected` の照合 | `test_prh_glossary_wrong_expected_fails` |
+| 行の形の確認 | `test_prh_glossary_format_fails` の 8 つの subTest |
+| 行の順の確認 | `test_prh_glossary_format_fails` の `from under pattern` |
+| 値の決まりのうち、タブと末尾の `:` | `test_prh_glossary_format_fails` の `value with a tab` と `value ending with ':'` |
+| 「使わない表記」のセルの空の表記の確認 | `test_prh_glossary_format_fails` の `empty term` |
+
+最後の 3 行の防御は、plan の検査の決まりにない。エージェントは、空の表記の確認を、`、` が続くセルの誤りを行番号付きの理由で出すために追加した。この確認がなくても、空の表記に一致する `from` はないので、検査は失敗する。エージェントは、ほかの 2 行の確認を、YAML が別の構造や別の値に読む書き方を行の形だけで通さないために追加した。`pattern` の下に置いた `      - from: ` の行を、YAML は `pattern` の要素のマッピングに読み、`from` の値は `specs` に入らない。値の末尾の `:` とタブの後の `#` も、YAML は書いたとおりの文字列に読まない。辞書の行の順は、Task 3 で生成した辞書の順（`expected`・`pattern` とその要素・省いてよい `prh`・`specs` と `from` と `to` の組）に限る。エージェントは、`package.json` が JSON として読めないときに失敗することを確認するテストも、`test_package_json_textlint_key_fails` の subTest に追加した。
+
 <a name="pitfall-candidates"></a>
 
 ## 落とし穴の候補
