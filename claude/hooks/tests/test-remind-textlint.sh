@@ -16,6 +16,10 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/test-remind-textlint.XXXXXX") || {
   exit 1
 }
 trap 'rm -rf "$T"' EXIT
+# On macOS TMPDIR can end in / (as on the CI runner), and then the path from mktemp holds //. The hook treats // as an
+# empty path element and gives no reminder, so the tests build every path from the physical path, which has no //.
+TP=$(cd "$T" && pwd -P) || exit 1
+T=$TP
 
 pass=0
 fail=0
