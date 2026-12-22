@@ -72,15 +72,16 @@ Finder で `init.command` をダブルクリックする（ターミナルから
 4. **cc-safe-push**: Claude Code からの push に必要。`sudo` でインストールする。1Password の SSH Agent と、`~/.ssh/known_hosts` の github.com などの前提もリンク先にある（[claude/README.md](claude/README.md#cc-safe-push-install)）。
 5. **cc-safe-pr**: Claude Code からの PR の作成・編集に必要。4 の後に `sudo` でインストールする。`gh auth login` の認証を使う（[claude/README.md](claude/README.md#cc-safe-pr-install)）。
 6. **cc-crit**: Claude Code から Crit のレビュー（push の承認も）を開くのに必要。4・5 の後に、profile を先にして `sudo` でインストールし、`cmp` と `mise run crit:profile-test` まで行う（[claude/README.md](claude/README.md#cc-crit-install)）。
-7. **sandbox の中の gh の読み取り専用トークン**: owner ごとの読み取り専用トークンを `~/.config/cc-gh-read/` に置く。置かないと、sandbox の中の `gh` と git は private リポジトリを読めない（[claude/README.md](claude/README.md#gh-read-token-setup)）。
-8. **固定したプラグインの確認**: `claude/setup.sh` はサードパーティのマーケットプレイスのプラグイン（crit など）をインストールせず、セッションの開始の後に Claude Code がインストールする見込み。`claude --version` が 2.1.341 以上であることと、`settings.json` で固定したコミットでインストールされたことを確認する。確認が終わるまで、普段の作業に使わない（[claude/README.md](claude/README.md#marketplace-pins-verify)）。
-9. **workbook-intake の受取用フォルダ**: `~/Dev/workbook_intake` をほかの用途に使っていないことを確認する。使っていると、その中を Claude から読み書きできなくなる。プラグインを使う Mac では、続けて使うプロジェクトでインストールする（[claude/README.md](claude/README.md#workbook-intake-all-macs)）。
-10. **gcloud のログイン**: `setup.command` が `gcloud-cli` をインストールするが、ログイン（`gcloud auth login`）は 6 の後に行う。Claude と cc-crit の crit から読ませないのは既定の設定の場所 `~/.config/gcloud` だけなので、ログインの前に、`CLOUDSDK_CONFIG` が設定されていないことと、`~/.config` と `~/.config/gcloud` が symlink でない実ディレクトリであることを確認する。
-11. **Codex の設定の反映**: `codex-config-sync` で `~/.codex/config.toml` に反映する（[codex/README.md](codex/README.md#setup)）。
-12. **Obsidian のプラグイン**: コミュニティプラグインをインストールし、同期・バックアップを設定する（[obsidian/README.md](obsidian/README.md#setup)）。
-13. **Salesforce 拡張用の JDK**: mise でインストールした JDK をリンクし、VSCode を設定する（[mise/JAVA.md](mise/JAVA.md#jvm-symlink)）。
-14. **Salesforce CLI のプラグイン**: `mise run sf:plugins` でインストールする（[config/README.md](config/README.md#sf-plugins)）。
-15. **ローカルの状態の確認**: 最後に、`~/dotfiles` を main ブランチにしたまま `mise run local:check` を実行し、リンクとコピーが main と一致することと、Ghostty と herdr の設定が通ることを確認する。
+7. **claude-git**: Claude Code が起動する git で、保護するブランチ（main など）への、リモートにないコミットが入る更新をブロックするのに必要。6 の後、最初の Claude Code のセッションより前に、2 つのファイルを `sudo` でインストールし、`cmp` と `mise run local:check` まで行う。`setup.command` がリンクした `~/.claude/settings.json` が、インストール先のファイルを指すためである（[claude/README.md](claude/README.md#claude-git-install)）。
+8. **sandbox の中の gh の読み取り専用トークン**: owner ごとの読み取り専用トークンを `~/.config/cc-gh-read/` に置く。置かないと、sandbox の中の `gh` と git は private リポジトリを読めない（[claude/README.md](claude/README.md#gh-read-token-setup)）。
+9. **固定したプラグインの確認**: `claude/setup.sh` はサードパーティのマーケットプレイスのプラグイン（crit など）をインストールせず、セッションの開始の後に Claude Code がインストールする見込み。`claude --version` が 2.1.341 以上であることと、`settings.json` で固定したコミットでインストールされたことを確認する。確認が終わるまで、普段の作業に使わない（[claude/README.md](claude/README.md#marketplace-pins-verify)）。
+10. **workbook-intake の受取用フォルダ**: `~/Dev/workbook_intake` をほかの用途に使っていないことを確認する。使っていると、その中を Claude から読み書きできなくなる。プラグインを使う Mac では、続けて使うプロジェクトでインストールする（[claude/README.md](claude/README.md#workbook-intake-all-macs)）。
+11. **gcloud のログイン**: `setup.command` が `gcloud-cli` をインストールするが、ログイン（`gcloud auth login`）は 6 の後に行う。Claude と cc-crit の crit から読ませないのは既定の設定の場所 `~/.config/gcloud` だけなので、ログインの前に、`CLOUDSDK_CONFIG` が設定されていないことと、`~/.config` と `~/.config/gcloud` が symlink でない実ディレクトリであることを確認する。
+12. **Codex の設定の反映**: `codex-config-sync` で `~/.codex/config.toml` に反映する（[codex/README.md](codex/README.md#setup)）。
+13. **Obsidian のプラグイン**: コミュニティプラグインをインストールし、同期・バックアップを設定する（[obsidian/README.md](obsidian/README.md#setup)）。
+14. **Salesforce 拡張用の JDK**: mise でインストールした JDK をリンクし、VSCode を設定する（[mise/JAVA.md](mise/JAVA.md#jvm-symlink)）。
+15. **Salesforce CLI のプラグイン**: `mise run sf:plugins` でインストールする（[config/README.md](config/README.md#sf-plugins)）。
+16. **ローカルの状態の確認**: 最後に、`~/dotfiles` を main ブランチにしたまま `mise run local:check` を実行し、リンクとコピーが main と一致することと、Ghostty と herdr の設定が通ることを確認する。
 
 <a name="directory-structure"></a>
 

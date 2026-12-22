@@ -315,7 +315,7 @@ C8 のため、Claude 用の git の設定がない Mac では、この層は黙
 3. PR 2: ユーザー設定の `env.GIT_CONFIG_SYSTEM` と、`check-repo.py` の検査を追加する。検査は、キーがないときと、値が `/usr/local/etc/claude-git/gitconfig` と完全一致しないときと、`bin/.gitconfig` に `hook` のセクションがあるときに失敗する。
 4. PR 2 のマージの後、人間が、Mac ごとに、`bin/check-local.py` が通ることを確認してから pull し、Claude Code のすべてのセッション（IDE の拡張機能のセッションを含む）を閉じ、新しいセッションでブランチの検査が効くことを確認する。`bin/check-local.py` が通らない Mac では、pull しない。確認する手順は plan に書く。
 
-PR 2 を、インストールの前の Mac で取り込むと、C8 のとおり、この層が効かず、Claude が起動する git は普段のシステムの設定も読まない。この Mac の Homebrew の git では、`credential.helper` が使われず、`git config --system` が失敗する。それ以外の git の操作は普段どおり動く（P11）。この状態は A1 を一部満たさないので、受容するリスクにし（[受容するリスク](#accepted-risks)）、手順 4 で、pull の前に `bin/check-local.py` を実行する。新しい Mac では、`claude/README.md` の手順で、ユーザー設定をリンクする前にインストールする。インストールの前にこの層が効いていないことを人間に知らせる仕組み（`claude/setup.sh` の確認など）を置くかは、実装者が決める。
+PR 2 を、インストールの前の Mac で取り込むと、C8 のとおり、この層が効かず、Claude が起動する git は普段のシステムの設定も読まない。この Mac の Homebrew の git では、`credential.helper` が使われず、`git config --system` が失敗する。それ以外の git の操作は普段どおり動く（P11）。この状態は A1 を一部満たさないので、受容するリスクにし（[受容するリスク](#accepted-risks)）、手順 4 で、pull の前に `bin/check-local.py` を実行する。新しい Mac では、`claude/README.md` の手順で、ユーザー設定をリンクする前にインストールする。インストールの前にこの層が効いていないことを人間に知らせる仕組み（`claude/setup.sh` の確認など）を置くかは、実装者が決める。2026-12-22 に、人間は、新しい Mac の順序を変えた。新しい Mac では、人間は、`setup.command` の後のルートの README の手動の作業で、2 つのファイルをインストールする。その時点は、cc-crit のインストールの後で、最初の Claude Code のセッションより前である。理由は 2 つある。1 つ目は、インストールの手順 2 が確認する親のディレクトリ（`/usr/local/libexec`・`/usr/local/etc`）である。新しい Mac では、この 2 つを、手動の作業の cc-safe-push と cc-crit のインストールが作る見込みである。2 つ目は、ルートの README の新しい Mac の流れに、インストールの項目がなかったことである。ユーザー設定のリンクからインストールまでの間は、`claude/setup.sh` の警告で補う。
 
 戻すときは、次の順にする。
 
