@@ -875,10 +875,14 @@ class ValuesTest(unittest.TestCase):
                 self.assertEqual(mb.shown(value), f'"{expected}"')
 
     def test_parse_json_rejects(self):
-        for data in (b'{"a": 1, "a": 1}', b'{"x": {"a": 1, "a": 2}}', b'{"a": NaN}', b'{"a": "\xff"}',
-                     b"[" * 100000 + b"]" * 100000, b"{", b""):
-            with self.subTest(data=data[:20]), self.assertRaises(mb.CheckError):
+        for data in (b'{"a": 1, "a": 1}', b'{"x": {"a": 1, "a": 2}}', b'{"a": NaN}', b'{"a": "\xff"}', b"{", b""):
+            with self.subTest(data=data), self.assertRaises(mb.CheckError):
                 mb.parse_json(data)
+
+    def test_parse_json_too_deep(self):
+        # 読める深さは Python のバージョンとスタックの大きさで変わるので、例外を直接起こす。
+        with mock.patch.object(mb.json, "loads", side_effect=RecursionError), self.assertRaises(mb.CheckError):
+            mb.parse_json(b"[]")
 
     def test_parse_json_accepts(self):
         self.assertEqual(mb.parse_json('{"a": [1, "日本語"]}'.encode()), {"a": [1, "日本語"]})
