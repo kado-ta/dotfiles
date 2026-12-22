@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-22
 ---
 
@@ -74,7 +74,7 @@ python3 -B claude/scripts/test-salesforce-dev-docs.py
 
 ## ルーティングのテスト（テスト 6）
 
-実施していない。スキルは、マージの後に `claude/setup.sh` で `~/.claude/skills` にリンクを張るまで、どのセッションにも読み込まれない。worktree のスキルを `~/.claude/skills` にリンクすると守りの境界が動くので、リンクしない。
+マージの前には実施していない。マージの後の結果は、[マージの後の確認](#post-merge)にある。スキルは、マージの後に `claude/setup.sh` で `~/.claude/skills` にリンクを張るまで、どのセッションにも読み込まれない。worktree のスキルを `~/.claude/skills` にリンクすると守りの境界が動くので、リンクしない。
 
 - マージの前: skill-creator の `run_eval.py` で、[assets/trigger-eval.json](assets/trigger-eval.json) の 12 件（起動すべき 6 件、起動すべきでない 6 件）を測れる。依頼の最初の 3 件は、依頼書のテスト 6 の 3 つの依頼である。`claude -p` を使うので、ユーザーが通常のターミナルで実行する。
 - マージの後: 新しいセッションで、テスト 6 の 3 つの依頼を入力し、Skill ツールが `salesforce-dev-docs` を起動するかを確認する。
@@ -136,3 +136,70 @@ python3 -B claude/scripts/test-salesforce-dev-docs.py
   - User の `md`・`section`・`UserType`: `ok`、`3641: ### UserType`（`User > Fields`、1,705 文字、`truncated: false`）。値は Standard・PowerPartner・CspLitePortal・CustomerSuccess・PowerCustomerSuccess・CsnOnly・Guest の 7 つ。`md`・`search` で `CloudIntegrationUser` と `AutomatedProcess` を検索すると、どちらも 0 件（107,779 文字の全文）。
   - User の HTML 版の `dom`・`section`・`UserType`: `ok`、`root: "main#maincontent"`、本文は 138,700 文字、`7939: ### UserType`（1,627 文字、`truncated: false`）。値は `md` と同じ 7 つ。`dom`・`search` でも、`CloudIntegrationUser` と `AutomatedProcess` はどちらも 0 件。関数の実行は 530 ミリ秒。
 - 別のオリジンへのリダイレクトは、developer.salesforce.com で起こせないので、モックのテストだけで確認した。
+
+<a name="post-merge"></a>
+
+## マージの後の確認
+
+2026-12-22 に行った。Claude Code のバージョンは 2.1.354、人間が pull した後の `~/dotfiles`（main）の HEAD は `0535bd7`（PR #368 のマージ）である。この作業には plan がないので、Claude が PR #368 の本文と作業文書から手順の候補を集め、人間に示した。人間が追加した項目は、下の「人間が追加したもの」にある。人間が候補から除いたものはない。
+
+| 手順 | 行ったもの | 出典 | 結果 |
+| --- | --- | --- | --- |
+| main を pull し、`claude/setup.sh` でスキルをリンクする | 人間 | PR #368 の本文 | 済んだ。Warning は表示されなかった |
+| `mise run local:check` | 人間 | PR #368 の本文 | すべて OK。`~/.claude/skills/salesforce-dev-docs` のリンクも OK |
+| 新しいセッションでテスト 6 の 3 つの依頼を試す | 人間が依頼を送り、Claude がセッションの記録を読んだ | この文書の 80 行目（`0535bd7` の時点）と PR #368 の本文 | 3 件とも、最初のツールの呼び出しが `Skill(salesforce-dev-docs)` だった（[テスト 6 の結果](#post-merge-routing)） |
+| `claude/skills-snapshot.json` を再生成する | 人間（通常のターミナル） | PR #368 の本文 | `wrote claude/skills-snapshot.json: 7 plugins, 124 skills`。再生成の前の `skills-check.py check` の差分は、`salesforce-dev-docs` の追加と `salesforce-help` の description の変更の 2 件だった。再生成の後は `RESULT: no differences` |
+
+Claude が候補から除いた手順は次の 3 つである。行番号は `0535bd7` の時点のもの。
+
+- `run_eval.py` で `trigger-eval.json` の 12 件を計測する（この文書の 79 行目）。マージの前の選択肢として書かれているため。
+- curl で User-Agent を変えて 403 の原因を区別する（`research-fetch-methods.md` の 56 行目）。任意の追加の調査なので除いたが、人間が別に実施し、結果を渡した。
+- Playwright MCP の定義の変更（`--output-max-size` など。この文書の 127 行目）。提案にとどめると決めた項目のため。
+
+人間が追加したもの:
+
+- KAD-287 の ID、403 の原因の診断、D1 を続ける決定を、[research-fetch-methods.md](research-fetch-methods.md#cause-site) に書く。
+- 下の[ほかのセッションでの結果](#post-merge-other-sessions)を書く。
+- 確認で見つかった SKILL.md の食い違いを、クローズアウトの PR で直す（[SKILL.md の修正](#post-merge-skill-fix)）。
+
+<a name="post-merge-routing"></a>
+
+### テスト 6 の結果（1 件ずつ、別のセッション）
+
+dotfiles の `0535bd7` の worktree 3 つで、依頼を 1 件ずつ送った。Claude が 3 つのセッションの記録を読んで確認した。
+
+| 依頼 | スキル | 読み取りの結果 |
+| --- | --- | --- |
+| SalesforceのUserTypeについて公式ドキュメントを確認して説明してください | 起動した | User・Profile・LoginEvent の `.md` 版を読んだ。User の UserType の値は、マージの前の実測と同じ 7 つ |
+| SalesforceのUserオブジェクトの各フィールドを公式リファレンスで確認してください | 起動した | User の `.md` 版の Fields の全文（101,863 文字）を、`maxChars: 60000` で 2 回に分けて読んだ |
+| このSalesforce公式ドキュメントを読んで、実装との不整合がないか確認してください | 起動した | 文書も実装も示していない依頼なので、Claude はチャットのメモリの読み取りを求めた。人間が拒否し、照合する実装がないことを伝えると、User の `.md` 版を読んで要点を回答した |
+
+<a name="post-merge-other-sessions"></a>
+
+### ほかのセッションでの結果
+
+次の 2 つは、人間が別に実施し、結果を渡した。Claude は、この 2 つのセッションの記録を読んでいない。
+
+- dotfiles で、3 つの依頼を 1 つのメッセージで送った。最初の呼び出しは `Skill(salesforce-dev-docs)` で、UserType の 7 つの値は正しかった。`.md` 版の Fields（約 10 万文字）を、上限の範囲内の `maxChars` 48,000 と 60,000 で取得した。`cat` のヒアドキュメントは deny ルールで拒否され、Claude は Read に切り替えた。Read で読んだのは、Claude Code が保存したツールの出力で、Playwright MCP のスナップショットではない。照合する実装がなく、チャットのメモリの読み取りを求めたが、答えがなく読まなかった。
+- dotfiles 以外の Salesforce のリポジトリで、1 つ目の依頼だけを送った。最初の呼び出しは `Skill(salesforce-dev-docs)` で、値は正しかった。atlas の URL（`sforce_api_objects_user.htm`）の `.md` 版は HTTP 200 の `text/html` で `no-markdown` になり、WebSearch と `llms.txt` で新しいドキュメントの URL を探して `.md` 版で読んだ。推測した 2 つの URL は `not-found`（404）だった。描画した DOM は読まず、タブは閉じた。
+
+dotfiles の CLAUDE.md にはこのスキルの名前があるので、スキルが選ばれることの根拠は、dotfiles のセッションより、dotfiles 以外のセッションの方が強い。
+
+未確認のもの:
+
+- 2 つ目の依頼を、dotfiles 以外で送ったとき。
+- 3 つ目の依頼を、照合する実装のあるリポジトリで送ったとき。
+- `trigger-eval.json` の残りの 9 件（起動すべき 3 件、起動すべきでない 6 件）。
+
+<a name="post-merge-skill-fix"></a>
+
+### SKILL.md の修正
+
+SKILL.md は、atlas の英語の `.htm` を `.md` にすると新しいドキュメントの `.md` にリダイレクトされると書いていた。User のページ（`sforce_api_objects_user.htm`）では、リダイレクトされずに HTML が返り、`no-markdown` になった。上の 2 つ目と 3 つ目の依頼のセッションと、dotfiles 以外のセッションで起きた。どのセッションも、新しい URL（`object-user.html`）の `.md` 版に切り替えて読めた。
+
+SKILL.md を次のとおり直した。抽出の関数は変えていない。
+
+- リダイレクトされないページもあることを書いた。
+- 判定表の `no-markdown` と `not-found`（`md`）の行を、元の URL を開き、別の `.html` に移動していれば、その `.md` 版を 1 回だけ読み、読めなければ DOM を読む手順に変えた。
+
+3 つ目の依頼のセッションは、直す前の SKILL.md で、同じ順の操作をしていた。元の `.htm` を開くと Page URL が `object-user.html` に変わり、同じタブで関数の全文を渡して、その `.md` 版を読めた。直した後の SKILL.md を読み込んだセッションでは確認していない。

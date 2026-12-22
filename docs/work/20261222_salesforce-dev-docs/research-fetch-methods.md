@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-22
 ---
 
@@ -11,7 +11,7 @@ created: 2026-12-22
 
 - スキル: [claude/skills/salesforce-dev-docs/SKILL.md](../../../claude/skills/salesforce-dev-docs/SKILL.md)
 - テスト記録: [test-report.md](test-report.md)
-- Linear の Issue: なし。Claude が作成しようとしたが、Linear の無料プランの Issue の上限で失敗した。
+- Linear の Issue: KAD-287。作業の開始時は、Linear の無料プランの Issue の上限で作れず、2026-12-22 のマージの後に作った。作業ディレクトリは Issue より先に作ったので、名前に ID がない。
 
 <a name="terms"></a>
 
@@ -53,7 +53,15 @@ Claude Code の WebFetch で developer.salesforce.com の文書を読むと、HT
 
 - CDN は Akamai（応答のヘッダーの `akamai-grn`、`x-ua-device: Bot`）、オリジンは CloudFront（`x-amz-cf-pop`）である。
 - `robots.txt` は `User-agent: *` で `/docs` を禁止していない。末尾に `# LLM and AI agent friendly content:` と `llms.txt` の案内がある。
-- Playwright MCP のヘッドレスの Chrome（User-Agent は既定の HeadlessChrome のまま、ユーザーのブラウザの Cookie なし）からは、同じ URL がすべて HTTP 200 で返った。この事実と上の 403 から、403 の原因は、サイトの CDN が WebFetch の要求を自動のアクセスと判定したことと推測する。判定の材料が User-Agent か、要求のほかの特徴かは確認していない。ユーザーが通常のターミナルの curl で User-Agent を変えて比べれば区別できる。
+- Playwright MCP のヘッドレスの Chrome（User-Agent は既定の HeadlessChrome のまま、ユーザーのブラウザの Cookie なし）からは、同じ URL がすべて HTTP 200 で返った。この事実と上の 403 から、403 の原因は、サイトの CDN が WebFetch の要求を自動のアクセスと判定したことと推測した。判定の材料は、次の項目の比較で調べた。
+- 2026-12-22 のマージの後に、ユーザーが通常のターミナルの curl で、User の `.md` 版の HTTP ステータスを、要求のヘッダーを 1 つずつ変えて比べた（各 1 回）。同じマシンから同じ URL を取得しても、User-Agent が `Claude-User` のときだけ 403 になった。このことから、サイトの CDN は、User-Agent が `Claude-User` の要求を拒否していると判断する。照合の方式（前方一致か部分一致かなど）と、WebFetch の User-Agent の全体でも同じ結果になるかは確認していない。拒否が Salesforce の意図か、CDN の既定の区分かも分からない。
+
+  | User-Agent | Accept | HTTP ステータス |
+  | --- | --- | --- |
+  | curl の既定 | curl の既定 | 200 |
+  | `Claude-User` | curl の既定 | 403 |
+  | curl の既定 | `text/markdown, text/html;q=0.9` | 200 |
+
 - 公式ブログ（2026-11-24 公開）は、ページの URL を Markdown にする機能を「プロンプト、コマンドライン、プロジェクトのルールファイル、スクリプトに入れてよい」と案内している。同じ記事は、この機能が英語の新しいドキュメントだけで、翻訳のページと spec から作った API リファレンスにはないと書いている。
 
 <a name="cause-md"></a>
@@ -66,6 +74,7 @@ Playwright MCP の分離したコンテキストから、ページの中の `fet
 | --- | --- |
 | 新しいドキュメントの英語のページ（User・Account・Apex・SOQL・LWC） | HTTP 200、`text/markdown` |
 | atlas の英語の `.htm`（REST API・Apex Developer Guide） | 新しいドキュメントの `.md` にリダイレクトされ、HTTP 200、`text/markdown` |
+| atlas の英語の User のページ（`sforce_api_objects_user.htm`）。マージの後の確認で分かった | リダイレクトされず、HTTP 200、`text/html`。元の `.htm` をブラウザで開くと `object-user.html` に移動し、その `.md` は `text/markdown` で読めた |
 | 翻訳の atlas（`atlas.ja-jp.…`）、バージョン付きの atlas（`atlas.en-us.248.0.…`）、ブログ | HTTP 200、`text/html`（約 22 KB の殻） |
 | 存在しないページ | HTTP 404、`text/html` |
 
@@ -110,9 +119,10 @@ User の `.md` 版の `### UserType` のセクション（3,641 行目）に、�
 
 ## 決定
 
-- D1: developer.salesforce.com は、個人スキル `salesforce-dev-docs` が Playwright MCP で読む。ユーザーが 2026-12-22 に、分離したコンテキスト・Cookie なし・User-Agent を変えない Playwright MCP で読むことを許可した。CAPTCHA の突破・User-Agent の偽装・ユーザーのブラウザの Cookie の利用はしない。同じ日の Codex のレビューで、サイトがこの分離したコンテキストに置いた Cookie は、タブを閉じても Playwright MCP のプロセスが終わるまで残り、後のページの取得で送られることが分かった（[test-report](test-report.md#codex-1)）。送られるのは、このサイトがこのコンテキストに置いた Cookie だけで、ユーザーのブラウザの Cookie は使わない。ユーザーは同じ日に、この挙動のまま許可した（コンテキストの名前を取得ごとに変える案と、`dom` の経路をやめる案は採らなかった）。
+- D1: developer.salesforce.com は、個人スキル `salesforce-dev-docs` が Playwright MCP で読む。ユーザーが 2026-12-22 に、分離したコンテキスト・Cookie なし・User-Agent を変えない Playwright MCP で読むことを許可した。CAPTCHA の突破・User-Agent の偽装・ユーザーのブラウザの Cookie の利用はしない。同じ日の Codex のレビューで、サイトがこの分離したコンテキストに置いた Cookie は、タブを閉じても Playwright MCP のプロセスが終わるまで残り、後のページの取得で送られることが分かった（[test-report](test-report.md#codex-1)）。送られるのは、このサイトがこのコンテキストに置いた Cookie だけで、ユーザーのブラウザの Cookie は使わない。ユーザーは同じ日に、この挙動のまま許可した（コンテキストの名前を取得ごとに変える案と、`dom` の経路をやめる案は採らなかった）。同じ日のマージの後に、サイトの CDN が User-Agent `Claude-User` の要求を拒否していると分かった（[サイト側](#cause-site)）。ユーザーは、それを知ったうえで、D1 を続けると決めた。
 - D2: 抽出の関数は `.md` 版を先に読み、`.md` 版が Markdown でないときだけ、描画した DOM を読む。`.md` 版は DOM より短く、本文だけを含み、描画を待たないため。
 - D3: 抽出の関数は全文を返さず、見出し（`section`）・語（`search`）・目次（`outline`）の単位で、上限（既定 20,000 文字）までを返す。上限を超えたら `truncated` と `nextOffset` を返す。Claude のコンテキストを抑え、途中切れを検知するため。
 - D4: HTTP 200 を成功とみなさない。`.md` 版は Content-Type が `text/markdown` のときだけ、DOM は本文の要素が見つかったときだけ成功とする。
 - D5: 規則の SKILL_ROUTING.md に 1 行を追加し、developer.salesforce.com を `docs-researcher` に任せない。`docs-researcher` は WebFetch しか持たず、403 になるため。`docs-researcher` の定義にも、取得せずに親に返す 1 行を追加した。
 - D6: 回帰テスト `claude/scripts/test-salesforce-dev-docs.py` は、SKILL.md の抽出の関数を取り出し、偽の `fetch`・`location`・DOM を置いた node で動かす。CI の Linux のジョブでも動かす。ユーザーが 2026-12-22 に、テストをリポジトリに入れることを選んだ。
+- D7: `.md` 版が Markdown でないか 404 のとき、スキルは元の URL をブラウザで開き、別の `.html` に移動していれば、DOM を読む前にその `.md` 版を 1 回だけ読む。atlas の User のページの `.md` がリダイレクトされないことが、マージの後の確認で分かったため（[test-report](test-report.md#post-merge)）。ユーザーが 2026-12-22 に、この修正をクローズアウトの PR に含めることを選んだ。
