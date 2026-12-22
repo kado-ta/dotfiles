@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-22
 ---
 
@@ -993,6 +993,71 @@ push の前に、エージェントは GitHub の main（`34f6874`）とこの�
 | 通常の `bash claude/hooks/tests/test-remind-textlint.sh` | 0 | 55 件が成功した |
 | `TMPDIR` を `/` で終わらせた、防御を 1 つずつ外した 20 個のコピー | どれも 1 | どのコピーも、1 件以上のテストが失敗した。失敗した件数は、前の結果と同じだった |
 | `shellcheck -S warning claude/hooks/tests/test-remind-textlint.sh` | 0 | 指摘はなかった |
+
+<a name="task-12"></a>
+
+## Task 12: クローズアウト
+
+エージェントは、案内フックが働くことを確認する。
+
+- 日付: 2026-12-22
+- Claude Code のバージョン: 2.1.354
+- 人間が pull した後の `~/dotfiles` の HEAD: `ed15bb3`。PR #379 のマージのコミットである。
+- セッション: `claude -w KAD-201-close-out` で始めた worktree のセッション。ブランチは `docs/KAD-201-close-out` である。
+
+<a name="task-12-human"></a>
+
+### 人間が行った手順
+
+| 手順 | 結果 |
+| --- | --- |
+| H2 の前半。すべてのセッションを閉じて pull する | 人間の答えは「YES」だった。エージェントは、`~/dotfiles` の main が 17:35 に `ed15bb3` へ進んだことを、git の reflog で確認した |
+| H2 の後半。`mise run local:check` を実行する | 人間の答えは「YES」だった。エージェントは、出力を見ていない |
+| H3。`Document lint` を main の必須のチェックにするかを決める | 人間は、今は必須にしないと決めた。エージェントは、GitHub の main の規則を読んだ。必須のチェックは `Hook regression tests` と `Repository checks` の 2 つである |
+
+`Document lint` を必須にしないので、`error` の指摘がある PR も、CI が失敗したままマージできる。
+
+<a name="task-12-hook"></a>
+
+### Step 1〜4: 案内フックの確認
+
+| 確認 | 結果 |
+| --- | --- |
+| Step 1。登録 | `~/.claude/settings.json` の PostToolUse に、plan の Task 10 の項目がある。`matcher`・`command`・`timeout` は plan と同じである |
+| Step 2。P3 と P4 | 成り立った。エージェントがこのテスト記録を Edit ツールで変えた直後に、案内の文が追加の文脈として届いた |
+| Step 3。P5 | 成り立った。サブエージェントが、このディレクトリに一時の `.md` を Write ツールで作った。サブエージェントは、案内の文が届いたことを、全文を引用して報告した。エージェントは、一時のファイルを削除した |
+| Step 4。判定 | 案内フックは、本体のセッションとサブエージェントの両方で働いた。直す Issue は要らない |
+
+Step 2 で追記した文と、点検と、直した文は次のとおりである。
+
+1. エージェントは、この Task 12 のセクションの 1 つ目の文を、`案内フックが働くことを確かめる。` で終わるように追記した。
+2. 次の案内の文が届いた。plan の `REMINDER` の `additionalContext` の値と同じである。
+
+   ```text
+   文書の点検の案内: 依頼での文書の編集を終えたら、作業の報告の前に、プロジェクトのルートの CLAUDE.md に書かれた文書の点検のコマンドを、その依頼で編集した文書のうち今も存在するものをすべて引数にして、sandbox の中で実行する。CLAUDE.md に点検のコマンドがなければ、何もしない。error の指摘は直し、error がなくなるまで同じコマンドを実行し直す。info の指摘は、自分が書いた文（その依頼で追記した文と、書き換えた文）のものだけを直し、ほかの文は変えない。
+   ```
+
+3. エージェントは、点検スクリプトをこのテスト記録を引数にして実行した。終了コードは 1 で、`error` は次の 1 件だった。
+
+   ```text
+   docs/work/20261222_KAD-201_textlint-prh/test-report.md:1001:20: error prh: 確かめ => 確認する / 用語集の「確認する」の行
+   summary: 1 files, 1 errors, 0 warnings, 35 info
+   ```
+
+4. エージェントは、文の終わりを `案内フックが働くことを確認する。` に直した。
+
+設計書の確認の方針は、この確認を、worktree でない `~/dotfiles` の作業ツリーで行うとしていた。plan の D3 のとおり、worktree のセッションで行った。
+
+<a name="task-12-ci"></a>
+
+### Step 5: PR の CI
+
+| PR | 確認した HEAD | run | 結果 |
+| --- | --- | --- | --- |
+| #372 | `8b713bca02e9c2c5168894ba182068d1c7771b74` | 50984631011 | 4 つのジョブがすべて成功した。`Document lint` は 18 個の文書を点検し、`error` は 0 件だった |
+| #379 | `ab212877b9fcea46706f80a656d2bdde99617ac4` | 51010763775 | 4 つのジョブがすべて成功した。`test-remind-textlint.sh` は 55 件が成功した。`test-check-vault-note.sh` は、Seatbelt の部分も含めて 45 件が成功した。`Document lint` の `error` は 0 件だった |
+
+エージェントは、クローズアウトのときに、ジョブの成功と HEAD を GitHub で確認した。ログの件数は、各 PR の CI の後に Linear の KAD-201 に書いた記録から転記した。クローズアウトのときは、`gh run view --log` のキャッシュへの書き込みを sandbox がブロックしたので、ログを読み直していない。
 
 <a name="pitfall-candidates"></a>
 
