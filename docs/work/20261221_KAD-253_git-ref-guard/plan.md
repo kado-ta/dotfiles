@@ -1,5 +1,5 @@
 ---
-status: draft
+status: done
 created: 2026-12-21
 ---
 
@@ -619,7 +619,7 @@ CI のジョブのうち、`test-cc-git-branch-check.sh` を動かすのは macO
 
 `$TMPDIR` に置いた改変版で、完全一致を前方一致・部分一致・大文字と小文字を区別しない比較に変えたもの、型の確認を除いたもの、`GIT_` のキーの確認を大文字にせずに行うもの、重複の確認を除いたもの、`hook.` の確認を除いたもの、git の出力を改行で分けて最初のキーだけを見るもの、git の終了コードを見ないものを 1 つずつ作る。それぞれで、除いた確認を調べる Step 1 の表のテストが失敗することを確認し、test-report に記録する。
 
-- [ ] **Step 6: コミットし、レビューと PR に進む**
+- [x] **Step 6: コミットし、レビューと PR に進む**
 
 ```bash
 git add claude/settings.json .github/scripts/check-repo.py .github/scripts/test-check-repo.py claude/setup.sh CLAUDE.md .claude/rules/CLAUDE_CONFIG.md claude/README.md docs/work/20261221_KAD-253_git-ref-guard/test-report.md
@@ -635,11 +635,11 @@ Task 4 の Step 7 と同じ順に進める。
 **ファイル（Files）:**
 - 変える（Modify）: `docs/work/20261221_KAD-253_git-ref-guard/test-report.md`。マージの後の確認を記録し、作業文書を完了にする PR（`close-out` スキルの手順）で変える。
 
-- [ ] **Step 1: 人間が Mac ごとに取り込む**
+- [x] **Step 1: 人間が Mac ごとに取り込む**
 
 [導入の手順](#rollout-steps) の 4 のとおり。導入の手順の 2 の条件を満たさない Mac では、人間は pull しない。
 
-- [ ] **Step 2: 新しいセッションで、Claude が入口を確認する**
+- [x] **Step 2: 新しいセッションで、Claude が入口を確認する**
 
 Claude は、pull の後に起動した新しいセッションで、Mac ごとに次を確認する。
 
@@ -647,11 +647,11 @@ Claude は、pull の後に起動した新しいセッションで、Mac ごと�
 2. Bash のツールで、`$TMPDIR` に偽の ssh で対象のリポジトリを作り、作業ブランチへのコミットが通ること。main の更新は、今のフック（`protect-main-branch.sh`）が調べない `git update-ref refs/heads/main <ローカルにだけあるコミット>` で行い、ブロックされ、ブロックするときの文の 1 行目がツールの結果に出ること。今のフックがブロックしない操作で確認するのは、この層が働いたことを、今のフックの働きと区別するためである。
 3. Task 2 の P8 の 7 つのテストが、インストールしたブランチの検査で通ること。
 
-- [ ] **Step 3: 人間が `!` とターミナルを確認する**
+- [x] **Step 3: 人間が `!` とターミナルを確認する**
 
 人間は、Task 6 を行う Claude Code のセッションで `! printenv GIT_CONFIG_SYSTEM; echo "exit=$?"` を実行し、Claude は結果を記録する。値と `exit=0` を出す場合（`env` が届いた）と、`exit=1` だけを出す場合（届かない）の、どちらでもよい。ほかの出力なら、Claude は人間に伝える。人間は、IDE の統合ターミナルと、新しく開いた通常のターミナルで、`printenv GIT_CONFIG_SYSTEM; echo "exit=$?"` が `exit=1` だけを出すことを確認する。ほかの出力（値か空の行）が出たら、Claude は人間に伝え、[戻す手順](#rollback-steps) に進むかを聞く。
 
-- [ ] **Step 4: 結果を記録する**
+- [x] **Step 4: 結果を記録する**
 
 Mac ごとの結果を test-report に書き、Linear の KAD-253 を更新する。
 
