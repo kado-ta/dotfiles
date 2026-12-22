@@ -272,6 +272,7 @@ Google の elephant-goldfish-model。2026-12-07 から試行中で、使うの�
 | PreToolUse（Edit・Write・MultiEdit・NotebookEdit） | settings | `guard-additional-dirs.sh`（`~/.gstack/projects` が symlink のあいだ、Edit・Write 系をすべてブロックする） |
 | PostToolUse（Bash） | settings | PR の URL を表示する |
 | PostToolUse（Bash） | understand-anything | commit・merge などの後にグラフの更新を指示する |
+| PostToolUse（Edit・Write・MultiEdit） | settings | `remind-textlint.sh`（プロジェクトの直下に `.textlintrc.json` があり、`docs/` の下の `.md` か `README.md` を編集したとき、文書の点検を案内する） |
 | PreCompact | settings | `compact-language.sh`（要約を日本語で書かせ、Compaction policy の項目を残させる） |
 | SessionStart | settings | `herdr-agent-state.sh`、`gh-read-token.sh`（読み取り専用のトークン。git の HTTPS にも）、`compact-language.sh`（compact のときだけ。返答の言語の要点を再度追加する） |
 | SessionStart | superpowers | `using-superpowers` を注入する（startup・clear・compact） |
