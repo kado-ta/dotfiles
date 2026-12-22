@@ -15,7 +15,7 @@ Plan Mode の plan のレビューは、Crit プラグインの hook が ExitPla
 
 このセッションで Claude が書いたか変えた日本語の設計書・plan・仕様書をファイルのレビューで開くときは、依頼ファイルを書く前に、`~/.claude/rules/SKILL_ROUTING.md` の初見読みのレビューの項目のとおり、その文書をレビューに読ませたかを確認する。読ませていなければ読ませ、採る指摘で文書を直し、採らなかった指摘を理由と一緒にチャットで伝えてから、依頼ファイルを書く。Claude が一部だけを変えた文書では、変えた箇所の指摘だけを採否の対象にする。一度読ませた文書は、直した後も、次のラウンドで開き直すときも、もう一度読ませない。ブランチの差分のレビュー、push のレビュー、人間が書き Claude が変えずに開くだけの文書には適用しない。
 
-作業ディレクトリ（git リポジトリの中）に、Write ツールで `.cc-crit-request.json` を書く。依頼ファイルは実行のたびに消えるので、毎回書く。
+作業ディレクトリ（git リポジトリの中）に、Write ツールで `.cc-crit-request.json` を書く。依頼ファイルは実行のたびに削除されるので、毎回書く。
 
 - ファイルをレビューする: `{"files": ["docs/work/x/plan.md"]}`。リポジトリの中の通常ファイルを 20 件まで。
 - ブランチの差分をレビューする: `{}`。default branch との merge-base から作業ツリーまでの差分なので、未コミットの変更と未追跡のファイルも含まれる。PR に含めない変更があれば、開く前にそのことを伝える。
@@ -121,5 +121,5 @@ push のレビューの範囲の base と HEAD の差分に、GitHub Actions の
   - `cc-safe-push and cc-safe-pr must be installed`: 2 つのラッパーが `/usr/local/libexec/claude-push/` にインストールされていない。
 - `cc-safe-push`・`cc-safe-pr` の拒否で `open the push review` と出た: 承認がないか、承認の後に HEAD が変わったか、PR の文面が承認と違う。6 を開き直す。`the reviewed range does not start at a commit on GitHub` なら、`since` か origin の ref が GitHub と合っていない。`git fetch` してから開き直す。
 - `cc-safe-push` の拒否で `(the default branch on GitHub)` と出た: 送り先のブランチが GitHub の既定のブランチなので、レビューを開き直しても push できない。理由を伝え、別のブランチで作業し直すかを人間に聞く。`git push` のコマンドは案内しない。別の方法で push しない。
-- `cc-safe-push` の拒否で `cannot determine the default branch on GitHub` と出た: 人間に、GitHub のリポジトリの default branch の設定を確認してもらう。設定が直れば、HEAD が変わらず、その後に同じブランチの push のレビューを開いていなければ、レビューを開き直さずに `cc-safe-push` をもう一度実行できる（push のレビューは、始めるときに前の承認を消す）。`git push` のコマンドは案内しない。別の方法で push しない。
+- `cc-safe-push` の拒否で `cannot determine the default branch on GitHub` と出た: 人間に、GitHub のリポジトリの default branch の設定を確認してもらう。設定が直れば、HEAD が変わらず、その後に同じブランチの push のレビューを開いていなければ、レビューを開き直さずに `cc-safe-push` をもう一度実行できる（push のレビューは、始めるときに前の承認を削除する）。`git push` のコマンドは案内しない。別の方法で push しない。
 - `cc-safe-push` の失敗（1）で `could not read the remote branches` と出た: GitHub から既定のブランチかブランチの一覧を読めなかったので、送り先が既定のブランチでないことを確認できていない。人間に、ネットワークと SSH の認証（鍵のエージェントの承認など）の状態を確認してもらう。直れば、HEAD が変わらず、その後に同じブランチの push のレビューを開いていなければ、レビューを開き直さずに `cc-safe-push` をもう一度実行できる。`git push` のコマンドは案内しない。別の方法で push しない。

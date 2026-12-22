@@ -24,7 +24,7 @@ WebFetch は、developer.salesforce.com のすべてのページ（`robots.txt` 
 1. `browser_tabs` に `action: "new"`、`isolatedContext: "sfdocs"`、`url: "https://developer.salesforce.com/robots.txt"` を渡し、作業用のタブを開く。分離したコンテキストなので、ユーザーのブラウザの Cookie とログインは使わない。ただし、サイトがこのコンテキストに置いた Cookie は、タブを閉じても、Playwright MCP のプロセスが終わるまで同じ名前のコンテキストに残り、後のページの取得で送られる（`md` の fetch は `credentials: 'omit'` で送らない）。`robots.txt` を開くのは、軽く、`.md` の fetch を同じオリジンから出せるため。
 2. `browser_evaluate` の `function` に、[抽出の関数](#extract-js)の全文を渡す。最後の行の `__REQ__` は、[REQ](#req) の JSON に置き換える。`filename` は付けない。
 3. 結果の `status` を[判定表](#judge)で判定する。
-4. 同じタブで続けて `source: "md"` で読むときは、2 回目から `async () => globalThis.sfdocs({…REQ…})` だけを渡してよい。ナビゲートすると関数が消えるので、`source: "dom"` では毎回、全文を渡す。
+4. 同じタブで続けて `source: "md"` で読むときは、2 回目から `async () => globalThis.sfdocs({…REQ…})` だけを渡してよい。ナビゲートすると関数が失われるので、`source: "dom"` では毎回、全文を渡す。
 5. 読み終えたら、`browser_tabs` の `action: "close"` でタブを閉じる。
 
 タブを開いたときと `browser_navigate` のとき、Playwright MCP は、ページのアクセシビリティのスナップショットを、出力先（`~/Library/Caches/playwright-mcp`）に自動で保存する（`page-*.yml`。User のページでは約 1 MB。2026-12-22 に確認）。`md` で開くのは `robots.txt` だけなので小さい。`dom` では避けられないので、`md` で読めないときだけ使う。
