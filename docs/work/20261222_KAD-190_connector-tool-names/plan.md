@@ -36,7 +36,7 @@ created: 2026-12-22
 
 ## 決めること
 
-どれも Claude の推奨案である。人間がこの plan を承認したときに決まる。
+どれも Claude の推奨案で、2026-12-22 に人間がこの plan を承認して決まった。
 
 | ID | 推奨案 | 理由と、採らない案 |
 | --- | --- | --- |
@@ -123,7 +123,7 @@ created: 2026-12-22
 
 **受け渡し（Interfaces）:** 渡すもの（Produces）: `deny_key(name) -> str`。casefold した後、`-` と `_` をすべて取り除いた文字列を返す。`decide()` は、最後の `__` の後の名前に加えて、コネクタの接頭辞を外した残り全体も `deny_key` で照合する。`CONNECTOR_TOOL_NAME = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)*")`。表の名前に、連続した区切りと末尾の区切りを認めない。
 
-- [ ] **Step 1: テストを書く**
+- [x] **Step 1: テストを書く**
 
   - `deny variant blocks`: 今の表記の組に、`-` と `_` を取り除いた表記（`mergediff`・`notionspawnsession` など）と、単語の先頭だけを大文字にして記号を取り除いた表記（`MergeDiff` など）を追加する。コネクタの接頭辞では、`Merge__Diff` のように `__` で分けた表記も試す。拒否の文に表の名前が出ることも、今と同じく確認する。
   - `denied names do not reach other tools`: フックの表を読み、読み取りの表と確認の表のどの名前も、`deny_key` が拒否の名前の `deny_key` と一致しないことを、両製品をまたいで確認する。
@@ -133,17 +133,17 @@ created: 2026-12-22
 
   `denied names do not reach other tools` は、Task 1 では古い名前の表に、Task 2 の後は新しい名前の表に効く。
 
-- [ ] **Step 2: テストが失敗することを確認する**
+- [x] **Step 2: テストが失敗することを確認する**
 
   実行（Run）: `bash claude/hooks/tests/test-guard-connector-mcp.sh` と `python3 -B .github/scripts/test-check-repo.py`
 
   期待する結果（Expected）: 追加した表記の `deny variant blocks` と `test_connector_tool_name_accepts_camel_case`、`test_connector_deny_key_collision_fails`、期待する文を変えた `test_hook_read_list_bad_name_fails` が失敗する。`denied names do not reach other tools` は、効きすぎの確認なので、変更の前も通る。
 
-- [ ] **Step 3: `deny_key`・`decide()`・`CONNECTOR_TOOL_NAME` を変え、`connector-mcp` に表の重なりの確認を追加する**
+- [x] **Step 3: `deny_key`・`decide()`・`CONNECTOR_TOOL_NAME` を変え、`connector-mcp` に表の重なりの確認を追加する**
 
   `connector-mcp` は、同じ製品の 3 つの表が重ならないことと、両製品の拒否の名前の `deny_key` が、ほかのどの名前の `deny_key` とも一致しないことを確認する。Step 2 の 2 つのコマンドと `python3 -B .github/scripts/check-repo.py` が、すべて成功することを確認する。
 
-- [ ] **Step 4: コミットする**
+- [x] **Step 4: コミットする**
 
   `fix(claude): match denied connector tools across naming styles`
 
@@ -166,7 +166,7 @@ created: 2026-12-22
 
 6 つの表の名前の総数は 215 個、`permissions.allow` の MCP のルールは 69 個、`CONNECTOR_DENY` は 13 個になる。
 
-- [ ] **Step 1: 回帰テストを新しい表に合わせる**
+- [x] **Step 1: 回帰テストを新しい表に合わせる**
 
   - 表のコピーと個数を、上の表の値にする。
   - `LINEAR_REMOVED` に、削除する 73 個を置く。どれも、「一覧にないツール」の区分で許可を求めることを確認する。`NOTION_REMOVED` に `notion-query-meeting-notes` を追加し、16 個にする。
@@ -176,34 +176,34 @@ created: 2026-12-22
   - `read tool passes: many fields`: `RetrieveEntities` の引数に 40 個のフィールドを指定したフックの入力で、フックが何も返さないことを確認する。同じ引数を `UpdateIssue` で渡すと、表示の上限の固定の文でブロックすることも確認する。
   - 見本に使っている古い名前を、`get_issue` は `RetrieveEntities`、`save_comment` は `PostComment`、`save_issue` は `UpdateIssue`、`share_document` は `ShareDocument` に置き換える。ほかの古い名前は、調査の同じ表から、対象と操作が同じ名前を選ぶ。同じものがなければ、同じ表の `RetrieveEntities` か `UpdateIssue` を使う。ツール名の長さが変わるので、表示の上限の境目のテストは、引数の値の長さを直し、上限に収まる呼び出しと超える呼び出しの両方が残ることを確認する。
 
-- [ ] **Step 2: 検査のテストを合わせる**
+- [x] **Step 2: 検査のテストを合わせる**
 
   `CONNECTOR_DENY`、名前の総数、読み取りの個数を、上の値にする。否定テストの見本の古い名前を、Step 1 と同じ対応で置き換える。`test_missing_connector_deny_fails` は、13 個のそれぞれを削除した入力で失敗することを確認する。フックの表を書き換える補助の関数は、名前の並びと改行に頼らず、定数の名前で対象の表を選ぶ形にする。
 
-- [ ] **Step 3: テストが失敗することを確認する**
+- [x] **Step 3: テストが失敗することを確認する**
 
   実行（Run）: Task 1 の Step 2 と同じ。
 
   期待する結果（Expected）: `hook lists match the pinned classification`、新しい読み取りの `read tool passes`、新しい確認の名前の区分のテスト、URL を取る 5 個の区分のテスト、新しい拒否の `denied tool blocks` と `deny variant blocks`、`LINEAR_REMOVED` の 73 個すべてと `notion-query-meeting-notes` のテスト、`settings allow rules for MCP tools are the pinned reads` が失敗する。検査のテストでは、名前の総数・読み取りの個数・`CONNECTOR_DENY` を使うものが失敗する。区分・拒否の文・見本の名前を変えたほかのテスト（`reason puts short values first`・`block message names` など）も失敗する。失敗した名前を、「新しい動作」と「見本の名前の置き換え」に分けて `test-report.md` に記録する。どちらでも説明できない失敗があれば、実装の前に原因を調べる。変更の前から通る境目のテストは、別に記録する。
 
-- [ ] **Step 4: フックの表・区分の例外・`LINEAR_DENIED`・`permissions`・`CONNECTOR_DENY` を変える**
+- [x] **Step 4: フックの表・区分の例外・`LINEAR_DENIED`・`permissions`・`CONNECTOR_DENY` を変える**
 
   - PR の 7 個（新しい 4 個と古い 3 個）には、`LINEAR_DENIED = "%s is denied: merging, reviewing and editing pull requests through Linear would bypass the human merge and the Crit-approved cc-safe-pr path."` を出す。`SubmitPullRequestReview` は、承認のほかにコメントの提出もブロックするためである。自動化の 4 個には、別の文 `LINEAR_AGENT_DENIED = "%s is denied: a Linear automation runs an agent that writes without the confirmation of this hook."` を出す。`LINEAR_DENY` は 1 つの表のまま保ち、文は、照合で一致した表の名前から選ぶ。`run_automation` のような表記の違う呼び出しにも、表の名前 `RunAutomation` の文を出す。`check-repo.py` と回帰テストが、`LINEAR_DENY` を 1 つの定数として読むためである。
   - `claude/settings.json` は、Claude が Edit ツールで変える。allow は今の位置に、Linear、Notion の順で、それぞれ名前の ASCII 順に置き、deny は今の Linear の 3 個の後に置く。
 
-- [ ] **Step 5: 検査をすべて実行する**
+- [x] **Step 5: 検査をすべて実行する**
 
   実行（Run）: ルートの `CLAUDE.md` の「規約」にある、フックを変更したときの回帰テストのすべて、`python3 -B .github/scripts/check-repo.py`、`python3 -B .github/scripts/test-check-repo.py`、shellcheck、`actionlint`、`zizmor --offline .`。
 
   期待する結果（Expected）: すべて通る。sandbox の中でスキップされるテストは、名前を `test-report.md` に記録する。
 
-- [ ] **Step 6: 一覧と照合する**
+- [x] **Step 6: 一覧と照合する**
 
   Claude が、Task 0 で記録した一覧と、フックの 3 つの表の和を、製品ごとに名前の集合で比べる。
 
   期待する結果（Expected）: 一覧にだけある名前はない。表にだけある名前は、拒否の表の古い 3 個と、Notion の拒否の 2 個だけである。
 
-- [ ] **Step 7: コミットする**
+- [x] **Step 7: コミットする**
 
   `fix(claude): align the connector tables with the renamed Linear tools`
 
@@ -211,7 +211,7 @@ created: 2026-12-22
 
 ### Task 3: 文書
 
-- [ ] **Step 1: [変えるもの](#files)の文書を直す**
+- [x] **Step 1: [変えるもの](#files)の文書を直す**
 
   README の「ツールの一覧が変わったとき」は、次の内容にする。Linear の手順と Notion の手順を、この 1 つにまとめる。Notion のプランで一覧が変わるという注意は残す。
 
@@ -222,13 +222,13 @@ created: 2026-12-22
 
   README では、名前の形の正規表現、拒否の名前の説明、`save_issue` の `patch` の例、アップロードのツールの名前、戻し方も直す。`CLAUDE_CONFIG.md` では、拒否の照合が読み取りの照合より先であることが分かる文にする。CVSS の手順は、`UpdateIssue` の `labels` に `type` が `add` の操作を渡す形に直す。
 
-- [ ] **Step 2: 古い名前と個数が残っていないことを確認する**
+- [x] **Step 2: 古い名前と個数が残っていないことを確認する**
 
   実行（Run）: 削除する 73 個の名前と `notion-query-meeting-notes` のすべてを 1 行ずつ書いたファイルを scratchpad に作り、`git grep -nF -f <そのファイル> --` に下のパスと、`claude/settings.json`・2 つのテストのファイルを渡す。続けて `git grep -nE '(66|73|64|39|34|27|37) 個' -- CLAUDE.md .claude/rules claude/README.md docs/runbooks .github/scripts/check-repo.py claude/hooks/guard-connector-mcp.sh`
 
   期待する結果（Expected）: 残る行が、拒否の表に残す名前、削除した名前のテスト、過去の実測の記録（日付とバージョンのある文）か、コネクタと関係のない個数だけである。
 
-- [ ] **Step 3: Task 2 の Step 5 の検査をもう一度実行し、コミットする**
+- [x] **Step 3: Task 2 の Step 5 の検査をもう一度実行し、コミットする**
 
   `docs(claude): describe the renamed connector tools`
 
@@ -236,10 +236,10 @@ created: 2026-12-22
 
 ### Task 4: レビュー
 
-- [ ] **Step 1:** Claude が Codex のレビューを人間に提案し、`/review --deep` を実行する。人間が Codex のレビューを選んだら並行して行い、選ばなければ `/review --deep` だけを行う。
-- [ ] **Step 2:** Claude が `/security-review` を実行する。
-- [ ] **Step 3:** 指摘の採否を `test-report.md` に記録する。採用した指摘は、`security-plan` のセクション 6（指摘の蓄積）に従って PITFALLS.md に反映する。
-- [ ] **Step 4:** 採用した指摘を直し、Task 2 の Step 5 の検査をもう一度すべて実行して、コミットする。分類を変えたときは、調査も同じコミットで直す。
+- [x] **Step 1:** Claude が Codex のレビューを人間に提案し、`/review --deep` を実行する。人間が Codex のレビューを選んだら並行して行い、選ばなければ `/review --deep` だけを行う。
+- [x] **Step 2:** Claude が `/security-review` を実行する。
+- [x] **Step 3:** 指摘の採否を `test-report.md` に記録する。採用した指摘は、`security-plan` のセクション 6（指摘の蓄積）に従って PITFALLS.md に反映する。
+- [x] **Step 4:** 採用した指摘を直し、Task 2 の Step 5 の検査をもう一度すべて実行して、コミットする。分類を変えたときは、調査も同じコミットで直す。
 
 <a name="task-5"></a>
 
@@ -252,13 +252,13 @@ created: 2026-12-22
 
 ### マージの後
 
-手順 1〜3 は、2 台の Mac のそれぞれで行う。取り込んでいない Mac では、手順 2 が終わるまで、Claude Code から Linear のコネクタを使わない。すぐに取り込めないときは、人間がその Mac の `/mcp` の画面で Linear を無効にする。
+手順 1〜3 は、2 台の Mac のそれぞれで行う。取り込んでいない Mac では、手順 2 が終わるまで、Claude Code から Linear のコネクタを使わない。すぐに取り込めないときは、人間が claude.ai の設定で Linear のコネクタを無効にする。`/mcp` の画面での無効化は、その Mac のそのプロジェクトにしか効かない。
 
 1. 人間が、IDE の拡張・Remote Control・バックグラウンドのものも含めて、すべてのセッションを閉じる。`~/dotfiles` に手で直した差分がないことを `git status` で確認し、通常のターミナルで `git pull` する。
 2. 人間が、`~/.claude/settings.json` と `~/.claude/hooks/guard-connector-mcp.sh` のリンク先が `~/dotfiles` の中で、マージのコミットの同じファイルと `cmp` で一致することを確認する。
 3. 人間が `claude --permission-mode default` で新しいセッションを始め、次を確認する。
    - 人間が `/permissions` の画面で、拒否の 13 個が deny に、読み取りの 69 個が allow にあることを確認する。
-   - Claude が、ツールの一覧に拒否の名前がないことを確認する。拒否したツールは呼ばない。拒否の名前があれば、人間がその Mac の Linear のコネクタを無効にし、原因を調べる。
+   - Claude が、ツールの一覧に拒否の名前がないことを確認する。拒否したツールは呼ばない。名前は、フックと同じく、大文字と小文字の違いと、`-` と `_` の違いや有無を無視して比べる。拒否の名前があれば、人間が claude.ai の設定で、そのツールのコネクタ（Linear か Notion）を無効にし、原因を調べる。
    - Claude が、一覧の名前の集合を、フックの読み取りの表と確認の表の和と比べる。ほかの差は名前を記録し、変更は戻さずに、分類を直す PR を人間に提案する。
    - Claude が `RetrieveEntities` で KAD-190 の複数のフィールドを読むと、許可の画面が出ずに動く。人間が auto mode で始めた別のセッションでも、同じ呼び出しが動く。
    - Claude が `ExtractImages` に、画像を含まない短い文を渡すと、区分「外から取ってくる読み取り」の許可の画面が出る。人間は No を選ぶ。Yes を選んでも、取得する URL がなく、データも変わらない。
@@ -271,8 +271,8 @@ created: 2026-12-22
 全体を revert すると、新しい拒否の 8 個も消える。次の順に選ぶ。
 
 1. 読み取りの分類に問題があるときは、その名前を確認の表に移し、`permissions.allow` から削除する PR を作る。拒否は変えない。
-2. フックが誤ってブロックするなど、1 で直せないときは、人間が、2 台の Mac の `/mcp` の画面で Linear と Notion のコネクタを無効にする。その後に、直す PR か revert の PR を作る。
-3. revert したときは、新しい拒否を含む PR を取り込むまで、コネクタを無効のままにする。
+2. フックが誤ってブロックするなど、1 で直せないときは、人間が claude.ai の設定で Linear と Notion のコネクタを無効にする。その後に、直す PR か revert の PR を作る。
+3. revert したときは、新しい拒否を含む PR を 2 台の Mac で取り込むまで、コネクタを無効のままにする。
 
 <a name="security"></a>
 
@@ -331,8 +331,8 @@ created: 2026-12-22
 | --- | --- | --- |
 | Linear の一覧は 146 個で、分類に漏れと重なりがない | セッションの記録の名前と、分類の集合を照合する | 2026-12-22 に確認した |
 | 拒否の 13 個は、D7 の照合で、ほかの Linear の名前と一致しない | 今の一覧のすべての名前と照合する | 2026-12-22 に、Linear の 146 個で確認した。Notion と、表を変えた後の全体は、Task 2 のテストで確認する |
-| 今のフックが新しい名前をどう判定するか | フックに入力を直接渡す | 未実測。フックに入力を渡す Bash の呼び出しが、Claude Code の権限の判定で拒否されたので、コードを読んで判断した。Task 2 の Step 3 で、テストの失敗として確認する |
-| もう 1 台の Mac でも、新しい名前が出る | Task 0 の Step 2 | 未実測。古い名前なら中断して D4 を見直す |
+| 今のフックが新しい名前をどう判定するか | フックに入力を直接渡す | 2026-12-22 に、Task 2 の Step 3 のテストの失敗として確認した。フックに入力を直接渡す Bash の呼び出しは、Claude Code の権限の判定で拒否された |
+| もう 1 台の Mac でも、新しい名前が出る | Task 0 の Step 2 | 2026-12-22 に、人間が `/mcp` の画面で確認した |
 
 <a name="negative-tests"></a>
 

@@ -7,7 +7,7 @@ created: 2026-12-22
 
 関連: Linear の KAD-190、[plan](plan.md)、[KAD-25 の調査](../20261202_KAD-25_linear-mcp-guard/research-linear-tools.md)、[KAD-20 の調査](../20261208_KAD-20_notion-mcp/research-notion-tools.md)
 
-コネクタは、claude.ai が外のサービスに接続する仕組みである。この文書は、Linear と Notion のコネクタのツールを、コネクタのフック（`claude/hooks/guard-connector-mcp.sh`）の 3 つの表のどれに入れるかと、その根拠を記録する。分類は、plan が承認されるまで案である。
+コネクタは、claude.ai が外のサービスに接続する仕組みである。この文書は、Linear と Notion のコネクタのツールを、コネクタのフック（`claude/hooks/guard-connector-mcp.sh`）の 3 つの表のどれに入れるかと、その根拠を記録する。分類は、2026-12-22 に人間が plan と一緒に承認した。実装の後の `/review` で、区分の例外に「取り消せない削除」の 4 個を追加した。
 
 <a name="source"></a>
 
@@ -16,7 +16,7 @@ created: 2026-12-22
 - 2026-12-22 に、Claude Code 2.1.354 のセッションで、名前が `mcp__claude_ai_Linear__` で始まるツールと `mcp__claude_ai_Notion__` で始まるツールの一覧を取った。Linear は 146 個、Notion は 64 個だった。
 - Linear は、146 個すべての説明と引数の定義を読んだ。Notion は、名前の集合をフックの表と比べ、増えた 1 個と、URL・ファイル・指示を扱う読み取りの 10 個の説明と引数の定義を読んだ。
 - 分類は、説明と引数の定義だけから決めた。調査で呼んだツールは、KAD-190 を読むための `RetrieveEntities` だけである。
-- MCP の注記（`read-only` など）は、Claude からは見えない。plan の Task 0 で、人間が `/mcp` の画面で照合する。
+- MCP の注記（`read-only` など）は、Claude からは見えない。plan の Task 0 で、人間が `/mcp` の画面の一覧を Claude に渡し、Claude が照合した。結果は [test-report](test-report.md#task-0) にある。
 
 <a name="tables"></a>
 
@@ -97,7 +97,7 @@ created: 2026-12-22
 | ExtractImages、ViewImage、ReadFile、GetPullRequestCheckLogs、notion-get-file-content | 外から取ってくる読み取り |
 | PrepareFileUpload | ローカルのファイルを送る準備 |
 | CreateProjectSlackChannel | 公開のチャンネルを作る変更 |
-| DeleteDocumentTemplate | 取り消せない削除 |
+| DeleteDocumentTemplate、DeleteIssueLabel、DeleteProjectLabel、DeleteInitiativeLabel、DeleteProjectMilestone | 取り消せない削除 |
 | ReportMissingFeature | Linear 社への送信 |
 | RerunPullRequestReview、RetryPullRequestCheck | レビューや CI を動かす操作 |
 
@@ -124,9 +124,10 @@ created: 2026-12-22
 - `PostComment` は、PR が対象のときに GitHub へ同期する。Slack と同期しているスレッドでは、Slack にも送る。
 - `EditPullRequestComment`・`DeletePullRequestComment` は、GitHub にも反映する。
 - `CreateProjectSlackChannel` は、公開の Slack チャンネルを作る。
-- `ShareDocument` と、チームとメンバーのツールは、データを見られる人を変える。
+- `ShareDocument`、`CreateIssue`・`UpdateIssue` の `sharedWith`、チームとメンバーのツールは、データを見られる人を変える。
 - `PrepareFileUpload`・`CreateFile`・`CreateAttachmentFromUpload` は、ローカルの内容を Linear に送るために使う。
-- `DeleteDocumentTemplate` は、テンプレートを永久に削除する。
+- 区分「取り消せない削除」の 5 個は、永久に削除する。`MergeIssueLabels`・`MergeProjectLabels`・`MergeInitiativeLabels` も、統合元のラベルを削除する。
+- `CreateUserSkill`・`UpdateUserSkill` は、後の会話で使われる指示を保存する。`CreateUserSkill` は、`teamId` でチームにも共有できる。
 - `ReportMissingFeature` は、報告の文を Linear 社に送る。
 
 <a name="linear-deny"></a>
