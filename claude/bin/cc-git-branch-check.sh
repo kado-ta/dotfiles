@@ -39,6 +39,37 @@ is_oid() {
   return 0
 }
 
+# 3 つの要素を持ち、0x21〜0x7E 以外のバイトを含む ref の名前 $1 が、保護するブランチと同じファイルになりうるか。
+# APFS は ASCII 以外の文字（長い s など）も畳むので、そのバイトを含む要素は、常に同じになりうるとみなす。
+# ASCII だけの要素は、大文字と小文字を区別せずに比べる。要素の数は、呼び出し側が確かめる
+may_fold_to_protected() {
+  local rest=${1#*/}
+  case ${1%%/*} in *[!!-~]* | [Rr][Ee][Ff][Ss]) ;; *) return 1 ;; esac
+  case ${rest%%/*} in *[!!-~]* | [Hh][Ee][Aa][Dd][Ss]) ;; *) return 1 ;; esac
+  case ${rest#*/} in
+    *[!!-~]* | [Mm][Aa][Ii][Nn] | [Mm][Aa][Ss][Tt][Ee][Rr] | [Ss][Tt][Aa][Gg][Ii][Nn][Gg]) return 0 ;;
+  esac
+  return 1
+}
+
+# 共通のディレクトリに worktrees があるか。git は、worktree を登録しているあいだ、ここに管理情報を置く。
+# 中身は数えず、あるか（リンク先のない symlink も）だけを見る。確かめられなければブロックするので、
+# コマンド置換の中で呼ばない（子のシェルだけが終わる）
+has_linked_worktree() {
+  local dir err
+  # コマンド置換は末尾の改行をすべて落とすので、番兵の x を付けて受け、git が付けた改行 1 つだけを除く
+  dir=$(git rev-parse --git-common-dir 2>/dev/null && printf x) || block_unknown
+  dir=${dir%x}
+  dir=${dir%"$NL"}
+  # 空の出力か、探索できないディレクトリでは、worktrees がないことと、あるかを確かめられないことを区別できない
+  { [ -d "$dir" ] && [ -x "$dir" ]; } || block_unknown
+  if [ -e "$dir/worktrees" ] || [ -L "$dir/worktrees" ]; then return 0; fi
+  # -e と -L は、調べられないとき（アクセスの拒否、長すぎるパス）も偽になる。読み込みで開いて、エラーの種類で分ける
+  err=$({ : <"$dir/worktrees"; } 2>&1)
+  case $err in *': No such file or directory') return 1 ;; esac
+  block_unknown
+}
+
 # PD3: URL がネットワーク上の URL か。git が transport を選ぶ順に調べ、挙げた形だけをネットワーク上とする
 is_network_url() {
   local url=$1 head
@@ -183,15 +214,19 @@ for line in "${lines[@]}"; do
   rest=${line#* }
   new=${rest%% *}
   ref=${rest#* }
-  # / をちょうど 2 つ含み、0x21〜0x7E 以外のバイトを含む名前の行は、判定できない行とする。
-  # 名前空間と、削除の行かどうかは見ない（KAD-253 で人間が決めた規則）
+  # / をちょうど 2 つ含み、0x21〜0x7E 以外のバイトを含む名前の行は、保護するブランチと同じファイルになりうるときだけ、
+  # 判定できない行とする。削除の行かどうかは見ない（KAD-253 で人間が決め、KAD-283 で狭めた規則）
   slashes=${ref//[!\/]/}
   if [ ${#slashes} = 2 ]; then
-    case $ref in *[!!-~]*) unknown=$((unknown + 1)); continue ;; esac
+    case $ref in
+      *[!!-~]*) if may_fold_to_protected "$ref"; then unknown=$((unknown + 1)); continue; fi ;;
+    esac
   fi
   # PD1 の候補: リモート追跡ブランチの行のうち、新しい値が 4 行目の形で、すべて 0 ではないもの。
+  # 0x21〜0x7E 以外のバイトを含む名前は、下の tracking と同じ理由で信用しない。
   # 取り込み先の照合は、リモートの設定を読んだ後に行う
   case $ref in
+    *[!!-~]*) ;;
     refs/remotes/*)
       if is_oid "$new"; then
         case $new in *[!0]*) p_ref+=("$ref"); p_new+=("$new") ;; esac
@@ -237,10 +272,10 @@ done
 [ ${#t_ref[@]} -gt 0 ] || [ "$unknown" -gt 0 ] || exit 0
 
 # 7 行目: 対象のリポジトリか。判定できない行があっても先に調べ、対象のリポジトリでなければ通す。
-# bare のリポジトリは、リモートの設定を読まずに通す
+# bare のリポジトリは、worktree を持たなければ、リモートの設定を読まずに通す
 out=$(git rev-parse --is-bare-repository 2>/dev/null) || block_unknown
 case $out in
-  true) exit 0 ;;
+  true) has_linked_worktree || exit 0 ;;
   false) ;;
   *) block_unknown ;;
 esac
