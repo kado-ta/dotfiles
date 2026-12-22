@@ -934,7 +934,7 @@ codex-handoff は、このファイルを自動では削除しない。要らな
    find ~/Library/Caches/codex-handoff -mindepth 1 -maxdepth 1 -type d -empty -delete
    ```
 
-同じ内容は、Codex の記録にも残る。記録の場所は `~/.codex/sessions` で、環境変数 `CODEX_HOME` を設定していれば `$CODEX_HOME/sessions` である。上のコマンドは、Codex の記録を削除しない。
+同じ内容は、Codex の記録にも残る。記録の場所は `~/.codex/sessions` で、環境変数 `CODEX_HOME` が空でなければ `$CODEX_HOME/sessions` である。上のコマンドは、Codex の記録を削除しない。
 
 [目次に戻る](#toc)
 
