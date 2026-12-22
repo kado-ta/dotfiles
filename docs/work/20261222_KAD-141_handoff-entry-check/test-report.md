@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-22
 ---
 
@@ -67,3 +67,16 @@ created: 2026-12-22
 | `shellcheck -S warning`（`herdr-agent-state.sh` を除くシェルスクリプト） | 指摘なし |
 | `actionlint` | 指摘なし |
 | `zizmor --offline .` | 指摘なし |
+
+<a name="post-merge"></a>
+
+## マージの後の手順の結果
+
+2026-12-22 に記録した。Claude Code のバージョンは 2.1.354 である。人間が pull した後の `~/dotfiles` の HEAD は `af015ae` である。
+
+| 手順 | 主体 | 結果 |
+| --- | --- | --- |
+| PR #380 をマージし、`~/dotfiles` を pull する | 人間 | 済んだ。`~/dotfiles` は main ブランチで、PR #380 のマージを含む |
+| `~/.claude/skills/` の 2 つの手順書に、追加した文があることを確認する | Claude | 2 つともある |
+
+Claude は、U28 と C-9 を受容したことを、クローズアウトの PR を作った後に Linear の KAD-141 に書く。実際の Codex の受け渡しでは、マージの後も試していない。
