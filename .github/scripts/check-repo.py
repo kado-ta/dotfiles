@@ -357,7 +357,7 @@ BASH_GUARD_COMMANDS = ("~/.claude/hooks/validate-command.sh", "~/.claude/hooks/p
 BASH_GUARD_MIN_TIMEOUT = 10
 # Linear と Notion の MCP（claude.ai のコネクタ、ツール名 mcp__claude_ai_Linear__*・mcp__claude_ai_Notion__*）。
 # hooks/guard-connector-mcp.sh が、コネクタごとの表（フックの LINEAR_READ などの 6 つの定数）に従って、読み取りの
-# 名前（Linear 39 個・Notion 27 個）だけを何も返さずに通常の判定に渡し、拒否の 5 つを止め、それ以外を人間の確認に回す。
+# 名前（Linear 43 個・Notion 26 個）だけを何も返さずに通常の判定に渡し、拒否の 13 個を止め、それ以外を人間の確認に回す。
 # - 読み取りの名前は、permissions.allow にもコネクタの完全な名前で置き（KAD-188）、default モードでも確認なしで動かす。
 #   サーバー全体の allow にしないのは、フックが外れたときに書き込みまで確認なしで動かないため。allow の各項目は、
 #   読み取りの表に CONNECTOR_READ_PREFIXES を付けたもの（集合として完全一致）か、組み込みのツールの規則の形
@@ -374,8 +374,11 @@ BASH_GUARD_MIN_TIMEOUT = 10
 #   もう一方のコネクタをフックの外に出すので認めない。キーワードの前に貪欲な .* を置くと、キーワードを並べた長い名前で
 #   後戻りが入力の長さの 2 乗になるので、mcp__ の後の最初のキーワードの位置で決まる形にする。2 つのキーワードはどちらも
 #   6 文字なので、前の式（^mcp__.*(…).*__）と同じ名前に当たる。
-# - 拒否の 5 つは permissions.deny にも置く（ツールが一覧から消える）。Linear の 3 つ（merge_diff・submit_diff_review・
-#   update_diff）は、PR のマージ・承認・編集ができる。Notion の 2 つ（notion-spawn-session・
+# - 拒否の 13 個は permissions.deny にも置く（ツールが一覧から消える）。Linear の PR の 7 個（MergePullRequest・
+#   EnablePullRequestAutoMerge・SubmitPullRequestReview・UpdatePullRequest と、2026-12-22 より前の名前の merge_diff・
+#   submit_diff_review・update_diff）は、PR のマージ・承認・編集ができる。Linear の自動化の 4 個（CreateAutomation・
+#   EditAutomation・UpdateAutomation・RunAutomation）は、このフックの確認を通さずに書き込むエージェントを動かせる。
+#   古い 3 個は、名前が戻ったときと、ほかのサーバーの同じ名前のために残す（KAD-190）。Notion の 2 つ（notion-spawn-session・
 #   notion-send-message-to-session）は、Notion の AI のエージェントのセッションを始めて、このフックの確認を通さずに
 #   書き込ませられる。フックの LINEAR_DENY・NOTION_DENY と同じ名前であることも照らす（フックだけに足した拒否を
 #   permissions.deny から漏らさない）。
@@ -398,14 +401,18 @@ BASH_GUARD_MIN_TIMEOUT = 10
 #   <名前> で登録するので、ファイル名も見る。ほかのプロジェクトの .mcp.json と ~/.claude.json の登録は見ない。
 # - claude/settings.json は、重複したキーを拒む読み方でも読む。JSON の重複キーは後の値が勝つので、前の値が見えない
 #   まま、後の値だけが検査を通りうる（ほかの検査の load_settings は変えない）。
-# 経緯は docs/work/20261202_KAD-25_linear-mcp-guard/ と docs/work/20261208_KAD-20_notion-mcp/。
+# 経緯は docs/work/20261202_KAD-25_linear-mcp-guard/・docs/work/20261208_KAD-20_notion-mcp/ と、
+# docs/work/20261222_KAD-190_connector-tool-names/。
 CONNECTOR_HOOK = "hooks/guard-connector-mcp.sh"
 CONNECTOR_MATCHER = ("^mcp__(?:(?![Ll][Ii][Nn][Ee][Aa][Rr]|[Nn][Oo][Tt][Ii][Oo][Nn]).)*"
                      "([Ll][Ii][Nn][Ee][Aa][Rr]|[Nn][Oo][Tt][Ii][Oo][Nn]).*__")
 CONNECTOR_COMMAND = "/bin/bash ~/.claude/hooks/guard-connector-mcp.sh"
 CONNECTOR_MIN_TIMEOUT = 5
 CONNECTOR_DENY = (
-    tuple(f"mcp__claude_ai_Linear__{tool}" for tool in ("merge_diff", "submit_diff_review", "update_diff"))
+    tuple(f"mcp__claude_ai_Linear__{tool}" for tool in (
+        "merge_diff", "submit_diff_review", "update_diff", "MergePullRequest", "EnablePullRequestAutoMerge",
+        "SubmitPullRequestReview", "UpdatePullRequest", "CreateAutomation", "EditAutomation", "UpdateAutomation",
+        "RunAutomation"))
     + tuple(f"mcp__claude_ai_Notion__{tool}" for tool in ("notion-spawn-session", "notion-send-message-to-session")))
 CONNECTOR_PREFIXES = ("mcp__claude_ai_Linear__", "mcp__plugin_linear_linear__", "mcp__claude_ai_Notion__",
                       "mcp__plugin_Notion_notion__", "mcp__plugin_notion_notion__")
@@ -413,8 +420,9 @@ CONNECTOR_LISTS = ("LINEAR_READ", "LINEAR_ASK", "LINEAR_DENY", "NOTION_READ", "N
 # permissions.allow に置く読み取りの規則の接頭辞（コネクタの完全な名前だけ。プラグインの接頭辞は含めない）。
 CONNECTOR_READ_PREFIXES = {"LINEAR_READ": "mcp__claude_ai_Linear__", "NOTION_READ": "mcp__claude_ai_Notion__"}
 # フックの表の名前の形（単一のツール名）。表と allow を一緒に変えたとき、記号入りの名前が allow の書き方として
-# 広く効かないよう、集合を作る前に確かめる。
-CONNECTOR_TOOL_NAME = re.compile(r"[a-z][a-z0-9_-]*")
+# 広く効かないよう、集合を作る前に確かめる。区切り（- と _）は 1 文字ずつ、英数字の間にだけ認める（フックは名前を最後の
+# __ で分けるので、__ を含む名前と区切りで終わる名前は、表のとおりに照合されないことがある）。
+CONNECTOR_TOOL_NAME = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)*")
 # 組み込みのツールの規則の形: ツール名（mcp で始まらない英数字）だけか、それに続けて空でない括弧の中身（`Read`・
 # `Bash(gh *)` など）。中身には CONNECTOR_INVISIBLE のカテゴリーの文字を含まない。正規化はしない。
 CONNECTOR_BUILTIN_RULE = re.compile(r"([A-Za-z][A-Za-z0-9]*)(?:\((.+)\))?", re.DOTALL)
@@ -1256,6 +1264,22 @@ def connector_builtin_rule(rule):
         match.group(2) is None or all(unicodedata.category(c) not in CONNECTOR_INVISIBLE for c in match.group(2)))
 
 
+def connector_deny_key(name):
+    """フックの deny_key と同じ照合の形（大文字・小文字の違いと、- と _ の違いや有無を無視する）。"""
+    return name.casefold().replace("-", "").replace("_", "")
+
+
+def connector_deny_collisions(lists):
+    """拒否の名前と、フックが同じ名前とみなすほかの名前。製品をまたいで照合する。同じ製品の 2 つの表に同じ名前がある
+    場合は、connector_allow が別の文で出す。"""
+    denied = [(key, name) for key in CONNECTOR_LISTS if key.endswith("_DENY") for name in lists[key]]
+    return [f"claude/{CONNECTOR_HOOK}: {json.dumps(name)} in {key} is the same name as {json.dumps(deny_name)} in "
+            f"{deny_list} for the hook (case, - and _ are ignored), so it is always blocked"
+            for key in CONNECTOR_LISTS for name in lists[key] for deny_list, deny_name in denied
+            if connector_deny_key(name) == connector_deny_key(deny_name)
+            and not (name == deny_name and key.split("_")[0] == deny_list.split("_")[0])]
+
+
 def connector_allow(allow, lists):
     """permissions.allow の各項目が、フックの読み取りの名前に正規の接頭辞を付けたもの（集合として完全一致）か、
     組み込みのツールの規則の形であること。規則は JSON の ASCII の表記で出す（見えない文字を見せる）。"""
@@ -1268,6 +1292,10 @@ def connector_allow(allow, lists):
                f"(a name in {key} also goes into permissions.allow and runs without a prompt)"
                for key in CONNECTOR_READ_PREFIXES for other in (key.replace("_READ", "_ASK"), key.replace("_READ", "_DENY"))
                for name in sorted(set(lists[key]) & set(lists[other]))]
+    errors += [f"claude/{CONNECTOR_HOOK}: {json.dumps(name)} is in both {key} and {other}; keep each name in one list"
+               for key, other in (("LINEAR_ASK", "LINEAR_DENY"), ("NOTION_ASK", "NOTION_DENY"))
+               for name in sorted(set(lists[key]) & set(lists[other]))]
+    errors += connector_deny_collisions(lists)
     if not isinstance(allow, list):
         return errors + [f"{SETTINGS}: permissions.allow must be an array (it is {json_type(allow)})"]
     errors += [f"{SETTINGS}: permissions.allow[{index}] must be a string (it is {json_type(rule)})"
