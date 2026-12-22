@@ -947,6 +947,33 @@ M6 と M7 では、書き手の `printf` の終了コードが 1 になった。
 | `/usr/bin/python3 -I -B textlint/test-check-docs.py` | 0 | 77 件のうち、65 件が成功し、実物の 12 件をスキップした |
 | `CHECK_DOCS_REAL=1 /usr/bin/python3 -I -B textlint/test-check-docs.py` | 0 | 77 件がすべて成功した |
 
+<a name="task-11-merge"></a>
+
+### Step 3: main の取り込み
+
+push の前に、エージェントは GitHub の main（`34f6874`）とこのブランチの衝突を、`git merge-tree` で確認した。分岐の後に、main には KAD-190・KAD-283・KAD-290 が入っていた。`claude/README.md` の 1 か所と `claude/skills/security-plan/PITFALLS.md` の 2 か所が衝突した。人間が通常のターミナルでマージを始め、エージェントが衝突を解消した。
+
+| 衝突した箇所 | 解消の方法 |
+| --- | --- |
+| `claude/README.md` のフックの表 | KAD-190 が直したコネクタのフックの行と、このブランチで追加した案内フックの行の両方を残した |
+| PITFALLS.md のテストの項目 | KAD-283 の 1 文と、このブランチの 2 文の両方を残した。根拠は 1 項目 3 つまでなので、main が外した KAD-138 は外したままにした |
+| PITFALLS.md の文書と手順の 2 項目 | どちらの項目も、片方の側は分岐の前のままだった。1 つ目はこのブランチの版を、2 つ目は KAD-190 の版を使った |
+
+解消した 2 つのファイルを main と比べると、違いはこのブランチの変更（README の 2 行と、PITFALLS.md の 3 項目）だけだった。マージのコミットは `ccb78ab` である。エージェントは、コミットの前に、マージの結果を次のとおり検査した。
+
+| 実行 | 終了コード | 結果 |
+| --- | --- | --- |
+| `CLAUDE.md` の規約の、フックを変更したら実行する 12 個のテスト | すべて 0 | どのテストも、失敗は 0 件だった。`test-guard-connector-mcp.sh` は、main の変更で 1070 件になった |
+| `bash claude/hooks/tests/test-cc-git-branch-check.sh` と、`GIT=/usr/bin/git` を付けた同じテスト | どちらも 0 | どちらも 175 件が成功した |
+| `CLAUDE.md` の規約の shellcheck のコマンド | 0 | 指摘はなかった |
+| `python3 -B .github/scripts/test-check-repo.py` | 0 | 428 件がすべて成功した。478 秒かかった |
+| `python3 -B .github/scripts/check-repo.py`（1 回目） | 1 | `local-paths` が失敗した。名前が `sh-thd-` で始まるファイルが、一覧に出た後に消えていた。同じ作業ツリーで、ほかのテストを並行して動かしていた（推測の原因） |
+| `python3 -B .github/scripts/check-repo.py`（2 回目） | 0 | ほかのテストが終わった後に単独で実行した。PASS は 39 件で、`local-paths`・`security-plan` も PASS だった |
+| `actionlint`・`zizmor --offline .` | 0 | 指摘はなかった |
+| `python3 -B .github/scripts/test-detect-hook-test-changes.py` | 0 | 13 件がすべて成功した |
+| `/usr/bin/python3 -I -B textlint/test-check-docs.py` | 0 | 77 件のうち、65 件が成功し、実物の 12 件をスキップした |
+| `CHECK_DOCS_REAL=1 /usr/bin/python3 -I -B textlint/test-check-docs.py` | 0 | 77 件がすべて成功した |
+
 <a name="pitfall-candidates"></a>
 
 ## 落とし穴の候補
