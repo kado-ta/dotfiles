@@ -96,7 +96,7 @@ gh pr list --state merged --limit 1000 --json number,title,headRefName,mergedAt 
 
 | 項目 | 平均 | 中央値 |
 | --- | --- | --- |
-| dotfiles の PR ごとに人間が呼ばれた回数 | 35.47 | 13 |
+| dotfiles の PR ごとに人間が呼ばれた回数 | 35.47 | 13.5 |
 | そのうち許可の画面 | 25.43 | 6 |
 | そのうちチャットの入力 | 5.91 | 4 |
 | そのうち cc-crit でのレビューの起動 | 2.07 | 1 |

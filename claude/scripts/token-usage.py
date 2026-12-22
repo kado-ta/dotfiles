@@ -112,8 +112,8 @@ def scan(path, sub, since, until, emit):
                     emit(["chat", d.get("uuid"), *base])
 
 
-def worker(index, since, until):
-    for _, path, sub in transcripts()[index::WORKERS]:
+def worker(since, until):
+    for path, sub in json.load(sys.stdin):
         try:
             scan(path, sub, since, until, lambda row: print(json.dumps(row)))
         except OSError:
@@ -122,30 +122,38 @@ def worker(index, since, until):
 
 def collect(since, until):
     """子のプロセスに分けて読む。multiprocessing は、sandbox がセマフォを拒否するので使わない。"""
+    # 一覧は 1 回だけ作って渡す。子ごとに作ると、計測中に増えた記録で順序が変わり、読み落としと二重の読み取りが起きる。
+    files = [(path, sub) for _, path, sub in transcripts()]
     children = []
     for i in range(WORKERS):
         out = tempfile.TemporaryFile("w+", encoding="utf-8")
-        args = [sys.executable, "-I", "-B", os.path.abspath(__file__), "worker", str(i), since, until]
-        children.append((subprocess.Popen(args, stdout=out), out))
+        args = [sys.executable, "-I", "-B", os.path.abspath(__file__), "worker", since, until]
+        with tempfile.TemporaryFile("w+", encoding="utf-8") as assigned:
+            json.dump(files[i::WORKERS], assigned)
+            assigned.seek(0)
+            children.append((subprocess.Popen(args, stdin=assigned, stdout=out), out))
     if any([child.wait() for child, _ in children]):
         sys.exit("記録を読む子のプロセスが失敗しました")
     rows, problems = {}, collections.Counter()
+    lines = []
     for _, out in children:
         out.seek(0)
-        for line in out:
-            row = json.loads(line)
-            if len(row) == 1:
-                problems[row[0]] += 1
-                continue
-            # 再開や fork で複製された記録は 1 回だけ数える。リクエストは、出力がいちばん多い行を使う。
-            key = (row[0], row[1])
-            old = rows.get(key)
-            if old is None:
-                rows[key] = row
-            elif row[0] == "request":
-                best = max(old, row, key=lambda r: r[9][4])
-                rows[key] = best[:10] + [old[10] or row[10]]
+        lines += out
         out.close()
+    # 並べ替えてから重複を除く。複製はセッションとブランチが違うことがあり、読んだ順に残すと、同じ期間でも結果が変わる。
+    for line in sorted(lines):
+        row = json.loads(line)
+        if len(row) == 1:
+            problems[row[0]] += 1
+            continue
+        # 再開や fork で複製された記録は 1 回だけ数える。リクエストは、出力がいちばん多い行を使う。
+        key = (row[0], row[1])
+        old = rows.get(key)
+        if old is None:
+            rows[key] = row
+        elif row[0] == "request":
+            best = max(old, row, key=lambda r: r[9][4])
+            rows[key] = best[:10] + [old[10] or row[10]]
     return sorted(rows.values(), key=lambda r: r[2]), problems
 
 
@@ -264,6 +272,8 @@ def rework_report(since, until, prs_path, ref):
         if m:
             merges[int(m[3])] = (m[1], int(m[2]))
     prs = merged_prs(prs_path, since, until)
+    # git diff が出すパスはルートからの相対なので、ルートで動かす。サブディレクトリのままだと、どのパスにもマッチしない。
+    os.chdir(git("rev-parse", "--show-toplevel").rstrip("\n"))
     fixes = [p["number"] for p in prs if re.match(r"fix[(:!]", p["title"])]
     found = [merges[n] for n in fixes if n in merges]
     with ThreadPoolExecutor(WORKERS) as pool:
@@ -274,7 +284,7 @@ def rework_report(since, until, prs_path, ref):
 
 def main(argv):
     if argv[:1] == ["worker"]:
-        worker(int(argv[1]), argv[2], argv[3])
+        worker(*argv[1:3])
         return 0
     size = {"usage": (4,), "rework": (4, 5)}.get(argv[0] if argv else "", ())
     if len(argv) not in size or not all(DATE.fullmatch(a) for a in argv[1:3]) or argv[1] >= argv[2]:

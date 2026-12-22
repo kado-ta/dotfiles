@@ -144,6 +144,27 @@ class TokenUsageTest(unittest.TestCase):
             f.write('{"type":"assistant", broken\n')
         self.assertEqual(self.usage()["invalid_lines"], 1)
 
+    def test_result_does_not_depend_on_the_order_of_copied_records(self):
+        # fork で複製された記録は、セッションとブランチだけが違う。どちらを数えるかを、ファイルの大きさで変えない。
+        a = self.req("m", out=50000)
+        b = dict(a, gitBranch="feat/b", sessionId="s2")
+        pad = {"type": "progress", "text": "x" * 5000}
+        prs = []
+        for first, second in (([a, pad], [b]), ([a], [b, pad])):
+            self.write(first, "a.jsonl")
+            self.write(second, "b.jsonl")
+            prs.append(self.usage()["dotfiles"]["prs"])
+        self.assertEqual(prs[0], prs[1])
+
+    def test_worker_reads_only_the_files_the_parent_assigned(self):
+        # 子が一覧を作り直すと、計測中に増えた記録で順序が変わり、読み落としと二重の読み取りが起きる。
+        self.write([self.req("a")], "a.jsonl")
+        self.write([self.req("b")], "b.jsonl")
+        assigned = json.dumps([[str(self.projects / "p" / "b.jsonl"), False]])
+        r = subprocess.run([sys.executable, "-I", "-B", str(SCRIPT), "worker", "2026-12-01", "2026-12-10"], input=assigned,
+                           env=dict(os.environ, HOME=str(self.home)), capture_output=True, text=True, check=False)
+        self.assertEqual([json.loads(line)[1] for line in r.stdout.splitlines()], ["b"], r.stderr)
+
     def test_bad_arguments(self):
         for args in ((), ("usage", "2026-12-1", "2026-12-10", "x"), ("usage", "2026-12-10", "2026-12-01", "x"), ("other",)):
             r = self.run_script(*args)
@@ -179,9 +200,11 @@ class TokenUsageTest(unittest.TestCase):
         pr(6, 20, "docs/c.md", "fixed\n")  # 文書だけ
         self.write_prs([(4, "fix: b", "b4"), (5, "fix: a", "b5"), (6, "fix(docs): c", "b6"), (7, "feat: d", "b7")],
                        merged="2026-12-20T00:00:00Z")
-        r = self.run_script("rework", "2026-12-20", "2026-12-21", str(self.prs), "main", cwd=repo)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(json.loads(r.stdout), {"merged_prs": 4, "fix_prs": 3, "fix_prs_not_in_history": 0, "rework_prs": 1, "rework_share": 0.25})
+        for cwd in (repo, repo / "docs"):
+            r = self.run_script("rework", "2026-12-20", "2026-12-21", str(self.prs), "main", cwd=cwd)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(json.loads(r.stdout), {"merged_prs": 4, "fix_prs": 3, "fix_prs_not_in_history": 0,
+                                                    "rework_prs": 1, "rework_share": 0.25}, cwd)
 
 
 if __name__ == "__main__":
