@@ -1,0 +1,14 @@
+[
+  {"query": "SalesforceのUserTypeについて公式ドキュメントを確認して説明してください", "should_trigger": true},
+  {"query": "SalesforceのUserオブジェクトの各フィールドを公式リファレンスで確認してください", "should_trigger": true},
+  {"query": "このSalesforce公式ドキュメントを読んで、実装との不整合がないか確認してください", "should_trigger": true},
+  {"query": "https://developer.salesforce.com/docs/platform/apex-dev/references/apex-dev/apex-dynamic-soql.html を読んで、SOQL インジェクションの対策を要約して", "should_trigger": true},
+  {"query": "LWC の lightning-tree-grid で子レコードを読み込む方法を、Salesforce の開発者ドキュメントで確認して", "should_trigger": true},
+  {"query": "Salesforce の Account オブジェクトの Type 項目の選択リスト値を、公式のオブジェクトリファレンスで調べて", "should_trigger": true},
+  {"query": "help.salesforce.com の権限セットグループの記事を読んで、要点をまとめて", "should_trigger": false},
+  {"query": "MDN で Array.prototype.toSorted の仕様を確認して", "should_trigger": false},
+  {"query": "Stripe API の PaymentIntent の status が取りうる値を、公式ドキュメントで確認して", "should_trigger": false},
+  {"query": "Salesforce の認定アドミニストレーター試験の勉強の進め方を相談したい", "should_trigger": false},
+  {"query": "Claude Code の PreToolUse フックの入力の形式を確認して", "should_trigger": false},
+  {"query": "Rails の has_many through の書き方を例で教えて", "should_trigger": false}
+]
