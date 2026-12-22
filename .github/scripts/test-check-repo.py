@@ -230,7 +230,7 @@ GITCONFIG = "[merge]\n\tff = false\n[rerere]\n\tenabled = false\n"
 # Claude が起動する git に Claude 用の git の設定を渡す env（claude-git）。check-repo.py の定数と同じ値。
 CLAUDE_GIT_CONFIG = "/usr/local/etc/claude-git/gitconfig"
 CLAUDE_GIT_ENV_ERROR = 'claude/settings.json: env.GIT_CONFIG_SYSTEM must be "/usr/local/etc/claude-git/gitconfig"'
-CLAUDE_GIT_HOOK_ERROR = "bin/.gitconfig: must not have a hook section"
+CLAUDE_GIT_HOOK_ERROR = "bin/.gitconfig: must not set keys in the hook section"
 # リンク用のスクリプト（aws/link.sh の形）の部品。判定は SCRIPT_DIR= の後に置き、その前には空行・コメント・先頭の source の
 # 判定・set・SCRIPT_DIR=・if/echo/exit/fi の確認だけを置く。
 SOURCE_GUARD = ('if [ -z "${BASH_SOURCE[0]:-}" ] || [ "${BASH_SOURCE[0]}" != "$0" ] || [ "${0%.sh}" = "$0" ] || '
@@ -3219,7 +3219,14 @@ class CheckRepoTests(unittest.TestCase):
                           ("GIT_CONFIG_SYSTEM", '"env": {"GIT_CONFIG_SYSTEM": "/dev/null",')):
             with self.subTest(case=case):
                 self.write("claude/settings.json", replaced(text, '"env": {', new))
-                self.assert_claude_git("claude/settings.json: env and its keys must not be duplicated")
+                self.assert_claude_git(f"claude/settings.json: duplicate key {case!r}")
+
+    def test_claude_git_top_level_not_object_fails(self):
+        # 最上位がオブジェクトでなければ、env を読めない。例外ではなく、検査の文で失敗する。
+        for text, kind in (("[]", "an array"), ("null", "null")):
+            with self.subTest(text=text):
+                self.write("claude/settings.json", text)
+                self.assert_claude_git(f"claude/settings.json: the top level must be an object (it is {kind})")
 
     def test_claude_git_gitconfig_hook_fails(self):
         # 全体の設定の hook のセクションは、Claude が起動する git も読む。git は section の名前を小文字で出す。
@@ -3230,6 +3237,23 @@ class CheckRepoTests(unittest.TestCase):
             with self.subTest(case=case):
                 self.write("bin/.gitconfig", text)
                 self.assert_claude_git(CLAUDE_GIT_HOOK_ERROR)
+
+    def test_claude_git_included_gitconfig_hook_fails(self):
+        # bin/.gitconfig が include する bin/.gitconfig_numm も ~ にリンクされ、Claude が起動する git が読む。
+        # --file は include をたどらないので、bin/ の直下の .gitconfig で始まるファイルを、追跡していなくても確認する。
+        # 追跡していない場合を先に確かめる（後から git add すると、同じファイルが追跡されたまま残るため）。
+        for add in (False, True):
+            with self.subTest(add=add):
+                self.write("bin/.gitconfig_numm", '[user]\n\tname = x\n[hook "x"]\n\tcommand = true\n', add=add)
+                self.assert_claude_git("bin/.gitconfig_numm: must not set keys in the hook section")
+
+    def test_claude_git_included_gitconfig_checked_files(self):
+        # bin/ の直下の .gitconfig で始まるファイルだけを確認する。hook のキーのないファイルは通り、読めないファイルは失敗する。
+        self.write("bin/.gitconfig_numm", "[user]\n\tname = x\n")
+        self.write("bin/sub/.gitconfig", '[hook "x"]\n\tcommand = true\n')
+        self.assert_claude_git()
+        self.write("bin/.gitconfig_numm", "[user\n")
+        self.assert_claude_git("bin/.gitconfig_numm: git config cannot read it")
 
     def test_claude_git_gitconfig_unreadable_fails(self):
         # git が読めないファイルでは、hook のセクションがないことを確認できない。

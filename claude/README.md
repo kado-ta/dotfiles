@@ -1629,7 +1629,7 @@ Claude が起動する git で、保護するブランチへの、リモート�
 | この層 | ブランチの検査・Claude 用の git の設定・ユーザー設定の `env.GIT_CONFIG_SYSTEM` を合わせた仕組み |
 
 > [!IMPORTANT]
-> ユーザー設定の `env.GIT_CONFIG_SYSTEM` は、このリポジトリを使う 2 台の Mac（以下、両方の Mac）に 2 つのファイルをインストールした後に、Linear の KAD-253 の 2 つ目の PR で追加した。この層は、Mac ごとに、人間が main のチェックアウトにその PR を取り込み、Claude Code のすべてのセッションを閉じた後に始めたセッションから効く。Claude 用の git の設定がない Mac では、この層は黙って効かず、Claude が起動する git は普段のシステムの設定も読まない。Claude 用の git の設定があってブランチの検査がない Mac では、Claude が起動する git の ref の更新が、作業ブランチでもすべて失敗する。そのため、新しい Mac では、人間は、最初の Claude Code のセッションより前に、2 つのファイルをインストールする。順序は、[インストール](#claude-git-install)の初めにある。
+> ユーザー設定の `env.GIT_CONFIG_SYSTEM` は、このリポジトリを使う 2 台の Mac（以下、両方の Mac）に 2 つのファイルをインストールした後に、Linear の KAD-253 の 2 つ目の PR で追加した。この層は、Mac ごとに、遅くとも、人間が main のチェックアウトにその PR を取り込み、Claude Code のすべてのセッションを閉じた後に始めたセッションから効く。公式ドキュメント（env-vars）は、設定ファイルを保存すると、実行中のセッションも `env` の追加と変更を反映すると書いている。pull でリンクの先が変わったときに実行中のセッションが反映するかは、確認していないので、この層は、取り込んだ時点から効きうる。Claude 用の git の設定がない Mac では、この層は黙って効かず、Claude が起動する git は普段のシステムの設定も読まない。Claude 用の git の設定があってブランチの検査がない Mac では、Claude が起動する git の ref の更新が、作業ブランチでもすべて失敗する。そのため、新しい Mac では、人間は、最初の Claude Code のセッションより前に、2 つのファイルをインストールする。順序は、[インストール](#claude-git-install)の初めにある。
 
 インストール先は次のとおり。どれもリポジトリの外にあり、root が所有する。
 
@@ -1646,7 +1646,7 @@ Claude 用の git の設定は、ブランチの検査を `/bin/bash -p <イン�
 
 人間が、Mac ごとに、通常のターミナルで、次の順に行う。2 つのファイルは、GitHub の main から取り出したファイルからインストールする。
 
-新しい Mac では、人間は、ルートの [README.md](../README.md#setup-manual) の手動の作業の 7 で、1〜6 を行う。手動の作業の 7 は、`setup.command` の[新規セットアップ](#setup-new)と手動の作業の 6 の cc-crit のインストールより後で、最初の Claude Code のセッションより前である。2 は、`/usr/local/libexec` と `/usr/local/etc` を確認する。新しい Mac では、この 2 つを、手動の作業の 4 の cc-safe-push と 6 の cc-crit のインストールが作る見込みである。新規セットアップの `setup.sh` は、2 つのファイルがないので、ユーザー設定をリンクする前に警告を出す。人間は、インストールを終えるまで Claude Code のセッションを始めない。リンクしたユーザー設定の `env.GIT_CONFIG_SYSTEM` が、Claude 用の git の設定を指すためである。
+新しい Mac では、人間は、ルートの [README.md](../README.md#setup-manual) の手動の作業の 7 で、1〜6 を行う。手動の作業の 7 は、`setup.command` の[新規セットアップ](#setup-new)と手動の作業の 6 の cc-crit のインストールより後で、最初の Claude Code のセッションより前である。2 は、`/usr/local/libexec` と `/usr/local/etc` を確認する。新しい Mac では、この 2 つを、手動の作業の 4 の cc-safe-push と 6 の cc-crit のインストールが作る見込みである。新規セットアップの `setup.sh` は、2 つのファイルがないので、ユーザー設定をリンクする前と最後の `Success!` の前に警告を出す。人間は、インストールを終えるまで Claude Code のセッションを始めない。リンクしたユーザー設定の `env.GIT_CONFIG_SYSTEM` が、Claude 用の git の設定を指すためである。インストールの後、人間は、最初のセッションで、[新しい Mac の最初のセッションでの確認](#claude-git-first-session)を行う。
 
 1. 人間は、[インストール元を取り出す](#wrapper-source)。
 2. 人間は、1 と同じシェルで、sudo を使う前に、書き込み先の親のディレクトリを確認する。sudo で書いた後に 5 で問題を見つけても、root の書き込みは戻せないためである。
@@ -1698,7 +1698,7 @@ Claude 用の git の設定は、ブランチの検査を `/bin/bash -p <イン�
    `mise run local:check` の出力は、1 項目を 1 行で、`OK`・`DIFF`・`UNKNOWN` の後に項目の名前を出す。人間は、項目の名前が `claude-git` で始まる行（以下、`claude-git` の行）と、`copy /usr/local/libexec/claude-git/cc-git-branch-check.sh` と `copy /usr/local/etc/claude-git/gitconfig` の 2 行（以下、`copy` の 2 行）を見る。`claude-git` の行は、インストール先の種類・所有者・権限・ACL の確認（`claude-git mode`）と、決まった場所の git でブランチの検査を 1 回動かす確認（`claude-git run`）である。
 
    - 条件: `claude-git` の行が 1 行以上あり、そのすべてと `copy` の 2 行が `OK` である。人間が受容した `claude-git` の 1 行が `DIFF` になる Mac では、その 1 行を条件から除く。除く行は Linear の KAD-253 に書いてある。除いた後に `claude-git` の行が 1 行も残らなければ、条件を満たさない。
-   - 条件を満たさない Mac では、人間は、KAD-253 の 2 つ目の PR（ユーザー設定に `env.GIT_CONFIG_SYSTEM` を追加した PR）を、まだ取り込んでいなければ取り込まない。その PR を取り込んだ後の Mac では、人間は、plan の[戻す手順](../docs/work/20261221_KAD-253_git-ref-guard/plan.md#rollback-steps)の 1 から進める。新しい Mac は、clone した main がその PR を含むので、後者に該当する。新しい Mac では、人間は、戻す手順の 1 の PR をその Mac の main のチェックアウトに取り込むまで、その Mac で Claude Code のセッションを始めない。
+   - 条件を満たさない Mac では、人間は、KAD-253 の 2 つ目の PR（ユーザー設定に `env.GIT_CONFIG_SYSTEM` を追加した PR）を、まだ取り込んでいなければ取り込まない。その PR を取り込んだ後の Mac では、人間は、plan の[戻す手順](../docs/work/20261221_KAD-253_git-ref-guard/plan.md#rollback-steps)の 1 から進める。ただし、新しい Mac（clone した main がその PR を含む）では、人間は Claude Code のセッションを始めずに原因を直し、インストールを 1 からやり直す。戻す手順の 1 は、ほかの Mac のこの層も外すためである。直せないときは、人間が、次の 2 つのどちらにするかを決める。1 つ目は、その Mac の main のチェックアウトで `env.GIT_CONFIG_SYSTEM` の 1 行をローカルで削除することである。手順は、plan の戻す手順の後ろの「すぐにこの層を外すとき」の 2 つ目の項目にある。2 つ目は、戻す手順の 1 から進めることである。
    - `copy` の行に `install it again` が出たら、人間は[違いが出たときの表](#wrapper-mismatch)のとおりにする。
    - main のチェックアウトが、KAD-253 の 1 つ目の PR（このセクションを追加した PR）を取り込む前なら、`mise run local:check` は、`claude-git` の行も `copy` の 2 行も出さない。このとき、人間は、1 つ目の PR が GitHub の main にマージされているかを確認する。マージされていれば、人間は、main のチェックアウトを更新して、3 からやり直す。マージされていなければ、人間は、[アンインストール](#claude-git-uninstall)の手順で 2 つのファイルを削除し、1 つ目の PR のマージの後に、1 からやり直す。
 
@@ -1707,6 +1707,17 @@ Claude 用の git の設定は、ブランチの検査を `/bin/bash -p <イン�
    ```sh
    /bin/rm -rf "${src:?}"; unset src
    ```
+
+<a name="claude-git-first-session"></a>
+
+### 新しい Mac の最初のセッションでの確認
+
+新しい Mac では、人間は、普段の作業を始める前に、plan の [Task 6](../docs/work/20261221_KAD-253_git-ref-guard/plan.md#task-6) の Step 2 の 1 と 2 の確認を Claude に頼む。頼むのは、[インストール](#claude-git-install)の 5 の条件を満たした後の最初の Claude Code のセッションである。`mise run local:check` は、決まった場所の git に Claude 用の git の設定を直接渡して試すだけだからである。Claude Code が起動するコマンドに届く環境変数と、そのコマンドが PATH で選ぶ git は確認しない。
+
+- Step 2 の 1 では、Claude は Bash のツールなどで、`GIT_CONFIG_SYSTEM` の値と、使う git のパスとバージョン（2.54.0 以上）を確認する。
+- Step 2 の 2 では、Claude は一時ディレクトリに作ったリポジトリで、作業ブランチへのコミットが通り、main の更新がブロックされることを確認する。
+
+確認が通らなければ、人間はその Mac で普段の作業を始めない。その後は、[インストール](#claude-git-install)の 5 の、条件を満たさない新しい Mac の項目のとおりにする。
 
 <a name="claude-git-update"></a>
 

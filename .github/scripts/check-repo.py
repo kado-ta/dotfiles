@@ -1878,40 +1878,44 @@ def check_rerere(root):
     return []
 
 
-class KeyCountedDict(dict):
-    """json.loads の object_pairs_hook で作る dict。duplicates は、同じオブジェクトに 2 回以上書かれたキーの集合。"""
-
-    def __init__(self, pairs):
-        super().__init__(pairs)
-        seen, self.duplicates = set(), set()
-        for key, _ in pairs:
-            (self.duplicates if key in seen else seen).add(key)
+def claude_git_env(settings):
+    if not isinstance(settings, dict):
+        return [f"{SETTINGS}: the top level must be an object (it is {json_type(settings)})"]
+    env = settings.get("env", {})
+    if not isinstance(env, dict):
+        return [f"{SETTINGS}: env must be an object"]
+    errors = []
+    value = env.get(CLAUDE_GIT_ENV)
+    if not (isinstance(value, str) and value == CLAUDE_GIT_CONFIG):
+        errors.append(f"{SETTINGS}: env.{CLAUDE_GIT_ENV} must be {json.dumps(CLAUDE_GIT_CONFIG)}")
+    # GIT_CONFIG_NOSYSTEM などで、この層を一つで無効にさせない。小文字の名前も、大文字にして比べる。
+    if any(key != CLAUDE_GIT_ENV and key.upper().startswith("GIT_") for key in env):
+        errors.append(f"{SETTINGS}: env must not set GIT_ variables other than {CLAUDE_GIT_ENV}")
+    return errors
 
 
 def check_claude_git(root):
-    settings = load_settings(root)
     errors = []
     # json.loads は重複したキーの後の値を使うが、Claude Code が同じ値を使うかは確認していないので、重複を認めない。
-    raw = json.loads((root / SETTINGS).read_text(encoding="utf-8"), object_pairs_hook=KeyCountedDict)
-    if "env" in raw.duplicates or (isinstance(raw.get("env"), KeyCountedDict) and raw["env"].duplicates):
-        errors.append(f"{SETTINGS}: env and its keys must not be duplicated")
-    env = settings.get("env", {})
-    if not isinstance(env, dict):
-        errors.append(f"{SETTINGS}: env must be an object")
+    # 値と重複を同じ中身で確かめるため、ファイルは 1 回だけ読む。
+    try:
+        settings = json.loads((root / SETTINGS).read_text(encoding="utf-8"), object_pairs_hook=reject_duplicate_keys)
+    except ValueError as error:
+        errors.append(f"{SETTINGS}: {error}")
     else:
-        value = env.get(CLAUDE_GIT_ENV)
-        if not (isinstance(value, str) and value == CLAUDE_GIT_CONFIG):
-            errors.append(f"{SETTINGS}: env.{CLAUDE_GIT_ENV} must be {json.dumps(CLAUDE_GIT_CONFIG)}")
-        # GIT_CONFIG_NOSYSTEM などで、この層を一つで無効にさせない。小文字の名前も、大文字にして比べる。
-        if any(key != CLAUDE_GIT_ENV and key.upper().startswith("GIT_") for key in env):
-            errors.append(f"{SETTINGS}: env must not set GIT_ variables other than {CLAUDE_GIT_ENV}")
-    # 全体の設定の hook のセクションは、Claude が起動する git も読む。git が出すキーの名前で確認する（section の名前は小文字になる）。
-    cp = subprocess.run(["git", "config", "--file", str(root / GITCONFIG), "--null", "--name-only", "--list"],
-                        capture_output=True, text=True)
-    if cp.returncode != 0:
-        errors.append(f"{GITCONFIG}: git config cannot read it")
-    elif any(key.startswith("hook.") for key in cp.stdout.split("\0")):
-        errors.append(f"{GITCONFIG}: must not have a hook section")
+        errors += claude_git_env(settings)
+    # 全体の設定（~/.gitconfig）の hook のキーは、Claude が起動する git も読む。--file は include をたどらないので、
+    # include の先になりうる bin/ の直下の .gitconfig で始まるファイル（bin/link.sh が ~ にリンクする）も 1 つずつ確認する。
+    # git が出すキーの名前で確認する（section の名前は小文字になる）。
+    names = {GITCONFIG, *(rel for rel in repo_files(root)
+                          if posixpath.dirname(rel) == "bin" and posixpath.basename(rel).startswith(".gitconfig"))}
+    for rel in sorted(names):
+        cp = subprocess.run(["git", "config", "--file", str(root / rel), "--null", "--name-only", "--list"],
+                            capture_output=True, text=True)
+        if cp.returncode != 0:
+            errors.append(f"{rel}: git config cannot read it")
+        elif any(key.startswith("hook.") for key in cp.stdout.split("\0")):
+            errors.append(f"{rel}: must not set keys in the hook section")
     return errors
 
 
