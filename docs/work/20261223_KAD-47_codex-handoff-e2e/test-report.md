@@ -315,11 +315,24 @@ R8〜R10 を直した後に、新しいサブエージェント 1 つに、項�
 - `wait` が終了コード 0 か 1 で終わった後に、見送ると返信された場合に、どちらの項目を優先するか。
 - `wait` が終了コード 1 で終わった後に停止と返信された場合に、`result` で本文を確認してから貼り直しを頼むか。
 
+<a name="review-pass-3"></a>
+
+## /review の 3 回目の指摘
+
+2026-12-23 に、Claude が、コミット `71013e0` までの差分全体を、新しいサブエージェント 5 つ（Testing・Maintainability・Simplification・Red Team・敵対的レビュー）に読ませた。マージをブロックする重さの指摘は、次の R12 だけである。
+
+| 番号 | 指摘 | 対応 |
+| --- | --- | --- |
+| R12 | main が用語を直した行と、この作業で追加した項目が隣り合い、`SKILL.md` をマージするときに競合する | 直した。用語を main に合わせ、追加した項目を 1 つ下に移した。Claude が、`git merge-file` で main のコミット `db68520` と合わせ、競合がなく、結果がこのブランチの `SKILL.md` と同じになることを確認した |
+| R13 | `full` で、K1 の確認を待つ間に、貼り直した review が終わっていても、`prepare` をやり直すので、その review をもう一度実行する | 直さない。まれな順序で実行が増えるだけで、誤った結果を読むことはない。R4 と同じ種類の指摘である |
+
+R12 で変えたのは、用語 3 か所と、項目の順だけである。そのため、場面テストは再実行していない。
+
 <a name="checks-final"></a>
 
 ## 最終の検査の結果
 
-2026-12-23 に、Claude が、R8〜R11 を直した状態で、[plan の検査](plan.md#checks)のコマンドを sandbox の中ですべて実行した。`test-codex-handoff.py` は 299 件、`test-check-repo.py` は 453 件のテストが成功し、文書の点検・`check-repo.py`・`shellcheck`・`actionlint`・`zizmor` も期待する結果になった。その後に変えたのは、この文書だけである。Claude は、変えた後に、文書の点検と `check-repo.py` だけを再実行し、期待する結果になった。
+2026-12-23 に、Claude が、R8〜R12 を直した状態で、[plan の検査](plan.md#checks)のコマンドを sandbox の中ですべて実行した。`test-codex-handoff.py` は 299 件、`test-check-repo.py` は 453 件のテストが成功し、文書の点検・`check-repo.py`・`shellcheck`・`actionlint`・`zizmor` も期待する結果になった。その後、Claude は、R12 の編集で誤って削除した `SKILL.md` の改行 1 つを戻し、この段落に追記した。変えた後に、文書の点検・`check-repo.py`・`test-codex-handoff.py` だけを再実行し、期待する結果になった。
 
 <a name="summary"></a>
 
