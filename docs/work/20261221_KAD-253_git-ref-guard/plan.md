@@ -587,8 +587,11 @@ CI のジョブのうち、`test-cc-git-branch-check.sh` を動かすのは macO
 | `test_claude_git_env_not_object_fails` | `env` が配列・文字列 | `claude/settings.json: env must be an object` |
 | `test_claude_git_other_git_env_fails` | `GIT_CONFIG_NOSYSTEM`・`GIT_CONFIG_GLOBAL`・`GIT_CONFIG_COUNT`・`git_config_nosystem`・`git_config_system` を 1 つずつ追加 | `claude/settings.json: env must not set GIT_ variables other than GIT_CONFIG_SYSTEM` |
 | `test_claude_git_other_env_passes` | `GIT` で始まらないキーを追加 | 失敗しない |
-| `test_claude_git_duplicate_key_fails` | `settings.json` の文字列で、最上位の `env` を 2 回書く場合と、`env` の中の `GIT_CONFIG_SYSTEM` を 2 回書く場合。どちらも後の値は正しい値 | `claude/settings.json: env and its keys must not be duplicated` |
-| `test_claude_git_gitconfig_hook_fails` | `bin/.gitconfig`（git の全体の設定 `~/.gitconfig` のリンク元）に `[hook "x"]`・`[Hook]`・`[HOOK "a.b"]` のキーを 1 つずつ追加する。`[hook "x"]` は、`[rerere]` などのほかのキーより後に置く場合も確認する | `bin/.gitconfig: must not have a hook section` |
+| `test_claude_git_duplicate_key_fails` | `settings.json` の文字列で、最上位の `env` を 2 回書く場合と、`env` の中の `GIT_CONFIG_SYSTEM` を 2 回書く場合。どちらも後の値は正しい値 | `claude/settings.json: duplicate key 'env'`、`claude/settings.json: duplicate key 'GIT_CONFIG_SYSTEM'`。2026-12-22 の `/review` の後に、この文に変えた（下の Step 3 の最後の段落） |
+| `test_claude_git_top_level_not_object_fails` | `settings.json` の全体が `[]`・`null` | `claude/settings.json: the top level must be an object (it is an array)` など。`/review` の後に追加した |
+| `test_claude_git_gitconfig_hook_fails` | `bin/.gitconfig`（git の全体の設定 `~/.gitconfig` のリンク元）に `[hook "x"]`・`[Hook]`・`[HOOK "a.b"]` のキーを 1 つずつ追加する。`[hook "x"]` は、`[rerere]` などのほかのキーより後に置く場合も確認する | `bin/.gitconfig: must not set keys in the hook section`。`/review` の後に、この文に変えた |
+| `test_claude_git_included_gitconfig_hook_fails` | `bin/.gitconfig_numm` に `[hook "x"]` のキーを追加する。追跡しない場合と、追跡する場合 | `bin/.gitconfig_numm: must not set keys in the hook section`。`/review` の後に追加した |
+| `test_claude_git_included_gitconfig_checked_files` | hook のキーのない `bin/.gitconfig_numm` と、hook のキーのある `bin/sub/.gitconfig` を置き、続けて `bin/.gitconfig_numm` を git が読めない内容にする | 初めは失敗しない。続けて `bin/.gitconfig_numm: git config cannot read it`。`/review` の後に追加した |
 | `test_claude_git_gitconfig_unreadable_fails` | `bin/.gitconfig` に、git が読めない行（`[core`）を追加 | `bin/.gitconfig: git config cannot read it` |
 | `test_claude_git_gitconfig_hooks_path_passes` | `[core] hooksPath = x` と、キーのない `[hook "x"]` | 失敗しない |
 
@@ -599,6 +602,14 @@ CI のジョブのうち、`test-cc-git-branch-check.sh` を動かすのは macO
 - [x] **Step 3: 検査と `env` を実装する**
 
 `check_claude_git` は、`load_settings(root)` の `env` がオブジェクトであること、`GIT_CONFIG_SYSTEM` の値が文字列で `CLAUDE_GIT_CONFIG` と完全一致すること、`GIT_CONFIG_SYSTEM` と完全一致するキーのほかに、大文字にすると `GIT_` で始まるキーがないことを確認する。`env` がないとき、キーがないとき、値が文字列でないときは、どれも `env.GIT_CONFIG_SYSTEM must be` の文を出す。`env` があってオブジェクトでないときは、`env must be an object` の文を出す。重複は、`claude/settings.json` を `object_pairs_hook` 付きの `json.loads` で読み直して確認する。Python の `json.loads` は重複したキーの後の値を使い（[Claude の実測（4 回目）](test-report.md#claude-measurements-4)）、Claude Code が同じ値を使うかは確認していないためである。`bin/.gitconfig` は、`git config --file bin/.gitconfig --null --name-only --list` の出力を NUL で分け、`hook.` で始まるキーがないことを確認する（git は section の名前を小文字で出す）。git が 0 以外で終われば FAIL にする。`claude/settings.json` の `env` の `WORKBOOK_INTAKE_DIR` の前に、`"GIT_CONFIG_SYSTEM": "/usr/local/etc/claude-git/gitconfig",` を 1 行で追加する。`claude/setup.sh` の、`settings.json` をリンクする行より前に、2 つのインストール先のどちらかが symlink でない通常のファイルでなければ、`claude/README.md` の `claude-git-install` を案内する警告を出す。判定は `[ -f <パス> ] && [ ! -L <パス> ]` で行い、ファイルがないときも警告を出す。警告の後も中断せず、終了コードも変えない。CLAUDE.md の禁止事項に、`env.GIT_CONFIG_SYSTEM` を変えないことと、`bin/.gitconfig` に `hook` のセクションを置かないことを、`check-repo.py` の `claude-git` が失敗すると添えて追加する。`CLAUDE_CONFIG.md` と `claude/README.md`（新しい Mac では、ユーザー設定をリンクする前にインストールする）を直す。2026-12-22 に、人間は、新しい Mac の順序を変えた。新しい Mac では、人間は、`setup.command` の後のルートの `README.md` の手動の作業で、2 つのファイルをインストールする。その時点は、cc-crit のインストールの後で、最初の Claude Code のセッションより前である。理由は 2 つある。1 つ目は、インストールの手順 2 が確認する親のディレクトリ（`/usr/local/libexec`・`/usr/local/etc`）である。新しい Mac では、この 2 つを、手動の作業の cc-safe-push と cc-crit のインストールが作る見込みである。2 つ目は、ルートの `README.md` の新しい Mac の流れに、インストールの項目がなかったことである。そのため、ルートの `README.md` の手動の作業にも項目を追加する。ユーザー設定のリンクからインストールまでの間は、`claude/setup.sh` の警告で補う。
+
+2026-12-22 の `/review --deep` と Codex のレビューの後に、人間は、次の修正を採ると決めた。採否の全体は test-report の [/review と Codex の記録](test-report.md#pr2-review) にある。
+
+- `check_claude_git` は、`claude/settings.json` を 1 回だけ読む。読むときは、既存の `reject_duplicate_keys` を `object_pairs_hook` に渡した `json.loads` を使う。重複のほかに、最上位がオブジェクトでないときも、検査の文で失敗する。`hook.` のキーは、`bin/` の直下の、名前が `.gitconfig` で始まるファイルのすべてで確認する。対象は、追跡したファイルと、無視していない未追跡のファイルである。`bin/.gitconfig` が include する `bin/.gitconfig_numm` も、`bin/link.sh` が `~` にリンクし、Claude が起動する git が読むためである。
+- `claude/setup.sh` は、警告を、最後の `Success!` の前にも出す。
+- 新しい Mac でインストールの条件を満たさないときは、人間は、[戻す手順](#rollback-steps)の 1 より先に、その Mac で原因を直してインストールをやり直す。戻す手順の 1 は、ほかの Mac のこの層も外すためである。直せないときは、その Mac だけでローカルに `env` の 1 行を削除するか、戻す手順の 1 に進むかを、人間が決める。
+- 新しい Mac では、人間は、最初のセッションで、Task 6 の Step 2 の 1 と 2 の確認を Claude に頼む。`check-local` は、Claude Code が起動するコマンドに届く環境変数と、そのコマンドが PATH で選ぶ git を確認しないためである。
+- [戻す手順](#rollback-steps)の 1 の後、2 で 2 つのファイルを削除する前に、人間は、新しいセッションで `GIT_CONFIG_SYSTEM` が消えたことを確認する。
 
 - [x] **Step 4: テストを動かす**
 
@@ -733,7 +744,7 @@ Mac ごとの結果を test-report に書き、Linear の KAD-253 を更新す�
 
 戻す手順（設計書の [戻す順序](design.md#rollout) を具体にしたもの）:
 
-1. Claude が、`env.GIT_CONFIG_SYSTEM`・`check-repo.py` の `claude-git`・`bin/check-local.py` の `claude-git check` の段と `COPIES` の 2 行・`claude/setup.sh` の警告と、それぞれのテストと、CLAUDE.md の禁止事項の行を削除し、`claude/README.md` の新しい Mac の順序と `CLAUDE_CONFIG.md` の `env` の記述を PR 2 の前に戻す PR を作る。`env` のほかのキーは残す。マージの後、人間が両方の Mac で pull し、すべてのセッション（IDE の拡張機能とバックグラウンドのセッション、それらが起動した MCP のサーバーを含む）を閉じる。
+1. Claude が、この層を外す PR を作る。この PR は、`env.GIT_CONFIG_SYSTEM` と `check-repo.py` の `claude-git` を削除する。`bin/check-local.py` の `claude-git check` の段と `COPIES` の 2 行、`claude/setup.sh` の警告と、それぞれのテストも削除する。CLAUDE.md の禁止事項の行と、ルートの `README.md` の手動の作業の 7（claude-git）も削除する。`claude/README.md` の新しい Mac の順序と最初のセッションでの確認と、`CLAUDE_CONFIG.md` の `env` の記述は、PR 2 の前に戻す。`env` のほかのキーは残す。マージの後、人間が両方の Mac で pull し、すべてのセッション（IDE の拡張機能とバックグラウンドのセッション、それらが起動した MCP のサーバーを含む）を閉じる。その後、人間は、Mac ごとに、新しいセッションで Claude に `printenv GIT_CONFIG_SYSTEM` を実行させ、何も出ないことを確認してから 2 に進む。何か出たら、人間は 2 に進まず、`~/.claude/settings.json` のリンクの先を確認する。ユーザー設定が pull したチェックアウトと別のファイルを読んでいると、`env.GIT_CONFIG_SYSTEM` が残る。そのまま 2 で 2 つのファイルを削除すると、Claude が起動する git は普段のシステムの設定を読まず、この層も効かない状態が続くためである。
 2. 人間が、両方の Mac で、`sudo rm -f /usr/local/etc/claude-git/gitconfig && test ! -e /usr/local/etc/claude-git/gitconfig && sudo rm -f /usr/local/libexec/claude-git/cc-git-branch-check.sh` を実行し、空になったディレクトリを `sudo rmdir` で削除する。Claude 用の git の設定がなくなったことを確認してからブランチの検査を削除するのは、設定だけが残る状態（C9）を作らないためである。
 3. Claude が、`claude/bin/` の 2 つのファイル・テスト・README のセクション・CLAUDE_CONFIG.md のセクション・CLAUDE.md のテストの行を削除する PR を作る。
 

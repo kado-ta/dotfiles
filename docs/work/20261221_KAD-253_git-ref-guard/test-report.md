@@ -1083,6 +1083,77 @@ Claude は、ほかに次のことを確認した。
   - Claude 用の git の設定のパスが、ディレクトリである。
 - Claude は、同じブロックを、この Mac の実際の 2 つのインストール先で動かした。警告は出ず、終了コードは 0 だった。
 
+<a name="pr2-review"></a>
+
+## PR 2 の /review と Codex の記録
+
+2026-12-22 に、Claude が、PR 2 のブランチ（`0bc475f` から `ecf6c41` まで）で `/review --deep` を行った。Codex の `full` は、`/review` と並行して動かした。人間は、同じ日に、指摘の採否を決めた。
+
+<a name="pr2-review-record"></a>
+
+### /review
+
+- 構成: 専門のレビュー 5 つ（security・state-machines・testing・simplification・cross-cutting）と、エッジケースの監査のサブエージェント。テストと CI を緩める変更（Gate edits）はなかった。探索の QA の 4 つの probe（`check-repo.py`、`claude-git` のテスト、`claude/setup.sh` の警告の条件の 2 通り）は、すべて通った。警告の条件の 2 通りは、`claude/setup.sh` の 49〜53 行目をコピーしたスクリプトで確認した。`claude/setup.sh` は、Claude Code のセッションの中では、その行より前で終了するためである。
+- 結果: CRITICAL は 0 件、INFORMATIONAL は 10 件だった。
+- 採った指摘と直したこと:
+  - `hook.` のキーの検査が、`bin/.gitconfig` が include する `bin/.gitconfig_numm` を見ていなかった。親のレビュー・cross-cutting・エッジケースの監査が、別々に挙げた。検査は、`bin/` の直下の、名前が `.gitconfig` で始まるファイルをすべて確認する。
+  - 重複のキーの検査が、既存の `reject_duplicate_keys` と重なり、設定ファイルを 2 回読んでいた。検査は、既存の関数で 1 回だけ読む。最上位がオブジェクトでないときも、例外ではなく検査の文で失敗する。
+  - 新しい Mac でインストールの条件を満たさないとき、手順は、すべての Mac からこの層を外す PR に進むよう指示していた。手順を、その Mac で原因を直してからインストールをやり直すものに変えた。
+  - 新しい Mac の最初のセッションで、この層が効いていることを確認する手順がなかった。`claude/README.md` に追加し、ルートの `README.md` の手動の作業の 7 から指した。
+  - `claude/setup.sh` の警告が、長い出力の途中に 1 回出るだけだった。最後の `Success!` の前にも出す。
+  - 文書: plan の戻す手順の 1 に、ルートの `README.md` の手動の作業の 7 を加えた。CLAUDE.md の禁止事項に、重複の条件と、`hook.` のキーの条件を書いた。`env` が実行中のセッションにも反映されうることを、`CLAUDE_CONFIG.md` と `claude/README.md` に書いた。`claude/setup.sh` のコメントの語を直した。
+- 採らなかった指摘:
+  - この層を、`check-repo.py` の検査の外の設定と環境変数で無効にする経路。人間が、受容するリスクとして Linear の KAD-253 に記録すると決めた。
+  - `claude/setup.sh` の確認が、インストール先の所有者を見ないこと。Claude が、採らないと判断した。警告はインストールの案内で、所有者と権限の照合は `mise run local:check` が行うためである。
+
+修正の確認:
+
+| コマンド | 結果 |
+| --- | --- |
+| `python3 -B .github/scripts/test-check-repo.py -k claude_git` を、HEAD の `check-repo.py` と新しいテストの組で実行 | 11 件の失敗。重複・`hook.` の文・include の先・最上位の型のテストが失敗した |
+| `python3 -B .github/scripts/test-check-repo.py -k claude_git` | 13 件のテストが通った |
+| `shellcheck -S warning`（追跡しているシェルスクリプトのすべて） | 終了コード 0 |
+
+Claude は、修正を入れたこのパスを、`/review` の記録に `converged:false` で残した。
+
+人間は、同じ日に、修正の後のレビューを、修正の範囲の再レビューだけにすると決めた。Claude は、`ecf6c41` から作業ツリーまでの差分を読み直した。専門のレビューとエッジケースの監査は、このパスでは行っていない。
+
+- コード: `check_claude_git` の読み取りの例外、`bin/` の直下のファイルの選び方、`claude/setup.sh` の警告の変数、追加した 3 つのテストを読み、誤りは見つからなかった。
+- 文書: `CLAUDE_CONFIG.md` の claude-git のセクションの 1 文が、`bin/` の直下のファイルをすべて検査するように読めた。検査するのは、名前が `.gitconfig` で始まるファイルだけなので、Claude が直した。
+- 参照: `claude/README.md` と plan の新しい文が指すセクション（インストールの 5、Task 6 の Step 2、戻す手順、「すぐにこの層を外すとき」）があることを確認した。
+
+Claude は、このパスを、`/review` の記録に `completed:false`・`converged:false`・`cycles:2` で残した。gstack の手順では、収束には修正のないパスが要るが、人間の決めた範囲に従い、もう一度は行っていない。
+
+<a name="pr2-codex-full"></a>
+
+### Codex の full（PR 2 の 1 回目）
+
+人間が、通常のターミナルで `full`（review と challenge）を実行した。Claude が `codex-handoff` で準備し、`/review` の読み手がすべて終わってから結果を読んだ。
+
+- nonce: `d34becba1d33b84b`。review の merge base `0bc475f2cad29c6230504898dee64a0594f31a45` は、prepare の値と一致した。
+- 回数: このブランチの Codex の実行は 2 回（review と challenge）である。
+- Codex は、read-only の sandbox で一時ディレクトリを作れず、挙動を実測していない（Codex の報告）。
+- review の P2 は 3 件だった。2 件目（新しい Mac の最初のセッションでの確認）と 3 件目（新しい Mac の不一致で、すべての Mac を戻さない）を採った。1 件目（既存の Mac の pull の案内から、pull の前の確認に誘導する）は、採らなかった。両方の Mac はインストールと確認を終えていて、PR 2 の取り込みは plan の[導入の手順](plan.md#rollout-steps)の 4 で行うためである。`env` が実行中のセッションにも反映されうることは、文書に書いた。
+- challenge の指摘のうち、`env` の再適用の時点・新しい Mac の最初のセッションでの確認・戻す手順の一覧を採った。`hook` のセクションとキーの書き分けと、設定ファイルを 2 回読むことと最上位の型も採った。戻す手順で、2 つのファイルを削除する前に、新しいセッションで `GIT_CONFIG_SYSTEM` が消えたことを確認する段も、plan に追加した。
+- challenge の指摘のうち、検査が厳しすぎる入力（ほかの `GIT_` の変数など）は、意図した厳しさなので採らなかった。標準エラーを閉じた起動などの実用上起きない入力、この差分より前からある `syntax` の検査の範囲、テストの補助の書き方、PR 1 の文書の食い違いも、採らなかった。`syntax` の検査の範囲は、既存の Linear の KAD-154 で扱う。
+- Claude が最初に示した採否の一覧から、challenge の 6 行が漏れていた。人間は、同じ日に、その 6 行の採否を決めた。戻す手順の確認の段（上の項目）のほかは、採らなかった。
+  - 新しい Mac の `claude/setup.sh` がリンクの直後に動かすプラグインの CLI は、2 つのファイルをインストールする前に動く。git は Claude 用の git の設定なしで普段どおり動き、止まらない。
+  - cc-safe-push と cc-crit を飛ばした新しい Mac では、親のディレクトリがなく、インストールの手順が止まるので気付ける。
+  - Task 6 は、Monitor とサブエージェントで ref の更新を試さない。環境変数・git のパス・バージョンが Bash と同じなら、hook を起動するのは同じ git の処理なので、Bash での確認で代表できる。
+  - `bin/.gitconfig` に値のない `include.path` を置くと、`rerere` の検査は通る。git がすべての操作で失敗するので気付ける。この差分より前からある `rerere` の検査の範囲でもある。
+  - plan の Task 5 の、追加した `*_passes` のテストが実装の前にも通りうるという文は、実際と違う。test-report に実際の結果があるので、報告だけ行った。
+- 採らなかった指摘の内容と理由は、Linear の KAD-253 に書いた。
+
+<a name="pr2-security-review"></a>
+
+### /security-review（PR 2）
+
+2026-12-22 に、Claude が、修正のコミット（`5eea6b8`・`702503e`）の後に `/security-review` を行った。対象は `0bc475f` から HEAD までの差分（5 コミット・12 ファイル）である。
+
+- サブエージェントは、報告の基準（悪用できる確信が 80% を超え、深刻度が High か Medium）に達する脆弱性はないと報告した。
+- 候補は 3 件で、信頼度はどれも 10 段階の 2 以下だった。1 件は、受容したリスク（設計書の N1）の範囲である。どれも基準に達しないので、偽陽性の判定には回していない。
+- 採った指摘はないので、落とし穴の候補の表には追加していない。
+
 <a name="pitfall-candidates"></a>
 
 ## 落とし穴の候補
@@ -1124,3 +1195,11 @@ Claude は、ほかに次のことを確認した。
 | 2026-12-22 | E | 一部 | root で書く手順は、書く前に書き込み先の親（symlink・書ける権限・ACL）を確認する。後の確認では root の書き込みを戻せない | [Codex の full（7 回目）](#codex-challenge-7) | PITFALLS.md |
 | 2026-12-22 | B | 一部 | 信用するものを狭める規則（曖昧な名前を除くなど）を加えるときは、除いた結果で、防御を当てるかどうかの判定（対象のリポジトリかどうかなど）まで外れて通る形がないかを確認する。防御を当てるかどうかは、除く前の一致で判定する。否定テストの準備に、信用できる 2 つ目の入力（2 つ目のリモートなど）を置くと、この形を隠す | [対象のリポジトリの判定の変更](#review-fix-target) | PITFALLS.md |
 | 2026-12-22 | A | 一部 | 防御が見ない経路を実測で見つけて受容するときは、同じ内部の処理を通るほかの操作も同じ実測で確認し、受容の記録に並べる。操作の名前だけを記録すると、同じ原因の別の操作が記録の外に残る | [/security-review の記録](#security-review-record) | PITFALLS.md |
+| 2026-12-22 | A | 一部 | 設定ファイルを検査するときは、本体がたどる include の先のうち、リポジトリで管理しているファイル（リンクで配るもの）も同じ検査にかける。`git config --file` は include をたどらない | [PR 2 の /review](#pr2-review-record) | PITFALLS.md |
+| 2026-12-22 | D | 防げた | 値の確認と重複のキーの確認は、同じ読み取りの中身で行う。2 回読むと、途中の書き換えで、どちらの版でも失敗するはずの入力が通る。リポジトリに重複を拒む関数があれば、それを使う | [PR 2 の /review](#pr2-review-record)、[Codex の full](#pr2-codex-full) | PITFALLS.md |
+| 2026-12-22 | D | 一部 | 端末ごとの導入の失敗を、すべての端末の戻し（共有の設定を外す PR）で扱わない。その端末で直す手順と、その端末だけで外す手順を先に置く。戻す手順の一覧には、同じ作業で追加した手順書の項目（新しい端末のセットアップの項目など）も挙げる | [PR 2 の /review](#pr2-review-record)、[Codex の full](#pr2-codex-full) | PITFALLS.md |
+| 2026-12-22 | F | 防げた | Claude Code の設定の `env` は、保存すると実行中のセッションにも追加と変更が反映され、削除は次の起動から効く（公式ドキュメントの env-vars）。効き始めを「次のセッションから」と書かない | [Codex の full](#pr2-codex-full) | PITFALLS.md |
+| 2026-12-22 | G | 一部 | 新しい端末の導入の手順にも、実際の入口（エージェントのセッションに届く環境変数と、PATH で選ばれる git）で効いていることを確認する段を置く | [Codex の full](#pr2-codex-full) | PITFALLS.md |
+| 2026-12-22 | C | 一部 | セットアップのスクリプトが中断せずに出す警告は、後の長い出力に紛れないよう、最後にも出す | [PR 2 の /review](#pr2-review-record) | PITFALLS.md |
+| 2026-12-22 | D | 防げた | 戻す手順では、使う側の設定を外した後、防御のファイルを削除する前に、新しいセッションで設定が外れたことを確認する。ユーザー設定が別のファイルを読んでいると、pull しても外れない | [Codex の full](#pr2-codex-full) | PITFALLS.md |
+| 2026-12-22 | H | 一部 | 検査の文書は、実装がセクションとキーのどちらで判定するかと、すべての条件（重複など）を書く | [PR 2 の /review](#pr2-review-record)、[Codex の full](#pr2-codex-full) | 戻さない |
