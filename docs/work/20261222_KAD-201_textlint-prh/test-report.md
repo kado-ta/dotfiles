@@ -974,6 +974,26 @@ push の前に、エージェントは GitHub の main（`34f6874`）とこの�
 | `/usr/bin/python3 -I -B textlint/test-check-docs.py` | 0 | 77 件のうち、65 件が成功し、実物の 12 件をスキップした |
 | `CHECK_DOCS_REAL=1 /usr/bin/python3 -I -B textlint/test-check-docs.py` | 0 | 77 件がすべて成功した |
 
+<a name="task-11-ci"></a>
+
+### Step 4: PR の CI
+
+エージェントは、PR #379 を作った後に、run 51004545340 の CI の結果を確認した。
+
+1. 1 回目の実行では、Hook regression tests が、ステップを 1 つも動かさずに取り消された。GitHub の注記は、macOS の runner がジョブを取得できなかったことを示していた。ほかの 3 つのジョブ（Repository checks・Detect hook test changes・Document lint）は成功した。`Document lint` は、`claude/README.md` とこのテスト記録を CHECKED にし、`error` は 0 件だった。
+2. 人間が、失敗したジョブを再実行した。2 回目の実行では、`test-remind-textlint.sh` の、案内を返すはずの 11 件が失敗した（pass=44 fail=11）。ほかのテストは成功した。
+3. エージェントは、原因を次のとおりと判断した。CI の macOS では `TMPDIR` が `/` で終わり、テストの `mktemp -d "${TMPDIR:-/tmp}/…"` が `//` を含むパスを作った。案内フックは、`//`（空の要素）を含むパスを文書と判定しないので、案内を返さなかった。CI の `TMPDIR` の値はログに出ていない。手元の sandbox の `TMPDIR` は `/` で終わらないので、手元では起きなかった。エージェントが手元で `TMPDIR` を `/` で終わらせて実行すると、CI と同じ 11 件が失敗した。
+4. エージェントは、`mktemp` で作ったパスを `pwd -P` で物理パスに置き換えるよう、テストの土台を直した（`9723242`）。`test-ask-shared-tree-git.sh` と同じ形である。案内フックとヘルパーは変えていない。
+
+直した後に、エージェントは次を確認した。
+
+| 実行 | 終了コード | 結果 |
+| --- | --- | --- |
+| `TMPDIR` を `/` で終わらせた `bash claude/hooks/tests/test-remind-textlint.sh` | 0 | 55 件が成功した。直す前は 11 件が失敗した |
+| 通常の `bash claude/hooks/tests/test-remind-textlint.sh` | 0 | 55 件が成功した |
+| `TMPDIR` を `/` で終わらせた、防御を 1 つずつ外した 20 個のコピー | どれも 1 | どのコピーも、1 件以上のテストが失敗した。失敗した件数は、前の結果と同じだった |
+| `shellcheck -S warning claude/hooks/tests/test-remind-textlint.sh` | 0 | 指摘はなかった |
+
 <a name="pitfall-candidates"></a>
 
 ## 落とし穴の候補
