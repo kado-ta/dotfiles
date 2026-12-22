@@ -7,7 +7,7 @@ description: Use when reading, citing, or researching Salesforce developer docum
 
 WebFetch は、developer.salesforce.com のすべてのページ（`robots.txt` も）で HTTP 403 を受ける。直接の WebFetch も、web-fetch エージェントと docs-researcher の WebFetch も同じ（2026-12-22 に Claude Code 2.1.353 で確認）。このスキルは、Playwright MCP のヘッドレスの Chrome で読む。2026-12-22 にユーザーが、分離したコンテキストで、ユーザーのブラウザの Cookie を使わず、User-Agent を変えない Playwright MCP で読むことを許可した。サイトがこのコンテキストに置いた Cookie が後の取得で送られること（[取得する](#fetch)の 1）も、同じ日にユーザーが受容した。
 
-- 新しいドキュメントの英語のページは、URL の `.html` を `.md` に変えると Markdown（`text/markdown`）が返る。atlas の英語の `.htm` も、`.md` にすると新しいドキュメントの `.md` にリダイレクトされる。
+- 新しいドキュメントの英語のページは、URL の `.html` を `.md` に変えると Markdown（`text/markdown`）が返る。atlas の英語の `.htm` も、`.md` にすると新しいドキュメントの `.md` にリダイレクトされるページがある。リダイレクトされずに HTML が返るページもある（Object Reference の `sforce_api_objects_user.htm` など。2026-12-22 に確認）。その場合も、元の `.htm` をブラウザで開くと、新しいドキュメントの `.html` に移動することがある。
 - 翻訳のページ、spec から作った API リファレンス、バージョン付きの atlas（`atlas.en-us.248.0.…`）は、`.md` でも HTTP 200 の HTML（JS の殻）が返る。HTTP 200 は成功を意味しない。これらのページは、描画した DOM から読む。
 - 読めなかったときは「記載がない」と言わず、「読めなかった」と報告する。
 
@@ -55,8 +55,8 @@ WebFetch は、developer.salesforce.com のすべてのページ（`robots.txt` 
 | `status` | 意味 | 次の操作 |
 |---|---|---|
 | `ok` | 読めた | `section` の `found: false` は、`suggestions` を見て名前を変えるか、`search` で探す。`truncated: true` は、`offset: nextOffset` で続きを読む |
-| `no-markdown` | `.md` が Markdown でない（HTTP 200 の HTML など） | `browser_navigate` で元の URL を開き、同じ REQ を `source: "dom"` で、関数の全文と一緒に渡す |
-| `not-found`（`md`） | `.md` が 404 | 同じく `dom` で確認する |
+| `no-markdown` | `.md` が Markdown でない（HTTP 200 の HTML など） | `browser_navigate` で元の URL を開く。結果の Page URL が別の `.html` に変わっていたら、`url` をその URL にした REQ を `source: "md"` で、関数の全文と一緒に 1 回だけ渡す。変わっていないか、それも `ok` でなければ、同じ REQ を `source: "dom"` で、関数の全文と一緒に渡す |
+| `not-found`（`md`） | `.md` が 404 | `no-markdown` と同じ手順で確認する |
 | `not-found`（`dom`） | ページがない | WebSearch で正しい URL を 1 回だけ探す。なければ「ページが存在しない」と報告する |
 | `no-md-url` | URL が `.html`・`.htm`・`.md` で終わらない | WebSearch で記事の URL を探すか、`dom` で読む |
 | `off-site` | `.md` の取得が、developer.salesforce.com の外にリダイレクトされた（`finalUrl`） | 本文は読んでいない。リダイレクトを追わずに報告する |
