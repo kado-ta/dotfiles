@@ -297,7 +297,7 @@ rules:
 
   - expected: 接続する
     pattern:
-      - /つな(?:が(?=な|せ)|ぎ(?!目)|[ぐご]|げ(?=ば)|げ(?![\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}ー])|い[でだ])/
+      - /つな(?:が(?=な|せ)|ぎ(?!目)|[ぐご]|げ(?=ば)|げ(?![\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}ー、，])|い[でだ])/
     prh: 用語集の「接続する」の行
     specs:
       - from: つなぐ
@@ -312,8 +312,6 @@ rules:
         to: 接続するば
       - from: つなげ。
         to: 接続する。
-      - from: つなげ、
-        to: 接続する、
       - from: 「つなげ」
         to: 「接続する」
       - from: つなごう
@@ -348,6 +346,8 @@ rules:
         to: つなげる
       - from: つなげて
         to: つなげて
+      - from: つなげ、
+        to: つなげ、
       - from: 2 つないこと
         to: 2 つないこと
       - from: 1 つなら
