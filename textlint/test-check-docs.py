@@ -34,6 +34,79 @@ SELF_OK = [
 
 IGNORE_TEXT = "claude/skills/modern-web-guidance/**\nclaude/skills/chrome-extensions/**\n"
 
+GLOSSARY_HEADER = "| 用語 | 1 文の定義 | コード上の名前 | 使わない表記 | 備考 |"
+
+# 和語の動詞ごとに、未然形・連用形・終止形・仮定形・命令形・意志形・て形・た形と、連用形からできた名詞の例。
+# サ変動詞ごとに、設計の 4 の 2 の 11 個の形。どれにも prh の指摘が出ることを確認する。
+WAGO_CONJUGATIONS = {
+    "確かめる": ["確かめない", "確かめます", "確かめる", "確かめれば", "確かめろ", "確かめよう", "確かめて", "確かめた", "確かめ方"],
+    "確認に回す": ["確認に回さない", "確認に回します", "確認に回す", "確認に回せば", "確認に回せ", "確認に回そう",
+              "確認に回して", "確認に回した", "確認に回し"],
+    "承認に回す": ["承認に回さない", "承認に回します", "承認に回す", "承認に回せば", "承認に回せ", "承認に回そう",
+              "承認に回して", "承認に回した", "承認に回し"],
+    "止める": ["止めない", "止めます", "止める", "止めれば", "止めろ", "止めよう", "止めて", "止めた", "止め方"],
+    "当たる": ["当たらない", "当たります", "当たる", "当たれば", "当たれ", "当たろう", "当たって", "当たった", "当たり"],
+    "照らす": ["照らさない", "照らします", "照らす", "照らせば", "照らせ", "照らそう", "照らして", "照らした", "照らし方"],
+    "照らし合わせる": ["照らし合わせない", "照らし合わせます", "照らし合わせる", "照らし合わせれば", "照らし合わせろ",
+                "照らし合わせよう", "照らし合わせて", "照らし合わせた", "照らし合わせ"],
+    "突き合わせる": ["突き合わせない", "突き合わせます", "突き合わせる", "突き合わせれば", "突き合わせろ", "突き合わせよう",
+               "突き合わせて", "突き合わせた", "突き合わせ"],
+    "つなぐ": ["つながない", "つなぎます", "つなぐ", "つなげば", "つなげ", "つなごう", "つないで", "つないだ", "つなぎ"],
+    "つなぎ直す": ["つなぎ直さない", "つなぎ直します", "つなぎ直す", "つなぎ直せば", "つなぎ直せ", "つなぎ直そう",
+              "つなぎ直して", "つなぎ直した", "つなぎ直し"],
+    "写す": ["写さない", "写します", "写す", "写せば", "写せ", "写そう", "写して", "写した", "写し"],
+    "足す": ["足さない", "足します", "足す", "足せば", "足せ", "足そう", "足して", "足した", "足し"],
+    "付け足す": ["付け足さない", "付け足します", "付け足す", "付け足せば", "付け足せ", "付け足そう", "付け足して", "付け足した",
+             "付け足し"],
+    "書き足す": ["書き足さない", "書き足します", "書き足す", "書き足せば", "書き足せ", "書き足そう", "書き足して", "書き足した",
+             "書き足し"],
+    "消す": ["消さない", "消します", "消す", "消せば", "消せ", "消そう", "消して", "消した", "消し忘れ"],
+    "載せる": ["載せない", "載せます", "載せる", "載せれば", "載せろ", "載せよう", "載せて", "載せた", "載せ忘れ"],
+    "受け入れる": ["受け入れない", "受け入れます", "受け入れる", "受け入れれば", "受け入れろ", "受け入れよう", "受け入れて",
+              "受け入れた", "受け入れ"],
+}
+SAHEN_ENDINGS = ["する", "し", "した", "して", "しない", "せず", "される", "させる", "すれ", "しよう", "できる"]
+SAHEN_STEMS = ["検証", "許容"]
+
+# 見つけない語。用語集の備考が対象ではないとした語、使わない表記と同じ文字の並びを含む別の語、サ変動詞の語幹だけの名詞。
+EXCLUDED_WORDS = [
+    "取り消す", "取り消した", "受け入れ条件", "つながる", "つながった",
+    "補足して", "不足している", "満足して", "見当たらない", "当たり前", "受け止める", "突き止める", "歯止め",
+    "打ち消す", "解消した", "書き写す", "つなげる", "つなげて", "2 つないこと", "1 つなら", "部分木", "樹木", "木曜日",
+    "検証の結果", "許容の範囲",
+]
+
+
+def glossary_terms(text):
+    """用語集の「使わない表記」の各表記を、その表記が先に出る行の用語に対応付ける。
+
+    Task 4 の検査とは別に書く。表の見出し・セルの中の \\| を区切りとみなさないこと・コードブロックを読まないことは、検査と同じ。
+    """
+    terms = {}
+    in_code = in_table = False
+    for line in text.split("\n"):
+        if line.startswith("```"):
+            in_code = not in_code
+            in_table = False
+            continue
+        if in_code:
+            continue
+        if line == GLOSSARY_HEADER:
+            in_table = True
+            continue
+        if not in_table or not line.startswith("|"):
+            in_table = False
+            continue
+        cells = [cell.strip() for cell in re.split(r"(?<!\\)\|", line)[1:-1]]
+        if len(cells) != 5:
+            raise AssertionError(f"unexpected glossary row: {line}")
+        if all(re.fullmatch(r"-+", cell) for cell in cells):
+            continue
+        if cells[3] != "—":
+            for word in cells[3].split("、"):
+                terms.setdefault(word.strip(), cells[0])
+    return terms
+
 # 偽の npm。第 1 引数が ci で、カレントディレクトリに package-lock.json があるときだけ、textlint の入り口を作る。
 FAKE_NPM = r'''#!/usr/bin/python3 -I
 import os, sys
@@ -710,7 +783,7 @@ class RealTests(unittest.TestCase):
     def test_real_prh_error_exits_1(self):
         cp = self.run_check("手順を確かめる文である。\n")
         self.assertEqual(cp.returncode, 1, cp.stderr + cp.stdout)
-        self.assertRegex(cp.stdout, r"docs/a\.md:1:\d+: error prh: 確かめる => 確認する")
+        self.assertRegex(cp.stdout, r"docs/a\.md:1:\d+: error prh: 確かめ\S* => 確認する")
 
     def test_real_disabled_comment_exits_0(self):
         text = "<!-- textlint-disable prh -->\n\n手順を確かめる文である。\n\n<!-- textlint-enable prh -->\n"
@@ -724,6 +797,42 @@ class RealTests(unittest.TestCase):
         dictionary.write_text(text, encoding="utf-8")
         cp = self.run_check("これは点検の例である。\n")
         self.assertEqual(cp.returncode, 2, cp.stderr + cp.stdout)
+
+    def prh_messages_by_line(self, lines):
+        """1 行に 1 つの例を、空行で区切って点検し、例ごとに prh の指摘のメッセージの一覧を返す。"""
+        cp = self.run_check("\n\n".join(f"{line}。" for line in lines) + "\n")
+        self.assertIn(cp.returncode, (0, 1), cp.stderr + cp.stdout)
+        found = {}
+        for out in cp.stdout.splitlines():
+            match = re.match(r"docs/a\.md:(\d+):\d+: error prh: (.*)$", out)
+            if match:
+                found.setdefault(int(match.group(1)), []).append(match.group(2))
+        return {line: found.get(2 * index + 1, []) for index, line in enumerate(lines)}
+
+    def test_real_every_glossary_term_is_found(self):
+        terms = glossary_terms((REPO / "docs/specs/glossary.md").read_text(encoding="utf-8"))
+        self.assertTrue(terms)
+        messages = self.prh_messages_by_line(sorted(terms))
+        for word, found in messages.items():
+            with self.subTest(word=word):
+                self.assertTrue(any(f"=> {terms[word]}" in m for m in found), found)
+
+    def test_real_conjugations_are_found(self):
+        examples = [form for forms in WAGO_CONJUGATIONS.values() for form in forms]
+        examples += [stem + ending for stem in SAHEN_STEMS for ending in SAHEN_ENDINGS]
+        for example, found in self.prh_messages_by_line(examples).items():
+            with self.subTest(example=example):
+                self.assertTrue(found, example)
+
+    def test_real_excluded_words_are_not_found(self):
+        for word, found in self.prh_messages_by_line(EXCLUDED_WORDS).items():
+            with self.subTest(word=word):
+                self.assertEqual(found, [])
+
+    def test_real_code_is_not_checked(self):
+        cp = self.run_check("インラインのコードの `確かめる` は点検しない。\n\n```text\n確かめる\n```\n")
+        self.assertEqual(cp.returncode, 0, cp.stderr + cp.stdout)
+        self.assertNotIn(" prh: ", cp.stdout)
 
     def test_real_unloadable_rule_exits_2(self):
         config_path = self.root / ".textlintrc.json"

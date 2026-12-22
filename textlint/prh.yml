@@ -2,10 +2,604 @@ version: 1
 rules:
   - expected: 確認する
     pattern:
-      - /確かめ(?:る|た|て|ない)?/
+      - /確かめ/
+      - /検証(?:す[るれべ]|し|せ[ずよ]|さ[れせ]|でき)/
     prh: 用語集の「確認する」の行
     specs:
       - from: 確かめる
+        to: 確認するる
+      - from: 検証する
         to: 確認する
+      - from: 確かめない
+        to: 確認するない
+      - from: 確かめます
+        to: 確認するます
+      - from: 確かめれば
+        to: 確認するれば
+      - from: 確かめろ
+        to: 確認するろ
+      - from: 確かめよう
+        to: 確認するよう
+      - from: 確かめて
+        to: 確認するて
       - from: 確かめた
+        to: 確認するた
+      - from: 確かめ方
+        to: 確認する方
+      - from: 検証し
         to: 確認する
+      - from: 検証した
+        to: 確認するた
+      - from: 検証して
+        to: 確認するて
+      - from: 検証しない
+        to: 確認するない
+      - from: 検証せず
+        to: 確認する
+      - from: 検証される
+        to: 確認するる
+      - from: 検証させる
+        to: 確認するる
+      - from: 検証すれ
+        to: 確認する
+      - from: 検証しよう
+        to: 確認するよう
+      - from: 検証できる
+        to: 確認するる
+      - from: 検証の結果
+        to: 検証の結果
+
+  - expected: 計測
+    pattern:
+      - /測定/
+    prh: 用語集の「計測」の行
+    specs:
+      - from: 測定
+        to: 計測
+
+  - expected: 許可の画面
+    pattern:
+      - /(?:確認|承認)の?画面/
+      - /確認ダイアログ/
+    prh: 用語集の「許可の画面」の行
+    specs:
+      - from: 確認の画面
+        to: 許可の画面
+      - from: 確認画面
+        to: 許可の画面
+      - from: 確認ダイアログ
+        to: 許可の画面
+      - from: 承認画面
+        to: 許可の画面
+      - from: 承認の画面
+        to: 許可の画面
+
+  - expected: 許可を求める
+    pattern:
+      - /(?:確認|承認)に回[さしすせそ]/
+    prh: 用語集の「許可を求める」の行
+    specs:
+      - from: 確認に回す
+        to: 許可を求める
+      - from: 承認に回す
+        to: 許可を求める
+      - from: 確認に回さない
+        to: 許可を求めるない
+      - from: 確認に回します
+        to: 許可を求めるます
+      - from: 確認に回せば
+        to: 許可を求めるば
+      - from: 確認に回せ
+        to: 許可を求める
+      - from: 確認に回そう
+        to: 許可を求めるう
+      - from: 確認に回して
+        to: 許可を求めるて
+      - from: 確認に回した
+        to: 許可を求めるた
+      - from: 確認に回し
+        to: 許可を求める
+      - from: 承認に回さない
+        to: 許可を求めるない
+      - from: 承認に回します
+        to: 許可を求めるます
+      - from: 承認に回せば
+        to: 許可を求めるば
+      - from: 承認に回せ
+        to: 許可を求める
+      - from: 承認に回そう
+        to: 許可を求めるう
+      - from: 承認に回して
+        to: 許可を求めるて
+      - from: 承認に回した
+        to: 許可を求めるた
+      - from: 承認に回し
+        to: 許可を求める
+
+  - expected: ブロックする
+    pattern:
+      - /(?<!受け|突き|歯)止め/
+    prh: 用語集の「ブロックする」の行
+    specs:
+      - from: 止める
+        to: ブロックするる
+      - from: 止めない
+        to: ブロックするない
+      - from: 止めます
+        to: ブロックするます
+      - from: 止めれば
+        to: ブロックするれば
+      - from: 止めろ
+        to: ブロックするろ
+      - from: 止めよう
+        to: ブロックするよう
+      - from: 止めて
+        to: ブロックするて
+      - from: 止めた
+        to: ブロックするた
+      - from: 止め方
+        to: ブロックする方
+      - from: 受け止める
+        to: 受け止める
+      - from: 突き止める
+        to: 突き止める
+      - from: 歯止め
+        to: 歯止め
+
+  - expected: マッチする
+    pattern:
+      - /(?<!見)当た(?:[らるれろっ]|り(?!前))/
+    prh: 用語集の「マッチする」の行。条件・基準・区分が対象に含む意味なら、用語集の「該当する」の行
+    specs:
+      - from: 当たる
+        to: マッチする
+      - from: 当たらない
+        to: マッチするない
+      - from: 当たります
+        to: マッチするます
+      - from: 当たれば
+        to: マッチするば
+      - from: 当たれ
+        to: マッチする
+      - from: 当たろう
+        to: マッチするう
+      - from: 当たって
+        to: マッチするて
+      - from: 当たった
+        to: マッチするた
+      - from: 当たり
+        to: マッチする
+      - from: 見当たらない
+        to: 見当たらない
+      - from: 当たり前
+        to: 当たり前
+
+  - expected: 照合する
+    pattern:
+      - /照ら[さしすせそ]/
+      - /突き合わ[さしすせそ]/
+    prh: 用語集の「照合する」の行
+    specs:
+      - from: 照らす
+        to: 照合する
+      - from: 照らし合わせる
+        to: 照合する合わせる
+      - from: 突き合わせる
+        to: 照合するる
+      - from: 照らさない
+        to: 照合するない
+      - from: 照らします
+        to: 照合するます
+      - from: 照らせば
+        to: 照合するば
+      - from: 照らせ
+        to: 照合する
+      - from: 照らそう
+        to: 照合するう
+      - from: 照らして
+        to: 照合するて
+      - from: 照らした
+        to: 照合するた
+      - from: 照らし方
+        to: 照合する方
+      - from: 照らし合わせない
+        to: 照合する合わせない
+      - from: 照らし合わせます
+        to: 照合する合わせます
+      - from: 照らし合わせれば
+        to: 照合する合わせれば
+      - from: 照らし合わせろ
+        to: 照合する合わせろ
+      - from: 照らし合わせよう
+        to: 照合する合わせよう
+      - from: 照らし合わせて
+        to: 照合する合わせて
+      - from: 照らし合わせた
+        to: 照合する合わせた
+      - from: 照らし合わせ
+        to: 照合する合わせ
+      - from: 突き合わせない
+        to: 照合するない
+      - from: 突き合わせます
+        to: 照合するます
+      - from: 突き合わせれば
+        to: 照合するれば
+      - from: 突き合わせろ
+        to: 照合するろ
+      - from: 突き合わせよう
+        to: 照合するよう
+      - from: 突き合わせて
+        to: 照合するて
+      - from: 突き合わせた
+        to: 照合するた
+      - from: 突き合わせ
+        to: 照合する
+
+  - expected: 権限のルール
+    pattern:
+      - /権限の規則/
+    prh: 用語集の「権限のルール」の行
+    specs:
+      - from: 権限の規則
+        to: 権限のルール
+
+  - expected: sandbox
+    pattern:
+      - /サンドボックス/
+    prh: 用語集の「sandbox」の行
+    specs:
+      - from: サンドボックス
+        to: sandbox
+
+  - expected: sandbox の中
+    pattern:
+      - /sandbox ?内/
+    prh: 用語集の「sandbox の中」の行
+    specs:
+      - from: sandbox 内
+        to: sandbox の中
+
+  - expected: 通常のターミナル
+    pattern:
+      - /(?:人間|自分|普通)のターミナル/
+    prh: 用語集の「通常のターミナル」の行
+    specs:
+      - from: 人間のターミナル
+        to: 通常のターミナル
+      - from: 自分のターミナル
+        to: 通常のターミナル
+      - from: 普通のターミナル
+        to: 通常のターミナル
+
+  - expected: 接続する
+    pattern:
+      - /つな(?:が(?=な|せ)|[ぎぐご]|げ(?=ば|。)|い[でだ])/
+    prh: 用語集の「接続する」の行
+    specs:
+      - from: つなぐ
+        to: 接続する
+      - from: つなぎ直す
+        to: 接続する直す
+      - from: つながない
+        to: 接続するない
+      - from: つなぎます
+        to: 接続するます
+      - from: つなげば
+        to: 接続するば
+      - from: つなげ。
+        to: 接続する。
+      - from: つなごう
+        to: 接続するう
+      - from: つないで
+        to: 接続する
+      - from: つないだ
+        to: 接続する
+      - from: つなぎ
+        to: 接続する
+      - from: つなぎ直さない
+        to: 接続する直さない
+      - from: つなぎ直します
+        to: 接続する直します
+      - from: つなぎ直せば
+        to: 接続する直せば
+      - from: つなぎ直せ
+        to: 接続する直せ
+      - from: つなぎ直そう
+        to: 接続する直そう
+      - from: つなぎ直して
+        to: 接続する直して
+      - from: つなぎ直した
+        to: 接続する直した
+      - from: つなぎ直し
+        to: 接続する直し
+      - from: つながる
+        to: つながる
+      - from: つながった
+        to: つながった
+      - from: つなげる
+        to: つなげる
+      - from: つなげて
+        to: つなげて
+      - from: 2 つないこと
+        to: 2 つないこと
+      - from: 1 つなら
+        to: 1 つなら
+
+  - expected: 読み取り専用トークン
+    pattern:
+      - /読み取りトークン/
+    prh: 用語集の「読み取り専用トークン」の行
+    specs:
+      - from: 読み取りトークン
+        to: 読み取り専用トークン
+
+  - expected: ユーザー設定
+    pattern:
+      - /user ?設定/
+    prh: 用語集の「ユーザー設定」の行
+    specs:
+      - from: user 設定
+        to: ユーザー設定
+
+  - expected: 作業ツリー
+    pattern:
+      - /ワーキングツリー/
+    prh: 用語集の「作業ツリー」の行
+    specs:
+      - from: ワーキングツリー
+        to: 作業ツリー
+
+  - expected: worktree
+    pattern:
+      - /ワークツリー/
+    prh: 用語集の「worktree」の行
+    specs:
+      - from: ワークツリー
+        to: worktree
+
+  - expected: 引数
+    pattern:
+      - /コマンドライン引数/
+    prh: 用語集の「引数」の行
+    specs:
+      - from: コマンドライン引数
+        to: 引数
+
+  - expected: ツリー
+    pattern:
+      - /(?<!\p{Script=Han})木(?!\p{Script=Han})/
+    prh: 用語集の「ツリー」の行
+    specs:
+      - from: 木
+        to: ツリー
+      - from: 部分木
+        to: 部分木
+      - from: 樹木
+        to: 樹木
+      - from: 木曜日
+        to: 木曜日
+
+  - expected: コピー
+    pattern:
+      - /(?<!書き)写[さしすせそ]/
+    prh: 用語集の「コピー」の行
+    specs:
+      - from: 写し
+        to: コピー
+      - from: 写す
+        to: コピー
+      - from: 写さない
+        to: コピーない
+      - from: 写します
+        to: コピーます
+      - from: 写せば
+        to: コピーば
+      - from: 写せ
+        to: コピー
+      - from: 写そう
+        to: コピーう
+      - from: 写して
+        to: コピーて
+      - from: 写した
+        to: コピーた
+      - from: 書き写す
+        to: 書き写す
+
+  - expected: 追加する
+    pattern:
+      - /(?<![補不満])足[さしすせそ]/
+    prh: 用語集の「追加する」の行
+    specs:
+      - from: 足す
+        to: 追加する
+      - from: 付け足す
+        to: 付け追加する
+      - from: 書き足す
+        to: 書き追加する
+      - from: 足さない
+        to: 追加するない
+      - from: 足します
+        to: 追加するます
+      - from: 足せば
+        to: 追加するば
+      - from: 足せ
+        to: 追加する
+      - from: 足そう
+        to: 追加するう
+      - from: 足して
+        to: 追加するて
+      - from: 足した
+        to: 追加するた
+      - from: 足し
+        to: 追加する
+      - from: 付け足さない
+        to: 付け追加するない
+      - from: 付け足します
+        to: 付け追加するます
+      - from: 付け足せば
+        to: 付け追加するば
+      - from: 付け足せ
+        to: 付け追加する
+      - from: 付け足そう
+        to: 付け追加するう
+      - from: 付け足して
+        to: 付け追加するて
+      - from: 付け足した
+        to: 付け追加するた
+      - from: 付け足し
+        to: 付け追加する
+      - from: 書き足さない
+        to: 書き追加するない
+      - from: 書き足します
+        to: 書き追加するます
+      - from: 書き足せば
+        to: 書き追加するば
+      - from: 書き足せ
+        to: 書き追加する
+      - from: 書き足そう
+        to: 書き追加するう
+      - from: 書き足して
+        to: 書き追加するて
+      - from: 書き足した
+        to: 書き追加するた
+      - from: 書き足し
+        to: 書き追加する
+      - from: 補足して
+        to: 補足して
+      - from: 不足している
+        to: 不足している
+      - from: 満足して
+        to: 満足して
+
+  - expected: 削除する
+    pattern:
+      - /(?<!取り|打ち|解)消[さしすせそ]/
+    prh: 用語集の「削除する」の行
+    specs:
+      - from: 消す
+        to: 削除する
+      - from: 消さない
+        to: 削除するない
+      - from: 消します
+        to: 削除するます
+      - from: 消せば
+        to: 削除するば
+      - from: 消せ
+        to: 削除する
+      - from: 消そう
+        to: 削除するう
+      - from: 消して
+        to: 削除するて
+      - from: 消した
+        to: 削除するた
+      - from: 消し忘れ
+        to: 削除する忘れ
+      - from: 取り消す
+        to: 取り消す
+      - from: 取り消した
+        to: 取り消した
+      - from: 打ち消す
+        to: 打ち消す
+      - from: 解消した
+        to: 解消した
+
+  - expected: 記載する
+    pattern:
+      - /載せ/
+    prh: 用語集の「記載する」の行
+    specs:
+      - from: 載せる
+        to: 記載するる
+      - from: 載せない
+        to: 記載するない
+      - from: 載せます
+        to: 記載するます
+      - from: 載せれば
+        to: 記載するれば
+      - from: 載せろ
+        to: 記載するろ
+      - from: 載せよう
+        to: 記載するよう
+      - from: 載せて
+        to: 記載するて
+      - from: 載せた
+        to: 記載するた
+      - from: 載せ忘れ
+        to: 記載する忘れ
+
+  - expected: テンプレート
+    pattern:
+      - /(?:ひな|雛)形/
+    prh: 用語集の「テンプレート」の行
+    specs:
+      - from: ひな形
+        to: テンプレート
+      - from: 雛形
+        to: テンプレート
+
+  - expected: 公式ドキュメント
+    pattern:
+      - /公式文書/
+    prh: 用語集の「公式ドキュメント」の行
+    specs:
+      - from: 公式文書
+        to: 公式ドキュメント
+
+  - expected: 経路
+    pattern:
+      - /抜け道/
+    prh: 用語集の「経路」の行
+    specs:
+      - from: 抜け道
+        to: 経路
+
+  - expected: 受容する
+    pattern:
+      - /受け入れ(?!条件)/
+      - /許容(?:す[るれべ]|し|せ[ずよ]|さ[れせ]|でき)/
+    prh: 用語集の「受容する」の行
+    specs:
+      - from: 受け入れる
+        to: 受容するる
+      - from: 許容する
+        to: 受容する
+      - from: 受け入れない
+        to: 受容するない
+      - from: 受け入れます
+        to: 受容するます
+      - from: 受け入れれば
+        to: 受容するれば
+      - from: 受け入れろ
+        to: 受容するろ
+      - from: 受け入れよう
+        to: 受容するよう
+      - from: 受け入れて
+        to: 受容するて
+      - from: 受け入れた
+        to: 受容するた
+      - from: 受け入れ
+        to: 受容する
+      - from: 許容し
+        to: 受容する
+      - from: 許容した
+        to: 受容するた
+      - from: 許容して
+        to: 受容するて
+      - from: 許容しない
+        to: 受容するない
+      - from: 許容せず
+        to: 受容する
+      - from: 許容される
+        to: 受容するる
+      - from: 許容させる
+        to: 受容するる
+      - from: 許容すれ
+        to: 受容する
+      - from: 許容しよう
+        to: 受容するよう
+      - from: 許容できる
+        to: 受容するる
+      - from: 受け入れ条件
+        to: 受け入れ条件
+      - from: 許容の範囲
+        to: 許容の範囲
