@@ -460,6 +460,16 @@
         "hooks": [
           {
             "type": "command",
+            "command": "/bin/bash ~/.claude/hooks/remind-textlint.sh",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
             "command": "/bin/bash ~/.claude/hooks/check-vault-note.sh",
             "timeout": 30
           }
