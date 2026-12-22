@@ -126,7 +126,7 @@
 | `remotely-save` | Remotely Save | Cloudflare R2 経由の端末間同期（[SYNC_BACKUP.md](SYNC_BACKUP.md#sync)）              |
 | `obsidian-git`  | Git           | GitHub へのバックアップ（[SYNC_BACKUP.md](SYNC_BACKUP.md#backup)）                   |
 | `mermaid-kit`   | Mermaid Kit   | Mermaid 図の拡大・縮小・パン・全画面表示（[snippets/README.md](snippets/README.md)） |
-| `html-viewer`   | HTML Viewer   | Vault 内の `.html` ファイルをサンドボックス内で表示する                              |
+| `html-viewer`   | HTML Viewer   | Vault 内の `.html` ファイルを隔離して表示する                                        |
 
 <a name="core-plugins-json"></a>
 
