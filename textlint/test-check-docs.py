@@ -395,6 +395,19 @@ class ExitCodeTests(Base):
                 self.set_table({"exit": code})
                 self.assert_cannot_check(self.run_check("docs/a.md"))
 
+    def test_stdout_write_failure_exits_2(self):
+        self.write("docs/a.md", "a\n")
+        full = dict(self.env, PATH=self.make_tools())
+        cmd = [sys.executable, "-I", "-B", str(self.root / "textlint" / "check-docs.py"), "docs/a.md"]
+        p = subprocess.Popen(cmd, cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=full)
+        p.stdout.close()
+        err = p.stderr.read().decode("utf-8")
+        p.stderr.close()
+        self.assertEqual(p.wait(timeout=120), 2, err)
+        self.assertIn("check-docs: cannot check: ", err)
+        self.assertNotIn("Traceback", err)
+        self.assertNotIn("Exception ignored", err)
+
     def test_non_json_output_exits_2(self):
         self.write("docs/a.md", "a\n")
         self.set_table({"exit": 1, "stdout": "== No rules found ==\n"})
@@ -432,7 +445,8 @@ class ArgumentTests(Base):
         self.assertEqual(self.checked(cp), [])
 
     def test_control_character_in_name_exits_2(self):
-        for rel in ("docs/a\nb.md", "notes/a\nb.md"):
+        for rel in ("docs/a\nb.md", "notes/a\nb.md", "docs/a\x85b.md", "docs/a\x9bb.md", "docs/a\u2028b.md",
+                    "notes/a\u2029b.md"):
             with self.subTest(rel=rel):
                 self.write(rel, "a\n")
                 self.assert_cannot_check(self.run_check(rel))
@@ -517,6 +531,12 @@ class ResultTests(Base):
             with self.subTest(mode=mode):
                 self.set_table({"mode": mode})
                 self.assert_cannot_check(self.run_check("docs/a.md"))
+
+    def test_control_characters_in_messages_are_escaped(self):
+        self.set_table({"messages": {"docs/a.md": [msg("r\x85x", 3, 1, 1, "a\x1b[31mb\u2028c\x9bd\r\ne")]}})
+        cp = self.run_check("docs/a.md")
+        self.assert_exit(cp, 0)
+        self.assertIn("docs/a.md:1:1: info r\\u0085x: a\\u001b[31mb\\u2028c\\u009bd / e", cp.stdout.splitlines())
 
     def test_info_capped_per_file(self):
         self.set_table({"messages": {"docs/a.md": [msg("r", 3, i + 1) for i in range(25)]}})
@@ -703,6 +723,41 @@ class ConfigTests(Base):
                 self.write(".textlintignore", IGNORE_TEXT + line + "\n")
                 self.assert_cannot_check(self.run_check("docs/a.md"))
 
+    def test_config_not_strict_json_exits_2(self):
+        for text in ('{"rules": {}, "rules": {}}\n', '{"rules": {"a": NaN}}\n', '{"rules": {"a": -Infinity}}\n',
+                     "[]\n", '"x"\n', '{"rules": {}} // c\n', "{\n"):
+            with self.subTest(text=text):
+                self.write(".textlintrc.json", text)
+                self.assert_cannot_check(self.run_check("docs/a.md"))
+        self.assertEqual(self.log_lines("npm"), [])
+
+    def test_other_textlintrc_at_root_exits_2(self):
+        for rel in (".textlintrc", ".textlintrc.yml", ".TextlintRC.js", ".textlintrc.json.bak"):
+            with self.subTest(rel=rel):
+                self.write(rel, "{}\n")
+                cp = self.run_check("docs/a.md")
+                self.assert_cannot_check(cp)
+                self.assertIn(rel, cp.stderr)
+                (self.root / rel).unlink()
+        self.assertEqual(self.log_lines("npm"), [])
+
+    def test_module_names_must_be_package_names(self):
+        bad = ["../x", "/abs", "a\\b", "./x", "Upper", "@scope/../x", "a/b/c", "", "@scope/"]
+        for key in ("rules", "filters"):
+            for name in bad:
+                with self.subTest(key=key, name=name):
+                    self.write(".textlintrc.json", json.dumps({key: {name: True}}))
+                    self.assert_cannot_check(self.run_check("docs/a.md"))
+        for config in ({"plugins": ["../p"]}, {"plugins": [1]}, {"rules": 1}, {"filters": "comments"}):
+            with self.subTest(config=config):
+                self.write(".textlintrc.json", json.dumps(config))
+                self.assert_cannot_check(self.run_check("docs/a.md"))
+        self.assertEqual(self.log_lines("npm"), [])
+        good = {"rules": {"preset-ja-technical-writing": {"x": 1}, "@textlint-ja/preset-ai-writing": {}, "prh": {}},
+                "filters": {"comments": True}, "plugins": ["markdown"]}
+        self.write(".textlintrc.json", json.dumps(good))
+        self.assert_exit(self.run_check("docs/a.md"), 0)
+
     def test_missing_config_exits_2(self):
         for rel in (".textlintrc.json", ".textlintignore"):
             with self.subTest(rel=rel):
@@ -786,6 +841,40 @@ class ListTests(Base):
                 cp = self.run_check("--diff", base, head)
                 self.assert_exit(cp, 0)
                 self.assertEqual(sorted(self.checked(cp)), ["README.md", "docs/specs/x.md", "sub/README.md"])
+
+    def test_diff_config_deletion_adds_standing(self):
+        self.write("sub/.gitattributes", "*.md text\n")
+        self.git("add", "-A")
+        self.commit("attributes")
+        for rel in ("sub/.gitattributes", "textlint/prh.yml"):
+            with self.subTest(rel=rel):
+                base = self.git("rev-parse", "HEAD")
+                self.git("rm", "-q", rel)
+                head = self.commit(f"delete {rel}")
+                cp = self.run_check("--diff", base, head)
+                self.assert_exit(cp, 0)
+                self.assertEqual(sorted(self.checked(cp)), ["README.md", "docs/specs/x.md", "sub/README.md"])
+
+    def test_names_with_spaces_and_japanese_in_listed_modes(self):
+        self.write("docs/specs/名前 空白.md", "n\n")
+        self.git("add", "-A")
+        head = self.commit("japanese name")
+        for args in (("--standing",), ("--diff", self.base, head)):
+            with self.subTest(args=args):
+                cp = self.run_check(*args)
+                self.assert_exit(cp, 0)
+                self.assertIn("CHECKED docs/specs/名前 空白.md", cp.stdout.splitlines())
+
+    def test_diff_symlink_target_and_control_name_exit_2(self):
+        (self.root / "docs/specs/link.md").symlink_to("x.md")
+        self.git("add", "-A")
+        head = self.commit("symlink")
+        self.assert_cannot_check(self.run_check("--diff", self.base, head))
+        self.git("rm", "-q", "docs/specs/link.md")
+        self.write("notes/a\u2028b.txt", "a\n")
+        self.git("add", "-A")
+        head = self.commit("control name")
+        self.assert_cannot_check(self.run_check("--diff", self.base, head))
 
     def test_diff_without_config_change(self):
         self.write("docs/specs/x.md", "x2\n")

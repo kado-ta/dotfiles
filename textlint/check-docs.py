@@ -4,7 +4,8 @@
   check-docs.py FILE...            ファイルの点検
   check-docs.py --all              全体の計測（info の上限なし、ルールごとの件数を出す）
   check-docs.py --standing         常設の点検（docs/work/ の下を除くすべての対象の文書）
-  check-docs.py --diff BASE HEAD   差分の点検（2 つのコミットのツリーを直接比べる）
+  check-docs.py --diff BASE HEAD   差分の点検。対象は BASE と HEAD のコミットのツリーを直接比べて選び（merge-base は
+                                   使わない）、中身は作業ツリーから読む。HEAD は今の HEAD のコミットでなければならない
 
 終了コードは、点検できなかったときが 2、error の指摘があるときが 1、ないときが 0。
 依存は textlint/package.json と package-lock.json を、sandbox の中ではリポジトリの tmp/（git が無視する）の下に、
@@ -71,6 +72,9 @@ SEVERITY_NAMES = {1: "warning", 2: "error", 3: "info"}
 GLOB_CHARACTERS = frozenset("*?[]{}()!\\")
 # .textlintignore で受け付ける行の形（D5）。ほかに、行頭が # の行と空行を受け付ける。
 IGNORE_LINE = re.compile(r"[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*/\*\*")
+# 設定の rules・filters・plugins で受け付ける名前（npm のパッケージ名の形）。textlint は名前をモジュールのパスとして
+# 解決するので、相対パス・絶対パスで、インストール先の外のファイルを読ませない。
+MODULE_NAME = re.compile(r"(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*")
 USAGE = "usage: check-docs.py FILE... | --all | --standing | --diff BASE HEAD"
 
 
@@ -78,8 +82,13 @@ class CannotCheck(Exception):
     """点検できなかった理由。main() が終了コード 2 にする。"""
 
 
+def is_control(c):
+    """C0・DEL・C1 の制御文字と、行・段落の区切り（U+2028・U+2029）。ターミナルやエディタが、行を分けるか、表示を変える。"""
+    return ord(c) < 0x20 or 0x7F <= ord(c) <= 0x9F or c in "\u2028\u2029"
+
+
 def has_control(text):
-    return any(ord(c) < 0x20 or ord(c) == 0x7F for c in text)
+    return any(is_control(c) for c in text)
 
 
 def require_printable(path):
@@ -103,6 +112,45 @@ def read_regular_bytes(rel):
     if not stat.S_ISREG(st.st_mode):
         raise CannotCheck(f"{rel} is not a regular file")
     return path.read_bytes()
+
+
+def read_config():
+    """.textlintrc.json を厳密な JSON として読み、rules・filters・plugins の名前を確認する。
+
+    重複したキーと NaN・Infinity は、読む側によって値が変わりうるので拒否する。ルートにほかの名前の textlint の設定が
+    あれば、点検できないとする（check-repo.py の textlint-config と同じく、設定を 1 つにする）。
+    """
+    for entry in os.listdir(ROOT):
+        if entry.casefold().startswith(".textlintrc") and entry != TEXTLINTRC:
+            raise CannotCheck(f"another textlint config at the repository root: {entry!r}")
+    data = read_regular_bytes(TEXTLINTRC)
+
+    def pairs_hook(pairs):
+        keys = [key for key, _ in pairs]
+        if len(keys) != len(set(keys)):
+            raise CannotCheck(f"{TEXTLINTRC} has a duplicate key")
+        return dict(pairs)
+
+    def constant_hook(name):
+        raise CannotCheck(f"{TEXTLINTRC} has {name}, which is not JSON")
+
+    try:
+        config = json.loads(data.decode("utf-8"), object_pairs_hook=pairs_hook, parse_constant=constant_hook)
+    except (UnicodeDecodeError, ValueError):
+        raise CannotCheck(f"{TEXTLINTRC} is not UTF-8 JSON") from None
+    if not isinstance(config, dict):
+        raise CannotCheck(f"{TEXTLINTRC} is not a JSON object")
+    for key in ("rules", "filters", "plugins"):
+        value = config.get(key, {})
+        if isinstance(value, dict):
+            names = list(value)
+        elif key == "plugins" and isinstance(value, list):
+            names = value
+        else:
+            raise CannotCheck(f"{TEXTLINTRC}: {key} has an unexpected type")
+        for name in names:
+            if not (isinstance(name, str) and MODULE_NAME.fullmatch(name)):
+                raise CannotCheck(f"{TEXTLINTRC}: a name in {key} is not a package name: {name!r}")
 
 
 def read_ignore_prefixes():
@@ -458,7 +506,9 @@ def run_textlint(targets, base):
 
 
 def one_line(text):
-    return re.sub(r"\r\n|\r|\n", " / ", text)
+    """改行を「 / 」に、ほかの制御文字と行・段落の区切りを \\uXXXX に書き換え、1 行の見た目のとおりの文字にする。"""
+    text = re.sub(r"\r\n|\r|\n", " / ", text)
+    return "".join(f"\\u{ord(c):04x}" if is_control(c) else c for c in text)
 
 
 def format_report(targets, skipped, per_file, measure):
@@ -476,13 +526,14 @@ def format_report(targets, skipped, per_file, measure):
                     hidden_info += 1
                     continue
                 shown_info += 1
-            lines.append(f"{rel}:{m['line']}:{m['column']}: {name} {m['ruleId']}: {one_line(m['message'])}")
+            lines.append(f"{rel}:{m['line']}:{m['column']}: {name} {one_line(m['ruleId'])}: {one_line(m['message'])}")
         if hidden_info:
             lines.append(f"{rel}: {hidden_info} more info messages")
     if measure:
         for rule in sorted(rules):
             counts = rules[rule]
-            lines.append(f"rule {rule}: error={counts['error']} warning={counts['warning']} info={counts['info']}")
+            lines.append(f"rule {one_line(rule)}: error={counts['error']} warning={counts['warning']} "
+                         f"info={counts['info']}")
     lines.append(f"summary: {len(targets)} files, {totals['error']} errors, {totals['warning']} warnings, "
                  f"{totals['info']} info")
     return lines, (1 if totals["error"] else 0)
@@ -505,7 +556,7 @@ def parse_args(argv):
 
 def run(argv):
     mode, values = parse_args(argv)
-    read_regular_bytes(TEXTLINTRC)
+    read_config()
     ignore_prefixes = read_ignore_prefixes()
     skipped = set()
     if mode == "files":
@@ -538,7 +589,19 @@ def main(argv):
         write(sys.stderr, f"check-docs: cannot check: unexpected {type(error).__name__}\n")
         return 2
     # 標準出力の行は、すべて作ってから最後にまとめて出す。
-    write(sys.stdout, "".join(line + "\n" for line in lines))
+    try:
+        write(sys.stdout, "".join(line + "\n" for line in lines))
+    except OSError as error:  # 読む側が先に終わった（BrokenPipeError）など。結果を渡せていないので 2 にする。
+        # 終了の処理で、書き残しを同じ出力にもう一度書こうとして、警告を出さないようにする。
+        try:
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        except (OSError, ValueError):
+            pass
+        try:
+            write(sys.stderr, f"check-docs: cannot check: cannot write the report: {type(error).__name__}\n")
+        except OSError:
+            pass
+        return 2
     return code
 
 
