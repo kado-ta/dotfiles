@@ -245,3 +245,42 @@ jobs:
             claude/scripts/test-update-modern-web-guidance.py \
             claude/scripts/test-register-mcp.py \
             config/linear/test-*.sh
+
+  # PR で変わった文書を textlint と prh で点検する（KAD-201）。main への push では動かさない。
+  # 点検の結果を変えうるファイルを変えた PR では、常設の文書もすべて点検する（判定は check-docs.py の --diff）。
+  # HEAD はテストのマージコミットで、HEAD^1 は base の先端である。2 つのツリーを直接比べ、マージされる中身を点検する。
+  docs-lint:
+    name: Document lint
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      NODE_VERSION: 26.15.1
+      NODE_SHA256: 382e7f8a496c242fcfa2063d23d7904cb5b0629a6cb059e26548f047511e41ae
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Install Node
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLo node.tar.xz "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz"
+          echo "${NODE_SHA256}  node.tar.xz" | sha256sum -c -
+          mkdir node
+          tar -xJf node.tar.xz -C node --strip-components=1
+          echo "$RUNNER_TEMP/node/bin" >> "$GITHUB_PATH"
+
+      - name: Tests for the document check
+        env:
+          CHECK_DOCS_REAL: "1"
+        run: /usr/bin/python3 -I -B textlint/test-check-docs.py
+
+      - name: Check changed documents
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          { [ -n "$HEAD_SHA" ] && [ "$(git rev-parse -q --verify 'HEAD^2' || true)" = "$HEAD_SHA" ]; } \
+            || { echo "::error::HEAD is not the test merge commit of the pull request."; exit 1; }
+          /usr/bin/python3 -I -B textlint/check-docs.py --diff 'HEAD^1' HEAD

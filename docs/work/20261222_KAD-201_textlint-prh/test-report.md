@@ -485,6 +485,43 @@ ADR 0001 は、2026-12-22 に人間が決めた 4 か所の表記だけを変え
 | `/usr/bin/python3 -I -B textlint/check-docs.py --standing` | 0 | 15 個のファイルで、`error` は 0 件、info は 377 件だった |
 | この作業のディレクトリの `design.md`・`plan.md`・`test-report.md` を渡した点検 | 0 | `error` は 0 件だった。PR 1 の CI の差分の点検で、この 3 つの文書が失敗しないことを確認した |
 
+<a name="task-7"></a>
+
+## Task 7: `CLAUDE.md` と CI のジョブ
+
+- 日付: 2026-12-22。
+- 環境: Task 2 と同じ。エージェントが Claude Code の sandbox の中で実行した。
+
+<a name="task-7-node"></a>
+
+### Node の SHA-256
+
+`docs-lint` ジョブの `NODE_SHA256` は、`node-v26.15.1-linux-x64.tar.xz` の SHA-256 で、値は `382e7f8a496c242fcfa2063d23d7904cb5b0629a6cb059e26548f047511e41ae` である。取得元は `https://nodejs.org/dist/v26.15.1/SHASUMS256.txt` である。
+
+このセッションでは、エージェントが WebFetch を直接使えなかったので、WebFetch を使うサブエージェントに、行を原文のまま取り出させた。サブエージェントの WebFetch は、ページをモデルで抽出してから返す。そのため、エージェントは、別のサブエージェントに `https://nodejs.org/dist/v26.15.1/SHASUMS256.txt.asc` から同じ行を取り出させ、2 つの値が一致することを確認した。エージェントは、`.asc` の署名を確認していない。CI の `sha256sum -c` が、ダウンロードしたファイルと、この値を照合する。
+
+<a name="task-7-lists"></a>
+
+### テストの一覧の照合
+
+エージェントは、`git grep -n -e 'test-check-repo.py' -e 'hook-tests' -- CLAUDE.md claude/README.md .github` で、テストのコマンドとジョブを並べた一覧を探した。見つけた一覧は、ルートの `CLAUDE.md` の規約の検査と、`ci.yaml` の `checks`・`hook-tests` のジョブだった。`claude/README.md` の 2 か所は、手順の中でコマンドを挙げる箇所で、テストの一覧ではなかった。
+
+- `CLAUDE.md` の規約の検査: この作業で、点検スクリプトのテストの 2 つのコマンドを追加した。
+- `hook-tests` ジョブの一覧と、`changes` ジョブのパス: 点検スクリプトのテストを並べない。新しい `docs-lint` ジョブが、すべての PR で点検スクリプトのテストを実行するためである。
+- `checks` ジョブ: 点検スクリプトのテストを並べない。`checks` ジョブは main への push でも動くが、点検は PR でだけ動かすと設計で決めたためである。
+
+<a name="task-7-checks"></a>
+
+### 検査の結果
+
+| 実行 | 終了コード | 結果 |
+| --- | --- | --- |
+| `actionlint` | 0 | 指摘はなかった |
+| `zizmor --offline .` | 0 | 指摘はなかった |
+| `python3 -B .github/scripts/test-detect-hook-test-changes.py` | 0 | 13 件が成功した |
+| `python3 -B .github/scripts/test-check-repo.py` | 0 | 416 件が成功した。338 秒かかった |
+| ステージしてから `python3 -B .github/scripts/check-repo.py` | 0 | PASS は 39 件だった |
+
 <a name="pitfall-candidates"></a>
 
 ## 落とし穴の候補
