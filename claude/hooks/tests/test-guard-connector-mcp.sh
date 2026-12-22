@@ -186,6 +186,54 @@ if command == "exceptions":
         differ.append("no exception found")
     print("; ".join(differ))
     sys.exit(1 if differ else 0)
+if command == "variants":
+    # variants <bash> <hook> <denied name>...: run the hook on every spelling of each name, 4 at a time, and print a
+    # line for each: ok or ng, a tab and the description. A spelling has to block with nothing on stdout and the
+    # message of the table name, without the spelling itself.
+    import re
+    import subprocess
+    from concurrent.futures import ThreadPoolExecutor
+
+    def spellings(name, connector):
+        words = [word.lower() for word in re.findall("[A-Z]?[a-z0-9]+", name)]
+        titles = [word.title() for word in words]
+        found = {sep.join(form) for sep in ("-", "_", "") for form in (words, titles)}
+        found |= {variant.upper() for variant in found}
+        found |= {titles[0] + "".join(seps[i % 2] + word for i, word in enumerate(titles[1:])) for seps in ("-_", "_-")}
+        if connector:
+            found |= {"__".join(words), "__".join(titles)}
+        return sorted(found)
+
+    def block(case):
+        prefix, name, variant = case
+        run = subprocess.run(sys.argv[2:4], input=json.dumps(ev(prefix + variant, {})).encode(), capture_output=True)
+        err = run.stderr.decode("utf-8", "replace")
+        good = (run.returncode == 2 and not run.stdout and err.startswith("Blocked: %s is denied:" % name)
+                and err.count("\n") == 1 and (variant == name or variant not in err))
+        text = "deny variant blocks: %s%s as %s" % (prefix, variant, name)
+        return "ok\t" + text if good else "ng\t%s (exit %d, stderr %r)" % (text, run.returncode, err[:120])
+    cases = [(prefix, name, variant) for prefix in (P, N, "mcp__plugin_Notion_notion__", "mcp__linear__")
+             for name in sys.argv[4:] for variant in spellings(name, prefix in (P, N))]
+    with ThreadPoolExecutor(4) as pool:
+        print("\n".join(pool.map(block, cases)))
+    sys.exit(0)
+if command == "collisions":
+    # collisions <hook>: no read or ask name of either product is the same as a denied name after folding case and
+    # dropping - and _, so the wide match of the denied names blocks no other tool of the tables.
+    import ast
+    with open(sys.argv[2], encoding="utf-8") as f:
+        program = f.read().split("-c '", 1)[1].split("'", 1)[0]
+    lists = {node.targets[0].id: ast.literal_eval(node.value.args[0]) for node in ast.parse(program).body
+             if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
+             and node.targets[0].id.endswith(("_READ", "_ASK", "_DENY"))}
+
+    def folded(name):
+        return name.casefold().replace("-", "").replace("_", "")
+    denied = {folded(name) for key, names in lists.items() if key.endswith("_DENY") for name in names}
+    others = {name for key, names in lists.items() if not key.endswith("_DENY") for name in names}
+    hit = sorted(name for name in others if folded(name) in denied)
+    print("denied: %d, others: %d, same: %s" % (len(denied), len(others), hit))
+    sys.exit(1 if hit or not denied or not others else 0)
 try:
     with open(sys.argv[2], encoding="utf-8") as f:
         decision = json.load(f)
@@ -338,6 +386,13 @@ else
   ng "exception names are not in the ask list of their connector: $msg"
 fi
 
+# The denied names are matched across spellings, servers and products, so they must not reach another classified name.
+if msg=$("${PY[@]}" "$T/check.py" collisions "$HOOK"); then
+  ok 'denied names do not reach other tools'
+else
+  ng "denied names reach other tools: $msg"
+fi
+
 # Every read tool of the connectors passes with no output: the only path that lets a call through untouched.
 for name in "${LINEAR_READ[@]}"; do
   input "$T/in.json" "ev(P + '$name', {})"
@@ -405,33 +460,18 @@ for name in "${NOTION_DENY[@]}"; do
   fi
 done
 
-# A denied name is matched after folding case and - against _, on every server and with every connector prefix. The
-# message carries the name of the table, not the variant that came in. Both changes together are folded too:
-# MERGE-DIFF, Merge-Diff, NOTION_SPAWN_SESSION, Notion_Spawn-Session.
-for prefix in 'P' 'N' "'mcp__plugin_Notion_notion__'" "'mcp__linear__'"; do
-  for name in "${LINEAR_DENY[@]}" "${NOTION_DENY[@]}"; do
-    upper=$(printf '%s' "$name" | tr '[:lower:]' '[:upper:]')
-    swapped=${name//_/-}
-    [ "$swapped" = "$name" ] && swapped=${name//-/_}
-    upper_swapped=$(printf '%s' "$swapped" | tr '[:lower:]' '[:upper:]')
-    # Each word capitalized, the separators alternating and starting with the other one.
-    mixed=$("${PY[@]}" -c 'import re, sys
-name = sys.argv[1]
-parts, seps = re.split("[-_]", name), ("-_" if "_" in name else "_-")
-print(parts[0].title() + "".join(seps[i % 2] + part.title() for i, part in enumerate(parts[1:])))' "$name")
-    for variant in "$upper" "${name//_/-}" "${name//-/_}" "$upper_swapped" "$mixed"; do
-      input "$T/in.json" "ev($prefix + '$variant', {})"
-      marker=
-      [ "$variant" != "$name" ] && marker=$variant
-      expect_block "deny variant blocks: $prefix $variant" "$T/in.json" "$marker"
-      if [ "$status" = 2 ] && [[ "$(<"$T/err")" == "Blocked: ${name} is denied:"* ]]; then
-        ok "block message names $name for $variant"
-      else
-        ng "block message names $name for $variant: $(<"$T/err")"
-      fi
-    done
-  done
-done
+# A denied name is matched after folding case and dropping - and _, on every server and with every connector prefix. The
+# message carries the name of the table, not the variant that came in. Every spelling below is folded: merge-diff,
+# MERGE_DIFF, Merge-Diff, mergediff, MergeDiff, Notion_Spawn-Session. With a connector prefix, the whole rest of the
+# name is matched too, so words split by __ (Merge__Diff) block.
+variants=0
+while IFS=$'\t' read -r result desc; do
+  variants=$((variants + 1))
+  if [ "$result" = ok ]; then ok "$desc"; else ng "$desc"; fi
+done < <("${PY[@]}" "$T/check.py" variants "$BASH" "$HOOK" "${LINEAR_DENY[@]}" "${NOTION_DENY[@]}")
+# At least 10 spellings of each name with each of the 4 prefixes: an empty or cut list must not pass.
+[ "$variants" -ge $(((${#LINEAR_DENY[@]} + ${#NOTION_DENY[@]}) * 4 * 10)) ] && ok 'deny variants all ran' ||
+  ng "deny variants: only $variants ran"
 input "$T/in.json" "ev(P + 'x__merge_diff', {})"
 expect_block 'deny variant blocks: a name with __ before the denied tool' "$T/in.json"
 

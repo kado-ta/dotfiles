@@ -2622,6 +2622,11 @@ class CheckRepoTests(unittest.TestCase):
         self.assertEqual(CONNECTOR_HOOK_TEXT.count(old), 1)
         self.write("claude/hooks/guard-connector-mcp.sh", CONNECTOR_HOOK_TEXT.replace(old, new))
 
+    def write_hook_adding(self, key, name):
+        """フックの表 key の先頭に name を足したフックを雛形に置く（表の並びと改行に頼らない）。"""
+        head = f"\n{key} = frozenset(("
+        self.write_hook_replacing(head, f"{head}{json.dumps(name)}, ")
+
     def test_connector_reads_come_from_both_hook_lists(self):
         # 雛形の 66 個が両方の一覧から読めている（以下のテストの前提）。
         self.assertEqual(sum(key == "LINEAR_READ" for key in CONNECTOR_READS.values()), 39)
@@ -2794,7 +2799,11 @@ class CheckRepoTests(unittest.TestCase):
         # 書き方として広く効く）。読み取り以外の表（allow に置かない名前）も同じ形を求める。
         for key, before, name in (("NOTION_READ", '"notion-search", ', "notion-*"),
                                   ("LINEAR_READ", '"whoami",', "get issue"),
-                                  ("LINEAR_READ", '"whoami",', "Get_issue"),
+                                  ("LINEAR_READ", '"whoami",', "1GetIssue"),
+                                  ("LINEAR_READ", '"whoami",', "_GetIssue"),
+                                  ("LINEAR_READ", '"whoami",', chr(0xFF27) + "et"),
+                                  ("LINEAR_READ", '"whoami",', "Retrieve__Entities"),
+                                  ("LINEAR_READ", '"whoami",', "RetrieveEntities_"),
                                   ("LINEAR_READ", '"whoami",', ""),
                                   ("LINEAR_ASK", '"save_comment",', "Bad*")):
             with self.subTest(name=name):
@@ -2803,7 +2812,32 @@ class CheckRepoTests(unittest.TestCase):
                 self.write_allow(settings()["permissions"]["allow"] + extra)
                 self.assertEqual(self.connector_lines(),
                                  {f"claude/hooks/guard-connector-mcp.sh: {key} has {json.dumps(name)}, which is not a "
-                                  "single tool name ([a-z][a-z0-9_-]*)"})
+                                  "single tool name ([A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)*)"})
+
+    def test_connector_tool_name_accepts_camel_case(self):
+        # 2026-12-22 に、Linear のツール名が RetrieveEntities のような形に変わった（KAD-190）。
+        name = "RetrieveThings"
+        self.write_hook_adding("LINEAR_READ", name)
+        self.write_allow(settings()["permissions"]["allow"] + [CONNECTOR_READ_PREFIXES["LINEAR_READ"] + name])
+        self.assert_passes()
+
+    def test_connector_deny_key_collision_fails(self):
+        # フックは、拒否の名前を、大文字・小文字と - と _ の違いを無視し、製品をまたいで照らす。読み取りか確認の表に
+        # 同じ名前とみなすものがあると、そのツールは表の区分に反してブロックされる。
+        hook = "claude/hooks/guard-connector-mcp.sh"
+        with self.subTest(name="same name in the ask and deny lists"):
+            self.write_hook_adding("LINEAR_ASK", "merge_diff")
+            self.assertEqual(self.connector_lines(),
+                             {f'{hook}: "merge_diff" is in both LINEAR_ASK and LINEAR_DENY; keep each name in one list'})
+        for key, name, deny_key, denied in (("LINEAR_READ", "MergeDiff", "LINEAR_DENY", "merge_diff"),
+                                            ("LINEAR_ASK", "merge-diff", "LINEAR_DENY", "merge_diff"),
+                                            ("NOTION_ASK", "merge_diff", "LINEAR_DENY", "merge_diff"),
+                                            ("LINEAR_ASK", "NotionSpawnSession", "NOTION_DENY", "notion-spawn-session")):
+            with self.subTest(key=key, name=name):
+                self.write_hook_adding(key, name)
+                self.assertEqual(self.connector_lines(),
+                                 {f"{hook}: {json.dumps(name)} in {key} is the same name as {json.dumps(denied)} in "
+                                  f"{deny_key} for the hook (case, - and _ are ignored), so it is always blocked"})
 
     def test_builtin_rules_with_keywords_pass(self):
         # 止めてはいけない組み込みのツールの規則（linear・notion・mcp を中身に含むもの、空白・glob・日本語を含むもの）。

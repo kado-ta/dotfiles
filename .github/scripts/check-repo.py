@@ -413,8 +413,9 @@ CONNECTOR_LISTS = ("LINEAR_READ", "LINEAR_ASK", "LINEAR_DENY", "NOTION_READ", "N
 # permissions.allow に置く読み取りの規則の接頭辞（コネクタの完全な名前だけ。プラグインの接頭辞は含めない）。
 CONNECTOR_READ_PREFIXES = {"LINEAR_READ": "mcp__claude_ai_Linear__", "NOTION_READ": "mcp__claude_ai_Notion__"}
 # フックの表の名前の形（単一のツール名）。表と allow を一緒に変えたとき、記号入りの名前が allow の書き方として
-# 広く効かないよう、集合を作る前に確かめる。
-CONNECTOR_TOOL_NAME = re.compile(r"[a-z][a-z0-9_-]*")
+# 広く効かないよう、集合を作る前に確かめる。区切り（- と _）は 1 文字ずつ、英数字の間にだけ認める（フックは名前を最後の
+# __ で分けるので、__ を含む名前と区切りで終わる名前は、表のとおりに照合されないことがある）。
+CONNECTOR_TOOL_NAME = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)*")
 # 組み込みのツールの規則の形: ツール名（mcp で始まらない英数字）だけか、それに続けて空でない括弧の中身（`Read`・
 # `Bash(gh *)` など）。中身には CONNECTOR_INVISIBLE のカテゴリーの文字を含まない。正規化はしない。
 CONNECTOR_BUILTIN_RULE = re.compile(r"([A-Za-z][A-Za-z0-9]*)(?:\((.+)\))?", re.DOTALL)
@@ -1256,6 +1257,22 @@ def connector_builtin_rule(rule):
         match.group(2) is None or all(unicodedata.category(c) not in CONNECTOR_INVISIBLE for c in match.group(2)))
 
 
+def connector_deny_key(name):
+    """フックの deny_key と同じ照合の形（大文字・小文字の違いと、- と _ の違いや有無を無視する）。"""
+    return name.casefold().replace("-", "").replace("_", "")
+
+
+def connector_deny_collisions(lists):
+    """拒否の名前と、フックが同じ名前とみなすほかの名前。製品をまたいで照合する。同じ製品の 2 つの表に同じ名前がある
+    場合は、connector_allow が別の文で出す。"""
+    denied = [(key, name) for key in CONNECTOR_LISTS if key.endswith("_DENY") for name in lists[key]]
+    return [f"claude/{CONNECTOR_HOOK}: {json.dumps(name)} in {key} is the same name as {json.dumps(deny_name)} in "
+            f"{deny_list} for the hook (case, - and _ are ignored), so it is always blocked"
+            for key in CONNECTOR_LISTS for name in lists[key] for deny_list, deny_name in denied
+            if connector_deny_key(name) == connector_deny_key(deny_name)
+            and not (name == deny_name and key.split("_")[0] == deny_list.split("_")[0])]
+
+
 def connector_allow(allow, lists):
     """permissions.allow の各項目が、フックの読み取りの名前に正規の接頭辞を付けたもの（集合として完全一致）か、
     組み込みのツールの規則の形であること。規則は JSON の ASCII の表記で出す（見えない文字を見せる）。"""
@@ -1268,6 +1285,10 @@ def connector_allow(allow, lists):
                f"(a name in {key} also goes into permissions.allow and runs without a prompt)"
                for key in CONNECTOR_READ_PREFIXES for other in (key.replace("_READ", "_ASK"), key.replace("_READ", "_DENY"))
                for name in sorted(set(lists[key]) & set(lists[other]))]
+    errors += [f"claude/{CONNECTOR_HOOK}: {json.dumps(name)} is in both {key} and {other}; keep each name in one list"
+               for key, other in (("LINEAR_ASK", "LINEAR_DENY"), ("NOTION_ASK", "NOTION_DENY"))
+               for name in sorted(set(lists[key]) & set(lists[other]))]
+    errors += connector_deny_collisions(lists)
     if not isinstance(allow, list):
         return errors + [f"{SETTINGS}: permissions.allow must be an array (it is {json_type(allow)})"]
     errors += [f"{SETTINGS}: permissions.allow[{index}] must be a string (it is {json_type(rule)})"

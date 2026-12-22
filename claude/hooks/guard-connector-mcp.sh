@@ -3,7 +3,7 @@
 # - コネクタ（mcp__claude_ai_Linear__・mcp__claude_ai_Notion__ の完全一致）ごとの表を持つ。接頭辞を 1 回外した残り全体が
 #   その表の読み取りの一覧に完全一致する名前だけは、何も返さずに通常の判定に任せる。
 # - 表の拒否の名前（Linear の merge_diff・submit_diff_review・update_diff、Notion の notion-spawn-session・
-#   notion-send-message-to-session）は、どのサーバーでも止める。大文字・小文字と - と _ の違いは同じ名前とみなす。
+#   notion-send-message-to-session）は、どのサーバーでも止める。大文字・小文字の違いと、- と _ の違いや有無は、同じ名前とみなす。
 # - それ以外（一覧にない名前、コネクタ以外のサーバーの読み取りの名前を含む）は ask を返し、人間の確認に回す。
 #   名前の末尾だけで許可すると、別のサーバーの同じ名前や、__ を含む別の名前にも許可が引き継がれる。
 # 確認の画面には長い引数が出ないことがあり、理由の文も約 10 行で切られる（80 列では 72 桁で折り返し、Claude Code の
@@ -101,8 +101,8 @@ NOTION_DENIED = ("%s is denied: starting or messaging a Notion AI agent session 
 
 
 def deny_key(name):
-    # 大文字・小文字と - と _ の違いを同じ名前とみなす。
-    return name.casefold().replace("-", "_")
+    # 大文字・小文字の違いと、- と _ の違いや有無を同じ名前とみなす（merge_diff と MergeDiff など）。
+    return name.casefold().replace("-", "").replace("_", "")
 
 
 # すべての表の拒否の名前（deny_key）→（表の名前、拒否の文）。どのサーバーの名前にも当てる。
@@ -524,9 +524,12 @@ def decide():
     if not server or not tool:
         raise Blocked(UNCHECKED)
     # 拒否: どのサーバーでも、どの表の拒否の名前でも止める。文には表の名前を出す（入力の表記は出さない）。
-    if deny_key(tool) in DENIED:
-        table_name, text = DENIED[deny_key(tool)]
-        raise Blocked(text % table_name)
+    # コネクタの名前では、接頭辞を外した残り全体も照合する（Merge__Diff のように __ で分けた表記）。
+    rests = [name[len(prefix):] for prefix in CONNECTORS if name.startswith(prefix)]
+    for key in map(deny_key, [tool] + rests):
+        if key in DENIED:
+            table_name, text = DENIED[key]
+            raise Blocked(text % table_name)
     for prefix, (product, read, ask, exceptions) in CONNECTORS.items():
         if name.startswith(prefix):
             # 接頭辞を 1 回外した残り全体を、その表とだけ照らす。
