@@ -7,8 +7,9 @@
   check-docs.py --diff BASE HEAD   差分の点検（2 つのコミットのツリーを直接比べる）
 
 終了コードは、点検できなかったときが 2、error の指摘があるときが 1、ないときが 0。
-依存は textlint/package.json と package-lock.json を一時ディレクトリにコピーして npm ci でインストールし、
-リポジトリの中には node_modules を作らない。人間は通常のターミナルでこのスクリプトを実行しない（設計の 5 の 11）。
+依存は textlint/package.json と package-lock.json を、sandbox の中ではリポジトリの tmp/（git が無視する）の下に、
+CI では RUNNER_TEMP の下にコピーして npm ci でインストールする（設計の 5 の 3・4）。
+人間は通常のターミナルでこのスクリプトを実行しない（設計の 5 の 11）。
 """
 import hashlib
 import json
@@ -259,22 +260,55 @@ def collect_diff(base_arg, head_arg, ignore_prefixes):
     return targets, skipped
 
 
-def temp_base():
-    """インストール先を置く場所。RUNNER_TEMP が空でなければその値、なければ TMPDIR の値。"""
-    for name in ("RUNNER_TEMP", "TMPDIR"):
-        value = os.environ.get(name, "")
-        if value:
-            break
-    else:
-        raise CannotCheck("neither RUNNER_TEMP nor TMPDIR is set")
-    if not os.path.isabs(value):
-        raise CannotCheck(f"{name} is not an absolute path")
-    normalized = os.path.normpath(value)
-    root = str(ROOT)
-    for candidate in (normalized, os.path.realpath(normalized)):
-        if candidate == root or candidate.startswith(root + os.sep):
-            raise CannotCheck(f"{name} points inside the repository")
-    return Path(normalized)
+def is_inside_root(value):
+    """value が、symlink を解決した後に、リポジトリかその下を指すか。
+
+    文字列ではなく、祖先ごとに (st_dev, st_ino) で比べる。大文字と小文字を区別しないファイルシステムでは、
+    綴りだけが違うパスも同じディレクトリを指すため。
+    """
+    root_st = os.stat(ROOT)
+    path = Path(os.path.realpath(value))
+    for candidate in (path, *path.parents):
+        try:
+            st = os.stat(candidate)
+        except OSError:
+            continue
+        if (st.st_dev, st.st_ino) == (root_st.st_dev, root_st.st_ino):
+            return True
+    return False
+
+
+def install_base():
+    """インストール先を置く場所。RUNNER_TEMP が空でなければその値（CI）、なければリポジトリの tmp/（sandbox）。
+
+    sandbox の TMPDIR は、すべてのプロジェクトの sandbox の中のセッションが書ける場所なので使わない。
+    リポジトリの tmp/ は、git が無視する通常のディレクトリのときだけ使う。
+    """
+    value = os.environ.get("RUNNER_TEMP", "")
+    if value:
+        if not os.path.isabs(value):
+            raise CannotCheck("RUNNER_TEMP is not an absolute path")
+        if is_inside_root(value):
+            raise CannotCheck("RUNNER_TEMP points inside the repository")
+        return Path(os.path.normpath(value))
+    base = ROOT / "tmp"
+    if lstat_or_none(base) is None:
+        try:
+            base.mkdir()
+        except FileExistsError:
+            pass
+        except OSError as error:
+            raise CannotCheck(f"cannot make tmp/ in the repository: {error.strerror or error}") from None
+    st = lstat_or_none(base)
+    if st is None or not stat.S_ISDIR(st.st_mode):
+        raise CannotCheck("tmp/ in the repository is not a directory (or is a symlink)")
+    cp = run_child(["git", "-C", str(ROOT), "check-ignore", "-q", "--no-index", "--", "tmp/check-docs-probe/"],
+                   ROOT, GIT_TIMEOUT, "git")
+    if cp.returncode == 1:
+        raise CannotCheck("git does not ignore tmp/ in the repository (add tmp/ to .gitignore)")
+    if cp.returncode:
+        raise CannotCheck(f"git check-ignore failed: {last_line(cp.stderr)}")
+    return base
 
 
 def install_key(package_json, package_lock):
@@ -480,7 +514,7 @@ def run(argv):
         targets, skipped = collect_diff(values[0], values[1], ignore_prefixes)
     else:
         targets = collect_listed(ignore_prefixes, standing=(mode == "standing"))
-    per_file = run_textlint(targets, temp_base()) if targets else {}
+    per_file = run_textlint(targets, install_base()) if targets else {}
     return format_report(targets, skipped, per_file, measure=(mode == "all"))
 
 

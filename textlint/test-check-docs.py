@@ -17,6 +17,8 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
@@ -176,6 +178,42 @@ sys.exit(table.get("exit", 1 if errors else 0))
 '''
 
 
+# 実物のテストで、textlint の node が解決したモジュールを 1 行ずつ JSON で記録するフック。NODE_OPTIONS の --import で読ませる。
+# 解決に失敗した指定も記録する。node_modules の親のディレクトリまで探した印になるため。
+RESOLVE_HOOK = r'''
+import { registerHooks } from "node:module";
+import { appendFileSync } from "node:fs";
+const log = process.env.CHECK_DOCS_RESOLVE_LOG;
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    let result;
+    try {
+      result = nextResolve(specifier, context);
+    } catch (error) {
+      appendFileSync(log, JSON.stringify({ failed: specifier, parent: context.parentURL ?? null }) + "\n");
+      throw error;
+    }
+    appendFileSync(log, JSON.stringify({ url: result.url }) + "\n");
+    return result;
+  },
+});
+'''
+
+
+def real_install_base():
+    """実物のテストのインストール先を置く場所。
+
+    実物のテストは、テストごとに一時のリポジトリを作るので、その外の場所を RUNNER_TEMP で渡し、インストールを
+    使い回す。CI ではランナーの RUNNER_TEMP、手元ではこのリポジトリの tmp/（git が無視する）の下を使う。
+    """
+    value = os.environ.get("RUNNER_TEMP")
+    if value:
+        return Path(value)
+    base = REPO / "tmp" / "check-docs-real-tests"
+    base.mkdir(parents=True, exist_ok=True)
+    return base
+
+
 def load_module(path):
     """点検スクリプトのコピーを、モジュールとして読み込む。"""
     spec = importlib.util.spec_from_file_location("check_docs_copy", path)
@@ -196,8 +234,11 @@ class Base(unittest.TestCase):
         self.tmp = Path(tmp.name).resolve()
         self.root = self.tmp / "repo"
         self.root.mkdir()
+        # TMPDIR は、点検スクリプトが使わないことを確認するために、別の場所を指す。
         self.tmpdir = self.tmp / "t"
         self.tmpdir.mkdir()
+        # sandbox の中のインストール先を置く場所（リポジトリの tmp/）。
+        self.base_dir = self.root / "tmp"
         self.log = self.tmp / "log.txt"
         self.table = self.tmp / "table.json"
         self.env = {
@@ -221,6 +262,7 @@ class Base(unittest.TestCase):
         self.write("textlint/prh.yml", "version: 1\n")
         self.write(".textlintrc.json", "{}\n")
         self.write(".textlintignore", IGNORE_TEXT)
+        self.write(".gitignore", "tmp/\n")
         self.git("add", "-A")
         self.commit("init")
 
@@ -288,13 +330,13 @@ class Base(unittest.TestCase):
         module = load_module(self.root / "textlint" / "check-docs.py")
         key = module.install_key((self.root / "textlint/package.json").read_bytes(),
                                  (self.root / "textlint/package-lock.json").read_bytes())
-        return Path(base or self.tmpdir) / f"check-docs-{key[:16]}", key
+        return Path(base or self.base_dir) / f"check-docs-{key[:16]}", key
 
     def checked(self, cp):
         return [line[len("CHECKED "):] for line in cp.stdout.splitlines() if line.startswith("CHECKED ")]
 
     def leftover_temp_dirs(self, base=None):
-        return sorted(p.name for p in Path(base or self.tmpdir).glob("check-docs-tmp-*"))
+        return sorted(p.name for p in Path(base or self.base_dir).glob("check-docs-tmp-*"))
 
 
 class ExitCodeTests(Base):
@@ -533,8 +575,7 @@ class InstallTests(Base):
     def test_reinstalled_when_package_json_or_lock_changes(self):
         for rel in ("textlint/package-lock.json", "textlint/package.json"):
             with self.subTest(rel=rel):
-                shutil.rmtree(self.tmpdir)
-                self.tmpdir.mkdir()
+                shutil.rmtree(self.base_dir, ignore_errors=True)
                 if self.log.exists():
                     self.log.unlink()
                 self.assert_exit(self.run_check("docs/a.md"), 0)
@@ -557,8 +598,8 @@ class InstallTests(Base):
         self.assertEqual(self.npm_ci_count(), 0)
 
     def test_leftover_temp_dir_is_left_alone(self):
-        leftover = self.tmpdir / "check-docs-tmp-leftover"
-        leftover.mkdir()
+        leftover = self.base_dir / "check-docs-tmp-leftover"
+        leftover.mkdir(parents=True)
         (leftover / "file").write_text("x", encoding="utf-8")
         self.assert_exit(self.run_check("docs/a.md"), 0)
         self.assertTrue((leftover / "file").exists())
@@ -579,23 +620,59 @@ class InstallTests(Base):
         self.assertEqual(self.leftover_temp_dirs(), [])
         self.assertTrue(target.is_dir())
 
-    def test_runner_temp_preferred_over_tmpdir(self):
+    def test_installed_under_repository_tmp_not_tmpdir(self):
+        for env in ({"RUNNER_TEMP": None}, {"RUNNER_TEMP": ""}):
+            with self.subTest(env=env):
+                shutil.rmtree(self.base_dir, ignore_errors=True)
+                self.assert_exit(self.run_check("docs/a.md", env=env), 0)
+                self.assertTrue(self.install_dir()[0].is_dir())
+                self.assertEqual(sorted(p.name for p in self.tmpdir.iterdir()), [])
+                self.assertIn(str(self.install_dir()[0]), self.log_lines("node")[-1])
+
+    def test_runner_temp_preferred_over_repository_tmp(self):
         runner = self.tmp / "runner"
         runner.mkdir()
         self.assert_exit(self.run_check("docs/a.md", env={"RUNNER_TEMP": str(runner)}), 0)
         self.assertTrue(self.install_dir(runner)[0].is_dir())
         self.assertFalse(self.install_dir()[0].exists())
 
-    def test_bad_temp_dir_exits_2(self):
+    def test_bad_runner_temp_exits_2(self):
+        (self.base_dir).mkdir()
+        link = self.tmp / "link-to-repo-tmp"
+        link.symlink_to(self.base_dir)
         cases = {
-            "unset": {"TMPDIR": None, "RUNNER_TEMP": None},
-            "empty": {"TMPDIR": "", "RUNNER_TEMP": ""},
-            "relative": {"TMPDIR": "rel/tmp"},
-            "inside": {"TMPDIR": str(self.root / "tmp")},
+            "relative": "rel/tmp",
+            "inside": str(self.base_dir),
+            "root": str(self.root),
+            "symlink to inside": str(link),
+            # 大文字と小文字を区別しないファイルシステムでは、同じディレクトリを指す。区別するなら、存在しない場所になる。
+            "case variant": str(self.base_dir).upper(),
         }
-        for name, env in cases.items():
+        for name, value in cases.items():
             with self.subTest(case=name):
-                self.assert_cannot_check(self.run_check("docs/a.md", env=env))
+                self.assert_cannot_check(self.run_check("docs/a.md", env={"RUNNER_TEMP": value}))
+        self.assertEqual(self.log_lines("npm"), [])
+        self.assertEqual(sorted(p.name for p in self.base_dir.iterdir()), [])
+
+    def test_repository_tmp_not_a_directory_exits_2(self):
+        other = self.tmp / "elsewhere"
+        other.mkdir()
+        for make in (lambda: self.base_dir.symlink_to(other), lambda: self.base_dir.write_text("x", encoding="utf-8")):
+            with self.subTest(make=make):
+                if self.base_dir.is_symlink() or self.base_dir.is_file():
+                    self.base_dir.unlink()
+                make()
+                cp = self.run_check("docs/a.md")
+                self.assert_cannot_check(cp)
+                self.assertIn("tmp", cp.stderr)
+        self.assertEqual(self.log_lines("npm"), [])
+        self.assertEqual(sorted(p.name for p in other.iterdir()), [])
+
+    def test_repository_tmp_not_ignored_exits_2(self):
+        self.write(".gitignore", "")
+        cp = self.run_check("docs/a.md")
+        self.assert_cannot_check(cp)
+        self.assertIn("ignore", cp.stderr)
         self.assertEqual(self.log_lines("npm"), [])
 
     def test_npm_or_node_missing_exits_2(self):
@@ -769,12 +846,15 @@ class RealTests(unittest.TestCase):
             (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(REPO / rel, self.root / rel)
 
-    def run_check(self, text):
+    def run_check(self, text, env=None):
         path = self.root / "docs" / "a.md"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
+        full = dict(os.environ, RUNNER_TEMP=str(real_install_base()))
+        full.update(env or {})
         cmd = [sys.executable, "-I", "-B", str(self.root / "textlint" / "check-docs.py"), "docs/a.md"]
-        return subprocess.run(cmd, cwd=self.root, capture_output=True, text=True, encoding="utf-8", timeout=900)
+        return subprocess.run(cmd, cwd=self.root, capture_output=True, text=True, encoding="utf-8", env=full,
+                              timeout=900)
 
     def test_real_clean_document_exits_0(self):
         cp = self.run_check("これは点検の例である。\n")
@@ -833,6 +913,27 @@ class RealTests(unittest.TestCase):
         cp = self.run_check("インラインのコードの `確かめる` は点検しない。\n\n```text\n確かめる\n```\n")
         self.assertEqual(cp.returncode, 0, cp.stderr + cp.stdout)
         self.assertNotIn(" prh: ", cp.stdout)
+
+    def test_real_modules_resolve_inside_the_install(self):
+        # 先にインストールを済ませる。npm も node で動くので、npm の解決をフックの記録に入れないため。
+        warm = self.run_check("これは点検の例である。\n")
+        self.assertEqual(warm.returncode, 0, warm.stderr + warm.stdout)
+        hook = self.root / "resolve-hook.mjs"
+        hook.write_text(RESOLVE_HOOK, encoding="utf-8")
+        log = self.root / "resolve.log"
+        cp = self.run_check("これは点検の例である。\n",
+                            env={"NODE_OPTIONS": f"--import {hook.as_uri()}", "CHECK_DOCS_RESOLVE_LOG": str(log)})
+        self.assertEqual(cp.returncode, 0, cp.stderr + cp.stdout)
+        entries = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+        self.assertTrue(any("url" in e for e in entries))
+        # 名前だけの指定（パッケージ名）の解決の失敗は、インストール先の外の node_modules まで探した印である。
+        failed = sorted({e["failed"] for e in entries
+                         if "failed" in e and not e["failed"].startswith((".", "/", "file:", "node:"))})
+        self.assertEqual(failed, [])
+        install_prefix = str(real_install_base().resolve() / "check-docs-")
+        outside = sorted({e["url"] for e in entries if "url" in e and not e["url"].startswith("node:")
+                          and not str(Path(url2pathname(urlparse(e["url"]).path)).resolve()).startswith(install_prefix)})
+        self.assertEqual(outside, [])
 
     def test_real_unloadable_rule_exits_2(self):
         config_path = self.root / ".textlintrc.json"

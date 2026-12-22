@@ -1,11 +1,12 @@
 {
   "private": true,
-  "description": "KAD-201: dependencies of textlint/check-docs.py. The script copies this file and package-lock.json to a temporary directory and runs npm ci there.",
+  "description": "KAD-201: dependencies of textlint/check-docs.py. The script copies this file and package-lock.json to tmp/ in the repository (RUNNER_TEMP in CI) and runs npm ci there. supports-color is listed so that the optional require in debug is found inside the install and Node does not search node_modules folders above it.",
   "dependencies": {
     "textlint": "16.1.4",
     "textlint-rule-preset-ja-technical-writing": "12.1.0",
     "@textlint-ja/textlint-rule-preset-ai-writing": "1.7.2",
     "textlint-rule-prh": "6.1.1",
-    "textlint-filter-rule-comments": "1.3.0"
+    "textlint-filter-rule-comments": "1.3.0",
+    "supports-color": "8.1.1"
   }
 }
