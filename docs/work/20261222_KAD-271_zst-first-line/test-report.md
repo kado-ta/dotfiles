@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-22
 ---
 
@@ -217,3 +217,24 @@ Claude は、変異のランナーで、直す前と直した後のテストを�
 | `zizmor --offline .` | 終了コード 0。指摘なし |
 
 Claude は、この検査の結果を書いた後に、`check-repo.py` をもう一度実行した。終了コードは 0 だった。
+
+<a name="pr-ci"></a>
+
+## PR の CI
+
+2026-12-22 に、Claude は PR #364 を作った。1 回目の CI では、`Repository checks` と `Detect hook test changes` が通った。`Hook regression tests` は、GitHub の macOS のランナーを割り当てられないまま、15 分後に取り消された。ジョブはステップを 1 つも実行していない。人間が失敗したジョブを再実行し、2 回目の CI では `Hook regression tests` も通った。
+
+<a name="post-merge"></a>
+
+## マージの後
+
+2026-12-22 に、人間は PR #364 をマージし、この Mac の `~/dotfiles` を通常のターミナルで pull した。
+
+- Claude Code のバージョン: `2.1.353 (Claude Code)`。
+- pull した後の `~/dotfiles`: ブランチは `main`、HEAD は `1106aa8` で、PR #364 のマージのコミット `87bc006` を含む。Claude が、worktree で `git worktree list --porcelain` を実行して確認した。
+
+| 手順 | 主体 | 結果 |
+| --- | --- | --- |
+| PR のマージ | 人間 | 済んだ。人間の答えは「merged」だった |
+| マージの後（この Mac）の pull | 人間 | 済んだ。人間の答えは「pulled」だった。pull した後の HEAD は、PR #364 のマージを含む |
+| マージの後（ほかの Mac）の pull | 人間 | このクローズアウトでは行わない。ほかの Mac で行う手順は pull だけなので、Claude は後続のタスクに切り出さない。ほかの Mac でも、pull した時点から新しいスクリプトが動く |
