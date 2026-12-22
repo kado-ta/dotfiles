@@ -1,0 +1,38 @@
+{
+  "filters": { "comments": true },
+  "rules": {
+    "preset-ja-technical-writing": {
+      "sentence-length": { "severity": "info", "max": 100 },
+      "max-comma": { "severity": "info", "max": 3 },
+      "max-ten": { "severity": "info", "max": 3 },
+      "max-kanji-continuous-len": { "severity": "info", "max": 6 },
+      "no-mix-dearu-desumasu": { "severity": "info", "preferInHeader": "", "preferInBody": "である", "preferInList": "である", "strict": false },
+      "ja-no-mixed-period": { "severity": "info", "periodMark": "。" },
+      "arabic-kanji-numbers": { "severity": "info" },
+      "no-doubled-conjunction": { "severity": "info" },
+      "no-doubled-conjunctive-particle-ga": { "severity": "info" },
+      "no-double-negative-ja": { "severity": "info" },
+      "no-doubled-joshi": { "severity": "info", "min_interval": 1 },
+      "no-dropping-the-ra": { "severity": "info" },
+      "no-nfd": { "severity": "info" },
+      "no-exclamation-question-mark": { "severity": "info" },
+      "no-hankaku-kana": { "severity": "info" },
+      "no-invalid-control-character": { "severity": "info" },
+      "ja-no-weak-phrase": { "severity": "info" },
+      "ja-no-successive-word": { "severity": "info" },
+      "ja-no-abusage": { "severity": "info" },
+      "ja-no-redundant-expression": { "severity": "info" },
+      "ja-unnatural-alphabet": { "severity": "info" },
+      "no-unmatched-pair": { "severity": "info" },
+      "no-zero-width-spaces": { "severity": "info" }
+    },
+    "@textlint-ja/preset-ai-writing": {
+      "no-ai-list-formatting": { "severity": "info" },
+      "no-ai-hype-expressions": { "severity": "info" },
+      "no-ai-emphasis-patterns": { "severity": "info" },
+      "ai-tech-writing-guideline": { "severity": "info" },
+      "no-ai-colon-continuation": { "severity": "info" }
+    },
+    "prh": { "severity": "error", "rulePaths": ["./textlint/prh.yml"] }
+  }
+}
