@@ -54,9 +54,9 @@ mkdir -p "$P" "$T/noconf" "$T/linkconf" "$T/dirconf/.textlintrc.json"
 printf '{}\n' >"$P/.textlintrc.json"
 ln -s "$P/.textlintrc.json" "$T/linkconf/.textlintrc.json"
 
-# The one line the hook prints, exactly (plan, Task 9, REMINDER).
+# The one line the hook prints, exactly (KAD-201 plan, Task 9, REMINDER; reworded in KAD-291).
 cat >"$T/reminder.exp" <<'EOF'
-{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"文書の点検の案内: 依頼での文書の編集を終えたら、作業の報告の前に、プロジェクトのルートの CLAUDE.md に書かれた文書の点検のコマンドを、その依頼で編集した文書のうち今も存在するものをすべて引数にして、sandbox の中で実行する。CLAUDE.md に点検のコマンドがなければ、何もしない。error の指摘は直し、error がなくなるまで同じコマンドを実行し直す。info の指摘は、自分が書いた文（その依頼で追記した文と、書き換えた文）のものだけを直し、ほかの文は変えない。"}}
+{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"文書の点検の案内: 依頼での文書の編集を終えたら、作業の報告の前に、プロジェクトのルートの CLAUDE.md に書かれた文書の点検のコマンドを、その依頼で編集した文書のうち今も存在するものをすべて引数にして、sandbox の中で実行する。その依頼で編集した文書が 1 つも残っていないときと、CLAUDE.md に点検のコマンドがないときは、何もしない。error の指摘は直し、直す対象の error がなくなるまで同じコマンドを実行し直す。ただし、ADR と、その依頼を始める前から status が done の作業文書では、自分が書いた文（その依頼で追記した文と、書き換えた文）の error だけを直し、ほかの文の error は変えずに作業の報告に挙げる。info の指摘は、どの文書でも、自分が書いた文のものだけを直し、ほかの文は変えない。"}}
 EOF
 
 # Inputs of the three tools. The paths in these tests contain no character that JSON would escape.
