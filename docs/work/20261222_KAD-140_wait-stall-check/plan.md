@@ -77,7 +77,7 @@ design で実装者に任せたことを、この plan で次のとおり決め�
 - P2: 20 分は、ナノ秒の定数 `STALL_NS = 20 * 60 * 10**9` にする。起きている時間は、新しい関数 `awake_ns()` が `time.clock_gettime_ns(time.CLOCK_UPTIME_RAW)` で読む。テストは `awake_ns` と `time.sleep` を差し替える。
 - P3: 目印の状態は、新しい関数 `marker_state(marker_dir, markers)` が、目印のディレクトリがあるか（`Path.is_dir()`）と、目印の名前から `read_marker` の値への辞書の組で返す。`wait` は、この組を前の読み取りの組と `!=` で比べる。
 - P4: SKILL.md の途中終了の手順は、「6. 結果を読む」の後、「`/review` と並行するとき」の前に、新しいセクション「`wait` が途中終了したとき」（アンカー `stalled`）として置く。
-- P5: Task 0 のテストは、人間が通常のターミナルで、`mktemp -d` で作った使い捨てのディレクトリで行う。review では、そのディレクトリにその場でリポジトリを作る。sandbox から書ける場所のファイルを、sandbox の外で動く Codex と git に読ませないためである。スクリプトは、リポジトリの場所とブランチ名が同じ回を数えるので、使い捨てのディレクトリの回は、このブランチの回数に数えられない。
+- P5: Task 0 のテストは、人間が通常のターミナルで、`mktemp -d` で作った使い捨てのディレクトリで行う。review と challenge のどちらでも、そのディレクトリにその場でリポジトリを作る。sandbox から書ける場所のファイルを、sandbox の外で動く Codex と git に読ませないためである。リポジトリを作るのは、`codex exec` がリポジトリの外では動かないためである。2026-12-22 に Codex 0.179.0 で、リポジトリでないディレクトリの `codex exec -` は、`Not inside a trusted directory and --skip-git-repo-check was not specified.` を出して終了コード 1 で終わった。スクリプトは、リポジトリの場所とブランチ名が同じ回を数えるので、使い捨てのディレクトリの回は、このブランチの回数に数えられない。
 
 <a name="file-structure"></a>
 
@@ -131,26 +131,26 @@ git commit -m "docs(KAD-140): add the design and plan for the wait stall check"
 Claude は、次の手順を、ターンの最後のメッセージで示す。タブ A のコマンドは、貼るコマンドと同じく、Codex を zsh の `{ … } always { … }` の中で動かす。
 
 1. タブ B で `codex --version` と `pgrep -lf 'codex exec'` を実行し、`pgrep` の出力がないことを確認する。出力があれば、ほかの `codex exec` が終わってから始める。
-2. 新しいタブ A で、次の review のコマンドを実行する。Codex が動き始めたら（10 秒ほど後）、タブ A を閉じる。
+2. 新しいタブ A で、次の review のコマンドを実行する。タブ A に `exit=` の行が出る前に、タブ B で `pgrep -lf 'codex exec'` を実行し、`codex exec` を含む行が出ることを確認する。この確認を、陽性の確認と呼ぶ。行が出たら、すぐにタブ A を閉じる。タブ A に `exit=` の行が出てから閉じた回と、陽性の確認で行が出なかった回は、Codex が動いているときに閉じたことにならないので、2 をやり直す。
 
    ```sh
    cd "$(mktemp -d)" && git init -q && printf 'def mean(xs):\n    return sum(xs) / (len(xs) - 1)\n' > m.py && git add m.py && git -c user.name=t -c user.email=t@example.com commit -qm init && printf '\ndef total(xs):\n    return sum(xs[1:])\n' >> m.py && { codex exec review --uncommitted -c 'sandbox_mode="read-only"' -c skills.include_instructions=false; builtin echo "exit=$?"; } always { builtin echo always }
    ```
 
 3. タブ A を閉じてから 5 秒後に、タブ B で `pgrep -lf 'codex exec'` を実行する。出力があれば、そのプロセスを `kill -TERM <PID>` で停止し、`pgrep` の出力がなくなってから 4 に進む。
-4. 新しいタブ A で、次の challenge のコマンドを実行し、2 と 3 と同じく、Codex が動き始めたらタブを閉じ、5 秒後にタブ B で `pgrep -lf 'codex exec'` を実行する。出力があれば、3 と同じく停止する。
+4. 新しいタブ A で、次の challenge のコマンドを実行し、2 と同じく陽性の確認をしてからタブを閉じ、5 秒後にタブ B で `pgrep -lf 'codex exec'` を実行する。出力があれば、3 と同じく停止する。
 
    ```sh
-   cd "$(mktemp -d)" && { builtin print -rn -- 'List 40 distinct ways a shell script can fail, one per line, with a one-sentence explanation each.' | codex exec - -s read-only -c skills.include_instructions=false; builtin echo "exit=$?"; } always { builtin echo always }
+   cd "$(mktemp -d)" && git init -q && { builtin print -rn -- 'List 40 distinct ways a shell script can fail, one per line, with a one-sentence explanation each.' | codex exec - -s read-only -c skills.include_instructions=false; builtin echo "exit=$?"; } always { builtin echo always }
    ```
 
-人間は、タブ B の出力（`codex --version` の結果と、3 と 4 の `kill` の前の `pgrep` の出力）と、使ったターミナルの名前を貼る。
+人間は、タブ B の出力（`codex --version` の結果と、陽性の確認と、閉じた後の `kill` の前の `pgrep` の出力）と、使ったターミナルの名前を貼る。
 
-期待する結果（Expected）: 3 と 4 のどちらでも、`pgrep -lf 'codex exec'` の出力がない（A4）。
+期待する結果（Expected）: review と challenge のどちらでも、陽性の確認の `pgrep` は `codex exec` を含む行を出し、タブを閉じてから 5 秒後の `pgrep` は何も出さない（A4）。
 
 - [ ] **Step 3: 前提が覆ったかを判定し、テスト記録に書く**
 
-Claude は、Step 2 の結果と、テストした日付・Codex のバージョン・ターミナルの名前をテスト記録に書く。`pgrep` が `codex exec` のプロセスを出したら、A4 が覆った。そのときも、実装者は Step 4 で記録をコミットし、Task 1 に進まずに中断する。Claude は、design の A4 のとおり、停止の方法（D11）を人間と決め直し、design と plan を直す。
+Claude は、Step 2 の結果と、テストした日付・Codex のバージョン・ターミナルの名前をテスト記録に書く。タブを閉じてから 5 秒後の `pgrep` が `codex exec` のプロセスを出したら、A4 が覆った。そのときも、実装者は Step 4 で記録をコミットし、Task 1 に進まずに中断する。Claude は、design の A4 のとおり、停止の方法（D11）を人間と決め直し、design と plan を直す。
 
 - [ ] **Step 4: 検査を実行してコミットする**
 
