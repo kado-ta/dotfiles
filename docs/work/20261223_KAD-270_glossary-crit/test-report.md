@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-23
 ---
 
@@ -41,3 +41,15 @@ Claude が、用語集をコミットした後に、sandbox の中で実行し�
 ## 対例の候補
 
 - plan.md: 意味の指摘は 0 件。人間は、1 回目の Crit のレビューで、コメントなしで承認した。
+
+<a name="post-merge"></a>
+
+## マージの後の手順
+
+2026-12-23 に、人間が PR 389 をマージし、この Mac で pull した。Claude Code のバージョンは 2.1.355 で、pull した後の `~/dotfiles` の HEAD は `94542b3` である。
+
+| 手順 | 行った者 | 結果 |
+| --- | --- | --- |
+| 通常のターミナルで `git -C ~/dotfiles pull` を実行する | 人間 | 済んだ。Claude は、`~/dotfiles` が main ブランチで、HEAD が PR 389 のマージのコミットであることを確認した |
+
+ほかの Mac では、人間が pull すると、用語集の変更が届く。
