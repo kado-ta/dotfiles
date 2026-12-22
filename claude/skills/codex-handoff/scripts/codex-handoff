@@ -4,7 +4,8 @@
 使い方（Claude Code の Bash ツールから、ほかのコマンドと連結せずに実行する）:
   codex-handoff prepare {review|full|challenge} [--over-limit]
                           ユーザーに渡すコマンドを出す。コマンドは終わると完了の目印に終了コードを書く
-  codex-handoff wait      目印がそろうまで待ち、終了コードを出す（Bash のバックグラウンドで実行する）
+  codex-handoff wait      目印がそろうまで待ち、終了コードを出す（Bash のバックグラウンドで実行する）。そろう前に、目印の
+                          状態が起きている時間で 20 分変わらなければ、目印の状態を出して 3 で終わる
   codex-handoff result    このブランチの Codex の結果と実行回数を出す
 
 sandbox の中で動き、Codex は実行しない。渡すコマンドは sandbox の外で動くので、sandbox から書ける場所を
@@ -19,7 +20,8 @@ session_meta の時刻とコミット、task_complete の last_agent_message、r
 最後のエージェントのメッセージ（AgentMessage）は、結果のファイルと比べるためだけに読む（Codex は sandbox の外で動くので、
 結果のファイルと記録には denyRead のファイルの中身も入りうる）。
 終了コード: 0 成功、1 待った実行に失敗がある、2 拒否（引数・環境・前提が足りない）、
-3 要確認（実行回数が上限を超える、またはどの回の記録かが分からない記録の組があって回数が確かでない）。
+3 要確認（prepare: 実行回数が上限を超える、またはどの回の記録かが分からない記録の組があって回数が確かでない。
+wait: 目印の状態が起きている時間で 20 分変わらず、途中終了した）。
 """
 import concurrent.futures
 import json
@@ -43,6 +45,9 @@ READ_THREADS = 4
 # 回の分からない .jsonl の記録の組を、書きかけの組とみなす長さ（ナノ秒。5 分ちょうどを含む）。
 WRITING_WINDOW_NS = 300 * 10**9
 POLL_SECONDS = 2
+# wait が途中終了するまでの、目印の状態が変わらない時間（ナノ秒。20 分ちょうどを含む）。Mac のスリープのあいだは数えない
+# よう、起きている時間（awake_ns）で数える。
+STALL_NS = 20 * 60 * 10**9
 # git のプロセスごとの制限時間（秒）。ローカルの確認、GitHub への問い合わせ、先端の取得。
 LOCAL_TIMEOUT = 10
 QUERY_TIMEOUT = 20
@@ -1087,6 +1092,16 @@ def read_marker(path):
     return text.strip() or None
 
 
+def awake_ns():
+    """起きている時間の時計（ナノ秒）。CLOCK_UPTIME_RAW は、Mac のスリープのあいだは進まない。"""
+    return time.clock_gettime_ns(time.CLOCK_UPTIME_RAW)
+
+
+def marker_state(marker_dir, markers):
+    """目印の状態。目印のディレクトリがあるかと、目印の名前から read_marker の値への辞書の組。"""
+    return marker_dir.is_dir(), {name: read_marker(marker_dir / name) for name in markers}
+
+
 def valid_state(state, ctx):
     """state が prepare の書く形（mode と目印の組、nonce、今のリポジトリとブランチ）か。state は sandbox から書けるので、
     wait と result は、この形でなければ今回の受け渡しとして扱わない。"""
@@ -1185,11 +1200,23 @@ def cmd_wait(ctx):
     mode, markers, nonce = state["mode"], state["markers"], state["nonce"]
     marker_dir = ctx["marker_root"] / nonce
     print(f"nonce: {nonce} (mode: {mode})", flush=True)
-    # 空でない目印がそろったら判定する（echo は 1 回の書き込みなので、途中の中身は見えない見込み）。
+    # 空でない目印がそろったら判定する（echo は 1 回の書き込みなので、途中の中身は見えない見込み）。そろう前に、目印の状態が
+    # 起きている時間で STALL_NS 変わらなければ、Codex の停滞とみなして 3 で終わる。そろったかの判定を先に行う。
+    base, last = awake_ns(), None
     while True:
-        values = {name: read_marker(marker_dir / name) for name in markers}
+        present, values = marker_state(marker_dir, markers)
         if all(value is not None for value in values.values()):
             break
+        now = awake_ns()
+        if (present, values) != last:
+            base, last = now, (present, values)
+        elif now - base >= STALL_NS:
+            print(f"stalled: the markers have not changed for {(now - base) // (60 * 10**9)} minutes of awake time")
+            print(f"marker directory: {'present' if present else 'absent'}")
+            for name in markers:
+                value = values[name]
+                print(f"marker {name}: {visible(value) if value is not None else '(none)'}")
+            return 3
         time.sleep(POLL_SECONDS)
     ok = True
     for name in markers:
