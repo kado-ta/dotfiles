@@ -2,8 +2,9 @@
 # MCP のコネクタ（Linear・Notion）のツールの呼び出しを判定する PreToolUse フック。
 # - コネクタ（mcp__claude_ai_Linear__・mcp__claude_ai_Notion__ の完全一致）ごとの表を持つ。接頭辞を 1 回外した残り全体が
 #   その表の読み取りの一覧に完全一致する名前だけは、何も返さずに通常の判定に任せる。
-# - 表の拒否の名前（Linear の merge_diff・submit_diff_review・update_diff、Notion の notion-spawn-session・
-#   notion-send-message-to-session）は、どのサーバーでも止める。大文字・小文字の違いと、- と _ の違いや有無は、同じ名前とみなす。
+# - 表の拒否の名前（LINEAR_DENY・NOTION_DENY。PR のマージ・承認・編集と、エージェントを動かすもの）は、このフックが動く
+#   どのサーバー（登録の matcher により、名前に linear か notion を含むもの）でも止める。大文字・小文字の違いと、- と _ の
+#   違いや有無は、同じ名前とみなす。
 # - それ以外（一覧にない名前、コネクタ以外のサーバーの読み取りの名前を含む）は ask を返し、人間の確認に回す。
 #   名前の末尾だけで許可すると、別のサーバーの同じ名前や、__ を含む別の名前にも許可が引き継がれる。
 # 確認の画面には長い引数が出ないことがあり、理由の文も約 10 行で切られる（80 列では 72 桁で折り返し、Claude Code の
@@ -21,7 +22,8 @@
 # 8 個の表記を超えたら止める）。乗る文字のない結合文字など（文字列の初めのもの）も、表示するときに \uXXXX にする。
 # 120 文字を超える数の表記は、解析の時点で止める。
 # 入力を解釈できないときは、固定の文で止める（fail closed）。止める文に入力の値を入れない。
-# 区分と経緯は docs/work/20261202_KAD-25_linear-mcp-guard/ と docs/work/20261208_KAD-20_notion-mcp/。
+# 区分は docs/work/20261222_KAD-190_connector-tool-names/（Linear と、Notion の変更）と
+# docs/work/20261208_KAD-20_notion-mcp/、経緯は docs/work/20261202_KAD-25_linear-mcp-guard/ にもある。
 # macOS の /bin/bash 3.2 と /usr/bin/python3 で動かす。
 set -u
 
@@ -37,26 +39,47 @@ import unicodedata
 # 読み取りの表（LINEAR_READ・NOTION_READ）の名前は、claude/settings.json の permissions.allow にも、コネクタの完全な
 # 名前で置く（KAD-188。check-repo.py の connector-mcp が照らす）。表を変えたら allow も同じに変える。
 LINEAR_READ = frozenset((
-    "get_agent_skill", "get_attachment", "get_diff", "get_diff_threads", "get_document", "get_issue",
-    "get_issue_status", "get_milestone", "get_notifications", "get_project", "get_release", "get_release_note",
-    "get_status_updates", "get_team", "get_template", "get_triage_responsibility", "get_user", "get_workspace",
-    "list_agent_skills", "list_comments", "list_custom_views", "list_cycles", "list_diffs", "list_documents",
-    "list_home_resources", "list_issue_labels", "list_issue_statuses", "list_issues", "list_milestones",
-    "list_project_labels", "list_projects", "list_release_notes", "list_release_pipelines", "list_releases",
-    "list_teams", "list_templates", "list_users", "search_documentation", "whoami",
+    "RetrieveEntities", "SearchEntities", "DescribeEntityTypes", "AggregateProjects", "QueryIssueActivity",
+    "QueryProjectActivity", "ListAutomationRepositories", "ListAutomations", "ListCycles", "ListDocumentTemplates",
+    "ListDocuments", "ListEligibleTeamsForSkillSharing", "ListInboxNotifications", "ListInitiativeLabels",
+    "ListIssueLabels", "ListIssueTemplates", "ListIssueViews", "ListIssues", "ListProjectLabels",
+    "ListProjectTemplates", "ListProjectUpdates", "ListProjectViews", "ListProjects", "ListPullRequests",
+    "ListReviewCriteria", "ListTeamMembers", "ListTeamResources", "ListTeams", "ListUserSkills", "ListUsers",
+    "ListWorkspaceResources", "GetCurrentUser", "GetProjectUpdateDraft", "GetPullRequestDiff", "GetPullRequestFile",
+    "GetRiskAssessment", "CheckTriageResponsibility", "SearchDocumentation", "ReadSkillGuide",
+    "SuggestDocumentProperties", "SuggestIconProperties", "SuggestIssueProperties", "SuggestProjectProperties",
 ))
 LINEAR_ASK = frozenset((
-    "save_comment", "save_document", "save_issue", "save_issue_label", "save_milestone", "save_project",
-    "save_project_label", "save_release", "save_release_note", "save_status_update", "save_home_pin",
-    "save_home_section", "create_attachment", "create_attachment_from_upload", "create_issue_label",
-    "delete_attachment", "delete_comment", "delete_status_update", "delete_home_resource", "retire_issue_label",
-    "retire_project_label", "restore_issue_label", "restore_project_label", "prepare_attachment_upload",
-    "prepare_file_upload", "share_issue", "unshare_issue", "share_document", "unshare_document",
-    "save_diff_comment", "delete_diff_comment", "resolve_diff_thread", "mark_notification", "extract_images",
+    "ExtractImages", "ViewImage", "ReadFile", "GetPullRequestCheckLogs", "CreateIssue", "UpdateIssue",
+    "BulkUpdateIssue", "DeleteIssue", "RestoreIssue", "CreateIssueTemplate", "UpdateIssueTemplate",
+    "CreateIssueView", "UpdateIssueView", "DeleteIssueView", "SetReminder", "PostComment", "EditComment",
+    "DeleteComment", "ResolveComment", "CreateDocument", "UpdateDocument", "DeleteDocument", "RestoreDocument",
+    "PinDocument", "ShareDocument", "CreateDocumentTemplate", "UpdateDocumentTemplate", "DeleteDocumentTemplate",
+    "CreateProject", "UpdateProject", "DeleteProject", "RestoreProject", "CreateProjectMilestone",
+    "UpdateProjectMilestone", "DeleteProjectMilestone", "CreateProjectTemplate", "UpdateProjectTemplate",
+    "CreateProjectUpdate", "UpdateProjectUpdate", "DeleteProjectUpdate", "UpsertProjectUpdateDraft",
+    "DeleteProjectUpdateDraft", "CreateProjectView", "UpdateProjectView", "DeleteProjectView",
+    "CreateProjectSlackChannel", "UpdateCycle", "CreateIssueLabel", "UpdateIssueLabel", "DeleteIssueLabel",
+    "MergeIssueLabels", "RetireIssueLabel", "RestoreIssueLabel", "CreateProjectLabel", "UpdateProjectLabel",
+    "DeleteProjectLabel", "MergeProjectLabels", "RetireProjectLabel", "RestoreProjectLabel",
+    "CreateInitiativeLabel", "UpdateInitiativeLabel", "DeleteInitiativeLabel", "MergeInitiativeLabels",
+    "RetireInitiativeLabel", "RestoreInitiativeLabel", "CreateTeam", "UpdateTeam", "AddTeamMember",
+    "BulkAddTeamMember", "RemoveTeamMember", "UpdateTeamMemberRole", "CreateTeamResource", "UpdateTeamResource",
+    "DeleteTeamResource", "CreateWorkspaceResource", "UpdateWorkspaceResource", "DeleteWorkspaceResource",
+    "CreateUserSkill", "UpdateUserSkill", "DeleteUserSkill", "PrepareFileUpload", "CreateFile",
+    "CreateAttachmentFromUpload", "DeleteAttachment", "EditPullRequestComment", "DeletePullRequestComment",
+    "RerunPullRequestReview", "RetryPullRequestCheck", "UpdatePullRequestReviewFinding", "SaveReviewCriterion",
+    "DeleteReviewCriterion", "UpdateRiskAssessment", "DeleteAutomation", "UpdateInboxNotification",
+    "ReportMissingFeature",
 ))
-LINEAR_DENY = frozenset(("merge_diff", "submit_diff_review", "update_diff"))
+# PR のマージ・承認・編集、エージェントを動かす自動化、2026-12-22 より前の PR の名前（戻ったときのために残す）。
+LINEAR_DENY = frozenset((
+    "MergePullRequest", "EnablePullRequestAutoMerge", "SubmitPullRequestReview", "UpdatePullRequest",
+    "CreateAutomation", "EditAutomation", "UpdateAutomation", "RunAutomation",
+    "merge_diff", "submit_diff_review", "update_diff",
+))
 NOTION_READ = frozenset((
-    "notion-search", "notion-fetch", "notion-list-pages", "notion-list-page-backlinks", "notion-query-meeting-notes",
+    "notion-search", "notion-fetch", "notion-list-pages", "notion-list-page-backlinks",
     "notion-query-data-sources", "notion-get-self", "notion-get-teams", "notion-get-groups", "notion-get-users",
     "notion-get-tool-access", "notion-get-sidebar-tabs", "notion-get-version-changes", "notion-view-version",
     "notion-get-comments", "notion-get-suggested-edit", "notion-get-async-task", "notion-download-attachment",
@@ -75,12 +98,24 @@ NOTION_ASK = frozenset((
     "notion-convert-page-to-skill", "notion-upload-skill", "notion-update-skill-settings",
     "notion-update-page-favorites", "notion-update-sidebar-tabs", "notion-complete-mcp-setup",
     "notion-calendar-create-events", "notion-calendar-update-events", "notion-calendar-cancel-events",
-    "notion-get-context", "notion-get-setup-guide",
+    "notion-get-context", "notion-get-setup-guide", "notion-get-file-content",
 ))
 NOTION_DENY = frozenset(("notion-spawn-session", "notion-send-message-to-session"))
 # コネクタの接頭辞（完全一致）ごとの表: 製品名、読み取り、確認、区分の例外（名前 → 区分）。
 CONNECTORS = {
-    "mcp__claude_ai_Linear__": ("Linear", LINEAR_READ, LINEAR_ASK, {"extract_images": "外から取ってくる読み取り"}),
+    "mcp__claude_ai_Linear__": ("Linear", LINEAR_READ, LINEAR_ASK, {
+        # 取得する先の URL を引数で渡す読み取り。
+        "ExtractImages": "外から取ってくる読み取り", "ViewImage": "外から取ってくる読み取り",
+        "ReadFile": "外から取ってくる読み取り", "GetPullRequestCheckLogs": "外から取ってくる読み取り",
+        "PrepareFileUpload": "ローカルのファイルを送る準備",
+        "CreateProjectSlackChannel": "公開のチャンネルを作る変更",
+        # 説明に、永久に削除すると書いてあるもの。
+        "DeleteDocumentTemplate": "取り消せない削除", "DeleteIssueLabel": "取り消せない削除",
+        "DeleteProjectLabel": "取り消せない削除", "DeleteInitiativeLabel": "取り消せない削除",
+        "DeleteProjectMilestone": "取り消せない削除",
+        "ReportMissingFeature": "Linear 社への送信",
+        "RerunPullRequestReview": "レビューや CI を動かす操作", "RetryPullRequestCheck": "レビューや CI を動かす操作",
+    }),
     "mcp__claude_ai_Notion__": ("Notion", NOTION_READ, NOTION_ASK, {
         "notion-delete-pages": "削除・巻き戻し", "notion-delete-databases": "削除・巻き戻し",
         "notion-delete-comment": "削除・巻き戻し", "notion-restore-version": "削除・巻き戻し",
@@ -91,11 +126,14 @@ CONNECTORS = {
         "notion-calendar-cancel-events": "参加者に通知しうる変更",
         # 確認に回す読み取り（返す指示や手順に従うよう促す）。一覧にないツールの区分は、誰も区分していない名前に残す。
         "notion-get-context": "作業の内容を送る読み取り", "notion-get-setup-guide": "手順を返す読み取り",
+        "notion-get-file-content": "外から取ってくる読み取り",
     }),
 }
 # 拒否の文（名前は表の名前を入れる）。
-LINEAR_DENIED = ("%s is denied: merging, approving and editing pull requests through Linear would bypass the human "
+LINEAR_DENIED = ("%s is denied: merging, reviewing and editing pull requests through Linear would bypass the human "
                  "merge and the Crit-approved cc-safe-pr path.")
+LINEAR_AGENT_DENIED = ("%s is denied: a Linear automation runs an agent that writes without the confirmation of this "
+                       "hook.")
 NOTION_DENIED = ("%s is denied: starting or messaging a Notion AI agent session lets the agent write without the "
                  "confirmation of this hook.")
 
@@ -105,9 +143,10 @@ def deny_key(name):
     return name.casefold().replace("-", "").replace("_", "")
 
 
-# すべての表の拒否の名前（deny_key）→（表の名前、拒否の文）。どのサーバーの名前にも当てる。
-DENIED = {deny_key(name): (name, text)
-          for names, text in ((LINEAR_DENY, LINEAR_DENIED), (NOTION_DENY, NOTION_DENIED)) for name in names}
+# すべての表の拒否の名前（deny_key）→（表の名前、拒否の文）。このフックが動くどのサーバーの名前にも当てる。
+DENIED = {deny_key(name): (name, LINEAR_AGENT_DENIED if name.endswith("Automation") else LINEAR_DENIED)
+          for name in LINEAR_DENY}
+DENIED.update((deny_key(name), (name, NOTION_DENIED)) for name in NOTION_DENY)
 MAX_INPUT = 8 * 1024 * 1024
 # 文字の数の上限（書き換えた後）。短い値、後段で全文を出す長い文字列、その先頭と末尾、ツール名、引数名（パスに出す
 # キー）、パス。

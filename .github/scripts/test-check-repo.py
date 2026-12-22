@@ -89,14 +89,17 @@ CONNECTOR_MATCHER = ("^mcp__(?:(?![Ll][Ii][Nn][Ee][Aa][Rr]|[Nn][Oo][Tt][Ii][Oo][
 # 前の matcher。キーワードの前の貪欲な .* が、長い名前で入力の長さの 2 乗の後戻りをする。
 OLD_CONNECTOR_MATCHER = "^mcp__.*([Ll][Ii][Nn][Ee][Aa][Rr]|[Nn][Oo][Tt][Ii][Oo][Nn]).*__"
 # matcher が当たる名前と当たらない名前の見本。
-CONNECTOR_MATCHER_HITS = ("mcp__claude_ai_Linear__save_issue", "mcp__plugin_linear_linear__save_issue",
-                          "mcp__linear__get_issue", "mcp__LINEAR-server__x", "mcp__claude_ai_Notion__notion-search",
+CONNECTOR_MATCHER_HITS = ("mcp__claude_ai_Linear__UpdateIssue", "mcp__plugin_linear_linear__UpdateIssue",
+                          "mcp__linear__RetrieveEntities", "mcp__LINEAR-server__x", "mcp__claude_ai_Notion__notion-search",
                           "mcp__plugin_Notion_notion__notion-fetch", "mcp__NOTION__x")
 CONNECTOR_MATCHER_MISSES = ("mcp__playwright__browser_navigate", "mcp__math__linear_solve", "mcp__docs__notion-search")
 # frontmatter に最上位のキー hooks があるスキル。
 SKILL_WITH_HOOKS = "---\nname: x\ndescription: x\nhooks:\n  PreToolUse: []\n---\n\n# x\n"
 CONNECTOR_COMMAND = "/bin/bash ~/.claude/hooks/guard-connector-mcp.sh"
-CONNECTOR_DENY = ([f"mcp__claude_ai_Linear__{tool}" for tool in ("merge_diff", "submit_diff_review", "update_diff")]
+CONNECTOR_DENY = ([f"mcp__claude_ai_Linear__{tool}" for tool in (
+                      "merge_diff", "submit_diff_review", "update_diff", "MergePullRequest", "EnablePullRequestAutoMerge",
+                      "SubmitPullRequestReview", "UpdatePullRequest", "CreateAutomation", "EditAutomation",
+                      "UpdateAutomation", "RunAutomation")]
                   + [f"mcp__claude_ai_Notion__{tool}"
                      for tool in ("notion-spawn-session", "notion-send-message-to-session")])
 CONNECTOR_HOOK_ERROR = "hooks.PreToolUse lacks hooks/guard-connector-mcp.sh"
@@ -2450,7 +2453,7 @@ class CheckRepoTests(unittest.TestCase):
         self.assert_passes()
 
     def test_connector_hook_extra_keys_or_other_type_fail(self):
-        for key, value in (("async", True), ("asyncRewake", True), ("if", "mcp__claude_ai_Linear__save_issue"),
+        for key, value in (("async", True), ("asyncRewake", True), ("if", "mcp__claude_ai_Linear__UpdateIssue"),
                            ("once", True), ("type", "http")):
             with self.subTest(key=key):
                 data = settings()
@@ -2462,8 +2465,8 @@ class CheckRepoTests(unittest.TestCase):
         # 同じツールに当たるほかのフックは、引数を書き換えたり判断を変えたりして、確認の画面の要約と実際の呼び出しを
         # 食い違わせうる。matcher の解釈（すべて、完全一致の一覧、正規表現）のどれで当たっても止める。
         other = {"type": "command", "command": "/bin/bash ~/.claude/hooks/viabash.sh"}
-        for matcher in ("mcp__.*", "", "*", "mcp__claude_ai_Linear__save_comment",
-                        "Bash|mcp__claude_ai_Linear__get_issue"):
+        for matcher in ("mcp__.*", "", "*", "mcp__claude_ai_Linear__PostComment",
+                        "Bash|mcp__claude_ai_Linear__RetrieveEntities"):
             with self.subTest(matcher=matcher):
                 data = settings()
                 data["hooks"]["PreToolUse"].insert(0, {"matcher": matcher, "hooks": [other]})
@@ -2486,9 +2489,9 @@ class CheckRepoTests(unittest.TestCase):
         # 見本の名前だけで照らすと、ほかの 1 つのツールだけを名指しする matcher を見逃す。フックの一覧のすべての名前を、
         # コネクタとプラグインの接頭辞で照らし、一覧にない名前を狙う matcher（文字列に linear を含むもの）も拒む。
         other = {"type": "command", "command": "/bin/bash ~/.claude/hooks/viabash.sh"}
-        for matcher in ("mcp__claude_ai_Linear__save_issue", "mcp__claude_ai_Linear__delete_comment|Bash",
-                        "Linear__save_(issue|document)", "^mcp__claude_ai_.*__share_document",
-                        "mcp__plugin_linear_linear__resolve_diff_thread", "mcp__claude_ai_Linear__new_tool",
+        for matcher in ("mcp__claude_ai_Linear__UpdateIssue", "mcp__claude_ai_Linear__DeleteComment|Bash",
+                        "Linear__Update(Issue|Document)", "^mcp__claude_ai_.*__ShareDocument",
+                        "mcp__plugin_linear_linear__ResolveComment", "mcp__claude_ai_Linear__new_tool",
                         "mcp__claude_ai_Notion__notion-create-pages", "mcp__plugin_Notion_notion__notion-search",
                         "^mcp__claude_ai_.*__notion-fetch"):
             with self.subTest(event="PreToolUse", matcher=matcher):
@@ -2554,7 +2557,7 @@ class CheckRepoTests(unittest.TestCase):
     def test_connector_tool_names_come_from_the_hook(self):
         # 照らす名前はフックの 6 つの一覧（Linear と Notion の読み取り・確認・拒否）から読む（一覧を 1 か所に保つ）。
         # 読めなければ失敗する。
-        self.assertEqual(len(load_check_repo().connector_tool_names(self.root)), 142)
+        self.assertEqual(len(load_check_repo().connector_tool_names(self.root)), 215)
         self.write("claude/hooks/guard-connector-mcp.sh", "#!/bin/bash\n")
         self.assert_fails("FAIL connector-mcp")
 
@@ -2577,7 +2580,7 @@ class CheckRepoTests(unittest.TestCase):
 
     def test_matcher_hits(self):
         check_repo = load_check_repo()
-        name = "mcp__claude_ai_Linear__get_issue"
+        name = "mcp__claude_ai_Linear__RetrieveEntities"
         for matcher, target, expected in (
             ("", name, True),
             ("*", name, True),
@@ -2585,7 +2588,7 @@ class CheckRepoTests(unittest.TestCase):
             ("Bash", "BashX", False),
             ("Edit, Write", "Write", True),
             (name, name, True),
-            ("mcp__claude_ai_Linear__get", name, False),
+            ("mcp__claude_ai_Linear__Retrieve", name, False),
             ("mcp__.*", name, True),
             ("mcp__playwright__.*", name, False),
         ):
@@ -2593,7 +2596,7 @@ class CheckRepoTests(unittest.TestCase):
                 self.assertIs(check_repo.matcher_hits(matcher, target), expected)
 
     def test_missing_connector_deny_fails(self):
-        # 5 つはフックでも止めるが、deny があればツールが一覧から消える。
+        # 13 個はフックでも止めるが、deny があればツールが一覧から消える。
         for rule in CONNECTOR_DENY:
             with self.subTest(rule=rule):
                 data = settings()
@@ -2602,8 +2605,8 @@ class CheckRepoTests(unittest.TestCase):
                 self.assert_fails("FAIL connector-mcp", f"permissions.deny lacks {rule}")
 
     # KAD-188: permissions.allow の規則は、フックの読み取りの名前に正規の接頭辞を付けたもの（完全一致）か、組み込みの
-    # ツールの規則の形だけ。断片の一致では照らさず、connector-mcp の節の行の集合を比べる（get_issue の行が
-    # get_issue_status の行にも一致するため）。
+    # ツールの規則の形だけ。断片の一致では照らさず、connector-mcp の節の行の集合を比べる（ListIssues の行のように、
+    # ほかの名前と書き出しが同じ行があるため）。
 
     def connector_lines(self):
         """check-repo.py を動かし、connector-mcp の節が FAIL であることを確かめて、その節の行（字下げを除く）の集合を返す。"""
@@ -2627,11 +2630,20 @@ class CheckRepoTests(unittest.TestCase):
         head = f"\n{key} = frozenset(("
         self.write_hook_replacing(head, f"{head}{json.dumps(name)}, ")
 
+    def write_hook_renaming(self, key, name, new):
+        """フックの表 key の name を new に変えた（new が None なら消した）フックを雛形に置く。"""
+        head = f"\n{key} = frozenset(("
+        before, _, rest = CONNECTOR_HOOK_TEXT.partition(head)
+        table, end, after = rest.partition("))\n")
+        self.assertEqual(table.count(json.dumps(name) + ","), 1)
+        table = table.replace(json.dumps(name) + ",", "" if new is None else json.dumps(new) + ",")
+        self.write("claude/hooks/guard-connector-mcp.sh", before + head + table + end + after)
+
     def test_connector_reads_come_from_both_hook_lists(self):
-        # 雛形の 66 個が両方の一覧から読めている（以下のテストの前提）。
-        self.assertEqual(sum(key == "LINEAR_READ" for key in CONNECTOR_READS.values()), 39)
-        self.assertEqual(sum(key == "NOTION_READ" for key in CONNECTOR_READS.values()), 27)
-        self.assertIn("mcp__claude_ai_Linear__get_issue", CONNECTOR_READS)
+        # 雛形の 69 個が両方の一覧から読めている（以下のテストの前提）。
+        self.assertEqual(sum(key == "LINEAR_READ" for key in CONNECTOR_READS.values()), 43)
+        self.assertEqual(sum(key == "NOTION_READ" for key in CONNECTOR_READS.values()), 26)
+        self.assertIn("mcp__claude_ai_Linear__RetrieveEntities", CONNECTOR_READS)
         self.assertIn("mcp__claude_ai_Notion__notion-fetch", CONNECTOR_READS)
 
     def test_connector_allow_missing_all_reads_fails(self):
@@ -2639,7 +2651,7 @@ class CheckRepoTests(unittest.TestCase):
         self.assertEqual(self.connector_lines(), {allow_lacks(rule, key) for rule, key in CONNECTOR_READS.items()})
 
     def test_connector_allow_missing_one_read_fails(self):
-        for rule, key in (("mcp__claude_ai_Linear__get_issue", "LINEAR_READ"),
+        for rule, key in (("mcp__claude_ai_Linear__RetrieveEntities", "LINEAR_READ"),
                           ("mcp__claude_ai_Notion__notion-fetch", "NOTION_READ")):
             with self.subTest(rule=rule):
                 self.write_allow([r for r in settings()["permissions"]["allow"] if r != rule])
@@ -2647,14 +2659,14 @@ class CheckRepoTests(unittest.TestCase):
 
     def test_connector_allow_extra_name_fails(self):
         # 確認の名前、区分の例外、拒否の名前、表にない名前。
-        extra = ["mcp__claude_ai_Linear__save_issue", "mcp__claude_ai_Notion__notion-get-context",
+        extra = ["mcp__claude_ai_Linear__UpdateIssue", "mcp__claude_ai_Notion__notion-get-context",
                  "mcp__claude_ai_Notion__notion-spawn-session", "mcp__claude_ai_Notion__notion-unlisted-tool"]
         self.write_allow(settings()["permissions"]["allow"] + extra)
         self.assertEqual(self.connector_lines(), {allow_has(rule) for rule in extra})
 
     def test_connector_allow_wide_rule_fails(self):
         extra = ["mcp__claude_ai_Notion", "mcp__claude_ai_Notion__*", "mcp__claude_ai_Notion__notion-get-*",
-                 "mcp__claude_ai_Linear__get_*", "mcp__*", "mcp__claude_ai_*"]
+                 "mcp__claude_ai_Linear__List*", "mcp__*", "mcp__claude_ai_*"]
         self.write_allow(settings()["permissions"]["allow"] + extra)
         self.assertEqual(self.connector_lines(), {allow_has(rule) for rule in extra})
 
@@ -2674,7 +2686,7 @@ class CheckRepoTests(unittest.TestCase):
             fetch + "(x)",
             fetch + "()",
             "mcp__plugin_Notion_notion__notion-fetch",
-            "mcp__plugin_linear_linear__get_issue",
+            "mcp__plugin_linear_linear__RetrieveEntities",
             "mcp__plugin_Notion_notion",
         ]
         self.write_allow(settings()["permissions"]["allow"] + extra)
@@ -2703,31 +2715,26 @@ class CheckRepoTests(unittest.TestCase):
 
     def test_hook_read_list_added_alone_fails(self):
         # 確認・拒否の表にない名前を使う（両方にある名前は test_hook_read_name_in_other_list_fails）。
-        self.write_hook_replacing('"search_documentation", "whoami",', '"search_documentation", "whoami", "new_read",')
-        self.assertEqual(self.connector_lines(), {allow_lacks("mcp__claude_ai_Linear__new_read", "LINEAR_READ")})
+        self.write_hook_adding("LINEAR_READ", "NewRead")
+        self.assertEqual(self.connector_lines(), {allow_lacks("mcp__claude_ai_Linear__NewRead", "LINEAR_READ")})
 
     def test_hook_read_list_removed_alone_fails(self):
-        self.write_hook_replacing('"notion-search", "notion-fetch", ', '"notion-search", ')
+        self.write_hook_renaming("NOTION_READ", "notion-fetch", None)
         self.assertEqual(self.connector_lines(), {allow_has("mcp__claude_ai_Notion__notion-fetch")})
 
     def test_hook_read_list_swapped_alone_fails(self):
-        self.write_hook_replacing('"notion-fetch", "notion-list-pages"', '"notion-new-read", "notion-list-pages"')
+        self.write_hook_renaming("NOTION_READ", "notion-fetch", "notion-new-read")
         self.assertEqual(self.connector_lines(), {allow_lacks("mcp__claude_ai_Notion__notion-new-read", "NOTION_READ"),
                                                   allow_has("mcp__claude_ai_Notion__notion-fetch")})
 
     def test_hook_read_name_in_other_list_fails(self):
         # 読み取りの表と、同じ製品の確認・拒否の表の両方にある名前。フックは読み取りの表を先に引くので、確認の表に
         # 残っていても確認なしで通る。allow の照合より前に失敗し、lacks の行（allow に足せという案内）は出さない。
-        for before, after, name, read_key, other_key in (
-            ('"search_documentation", "whoami",', '"search_documentation", "whoami", "save_issue",', "save_issue",
-             "LINEAR_READ", "LINEAR_ASK"),
-            ('"search_documentation", "whoami",', '"search_documentation", "whoami", "merge_diff",', "merge_diff",
-             "LINEAR_READ", "LINEAR_DENY"),
-            ('"notion-search", ', '"notion-search", "notion-update-page", ', "notion-update-page", "NOTION_READ",
-             "NOTION_ASK"),
-        ):
+        for name, read_key, other_key in (("UpdateIssue", "LINEAR_READ", "LINEAR_ASK"),
+                                          ("MergePullRequest", "LINEAR_READ", "LINEAR_DENY"),
+                                          ("notion-update-page", "NOTION_READ", "NOTION_ASK")):
             with self.subTest(name=name):
-                self.write_hook_replacing(before, after)
+                self.write_hook_adding(read_key, name)
                 self.assertEqual(self.connector_lines(),
                                  {f"claude/hooks/guard-connector-mcp.sh: {json.dumps(name)} is in both {read_key} and "
                                   f"{other_key}; keep each name in one list (a name in {read_key} also goes into "
@@ -2765,7 +2772,7 @@ class CheckRepoTests(unittest.TestCase):
             ("allow null", lambda data: {**data, "permissions": {**data["permissions"], "allow": None}},
              "claude/settings.json: permissions.allow must be an array (it is null)"),
             ("allow string", lambda data: {**data, "permissions": {**data["permissions"],
-                                                                  "allow": "mcp__claude_ai_Linear__get_issue"}},
+                                                                  "allow": "mcp__claude_ai_Linear__RetrieveEntities"}},
              "claude/settings.json: permissions.allow must be an array (it is a string)"),
             ("allow object", lambda data: {**data, "permissions": {**data["permissions"],
                                                                   "allow": dict.fromkeys(CONNECTOR_READS, True)}},
@@ -2783,7 +2790,7 @@ class CheckRepoTests(unittest.TestCase):
                              {f"claude/settings.json: permissions.allow[{index}] must be a string (it is a number)"})
 
     def test_connector_allow_missing_or_empty_fails(self):
-        # キーがなければ空とみなし、66 個が足りないと失敗する（型の誤りにはしない）。
+        # キーがなければ空とみなし、69 個が足りないと失敗する（型の誤りにはしない）。
         expected = {allow_lacks(rule, key) for rule, key in CONNECTOR_READS.items()}
         with self.subTest(name="missing"):
             data = settings()
@@ -2797,17 +2804,12 @@ class CheckRepoTests(unittest.TestCase):
     def test_hook_read_list_bad_name_fails(self):
         # 表と allow を一緒に変えても、表の名前が単一のツール名の形でなければ失敗する（記号入りの名前は、allow の
         # 書き方として広く効く）。読み取り以外の表（allow に置かない名前）も同じ形を求める。
-        for key, before, name in (("NOTION_READ", '"notion-search", ', "notion-*"),
-                                  ("LINEAR_READ", '"whoami",', "get issue"),
-                                  ("LINEAR_READ", '"whoami",', "1GetIssue"),
-                                  ("LINEAR_READ", '"whoami",', "_GetIssue"),
-                                  ("LINEAR_READ", '"whoami",', chr(0xFF27) + "et"),
-                                  ("LINEAR_READ", '"whoami",', "Retrieve__Entities"),
-                                  ("LINEAR_READ", '"whoami",', "RetrieveEntities_"),
-                                  ("LINEAR_READ", '"whoami",', ""),
-                                  ("LINEAR_ASK", '"save_comment",', "Bad*")):
+        for key, name in (("NOTION_READ", "notion-*"), ("LINEAR_READ", "get issue"), ("LINEAR_READ", "1GetIssue"),
+                          ("LINEAR_READ", "_GetIssue"), ("LINEAR_READ", chr(0xFF27) + "et"),
+                          ("LINEAR_READ", "Retrieve__Entities"), ("LINEAR_READ", "RetrieveEntities_"),
+                          ("LINEAR_READ", ""), ("LINEAR_ASK", "Bad*")):
             with self.subTest(name=name):
-                self.write_hook_replacing(before, before + f" {json.dumps(name)},")
+                self.write_hook_adding(key, name)
                 extra = [CONNECTOR_READ_PREFIXES[key] + name] if key in CONNECTOR_READ_PREFIXES else []
                 self.write_allow(settings()["permissions"]["allow"] + extra)
                 self.assertEqual(self.connector_lines(),
@@ -2825,10 +2827,12 @@ class CheckRepoTests(unittest.TestCase):
         # フックは、拒否の名前を、大文字・小文字と - と _ の違いを無視し、製品をまたいで照らす。読み取りか確認の表に
         # 同じ名前とみなすものがあると、そのツールは表の区分に反してブロックされる。
         hook = "claude/hooks/guard-connector-mcp.sh"
-        with self.subTest(name="same name in the ask and deny lists"):
-            self.write_hook_adding("LINEAR_ASK", "merge_diff")
-            self.assertEqual(self.connector_lines(),
-                             {f'{hook}: "merge_diff" is in both LINEAR_ASK and LINEAR_DENY; keep each name in one list'})
+        for ask, deny, name in (("LINEAR_ASK", "LINEAR_DENY", "merge_diff"),
+                                ("NOTION_ASK", "NOTION_DENY", "notion-spawn-session")):
+            with self.subTest(name="same name in the ask and deny lists", ask=ask):
+                self.write_hook_adding(ask, name)
+                self.assertEqual(self.connector_lines(),
+                                 {f'{hook}: "{name}" is in both {ask} and {deny}; keep each name in one list'})
         for key, name, deny_key, denied in (("LINEAR_READ", "MergeDiff", "LINEAR_DENY", "merge_diff"),
                                             ("LINEAR_ASK", "merge-diff", "LINEAR_DENY", "merge_diff"),
                                             ("NOTION_ASK", "merge_diff", "LINEAR_DENY", "merge_diff"),
@@ -2850,8 +2854,8 @@ class CheckRepoTests(unittest.TestCase):
     def test_connector_allow_fix_from_message_passes(self):
         # 失敗の文だけで直せる: lacks の規則を足し、has の規則を消す（元の入力は使わない）。
         data = settings()
-        data["permissions"]["allow"].remove("mcp__claude_ai_Linear__get_issue")
-        data["permissions"]["allow"].append("mcp__claude_ai_Linear__save_issue")
+        data["permissions"]["allow"].remove("mcp__claude_ai_Linear__RetrieveEntities")
+        data["permissions"]["allow"].append("mcp__claude_ai_Linear__UpdateIssue")
         self.write_settings(data)
         lines = self.connector_lines()
         fixes = [re.fullmatch(r'claude/settings\.json: permissions\.allow (lacks|has) ("(?:[^"\\]|\\.)*")[,;] .*', line)
@@ -2961,7 +2965,7 @@ class CheckRepoTests(unittest.TestCase):
         prefixes = load_check_repo().CONNECTOR_PREFIXES + (
             "mcp__docs__", "mcp__linear__", "mcp__LINEAR-server__", "mcp__NOTION__")
         names = [*CONNECTOR_MATCHER_HITS, *CONNECTOR_MATCHER_MISSES,
-                 *(prefix + tool for prefix in prefixes for tool in ("get_issue", "notion-search", "x")),
+                 *(prefix + tool for prefix in prefixes for tool in ("RetrieveEntities", "notion-search", "x")),
                  "mcp__docs__notion__write", "mcp__docs__xlinear__y", "mcp__notion", "mcp__x__notion",
                  "mcp____notion__", "mcp__linearnotion__", "xmcp__linear__y"]
         for name in names:

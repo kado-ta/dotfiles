@@ -357,7 +357,7 @@ BASH_GUARD_COMMANDS = ("~/.claude/hooks/validate-command.sh", "~/.claude/hooks/p
 BASH_GUARD_MIN_TIMEOUT = 10
 # Linear と Notion の MCP（claude.ai のコネクタ、ツール名 mcp__claude_ai_Linear__*・mcp__claude_ai_Notion__*）。
 # hooks/guard-connector-mcp.sh が、コネクタごとの表（フックの LINEAR_READ などの 6 つの定数）に従って、読み取りの
-# 名前（Linear 39 個・Notion 27 個）だけを何も返さずに通常の判定に渡し、拒否の 5 つを止め、それ以外を人間の確認に回す。
+# 名前（Linear 43 個・Notion 26 個）だけを何も返さずに通常の判定に渡し、拒否の 13 個を止め、それ以外を人間の確認に回す。
 # - 読み取りの名前は、permissions.allow にもコネクタの完全な名前で置き（KAD-188）、default モードでも確認なしで動かす。
 #   サーバー全体の allow にしないのは、フックが外れたときに書き込みまで確認なしで動かないため。allow の各項目は、
 #   読み取りの表に CONNECTOR_READ_PREFIXES を付けたもの（集合として完全一致）か、組み込みのツールの規則の形
@@ -374,8 +374,11 @@ BASH_GUARD_MIN_TIMEOUT = 10
 #   もう一方のコネクタをフックの外に出すので認めない。キーワードの前に貪欲な .* を置くと、キーワードを並べた長い名前で
 #   後戻りが入力の長さの 2 乗になるので、mcp__ の後の最初のキーワードの位置で決まる形にする。2 つのキーワードはどちらも
 #   6 文字なので、前の式（^mcp__.*(…).*__）と同じ名前に当たる。
-# - 拒否の 5 つは permissions.deny にも置く（ツールが一覧から消える）。Linear の 3 つ（merge_diff・submit_diff_review・
-#   update_diff）は、PR のマージ・承認・編集ができる。Notion の 2 つ（notion-spawn-session・
+# - 拒否の 13 個は permissions.deny にも置く（ツールが一覧から消える）。Linear の PR の 7 個（MergePullRequest・
+#   EnablePullRequestAutoMerge・SubmitPullRequestReview・UpdatePullRequest と、2026-12-22 より前の名前の merge_diff・
+#   submit_diff_review・update_diff）は、PR のマージ・承認・編集ができる。Linear の自動化の 4 個（CreateAutomation・
+#   EditAutomation・UpdateAutomation・RunAutomation）は、このフックの確認を通さずに書き込むエージェントを動かせる。
+#   古い 3 個は、名前が戻ったときと、ほかのサーバーの同じ名前のために残す（KAD-190）。Notion の 2 つ（notion-spawn-session・
 #   notion-send-message-to-session）は、Notion の AI のエージェントのセッションを始めて、このフックの確認を通さずに
 #   書き込ませられる。フックの LINEAR_DENY・NOTION_DENY と同じ名前であることも照らす（フックだけに足した拒否を
 #   permissions.deny から漏らさない）。
@@ -398,14 +401,18 @@ BASH_GUARD_MIN_TIMEOUT = 10
 #   <名前> で登録するので、ファイル名も見る。ほかのプロジェクトの .mcp.json と ~/.claude.json の登録は見ない。
 # - claude/settings.json は、重複したキーを拒む読み方でも読む。JSON の重複キーは後の値が勝つので、前の値が見えない
 #   まま、後の値だけが検査を通りうる（ほかの検査の load_settings は変えない）。
-# 経緯は docs/work/20261202_KAD-25_linear-mcp-guard/ と docs/work/20261208_KAD-20_notion-mcp/。
+# 経緯は docs/work/20261202_KAD-25_linear-mcp-guard/・docs/work/20261208_KAD-20_notion-mcp/ と、
+# docs/work/20261222_KAD-190_connector-tool-names/。
 CONNECTOR_HOOK = "hooks/guard-connector-mcp.sh"
 CONNECTOR_MATCHER = ("^mcp__(?:(?![Ll][Ii][Nn][Ee][Aa][Rr]|[Nn][Oo][Tt][Ii][Oo][Nn]).)*"
                      "([Ll][Ii][Nn][Ee][Aa][Rr]|[Nn][Oo][Tt][Ii][Oo][Nn]).*__")
 CONNECTOR_COMMAND = "/bin/bash ~/.claude/hooks/guard-connector-mcp.sh"
 CONNECTOR_MIN_TIMEOUT = 5
 CONNECTOR_DENY = (
-    tuple(f"mcp__claude_ai_Linear__{tool}" for tool in ("merge_diff", "submit_diff_review", "update_diff"))
+    tuple(f"mcp__claude_ai_Linear__{tool}" for tool in (
+        "merge_diff", "submit_diff_review", "update_diff", "MergePullRequest", "EnablePullRequestAutoMerge",
+        "SubmitPullRequestReview", "UpdatePullRequest", "CreateAutomation", "EditAutomation", "UpdateAutomation",
+        "RunAutomation"))
     + tuple(f"mcp__claude_ai_Notion__{tool}" for tool in ("notion-spawn-session", "notion-send-message-to-session")))
 CONNECTOR_PREFIXES = ("mcp__claude_ai_Linear__", "mcp__plugin_linear_linear__", "mcp__claude_ai_Notion__",
                       "mcp__plugin_Notion_notion__", "mcp__plugin_notion_notion__")
