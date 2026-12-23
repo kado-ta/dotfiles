@@ -860,6 +860,28 @@ class CheckLocalTest(unittest.TestCase):
                 results = self.modes([(f, "file")], ls_path=self.fake_ls(output, code))
                 self.assertEqual([r.status for r in results], ["UNKNOWN"])
 
+    def test_modes_prefix(self):
+        d, _ = self.claude_git_tree()
+        for kwargs, label in (({"prefix": "managed-settings"}, "managed-settings"), ({}, "claude-git")):
+            with self.subTest(label=label):
+                results = cl.check_claude_git_modes([(str(d), "dir")], owner_uid=os.getuid(), owner_gid=os.getgid(),
+                                                    ls_path=self.fake_ls(), **kwargs)
+                self.assertEqual(results, [cl.Result("OK", f"{label} mode {d}", "")])
+
+    def test_managed_settings_paths(self):
+        # /Library からの途中のディレクトリも、root だけが書けることを確認する。
+        modes = mock.Mock(return_value=[cl.Result("OK", "x", "")])
+        with mock.patch.object(cl, "check_claude_git_modes", modes):
+            self.assertEqual(cl.check_managed_settings(), [cl.Result("OK", "x", "")])
+        modes.assert_called_once_with(
+            [("/Library", "dir"), ("/Library/Application Support", "dir"),
+             ("/Library/Application Support/ClaudeCode", "dir"),
+             ("/Library/Application Support/ClaudeCode/managed-settings.json", "file")], prefix="managed-settings")
+
+    def test_managed_settings_is_a_copy(self):
+        self.assertIn(("claude/bin/cc-managed-settings.json",
+                       "/Library/Application Support/ClaudeCode/managed-settings.json"), cl.COPIES)
+
     def test_claude_git_stage_runs_when_verified(self):
         copies = [cl.Result("OK", "copy a", ""), cl.Result("OK", "copy b", "")]
         modes = [cl.Result("OK", "claude-git mode a", ""), cl.Result("OK", "claude-git mode b", "")]
@@ -1118,17 +1140,18 @@ class CheckLocalTest(unittest.TestCase):
 
     # main
 
-    def run_main(self, *args):
+    def run_main(self, *args, managed=()):
         out = io.StringIO()
         path = self.tmp / "path"
         path.mkdir(exist_ok=True)
-        # claude-git の段は手元の /usr/local を見るので、ここでは動かさない。段のつなぎ方は
-        # test_main_runs_the_claude_git_check で確認する。
+        # claude-git の段は手元の /usr/local を、managed-settings の段は手元の /Library を見るので、ここでは動かさない。
+        # 段のつなぎ方は test_main_runs_the_claude_git_check と test_main_runs_the_managed_settings_check で確認する。
         with mock.patch.dict(os.environ, {"PATH": str(path), "HOME": str(self.home)}), \
                 mock.patch.object(cl, "GHOSTTY_PATHS", (str(self.tools / "ghostty"),)), \
                 mock.patch.object(cl, "HERDR_PATHS", (str(self.tools / "herdr"),)), \
                 mock.patch.object(cl, "COPIES", (("codex/rules/dotfiles.rules", "~/.codex/rules/dotfiles.rules"),)), \
                 mock.patch.object(cl, "check_claude_git", return_value=[]), \
+                mock.patch.object(cl, "check_managed_settings", return_value=list(managed)), \
                 redirect_stdout(out):
             code = cl.main(["check-local.py", *args])
         return code, out.getvalue().splitlines()
@@ -1161,6 +1184,7 @@ class CheckLocalTest(unittest.TestCase):
                         mock.patch.object(cl, "CLAUDE_GIT_CONFIG", config), \
                         mock.patch.object(cl, "check_claude_git_modes", modes), \
                         mock.patch.object(cl, "check_claude_git_run", run), \
+                        mock.patch.object(cl, "check_managed_settings", return_value=[]), \
                         redirect_stdout(out):
                     code = cl.main(["check-local.py", str(self.root)])
                 lines = out.getvalue().splitlines()
@@ -1178,6 +1202,24 @@ class CheckLocalTest(unittest.TestCase):
                                                   "OK claude-git mode x", "UNKNOWN claude-git run: not run because"
                                                   " the installed files are not verified"])
                     self.assertEqual(code, 2)
+
+    def test_main_runs_the_managed_settings_check(self):
+        self.write_configs()
+        self.fake_tool("ghostty")
+        self.fake_tool("herdr")
+        self.write("codex/rules/dotfiles.rules", "rule\n")
+        installed = self.tmp / "installed.rules"
+        installed.write_text("rule\n", encoding="utf-8")
+        copies = [("codex/rules/dotfiles.rules", installed)]
+        for status, code in (("OK", 0), ("DIFF", 1)):
+            with self.subTest(status=status):
+                result = cl.Result(status, "managed-settings mode x", "")
+                # 偽の HOME に .codex を作ると sandbox の中で失敗するので、コピーの宛先を差し替える。
+                with mock.patch.object(cl, "installed_copies", return_value=copies):
+                    actual, lines = self.run_main(str(self.root), managed=[result])
+                self.assertEqual(lines, ["OK ghostty +validate-config", "OK herdr config check",
+                                         f"OK copy {installed}", f"{status} managed-settings mode x"])
+                self.assertEqual(actual, code)
 
     def test_main_prints_one_line_per_result_and_returns_the_exit_code(self):
         self.write_configs()
