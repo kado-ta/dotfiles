@@ -10,7 +10,7 @@ usage: ~/.claude/projects の記録を読む。dotfiles の PR は prs.json で�
 rework: 今のリポジトリの <ref>（既定は origin/main）の履歴で、変えた行の半分以上が直前 14 日以内の行である fix の PR を数える。
   文書だけの変更は除く。
 
-会話の中身・ブランチ名・リポジトリ名は出さない。金額は、公開のリポジトリに書かない（KAD-298 の D15）。
+会話の中身・ブランチ名・リポジトリ名は出さない。スキルとツールの名前は出るので、業務のリポジトリのものは公開しない。金額は、公開のリポジトリに書かない（KAD-298 の D15）。
 """
 import collections
 import glob
@@ -85,7 +85,8 @@ def scan(path, sub, since, until, emit):
                               created.get("ephemeral_1h_input_tokens") or 0, usage.get("cache_read_input_tokens") or 0,
                               usage.get("output_tokens") or 0]
                     if in_period:
-                        emit(["request", message["id"], *base, message.get("model"), d.get("effort"), tokens, first and not sub])
+                        emit(["request", message["id"], *base, message.get("model"), d.get("effort"), tokens, first and not sub,
+                              d.get("attributionSkill") or "(none)"])
                     first = False
                 if not in_period or sub:
                     continue
@@ -153,7 +154,7 @@ def collect(since, until):
             rows[key] = row
         elif row[0] == "request":
             best = max(old, row, key=lambda r: r[9][4])
-            rows[key] = best[:10] + [old[10] or row[10]]
+            rows[key] = best[:10] + [old[10] or row[10]] + best[11:]
     return sorted(rows.values(), key=lambda r: r[2]), problems
 
 
@@ -199,7 +200,7 @@ def usage_report(since, until, prs_path):
     rows, problems = collect(since, until)
     units = assign_units(rows)
     per_unit = collections.defaultdict(collections.Counter)
-    usd, share = collections.Counter(), collections.Counter()
+    usd, share, skills = collections.Counter(), collections.Counter(), collections.Counter()
     reasons, unpriced, starts = collections.Counter(), collections.Counter(), []
     for row, unit in zip(rows, units):
         kind = row[0]
@@ -208,7 +209,7 @@ def usage_report(since, until, prs_path):
             if kind == "permission":
                 reasons[row[7]] += 1
             continue
-        model, effort, tokens, first = row[7:11]
+        model, effort, tokens, first, skill = row[7:12]
         if first:
             starts.append(sum(tokens[:4]))
         cost = price(model, tokens)
@@ -219,6 +220,7 @@ def usage_report(since, until, prs_path):
         usd["subagent"] += cost if row[6] else 0
         usd["over_200k"] += cost if sum(tokens[:4]) > 200000 else 0
         share[f"{model} {effort}"] += cost
+        skills[skill] += cost
         per_unit[unit]["usd"] += cost
     total = usd["total"]
 
@@ -237,6 +239,7 @@ def usage_report(since, until, prs_path):
         "period": [since, until], "requests": sum(r[0] == "request" for r in rows), "usd_total": round(total, 2),
         "subagent_share": portion(usd["subagent"]), "over_200k_share": portion(usd["over_200k"]),
         "model_effort_share": {k: portion(v) for k, v in share.most_common()},
+        "skill_share": {k: portion(v) for k, v in skills.most_common(20)},
         "session_start_tokens": {"n": len(starts), "median": statistics.median(starts) if starts else None},
         "dotfiles": {**group(known), "prs_without_records": len(merged) - len(known)},
         "other": group([u for u, c in per_unit.items() if u and not u[0] and c["pr_create"]]),

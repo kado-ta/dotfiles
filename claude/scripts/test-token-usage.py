@@ -71,6 +71,10 @@ class TokenUsageTest(unittest.TestCase):
         self.write([self.req("a", "claude-haiku-5-5", inp=100000), self.req("b", "claude-haiku-5-5", inp=100001)])
         self.assertAlmostEqual(self.usage()["usd_total"], round(0.01 + 0.0500005, 2))
 
+    def test_skill_share(self):
+        self.write([self.req("a", out=30000, attributionSkill="review"), self.req("b", out=10000)])
+        self.assertEqual(self.usage()["skill_share"], {"review": 0.75, "(none)": 0.25})
+
     def test_unknown_model_is_reported_not_priced(self):
         self.write([self.req(model="claude-new-9", out=1000000)])
         d = self.usage()
