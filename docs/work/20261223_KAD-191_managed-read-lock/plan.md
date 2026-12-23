@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-23
 ---
 
@@ -355,19 +355,19 @@ Task 0 が終わり、両方の Mac で仮設置が効いていることを push
 
 ### Task 4: レビューと PR
 
-- [ ] **Step 1:** Claude は、Codex のレビューを人間に提案し、人間が承諾すれば `/review --deep` と並行して動かす。その後、`/security-review` を行う。
-- [ ] **Step 2:** Claude は、指摘の採否と理由を人間に示す。採用した指摘を直し、Task 3 の Step 4 をやり直し、test-report.md に記録する。
-- [ ] **Step 3:** Claude は、Task 0 のすべての Step が終わっていることを確認する。人間は、両方の Mac で、managed settings のファイルが残っていて、新しいセッションの `/status` に `Enterprise managed settings (file)` が出ることを確認する。どちらかが欠ければ、Claude は push のレビューを開かない。
-- [ ] **Step 4:** Claude は、Crit で push のレビューを開き、承認の後に `cc-safe-push` と `cc-safe-pr` を実行し、`gh pr checks` で CI のチェックがすべて成功したことを確認する。マージは人間が行う。
+- [x] **Step 1:** Claude は、Codex のレビューを人間に提案し、人間が承諾すれば `/review --deep` と並行して動かす。その後、`/security-review` を行う。
+- [x] **Step 2:** Claude は、指摘の採否と理由を人間に示す。採用した指摘を直し、Task 3 の Step 4 をやり直し、test-report.md に記録する。
+- [x] **Step 3:** Claude は、Task 0 のすべての Step が終わっていることを確認する。人間は、両方の Mac で、managed settings のファイルが残っていて、新しいセッションの `/status` に `Enterprise managed settings (file)` が出ることを確認する。どちらかが欠ければ、Claude は push のレビューを開かない。
+- [x] **Step 4:** Claude は、Crit で push のレビューを開き、承認の後に `cc-safe-push` と `cc-safe-pr` を実行し、`gh pr checks` で CI のチェックがすべて成功したことを確認する。マージは人間が行う。
 
 ### Task 5: マージの後
 
-- [ ] **Step 1:** 人間は、2 台の Mac で、main を pull し、claude/README.md の手順で正規のファイルをインストールする。仮設置のファイルは、グループと空白が正規のファイルと違うので、上書きする。
-- [ ] **Step 2:** 人間は、`mise run local:check` に次の 5 行が 1 回ずつ出て、すべて `OK` であることを確認する。4 行は、`/Library`・`/Library/Application Support`・`ClaudeCode`・managed settings のファイルの `managed-settings mode` の行で、残りの 1 行は、managed settings のファイルの `copy` の行である。終了コードは、ほかの項目の違いでも 0 以外になるので、条件にしない。
-- [ ] **Step 3:** 人間は、すべてのセッションを閉じ、新しいセッションの `/status` に `Enterprise managed settings (file)` が出ることを確認する。実測用のプロジェクトで、対象の 4 か所が読めず、対照のファイルが読めることも、もう一度確認する。片方の Mac だけが失敗したときは、その Mac の原因を直し、両方がそろうまで Step 4 に進まない。
-- [ ] **Step 4:** Claude は、結果の詳細を KAD-191 に、要点を test-report.md に書き、CVSS を付け直し、`docs/runbooks/cvss-scoring.md` に従ってタイトルを直す。
+- [x] **Step 1:** 人間は、2 台の Mac で、main を pull し、claude/README.md の手順で正規のファイルをインストールする。仮設置のファイルは、グループと空白が正規のファイルと違うので、上書きする。
+- [x] **Step 2:** 人間は、`mise run local:check` に次の 5 行が 1 回ずつ出て、すべて `OK` であることを確認する。4 行は、`/Library`・`/Library/Application Support`・`ClaudeCode`・managed settings のファイルの `managed-settings mode` の行で、残りの 1 行は、managed settings のファイルの `copy` の行である。終了コードは、ほかの項目の違いでも 0 以外になるので、条件にしない。
+- [x] **Step 3:** 人間は、すべてのセッションを閉じ、新しいセッションの `/status` に `Enterprise managed settings (file)` が出ることを確認する。実測用のプロジェクトで、対象の 4 か所が読めず、対照のファイルが読めることも、もう一度確認する。片方の Mac だけが失敗したときは、その Mac の原因を直し、両方がそろうまで Step 4 に進まない。
+- [x] **Step 4:** Claude は、結果の詳細を KAD-191 に、要点を test-report.md に書き、CVSS を付け直し、`docs/runbooks/cvss-scoring.md` に従ってタイトルを直す。
 - [ ] **Step 5:** 人間は、実測用のプロジェクトとダミーのファイルを削除する。
-- [ ] **Step 6:** Claude は、クローズアウトの PR で、この plan の `status` を `done` にする。
+- [x] **Step 6:** Claude は、クローズアウトの PR で、この plan の `status` を `done` にする。
 
 ---
 
