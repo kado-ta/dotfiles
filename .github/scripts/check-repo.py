@@ -84,7 +84,7 @@ WRAPPER_RULE_PREFIX = "Bash(/usr/local/libexec/claude-"
 # codex-handoff のスクリプト（sandbox の中で動く）。allow の規則は auto モードの分類器を通さないので、決まった引数の形の
 # 完全一致だけにする（パスや引数を自由に渡せる形にしない）。allow の形は直接実行するので、実行権限も要る。
 CODEX_HANDOFF = "~/.claude/skills/codex-handoff/scripts/codex-handoff"
-CODEX_HANDOFF_ARGS = ("prepare review", "prepare full", "prepare challenge", "wait", "result")
+CODEX_HANDOFF_ARGS = ("prepare review", "prepare full", "prepare challenge", "wait", "wait-start", "result")
 CODEX_HANDOFF_SCRIPT = "claude/skills/codex-handoff/scripts/codex-handoff"
 # 普通のコマンド名（git・gh など）。* を含む Bash の allow ルールは、この形の語と空白で始まるものだけを通す。
 PLAIN_COMMAND = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")

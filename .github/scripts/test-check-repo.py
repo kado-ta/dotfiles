@@ -34,7 +34,7 @@ WRAPPER_COMMANDS = [
 SUDO_DENY = "Bash(sudo *)"
 CODEX_HANDOFF = "~/.claude/skills/codex-handoff/scripts/codex-handoff"
 CODEX_HANDOFF_RULES = [f"Bash({CODEX_HANDOFF} {args})"
-                       for args in ("prepare review", "prepare full", "prepare challenge", "wait", "result")]
+                       for args in ("prepare review", "prepare full", "prepare challenge", "wait", "wait-start", "result")]
 CODEX_HANDOFF_SCRIPT = "claude/skills/codex-handoff/scripts/codex-handoff"
 CODEX_HANDOFF_MARKERS = "~/Library/Caches/codex-handoff"
 CODEX_HANDOFF_EDIT_DENY = f"Edit({CODEX_HANDOFF_MARKERS}/**)"
@@ -1128,10 +1128,12 @@ class CheckRepoTests(unittest.TestCase):
         self.assertIn("PASS codex-handoff", out)
 
     def test_codex_handoff_missing_rule_fails(self):
-        data = settings()
-        data["permissions"]["allow"].remove(f"Bash({CODEX_HANDOFF} wait)")
-        self.write_settings(data)
-        self.assert_fails("FAIL codex-handoff")
+        for args in ("wait", "wait-start"):
+            with self.subTest(args=args):
+                data = settings()
+                data["permissions"]["allow"].remove(f"Bash({CODEX_HANDOFF} {args})")
+                self.write_settings(data)
+                self.assert_fails("FAIL codex-handoff")
 
     def test_codex_handoff_wildcard_rule_fails(self):
         # パスや引数を自由に渡せる形にさせない。
@@ -1247,7 +1249,7 @@ class CheckRepoTests(unittest.TestCase):
         # deny・ask は allow より先に評価されるので、当たると待ち受けが確認や拒否で止まる。
         # 末尾が 1 つの " *" だけの規則は、引数のない形にも当たる（Claude Code の仕様。厳しい側に倒す）。
         for key, rule in (("deny", f"Bash({CODEX_HANDOFF} wait)"), ("ask", "Bash(~/*)"),
-                          ("deny", f"Bash({CODEX_HANDOFF} wait *)")):
+                          ("deny", f"Bash({CODEX_HANDOFF} wait *)"), ("deny", f"Bash({CODEX_HANDOFF} wait-start)")):
             with self.subTest(key=key, rule=rule):
                 data = settings()
                 data["permissions"][key].append(rule)
@@ -1265,7 +1267,7 @@ class CheckRepoTests(unittest.TestCase):
                     self.assert_fails("FAIL codex-handoff", f"permissions.{key} rules ['{rule}'] match")
 
     def test_codex_handoff_tool_name_globs_fail(self):
-        # ツール名の glob の deny ルールと ask ルールも、決まった 5 つの allow ルールより先に評価される（KAD-143 の D6）。
+        # ツール名の glob の deny ルールと ask ルールも、決まった 6 つの allow ルールより先に評価される（KAD-143 の D6）。
         for key in ("deny", "ask"):
             for rule in ("*", "B*", "*sh", "B*h", "Bash*", "B*(x)"):
                 with self.subTest(key=key, rule=rule):

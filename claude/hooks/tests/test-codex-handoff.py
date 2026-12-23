@@ -447,6 +447,28 @@ class Base(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
 
+    def run_with_fake_clock(self, function, mode="review", events=None):
+        """偽の時計で function（cmd_wait か cmd_wait_start）を動かし、(終了コード, 出力の行, 終わったときの経過秒) を返す。
+        偽の sleep は時計を進め、進めた後の経過秒が events のキーにあれば、その関数を呼ぶ。"""
+        self.write_state("2026-12-22T09:00:00.000Z", mode=mode)
+        module = self.load_module()
+        ctx = {"top": self.top, "branch": BRANCH, "state_dir": self.state_dir, "marker_root": self.marker_root}
+        clock = {"t": 0}
+        events = events or {}
+
+        def fake_sleep(seconds):
+            clock["t"] += seconds
+            if clock["t"] > 7200:
+                raise AssertionError(f"{function} did not end within 7200 seconds of the fake clock")
+            if clock["t"] in events:
+                events[clock["t"]]()
+
+        out = io.StringIO()
+        with mock.patch.object(module, "awake_ns", lambda: clock["t"] * 10**9), \
+                mock.patch.object(module.time, "sleep", fake_sleep), contextlib.redirect_stdout(out):
+            code = getattr(module, function)(ctx)
+        return code, out.getvalue().splitlines(), clock["t"]
+
     def result_path(self, name, nonce=NONCE):
         """結果のファイルのパス。目印と同じディレクトリで、review は review.txt、challenge は challenge.txt。"""
         return self.marker_root / nonce / f"{name}.txt"
@@ -2291,11 +2313,18 @@ class PrepareTest(Base):
             self.assertRegex(file, r"\A[A-Za-z0-9.]+\Z")
 
     def test_prepare_rejects_other_forms(self):
-        # 受け付けるのは prepare {review|full|challenge} [--over-limit]・wait・result だけ。
+        # 受け付けるのは prepare {review|full|challenge} [--over-limit]・wait・wait-start・result だけ。有効な state と目印を
+        # 置き、使い方の行も照合する（state がないと、誤って受け付けても 2 で終わり、区別できない）。
+        self.write_state("2026-12-23T09:00:00.000Z")
+        self.write_marker("review", "exit=0\n")
         for args in (["prepare"], ["prepare", "x"], ["prepare", "review", "extra"], ["prepare", "--over-limit"],
-                     ["prepare", "review", "--over-limit", "x"], ["wait", "now"], ["result", "x"], ["status"], []):
+                     ["prepare", "review", "--over-limit", "x"], ["wait", "now"], ["wait", "start"],
+                     ["wait-start", "now"], ["result", "x"], ["status"], []):
             with self.subTest(args=args):
-                self.assertEqual(self.run_script(*args).returncode, 2)
+                out = self.run_script(*args)
+                self.assertEqual(out.returncode, 2)
+                self.assertIn("usage: codex-handoff prepare {review|full|challenge} [--over-limit] | wait | wait-start | result",
+                              out.stderr)
 
     def test_prepare_requires_env(self):
         no_sid = {k: v for k, v in self.env.items() if k != "CLAUDE_CODE_SESSION_ID"}
@@ -3837,26 +3866,7 @@ class WaitStallTest(Base):
     STALLED = "stalled: the markers have not changed for 20 minutes of awake time"
 
     def run_wait(self, mode="review", events=None):
-        """偽の時計で cmd_wait を動かし、(終了コード, 出力の行, 終わったときの経過秒) を返す。偽の sleep は時計を進め、
-        進めた後の経過秒が events のキーにあれば、その関数を呼ぶ。"""
-        self.write_state("2026-12-22T09:00:00.000Z", mode=mode)
-        module = self.load_module()
-        ctx = {"top": self.top, "branch": BRANCH, "state_dir": self.state_dir, "marker_root": self.marker_root}
-        clock = {"t": 0}
-        events = events or {}
-
-        def fake_sleep(seconds):
-            clock["t"] += seconds
-            if clock["t"] > 7200:
-                raise AssertionError("wait did not end within 7200 seconds of the fake clock")
-            if clock["t"] in events:
-                events[clock["t"]]()
-
-        out = io.StringIO()
-        with mock.patch.object(module, "awake_ns", lambda: clock["t"] * 10**9), \
-                mock.patch.object(module.time, "sleep", fake_sleep), contextlib.redirect_stdout(out):
-            code = module.cmd_wait(ctx)
-        return code, out.getvalue().splitlines(), clock["t"]
+        return self.run_with_fake_clock("cmd_wait", mode=mode, events=events)
 
     def test_wait_stalls_after_twenty_awake_minutes(self):
         # 経過秒がちょうど 1200 で終わる（1198 では終わらない）ことで、20 分を含む境目も確認する。
@@ -3942,6 +3952,57 @@ class WaitStallTest(Base):
         code, lines, elapsed = self.run_wait()
         self.assertEqual((code, elapsed), (3, 1200))
         self.assertIn("marker directory: absent", lines)
+
+
+class WaitStartTest(Base):
+    """wait-start は、貼ったコマンドが目印のディレクトリを作った時点で終わる（KAD-296）。"""
+
+    STARTED = "started: the marker directory exists"
+
+    def test_wait_start_returns_when_the_marker_directory_appears(self):
+        # 20 分（1200 秒）を過ぎても終わらず、ディレクトリができた時点で終わる。
+        code, lines, elapsed = self.run_with_fake_clock("cmd_wait_start", mode="full", events={
+            3600: lambda: self.marker_path("review").parent.mkdir(parents=True)})
+        self.assertEqual((code, elapsed), (0, 3600))
+        self.assertEqual(lines, [f"nonce: {NONCE} (mode: full)", self.STARTED])
+
+    def test_wait_start_returns_at_once_when_codex_already_failed(self):
+        self.write_marker("review", "exit=1\n")
+        code, lines, elapsed = self.run_with_fake_clock("cmd_wait_start")
+        self.assertEqual((code, lines[-1], elapsed), (0, self.STARTED, 0))
+
+    def test_wait_start_ignores_other_directories(self):
+        # 別の nonce のディレクトリ、symlink、通常のファイルでは終わらない。
+        path = self.marker_path("review").parent
+        target = self.marker_root / "elsewhere"
+
+        def replace_with_directory():
+            path.unlink()
+            path.mkdir()
+
+        for make in (lambda: path.symlink_to(target), lambda: path.write_text("x", encoding="utf-8")):
+            shutil.rmtree(self.marker_root, ignore_errors=True)
+            target.mkdir(parents=True)
+            self.write_marker("review", "exit=0\n", nonce="fedcba9876543210")
+            make()
+            with self.subTest(symlink=path.is_symlink()):
+                code, _, elapsed = self.run_with_fake_clock("cmd_wait_start", events={600: replace_with_directory})
+                self.assertEqual((code, elapsed), (0, 600))
+
+    def test_wait_start_refuses_without_a_valid_state(self):
+        out = self.run_script("wait-start")
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("no prepared Codex run", out.stderr)
+        self.write_state("2026-12-23T09:00:00.000Z", branch="other")
+        out = self.run_script("wait-start")
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("no prepared Codex run", out.stderr)
+
+    def test_wait_start_runs_from_the_command_line(self):
+        self.write_state("2026-12-23T09:00:00.000Z")
+        self.marker_path("review").parent.mkdir(parents=True)
+        out = self.run_script("wait-start")
+        self.assertEqual((out.returncode, out.stdout), (0, f"nonce: {NONCE} (mode: review)\n{self.STARTED}\n"))
 
 
 if __name__ == "__main__":

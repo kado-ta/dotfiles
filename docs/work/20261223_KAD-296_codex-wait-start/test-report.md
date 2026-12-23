@@ -65,6 +65,24 @@ Claude は、指摘を plan と実装に照合し、`find` の指摘は手元で
 
 2026-12-23 に、人間が KAD-47 の PR 399 をマージし、このブランチに main の `00b6ca0` を取り込んだ。Claude は `c5299dd` からの差分を読んだ。スクリプト・テスト・設定・検査は変わっていない。SKILL.md には、人間が「Codex を停止した」と伝えたときの手順が増えていた。この手順に合わせて、Claude は plan の P3 に、停止したという返信と、目印のディレクトリを作れなかったという返信の扱いを追加した。人間は、この追加を、Crit を開き直さずにチャットで承認した。実行の方法は、人間が Native に決めた。
 
+<a name="task-1"></a>
+
+## Task 1 の結果
+
+2026-12-23 に、Claude が sandbox の中で実行した。
+
+- 実装の前: `WaitStartTest` の 5 件と、`PrepareTest` の `test_prepare_rejects_other_forms` が、`wait-start` がないという理由で失敗した。`test-check-repo.py` も、`test_codex_handoff_rules_pass` を含む、最小構成が通ることを前提にするテストが失敗した。
+- 実装の後: `test-codex-handoff.py` の 304 件が通った。
+- 改変したコピー: 改変していないコピーでは、3 つのテストが通った。Claude が次の改変を 1 つずつ加えると、対応するテストが失敗した。
+
+| 改変 | 失敗したテスト | 失敗の内容 |
+| --- | --- | --- |
+| 20 分で終わる | `test_wait_start_returns_when_the_marker_directory_appears` | 1200 秒で、3 で終わった |
+| 目印がそろうまで待つ | 同上 | 偽の時計の 7200 秒までに終わらなかった |
+| symlink をたどって調べる | `test_wait_start_ignores_other_directories` | symlink があるだけで、0 秒で終わった |
+| ディレクトリでなくても、あれば終わる | 同上 | symlink でも通常のファイルでも、0 秒で終わった |
+| `parse` が `wait-start` の余分な引数を無視する | `test_prepare_rejects_other_forms` | 2 ではなく 0 で終わった |
+
 <a name="counterexample-candidates"></a>
 
 ## 対例の候補
