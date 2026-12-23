@@ -78,6 +78,10 @@ jobs:
       - name: Tests for hook test change detection
         run: python3 -B .github/scripts/test-detect-hook-test-changes.py
 
+      # retry-runner.yaml のスクリプトを抜き出し、偽の gh で試す。GitHub とは通信しない。
+      - name: Tests for the runner retry workflow
+        run: python3 -B .github/scripts/test-retry-runner.py
+
       - name: Tests for the gitleaks install script
         run: python3 -B .github/scripts/test-install-gitleaks-bottle.py
 
@@ -149,8 +153,8 @@ jobs:
             echo "hook_tests=true" >> "$GITHUB_OUTPUT"
             exit 0
           }
-          # 再実行は人が頼む確認なので、判定せずに動かす。判定し直すと、前の試行で動いて失敗した hook-tests を
-          # 飛ばし、run を緑にしうる。main への push の run でも動かすので、マージした結果を macOS で確かめたいときは、
+          # 再実行（人間が頼むものと、retry-runner.yaml の自動のもの）は、判定せずに動かす。判定し直すと、前の試行で動いて
+          # 失敗した hook-tests を飛ばし、run を緑にしうる。main への push の run でも動かすので、マージした結果を macOS で確かめたいときは、
           # その run を Re-run all jobs する。
           if [ "${GITHUB_RUN_ATTEMPT:-1}" -gt 1 ]; then
             echo "hook_tests=true" >> "$GITHUB_OUTPUT"

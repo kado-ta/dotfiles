@@ -597,6 +597,14 @@ bash claude/hooks/tests/test-remind-textlint.sh
 
 PR では、GitHub Actions が macOS の `/bin/bash` と `/usr/bin/python3` で同じテストを実行する。ただし、`.github/workflows/ci.yaml` の `changes` ジョブが挙げるパスのファイルが変わったときと、その判定に失敗したときだけ動く。main への push では動かさない（費用のため）。マージした結果を確認したいときは、main の push の run を Re-run all jobs する（再実行は判定せずに動かす）。`Hook regression tests` のジョブだけを再実行すると、`changes` の前の結果を使うので飛ばされる見込み。積み重ねた PR の向き先が main に変わったら（下の PR のブランチを削除したときに、GitHub が自動で変える場合も含む）、新しいコミット（空のコミットでよい）を push し、新しい run で main と比べさせてからマージする。向き先の変更だけでは run は動かず、run の再実行は前のテスト用のマージコミットを使う見込み。PR の run を手で取り消すと、macOS のジョブが飛ばされて成功扱いになり、テストなしで必須のチェックがそろうことがあるので、取り消した PR は再実行してからマージする。
 
+CI の試行が、ランナーを取得できなかったジョブだけで失敗したとき、`.github/workflows/retry-runner.yaml`（以下、再実行ワークフロー）が、このリポジトリの PR の最新の run の失敗したジョブを自動で再実行する。上限は 3 回目の試行までである。2 回目の自動の再実行が動くかは未確認である。
+
+- 再実行ワークフローは、直前の試行にテストの失敗が混ざる run と、人間が取り消した run を再実行しない。
+- 自動で始まった試行を人間が取り消したときも、人間は、マージする前に再実行する。PR の向き先を変えたときは、自動の再実行で成功しても、新しいコミットを push してからマージする。
+- 人間は、再実行ワークフローの run を `gh run list -R kado-ta/dotfiles --workflow retry-runner.yaml` で探し、`gh run view <run の ID> -R kado-ta/dotfiles --log` で結果を確認する。再実行したときは `rerun:` の行が、条件を満たさず再実行しなかったときは `skip:` の行が出る。どちらの run も成功になるので、一覧だけでは区別できない。再実行ワークフローの失敗は、PR の画面には出ない見込みである。
+- ランナーを取得できないまま失敗が残ったら、人間が、時間を置いて `gh run rerun <run の ID> -R kado-ta/dotfiles --failed` を実行する。必須のチェックは迂回しない。
+- 自動の再実行を無効にするときは、人間が `gh workflow disable retry-runner.yaml -R kado-ta/dotfiles` を実行する。
+
 <a name="vault-note-check"></a>
 
 ### Vault のノートの点検
