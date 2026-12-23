@@ -2,7 +2,7 @@
 # Status line displaying two lines:
 #   cwd ⎇ branch
 #   [Claude] ctx% | 5h% | 7d% | cost | model | effort   [Codex] 5h% | 7d%
-# The [Claude] / [Codex] labels are in reverse video, so they do not rely on hue.
+# The [Claude] / [Codex] labels are bold (shown without the brackets), so they do not rely on hue.
 # Percent segments (ctx / 5h / 7d) use threshold colors;
 # cwd / branch / model / effort use fixed colors.
 # Branch is shown only when the current directory is inside a git repository.
@@ -19,7 +19,7 @@ YELLOW=$'\033[33m'
 RED=$'\033[31m'
 MAGENTA=$'\033[35m'
 BLUE=$'\033[34m'
-REVERSE=$'\033[7m'
+BOLD=$'\033[1m'
 RESET=$'\033[0m'
 
 IFS=$'\x1f' read -r DIR CTX FIVE_H FIVE_H_RESET WEEK WEEK_RESET COST MODEL EFFORT < <(
@@ -64,7 +64,7 @@ reset_suffix() {
 
 # Print "[label] part │ part │ ..." without a newline.
 print_group() {
-    local output="${REVERSE} $1 ${RESET} $2" part
+    local output="${BOLD}$1${RESET} $2" part
     for part in "${@:3}"; do
         output+=" │ $part"
     done
