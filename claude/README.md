@@ -154,7 +154,8 @@ Claude は、次の表を上の行から順に照合し、最初に該当した�
 `setup.sh` は、次を行う。
 
 - `settings.json` をリンクする前に、[claude-git](#claude-git) の 2 つのインストール先を確認する。どちらかが symlink でない通常のファイルでなければ、`setup.sh` は `Warning:` で始まる警告を出し、リンクを続ける。警告が出た場合、人間は、Claude Code のセッションを始める前に、claude-git の[インストール](#claude-git-install)の手順で 2 つのファイルをインストールする。`settings.json` の `env.GIT_CONFIG_SYSTEM` が、`/usr/local/etc/claude-git/gitconfig` を指すためである。新しい Mac では、2 つのファイルをまだインストールしていないので、警告が出る。人間は、ルートの [README.md](../README.md#setup-manual) の手動の作業の 7 でインストールする。
-- `settings.json`・`CLAUDE.md`・`rules/`・`themes/`・`hooks/`・`scripts/statusline.sh` を、`~/.claude/` にリンクする。`keybindings.json` も、`~/.claude/` にリンクする。`keybindings.json` の説明は、[キーバインド](#keybindings) にある。`~/.claude/hooks/` が実ディレクトリの場合、`setup.sh` は `~/.claude/hooks/` を削除してから、リンクに置き換える。
+- `settings.json`・`CLAUDE.md`・`rules/`・`themes/`・`hooks/`・`scripts/statusline.sh` を、`~/.claude/` にリンクする。`~/.claude/hooks/` が実ディレクトリの場合、`setup.sh` は `~/.claude/hooks/` を削除してから、リンクに置き換える。
+- `keybindings.json` を、`~/.claude/keybindings.json` にリンクする。`keybindings.json` の説明は、[キーバインド](#keybindings) にある。
 - `skills/*/` の個人スキルを、`~/.claude/skills/` にリンクする。リンクした個人スキルは、全プロジェクトで使える。
 - 公式のマーケットプレイスのプラグイン `superpowers`・`claude-code-setup`・`ruby-lsp` と、スキル集 [gstack](https://github.com/garrytan/gstack) をインストールする。インストール済みのものは、スキップする。
 - `mcp/*.json` の MCP サーバーを、`scripts/register-mcp.sh` で user スコープに登録する。登録済みのサーバーは、置き換える。ネットワークや npm が使えずに登録が失敗した場合、`setup.sh` は `Warning: MCP servers were not registered.` で始まる警告を出して先に進む。警告が出た場合、人間は、原因を直してから、通常のターミナルで `/bin/bash ~/dotfiles/claude/scripts/register-mcp.sh` を実行し、登録をやり直す。MCP サーバーの説明は、[MCP サーバー](#mcp) にある。
