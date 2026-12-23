@@ -184,6 +184,9 @@ REPLY_FIELDS = {"reply_to", "body"}
 # 1 行目は、crit の既定のテンプレート（integrations/prompts/on_finish_unresolved.md）と同じ。
 # 全コメントは、見出しの次の 1 行に JSON で出す。
 COMMENTS_HEADER = "ALL COMMENTS (JSON):"
+# Claude のコメントと、その返事について、出力に出す項目。
+SHOWN_FIELDS = ("id", "scope", "path", "start_line", "end_line", "body", "author", "resolved")
+SHOWN_REPLY_FIELDS = ("id", "body", "author")
 ALL_COMMENTS = f"{COMMENTS_HEADER}\n{{{{if .comments_json}}}}{{{{.comments_json}}}}{{{{else}}}}[]{{{{end}}}}\n"
 FINISH_PROMPT = (
     "inline:"
@@ -1860,6 +1863,32 @@ def says_approved(line: str) -> bool:
     return line.startswith(APPROVED_LINE)
 
 
+def without_file_text(lines: list[str]) -> list[str]:
+    """全コメントの JSON の行を、Claude のコメントに付いたファイルの中身を除いたものに書き換える。
+
+    crit は、コメントの行の中身をコメントに付ける。crit は、Claude の sandbox と Read ツールより広く読めるので、
+    Claude が選んだ行の中身は出さない。出すのは決まった項目だけにする。人間のコメントは、人間が選んだ行なので変えない。
+    """
+    result = []
+    for i, line in enumerate(lines):
+        if i > 0 and lines[i - 1].rstrip("\n") == COMMENTS_HEADER:
+            try:
+                listed = json.loads(line)
+                if not isinstance(listed, list):
+                    raise ValueError
+                listed = [item if item["author"] != AUTHOR else
+                          {**{key: item[key] for key in SHOWN_FIELDS if key in item},
+                           "replies": [{key: reply[key] for key in SHOWN_REPLY_FIELDS if key in reply}
+                                       for reply in item.get("replies") or []]}
+                          for item in listed]
+                line = json.dumps(listed, ensure_ascii=False) + "\n"
+                line.encode("utf-8")
+            except (ValueError, TypeError, KeyError, RecursionError):
+                line = "cc-crit could not read the list of comments, so it is not shown.\n"
+        result.append(line)
+    return result
+
+
 def check_verdict(lines: list[str], comments: list[dict[str, Any]]) -> None:
     """承認の出力の全コメントが解決済みで、依頼した事前コメントがすべてあることを確かめる。"""
     texts = [line.rstrip("\n") for line in lines]
@@ -1954,6 +1983,7 @@ def run_review(files: list[str], top: Path, home_real: Path, crit_home: Path, lo
         if free is None and not started and code != 0:
             # 承認されたレビューの daemon は止まる。止まっていないのは、まだ開いているレビュー。
             raise Failed("no free port is left for cc-crit; approve or close the open reviews and retry")
+        held = without_file_text(held)
         if any(map(says_approved, held)):
             check_verdict(held, comments)
         while held:
@@ -1971,7 +2001,7 @@ def run_review(files: list[str], top: Path, home_real: Path, crit_home: Path, lo
         # どちらでも、付いたコメントはレビューのファイルに残る。
         end_client(child, wait=False)
         # 失敗でも中断でも、まだ出していない行を出す。承認の後は、人間の返事がここにしか残らない。
-        sys.stdout.write("".join(failure_lines(held + output.close())))
+        sys.stdout.write("".join(failure_lines(without_file_text(held + output.close()))))
         sys.stdout.flush()
 
 

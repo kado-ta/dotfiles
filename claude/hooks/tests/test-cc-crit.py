@@ -1115,19 +1115,67 @@ class PreReviewCommentTests(RunBase):
             threads.append(output.thread)
 
         human = self.listed(body="人間の返事", author="someone")
-        self.finish_with(self.listed(), human)
+        self.finish_with(self.listed(anchor="SECRET"), human)
         with mock.patch.object(wrapper.ClientOutput, "__init__", record), \
                 mock.patch.object(wrapper, name, interrupted), self.assertRaises(SystemExit):
             self.review(comments=[comment()], **review)
         self.assertNotIn("approved: true", self.stdout)
         self.assertNotIn("The review was approved", self.stdout)
         self.assertEqual(self.stdout.count("人間の返事"), 1)
+        self.assertNotIn("SECRET", self.stdout)
 
     def test_interruption_after_the_approval_keeps_the_replies(self):
         self.assertInterrupted("check_verdict")
 
     def test_interruption_while_posting_keeps_the_replies(self):
         self.assertInterrupted("send_comments", hold=False)
+
+    def file_text(self, **changes):
+        """crit が付ける、コメントの行の中身などを持つ Claude のコメント。"""
+        return self.listed(id="c_1", start_line=1, end_line=1, anchor="SECRET", quote="SECRET", unknown="SECRET",
+                           replies=[{"id": "rp_1", "body": "人間の返事", "author": "someone", "unknown": "SECRET"}],
+                           **changes)
+
+    def test_file_text_of_claude_comments_is_not_shown(self):
+        # 人間が選んだ行の中身だけを返す。Claude が選んだ行の中身は返さない。
+        human = self.listed(id="c_2", author="someone", body="直して", anchor="人間が選んだ行")
+        for name, resolved, code in (("approved", True, 0), ("denied", False, 1)):
+            with self.subTest(name):
+                test = type(self)("setUp")
+                test.setUp()
+                try:
+                    test.finish_with(self.file_text(resolved=resolved), human)
+                    test.assertEqual(test.review(comments=[comment()]), code, test.stderr)
+                    test.assertNotIn("SECRET", test.stdout + test.stderr)
+                    lines = test.stdout.splitlines()
+                    shown = json.loads(lines[lines.index("ALL COMMENTS (JSON):") + 1])
+                    test.assertEqual(shown, [
+                        {"id": "c_1", "path": "docs/plan.md", "start_line": 1, "end_line": 1, "body": self.BODY,
+                         "author": "Claude Code", "resolved": resolved,
+                         "replies": [{"id": "rp_1", "body": "人間の返事", "author": "someone"}]}, human])
+                finally:
+                    test.doCleanups()
+
+    def test_file_text_is_not_shown_when_comments_are_left(self):
+        header = "ALL COMMENTS (JSON):\n"
+        left = json.dumps([self.file_text(resolved=False)], ensure_ascii=False) + "\n"
+        # 見出しの行が 2 つあっても、どちらの一覧も書き換える。
+        lines = wrapper.without_file_text(["approved: false\n", header, left, "text\n", header, left])
+        self.assertNotIn("SECRET", "".join(lines))
+        self.assertEqual([lines[i] for i in (0, 1, 3, 4)], ["approved: false\n", header, "text\n", header])
+        self.assertEqual(json.loads(lines[2])[0]["replies"][0]["body"], "人間の返事")
+        self.assertEqual(wrapper.without_file_text(lines), lines)
+
+    def test_unreadable_list_is_not_shown(self):
+        for listed in ("{}", '""', "null", '[{"anchor": "SECRET"', '{"anchor": "SECRET"}', '["SECRET"]', '"SECRET"',
+                       '[{"author": "Claude Code", "replies": "SECRET"}]',
+                       '[{"author": "Claude Code", "replies": ["SECRET"]}]', '["\\ud800SECRET"]',
+                       '[{"author": "someone", "body": "\\ud800SECRET"}]', "[" * 100000 + "SECRET"):
+            with self.subTest(listed=listed[:60]):
+                lines = wrapper.without_file_text(self.approval(listed))
+                self.assertNotIn("SECRET", "".join(lines))
+                with self.assertRaises(wrapper.Failed):
+                    wrapper.check_verdict(lines, [])
 
     def test_unreadable_output_is_not_a_normal_end(self):
         class Stream:
