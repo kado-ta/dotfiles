@@ -198,10 +198,12 @@ class RetryTest(unittest.TestCase):
     def test_reruns_an_unacquired_job(self):
         self.assert_reruns(Github())
 
-    def test_reruns_the_second_attempt(self):
-        g = Github()
-        g.attempt = 2
-        self.assert_reruns(g)
+    def test_reruns_later_attempts(self):
+        for attempt in (2, 9):
+            with self.subTest(attempt=attempt):
+                g = Github()
+                g.attempt = attempt
+                self.assert_reruns(g)
 
     def test_checks_every_unacquired_job(self):
         g = Github()
@@ -260,8 +262,8 @@ class RetryTest(unittest.TestCase):
                 g.run.update(change)
                 self.assert_skips(g, condition, "run")
 
-    def test_third_and_later_attempts(self):
-        for attempt in (3, 4):
+    def test_tenth_and_later_attempts(self):
+        for attempt in (10, 11):
             with self.subTest(attempt=attempt):
                 g = Github()
                 g.attempt = attempt
@@ -350,7 +352,7 @@ class RetryTest(unittest.TestCase):
         # ほかの値が正しくても、1 つの値の型が違えば再実行しない。jq では null が数より小さく、length が 0 になるので、
         # 型を確認しないと C4・C5・C7 を満たしたことになる。
         def run_attempt(g):
-            g.attempt = 3
+            g.attempt = 10
             g.overrides["run"] = {"out": json.dumps({**g.run, "run_attempt": None})}
 
         def steps(g):

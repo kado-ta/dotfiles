@@ -23,7 +23,7 @@ created: 2026-12-23
 - 再実行ワークフローの権限は、ジョブの `permissions` に `actions: write`・`checks: read`・`pull-requests: read` の 3 つだけを書く。ワークフローの最上位は `permissions: {}` にする。
 - `uses:` と、`secrets` の参照を書かない。トークンは `${{ github.token }}` だけを使う。
 - スクリプトに `${{ }}` を書かない。値は `env` で渡す。渡すのは `GH_TOKEN`・`REPO`・`RUN_ID`・`RUN_ATTEMPT` の 4 つだけにする。ブランチの名前は、API の応答から読む。
-- 自動の再実行は、3 回目の試行を始めるところまでにする。3 回目以降の試行が取得失敗で終わっても、再実行しない。
+- 自動の再実行は、10 回目の試行を始めるところまでにする。10 回目以降の試行が取得失敗で終わっても、再実行しない。上限は、最初の実装では 3 回目で、2026-12-23 に人間が 10 回目に変えた。
 - 取得失敗の注記の文は `The job was not acquired by Runner of type hosted even after multiple attempts` である。
 - `ci.yaml` のジョブの名前と条件、macOS のジョブを動かすかを決める `changes` ジョブの判定を変えない。`ci.yaml` には、テストを動かすステップだけを追加する。
 - `gh` を、パイプ・`for` の一覧・ほかのコマンドを含むコマンド置換・`local` の代入の中で呼ばない。応答は変数か一時ファイルに受け、終了コードをその場で確認してから `jq` に渡す。`bash -e` は、これらの形の失敗を見落とすためである。
@@ -134,7 +134,7 @@ API の種類は、`run`・`jobs`・`annotations`・`pulls`・`runs`・`latest`�
 | テスト | 基準からの変更 |
 | --- | --- |
 | `test_reruns_an_unacquired_job` | なし |
-| `test_reruns_the_second_attempt` | 試行の番号を 2 にする |
+| `test_reruns_later_attempts` | 試行の番号を 2 と 9 にする |
 | `test_checks_every_unacquired_job` | 取得失敗のジョブを 2 件にする。注記を 2 件とも読むことも確認する |
 | `test_skipped_job_has_no_runner_id` | `success` のジョブ 1 件を `skipped` にする |
 | `test_ignores_a_fork_run` | 一覧に、`run_number` が大きい fork の run を加える |
@@ -152,8 +152,8 @@ API の種類は、`run`・`jobs`・`annotations`・`pulls`・`runs`・`latest`�
 | C2 | `head_repository` を `null` にする |
 | C3 | `conclusion` を `cancelled` にする |
 | C3 | `conclusion` を `success` にする |
-| C4 | 試行の番号を 3 にする |
-| C4 | 試行の番号を 4 にする |
+| C4 | 試行の番号を 10 にする |
+| C4 | 試行の番号を 11 にする |
 | C5 | すべてのジョブを `success` か `skipped` にする |
 | C5 | テストで失敗したジョブを 1 件加える |
 | C5 | 取得失敗のジョブを、テストで失敗したジョブに替え、`success` のジョブ 1 件を `skipped` にする |
@@ -306,7 +306,7 @@ git commit -m "ci: rerun jobs that never got a runner"
 
 次の 6 つを書く。
 
-- CI の試行が、ランナーを取得できなかったジョブだけで失敗したとき、`.github/workflows/retry-runner.yaml` が、このリポジトリの PR の最新の run を自動で再実行する。上限は 3 回目の試行までで、2 回目の自動の再実行が動くかは未確認である。
+- CI の試行が、ランナーを取得できなかったジョブだけで失敗したとき、`.github/workflows/retry-runner.yaml` が、このリポジトリの PR の最新の run を自動で再実行する。上限は 10 回目の試行までで、2 回目の自動の再実行が動くかは未確認である。
 - 直前の試行にテストの失敗が混ざる run と、人間が取り消した run は、再実行しない。
 - 自動で始まった試行を人間が取り消したときも、マージする前に再実行する。PR の向き先を変えたときは、自動の再実行で成功しても、新しいコミットを push してからマージする。
 - 動いたかは、`gh run list -R kado-ta/dotfiles --workflow retry-runner.yaml` で確認する。再実行ワークフローの失敗は、PR の画面には出ない見込みである。
