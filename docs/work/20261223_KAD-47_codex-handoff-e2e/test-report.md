@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-23
 ---
 
@@ -349,6 +349,18 @@ R12 で変えたのは、用語 3 か所と、項目の順だけである。そ�
 - 通信の切断などによる、Codex の本物の停滞。
 - 場面テストだけで確認した項目の、実際の受け渡しでの動作。
 - review の目印が `exit=0` で、`review.txt` がないか空になる状態（C1 の条件）。この状態での手順書の表は、直していない。
+
+<a name="after-merge"></a>
+
+## マージの後
+
+2026-12-23 に、人間が PR 399 をマージし、2 台目の Mac の `~/dotfiles` で pull した。Claude は、Claude Code 2.1.355 で次のことを確認した。
+
+- `~/dotfiles` の main は `cb26c76` で、PR 399 のマージを含む。
+- `~/.claude/skills/codex-handoff/SKILL.md` は、`cb26c76` のものと一致する。
+- PR 399 の CI は、すべてのジョブが成功した。1 回目の `Hook regression tests` は、GitHub の macOS のランナーが割り当てられず、テストを始める前に失敗した。その後の実行で成功した。
+
+plan が求めるマージの後の手順は、ほかに、Claude が KAD-47 に結果と残した限界を書くことだけである。1 台目の Mac では、人間が main を pull すると、新しいセッションから手順書が効く。
 
 <a name="counterexample-candidates"></a>
 
