@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-23
 ---
 
@@ -179,6 +179,30 @@ Codex は、`bin/check-local.py` の `prefix` の追加に、claude-git の確�
 対象は、採用した指摘を直した後の `8d41778` までの 4 コミットである。サブエージェントがコードを読み、指摘はなかった。サブエージェントは、テストを動かしていない。claude/README.md・PITFALLS.md・plan.md の差分は、一部だけを読んだ。
 
 main の `af3cfa8` とマージした後のツリーでも、`check-repo.py` はすべて通った。
+
+<a name="post-merge"></a>
+
+## Task 5: マージの後（2026-12-23）
+
+PR #406 のマージの後に、人間が 2 台の Mac で正規のファイルをインストールした。インストール元は、どちらもマージのコミット `eed4141` である。1 台目の Mac の main のチェックアウトの HEAD も `eed4141` だった。Claude Code のバージョンは、どちらも 2.1.357 である。
+
+| 手順 | 1 台目の Mac（macOS 26.7.4） | 2 台目の Mac（macOS 15.7.9） |
+| --- | --- | --- |
+| Step 1: インストール | 成功した。インストールしたファイルは、正規のファイルと一致した | 成功した |
+| Step 2: `mise run local:check` の 5 行 | すべて `OK` | すべて `OK` |
+| Step 3: 新しいセッションの `/status` | `Enterprise managed settings (file)` が出た | 同じ |
+| Step 3: 実測用のプロジェクトでの実測 | 期待どおり。5 つの設定のすべてで、対象の 4 か所を読めず、対照のファイルは読めた | 同じ |
+| claude/README.md の[効いていることの確認](../../../claude/README.md#managed-settings-verify)のコマンド | 期待どおり。拒否の対象は `PermissionError`、対照は `readable` だった | 同じ |
+| claude/README.md の [Claude Code を更新した後の確認](../../../claude/README.md#setup-claude-code-update) | 合格 | 合格 |
+| Step 5: 実測用のファイルの削除 | 人間が削除した | この記録を書いた時点では、削除したかを確認していない |
+
+5 つの設定は、[Task 0 の Step 2](#task-0-mac2) の表と同じである。
+
+plan との違いは 1 つある。1 台目の Mac では、この作業のセッションを閉じずに、`/status` を別の新しいセッションで確認した。1 台目の Mac の実測は、`claude -p` の新しいセッションで行った。
+
+確認したのは、ターミナルの Claude Code だけである。VS Code の拡張機能とデスクトップアプリの Claude は確認していない。
+
+Step 4 では、Claude が CVSS を付け直し、根拠を KAD-191 のコメントに書いた。plan の Step 5 のチェックは、2 台目の Mac の削除を確認していないので付けていない。
 
 <a name="contrast-candidates"></a>
 
