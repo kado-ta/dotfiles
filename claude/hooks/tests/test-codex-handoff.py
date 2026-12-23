@@ -3119,8 +3119,10 @@ class GitHubTest(Base):
         bare = self.github_origin(form="https://github.com/{}/{}.git", ahead=True)
         for key in ("uploadpack.allowFilter", "uploadpack.allowAnySHA1InWant"):
             self.git("--git-dir", str(bare), "config", key, "true", cwd=self.tmp)
+        # 自動の取得は、メンテナンスをバックグラウンドで起動する。後片付けの rmtree と競合するので、起動させない（KAD-292）。
         for key, value in (("core.repositoryFormatVersion", "1"), ("extensions.partialClone", "origin"),
-                           ("remote.origin.promisor", "true"), ("remote.origin.partialCloneFilter", "blob:none")):
+                           ("remote.origin.promisor", "true"), ("remote.origin.partialCloneFilter", "blob:none"),
+                           ("maintenance.auto", "false")):
             self.git("config", key, value)
         tip = self.bare_sha(bare)
         self.assertIsNone(self.object_type(tip))
