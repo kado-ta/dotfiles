@@ -178,7 +178,7 @@ Task 0 が終わり、両方の Mac で仮設置が効いていることを push
 
   M1・M2・M4 のどれかが期待と違えば、Claude は Task 1 に進まず、この plan を実測に合わせて直し、Crit で承認を取り直す。M3 が期待と違えば、人間は[戻し方](#rollback)の 1 を実行し、Claude は中断する。
 
-- [ ] **Step 2: 2 台目の Mac に仮設置をし、前後で実測する**
+- [x] **Step 2: 2 台目の Mac に仮設置をし、前後で実測する**
 
   人間は、2 台目の Mac で、次の順に行う。
 
@@ -208,7 +208,7 @@ Task 0 が終わり、両方の Mac で仮設置が効いていることを push
 
 - 渡すもの（Produces）: `claude/bin/cc-managed-settings.json`、検査の名前 `managed-settings`、関数 `check_managed_settings(root) -> list[str]`、定数 `MANAGED_SETTINGS`（パス）と `MANAGED_SETTINGS_VALUE`（[D1](#d1) の値）
 
-- [ ] **Step 1: 失敗するテストを書く**
+- [x] **Step 1: 失敗するテストを書く**
 
   テストの土台が作る一時リポジトリに、[D1](#d1) の中身の正規のファイルを追加する。期待する中身は、`check-repo.py` の定数から作らず、テストに直接書く。次のテストを書く。どの結果も、`check_section(out, "managed-settings")` で取り出した部分で確認する。失敗の文に、ファイルのキーの名前と値が出ないことも確認する。
 
@@ -223,27 +223,27 @@ Task 0 が終わり、両方の Mac で仮設置が効いていることを push
   | `test_managed_settings_symlink_fails` | 正しい中身のファイルを指す symlink | `not a regular file` |
   | `test_managed_settings_passes` | 正規のファイル、キーの順だけが違うもの、空白だけが違うもの | `PASS managed-settings` の行がある |
 
-- [ ] **Step 2: 失敗を確認する**
+- [x] **Step 2: 失敗を確認する**
 
   実行（Run）: `python3 -B .github/scripts/test-check-repo.py -k managed_settings`
 
   期待する結果（Expected）: 検査がないので、すべて失敗する。
 
-- [ ] **Step 3: `check_managed_settings` を実装する**
+- [x] **Step 3: `check_managed_settings` を実装する**
 
   `check-repo.py` の既存の関数 `reject_duplicate_keys` を使い、ファイルを 1 回だけ読む。値は、`json.dumps(…, sort_keys=True)` の文字列どうしで比べる。Python は `True == 1` とみなすので、辞書どうしでは比べない。失敗の文は固定の文にする。`reject_duplicate_keys` の例外の文は、キーの名前を含むので出さない。`json.JSONDecodeError` は `ValueError` の子なので、先に捕まえ、重複と区別する。同じファイルの検査の一覧に、`managed-settings` を登録する。
 
-- [ ] **Step 4: 通ることを確認する**
+- [x] **Step 4: 通ることを確認する**
 
   実行（Run）: `python3 -B .github/scripts/test-check-repo.py`、`git add` の後に `python3 -B .github/scripts/check-repo.py`
 
   期待する結果（Expected）: どちらも失敗がなく、`check-repo.py` の出力に `managed-settings` の `PASS` の行がある。
 
-- [ ] **Step 5: 弱めたコピーで、テストが失敗することを確認する**
+- [x] **Step 5: 弱めたコピーで、テストが失敗することを確認する**
 
   Claude は、テストとテストが読むファイルを含む一式を、作業ツリーの外の一時ディレクトリに 2 つコピーし、変える前にテストが通ることを確認する。テストは、自分と同じディレクトリの `check-repo.py` を動かすためである。次に、1 つ目のコピーを辞書どうしの比較に、2 つ目のコピーを重複を拒まない読み方に変える。前者で `test_managed_settings_changed_fails` が、後者で `test_managed_settings_duplicate_key_fails` が失敗することを確認する。結果を test-report.md に書く。
 
-- [ ] **Step 6: コミットする**
+- [x] **Step 6: コミットする**
 
   `feat: add managed settings that lock the read denies`
 
@@ -259,7 +259,7 @@ Task 0 が終わり、両方の Mac で仮設置が効いていることを push
 - 受け取るもの（Consumes）: `claude/bin/cc-managed-settings.json`
 - 渡すもの（Produces）: 出力の行 `copy /Library/Application Support/ClaudeCode/managed-settings.json` と、`managed-settings mode <パス>`
 
-- [ ] **Step 1: 失敗するテストを書く**
+- [x] **Step 1: 失敗するテストを書く**
 
   - `test_managed_settings_paths`: `check_managed_settings()` が、`/Library`・`/Library/Application Support`・`/Library/Application Support/ClaudeCode` を `"dir"`、managed settings のファイルを `"file"` として、この順で `check_claude_git_modes` に渡し、`prefix="managed-settings"` を付けることを、差し替えた関数の引数の完全一致で確認する。
   - `test_modes_prefix`: `check_claude_git_modes(…, prefix="managed-settings")` の行の名前が `managed-settings mode <パス>` になり、`prefix` を省くと `claude-git mode <パス>` のままになる。
@@ -268,13 +268,13 @@ Task 0 が終わり、両方の Mac で仮設置が効いていることを push
 
   `run_main` と `test_main_runs_the_claude_git_check` でも `check_managed_settings` を差し替える。テストが、動かした Mac の `/Library` を見ないようにするためである。
 
-- [ ] **Step 2: 失敗を確認する**
+- [x] **Step 2: 失敗を確認する**
 
   実行（Run）: `/usr/bin/python3 -I -B bin/test-check-local.py`
 
   期待する結果（Expected）: 追加した 4 つのテストが失敗する。
 
-- [ ] **Step 3: 実装する**
+- [x] **Step 3: 実装する**
 
   所有者・権限・ACL の判定は、`bin/check-local.py` の既存の関数 `check_claude_git_modes` をそのまま使う。判定のテストは、既存の `test_claude_git_modes_*` にある。
 
@@ -282,11 +282,11 @@ Task 0 が終わり、両方の Mac で仮設置が効いていることを push
   - `check_managed_settings() -> List[Result]`
   - `MANAGED_SETTINGS`・`MANAGED_SETTINGS_DIRS` の定数と、`COPIES` の 1 項目、`stages` の `("managed-settings check", check_managed_settings)`
 
-- [ ] **Step 4: 通ることを確認する**
+- [x] **Step 4: 通ることを確認する**
 
   実行（Run）: Step 2 と同じ。期待する結果（Expected）: 失敗がない。
 
-- [ ] **Step 5: コミットする**
+- [x] **Step 5: コミットする**
 
   `feat: check the installed managed settings in local:check`
 
@@ -296,7 +296,7 @@ Task 0 が終わり、両方の Mac で仮設置が効いていることを push
 
 - 変える（Modify）: `claude/README.md`・`README.md`・`CLAUDE.md`・`.claude/rules/CLAUDE_CONFIG.md`・`claude/skills/security-plan/PITFALLS.md`
 
-- [ ] **Step 1: claude/README.md にセクション `managed-settings` を書く**
+- [x] **Step 1: claude/README.md にセクション `managed-settings` を書く**
 
   claude-git のセクションの後ろに置き、次の 4 つの手順を書く。
 
@@ -327,14 +327,14 @@ Task 0 が終わり、両方の Mac で仮設置が効いていることを push
 
   同じファイルの、目次・手順の表・「インストール元を取り出す」の対象の一覧・違いが出たときの表にも、このセクションを加える。
 
-- [ ] **Step 2: ほかの文書を直す**
+- [x] **Step 2: ほかの文書を直す**
 
   - `README.md`: cc-crit の項目の直後、claude-git の項目の前に項目を追加し、後ろの番号を直す。claude-git の手順が `mise run local:check` を実行するので、その前に managed settings のファイルをインストールするためである。最初の Claude Code のセッションより前に行うことも書く。`grep -rn '手動の作業の [0-9]' README.md claude/README.md .claude/rules CLAUDE.md` で、番号を指す文をすべて照合する。
   - `CLAUDE.md`: 禁止事項に、正規のファイルのキーを変えない・削除しない・追加しないことを書く。違反すると `check-repo.py` の `managed-settings` が失敗することも書く。
   - `.claude/rules/CLAUDE_CONFIG.md`: 3 つのキーを選んだ理由、ユーザー設定の `allowRead` が効かないこと、提供元の優先の順、必要なバージョン、実測した範囲を書く。Monitor のツールとサブエージェントでは確認していないことも書く。
   - `PITFALLS.md`: 「設定のスコープで、防御が上書きされないか」の項目に、拒否の一覧があるときは、許可し直すキーをほかのスコープから試すという教訓を追加する。根拠は上限の 3 つがすでにあるので、最も古い 1 つを `20261223_KAD-191_managed-read-lock` に入れ替える。test-report.md の「落とし穴の候補」のうち、戻し先が PITFALLS.md の行も、当てはまる項目に反映する。
 
-- [ ] **Step 3: インストールのブロックを、一時ディレクトリで動かす**
+- [x] **Step 3: インストールのブロックを、一時ディレクトリで動かす**
 
   Claude は、README のブロックの `/Library/Application Support` を、名前に空白を含む一時ディレクトリに、`sudo install` と `sudo mv` を、所有者を変えない同じコマンドに置き換えて、sandbox の中で動かす。次の結果を test-report.md に書く。
 
@@ -343,13 +343,13 @@ Task 0 が終わり、両方の Mac で仮設置が効いていることを push
   | 初めてのインストール、2 回目のインストール | 正規のファイルと同じ中身になる |
   | `src` がない、`src` のファイルが JSON でない、インストール先か一時ファイルがディレクトリ | 途中で終わり、元のファイルが変わらない |
 
-- [ ] **Step 4: 検査する**
+- [x] **Step 4: 検査する**
 
   実行（Run）: `README.md`・`claude/README.md`・plan・test-report.md を引数にした `/usr/bin/python3 -I -B textlint/check-docs.py`、`python3 -B .github/scripts/check-repo.py`、`python3 -B .github/scripts/test-check-repo.py`、`/usr/bin/python3 -I -B bin/test-check-local.py`、ルートの CLAUDE.md の規約にある `shellcheck`・`actionlint`・`zizmor`
 
   期待する結果（Expected）: どれも失敗がない。
 
-- [ ] **Step 5: コミットする**
+- [x] **Step 5: コミットする**
 
   `docs: describe the managed settings that lock the read denies`
 
@@ -391,8 +391,8 @@ Task 0 が終わり、両方の Mac で仮設置が効いていることを push
 
 | 入口 | 起動の場所と設定のスコープ | 防御が効くか | 確認の方法 |
 | --- | --- | --- | --- |
-| Bash のツール | `.claude/settings.json` を持つプロジェクト | 効く | 1 台目の Mac で実測済み。2 台目の Mac は Task 0 |
-| Bash のツール | `.claude/settings.local.json` を持つプロジェクト | 効く見込み。公式ドキュメントは、どちらのファイルにも同じ扱いを書いている | Task 0 の M2 と M4 |
+| Bash のツール | `.claude/settings.json` を持つプロジェクト | 効く | 両方の Mac で実測済み。Task 0 の M1 |
+| Bash のツール | `.claude/settings.local.json` を持つプロジェクト | 効く | 両方の Mac で実測済み。Task 0 の M2 と M4 |
 | Monitor のツールとサブエージェントの Bash | 同じ | 効く見込み。同じ sandbox を使う | 実測しない。確認していないことを CLAUDE_CONFIG.md に書く |
 | Read ツール | 同じ | この変更の対象ではない。`Read(…)` の deny ルールが拒否する | 1 台目の Mac で実測済み |
 | ほかの、sandbox の外で動くツール | 同じ | この変更の対象ではない | KAD-191 の項目 4 に、実測した範囲がある |
@@ -457,11 +457,11 @@ Task 0 が終わり、両方の Mac で仮設置が効いていることを push
 
 ## 戻し方
 
-1. 人間は、問題が起きた Mac の通常のターミナルで、次を実行する。Claude Code が起動しないときも、この手順で戻せる。正規のファイルのインストールで直る問題なら、この手順を使わず、Task 3 の復旧の手順を使う。
+1. 人間は、問題が起きた Mac の Claude Code のすべてのセッションを閉じ、通常のターミナルで、次を実行する。Claude Code が起動しないときも、この手順で戻せる。正規のファイルのインストールで直る問題なら、この手順を使わず、Task 3 の復旧の手順を使う。
 
    ```sh
    sudo rm "/Library/Application Support/ClaudeCode/managed-settings.json"
    ```
 
-2. 人間は、Claude Code のセッションを開き直す。この時点で、その Mac の防御はなくなる。人間は、信頼できないリポジトリを Claude Code で開かない。
+2. この時点で、その Mac の防御はなくなる。人間は、もう一度インストールするまで、信頼できないリポジトリを Claude Code で開かない。
 3. 両方の Mac でやめるときは、Claude は、この作業のコミットを戻す PR を作り、KAD-191 を開き直して、CVSS を付け直す。戻す PR を各 Mac の main のチェックアウトに取り込むまで、`mise run local:check` は `DIFF` を出す。1 台だけで問題が起きたときは、PR を作らず、その Mac の原因を直す。
