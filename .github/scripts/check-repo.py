@@ -177,6 +177,11 @@ GITCONFIG = "bin/.gitconfig"
 # git は、値が指すファイルがなくても失敗しないので、値が違うと、この層が黙って効かなくなる。
 CLAUDE_GIT_ENV = "GIT_CONFIG_SYSTEM"
 CLAUDE_GIT_CONFIG = "/usr/local/etc/claude-git/gitconfig"
+# managed settings の正規のファイル（KAD-191）。リポジトリの設定に、ユーザー設定の読み取りの拒否と sandbox を緩めさせない。
+# 人間が root の所有でインストールする。キーを変えるときは、この値と .claude/rules/CLAUDE_CONFIG.md も変える。
+MANAGED_SETTINGS = "claude/bin/cc-managed-settings.json"
+MANAGED_SETTINGS_VALUE = {"sandbox": {"enabled": True, "allowUnsandboxedCommands": False,
+                                      "filesystem": {"allowManagedReadPathsOnly": True}}}
 # リンク用のスクリプトの worktree の判定（PR #124）。worktree の中から実行すると、リンクが worktree を指し、worktree を
 # 消すと警告なしに切れる。CI はスクリプトを動かさないので、書き方で確かめる。誤操作を防ぐためのもので、わざと崩した書き方は通る。
 # 対象は ln を呼ぶ *.sh。hook のテストは一時ディレクトリの中にリンクを作るので除く。\ln・`ln …`・LN="ln"・"/bin/ln"・
@@ -1936,6 +1941,26 @@ def check_claude_git(root):
     return errors
 
 
+def check_managed_settings(root):
+    path = root / MANAGED_SETTINGS
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        return [f"{MANAGED_SETTINGS}: not a regular file"]
+    if not path.exists():
+        return [f"{MANAGED_SETTINGS}: missing"]
+    # 失敗の文は固定にし、ファイルのキーの名前と値を出さない。値と重複を同じ中身で確かめるため、ファイルは 1 回だけ読む。
+    # JSONDecodeError と UnicodeDecodeError は ValueError の子なので、重複の ValueError より先に捕まえる。
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=reject_duplicate_keys)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return [f"{MANAGED_SETTINGS}: not valid JSON"]
+    except ValueError:
+        return [f"{MANAGED_SETTINGS}: duplicate key"]
+    # Python は True == 1 とみなすので、辞書どうしではなく、JSON の文字列どうしで比べる。
+    if json.dumps(value, sort_keys=True) != json.dumps(MANAGED_SETTINGS_VALUE, sort_keys=True):
+        return [f"{MANAGED_SETTINGS}: must be exactly the value of MANAGED_SETTINGS_VALUE in check-repo.py"]
+    return []
+
+
 def guard_exits(lines):
     """判定の if の次の行から、空行・コメント・echo "…" だけを挟んで exit 1 があり、次の行がただの fi か。
 
@@ -2719,6 +2744,7 @@ CHECKS = (
     ("mise-paranoid", check_mise_paranoid),
     ("rerere", check_rerere),
     ("claude-git", check_claude_git),
+    ("managed-settings", check_managed_settings),
     ("source-guard", check_source_guard),
     ("link-guard", check_link_guard),
     ("link-sources", check_link_sources),

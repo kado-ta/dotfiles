@@ -58,6 +58,11 @@ Claude Code の設定を管理するディレクトリ。`setup.sh` で `~/.clau
   - [インストール](#claude-git-install)
   - [更新するとき](#claude-git-update)
   - [アンインストール](#claude-git-uninstall)
+- [読み取りの拒否の固定（managed settings）](#managed-settings)
+  - [インストールと更新](#managed-settings-install)
+  - [Claude Code が起動しないとき](#managed-settings-restore)
+  - [アンインストール](#managed-settings-uninstall)
+  - [コマンドが失敗したときと、読み取りの許可が要るとき](#managed-settings-effects)
 - [sandbox の中の gh](#gh-read-token)
   - [トークンの作成と配置](#gh-read-token-setup)
 - [信頼したフォルダの点検](#trust-audit)
@@ -73,9 +78,10 @@ Claude Code の設定を管理するディレクトリ。`setup.sh` で `~/.clau
 
 | 場面 | 行うセクション |
 | --- | --- |
-| 新しい Mac にインストールする | [前提: Claude Code のバージョン](#setup-version) → [新規セットアップ](#setup-new) → 最初のセッションより前に、claude-git の[インストール](#claude-git-install)（ルートの [README.md](../README.md#setup-manual) の手動の作業の 7） → [インストールされたコミットの確認方法](#marketplace-pins-verify) → `op`（`bin/.Brewfile` の `1password-cli`）をインストールした後に [Claude Code を更新した後の確認](#setup-claude-code-update) |
+| 新しい Mac にインストールする | [前提: Claude Code のバージョン](#setup-version) → [新規セットアップ](#setup-new) → 最初のセッションより前に、managed settings の[インストール](#managed-settings-install)と claude-git の[インストール](#claude-git-install)（ルートの [README.md](../README.md#setup-manual) の手動の作業の 7 と 8） → [インストールされたコミットの確認方法](#marketplace-pins-verify) → `op`（`bin/.Brewfile` の `1password-cli`）をインストールした後に [Claude Code を更新した後の確認](#setup-claude-code-update) |
 | `~/dotfiles` で `git pull` する | [前提: Claude Code のバージョン](#setup-version) |
-| Claude Code を新しいバージョンに更新した | 各 Mac で [Claude Code を更新した後の確認](#setup-claude-code-update) |
+| `claude/bin/cc-managed-settings.json` を変えた PR がマージされた | 各 Mac で managed settings の[インストールと更新](#managed-settings-install) |
+| Claude Code を新しいバージョンに更新した | 各 Mac で [Claude Code を更新した後の確認](#setup-claude-code-update) → managed settings が[効いていることの確認](#managed-settings-verify) |
 | gstack・user スコープのプラグイン・crit の CLI を更新する | [スキル・プラグインのアップデート](#setup-update) |
 | crit・understand-anything・pstack・egm のプラグインを更新する | [固定先のコミットを更新する](#marketplace-pins-bump) → マージした後に、各 Mac で [インストールされたコミットの確認方法](#marketplace-pins-verify) |
 | workbook-intake のプラグインを更新する | [プラグインのバージョンを更新する](#workbook-intake-update) |
@@ -87,7 +93,7 @@ Claude Code の設定を管理するディレクトリ。`setup.sh` で `~/.clau
 
 ### 前提: Claude Code のバージョン
 
-人間は、`setup.sh` を実行する前と、`~/dotfiles` で `git pull` する前に、`claude --version` で、Claude Code が 2.1.341 以上であることを確認する。2.1.341 より古い場合、人間は先に Claude Code を更新する。更新した場合、人間は [Claude Code を更新した後の確認](#setup-claude-code-update) を Claude に頼む。
+人間は、`setup.sh` を実行する前と、`~/dotfiles` で `git pull` する前に、`claude --version` で、Claude Code が 2.1.341 以上であることを確認する。2.1.341 より古い場合、人間は先に Claude Code を更新する。更新した場合、人間は [Claude Code を更新した後の確認](#setup-claude-code-update) を Claude に頼む。ただし、新しい Mac では、managed settings と claude-git の[インストール](../README.md#setup-manual)（ルートの README.md の手動の作業の 7 と 8）が終わるまで、Claude Code のセッションを始めない。確認は、その後に頼む。
 
 - 2.1.341 以上が要るのは、ユーザー設定が `sandbox.credentials.preset` を含むためである。`sandbox.credentials.preset` は、sandbox の中のコマンドから資格情報の決まった場所を隠すかを決める設定で、Claude Code 2.1.341 以降で効く。古いバージョンで起動したときに起きうることと理由は、[.claude/rules/CLAUDE_CONFIG.md](../.claude/rules/CLAUDE_CONFIG.md#credentials-preset) にある。
 - [サードパーティのマーケットプレイスの固定](#marketplace-pins) の SHA の `ref` に要るのは、2.1.324 以上である。2.1.341 以上なら、この条件も満たす。SHA の `ref` を読めないバージョンで Claude Code がどう動くかは、確認していない。
@@ -152,7 +158,7 @@ Claude は、次の表を上の行から順に照合し、最初に該当した�
 
 `setup.sh` は、次を行う。
 
-- `settings.json` をリンクする前に、[claude-git](#claude-git) の 2 つのインストール先を確認する。どちらかが symlink でない通常のファイルでなければ、`setup.sh` は `Warning:` で始まる警告を出し、リンクを続ける。警告が出た場合、人間は、Claude Code のセッションを始める前に、claude-git の[インストール](#claude-git-install)の手順で 2 つのファイルをインストールする。`settings.json` の `env.GIT_CONFIG_SYSTEM` が、`/usr/local/etc/claude-git/gitconfig` を指すためである。新しい Mac では、2 つのファイルをまだインストールしていないので、警告が出る。人間は、ルートの [README.md](../README.md#setup-manual) の手動の作業の 7 でインストールする。
+- `settings.json` をリンクする前に、[claude-git](#claude-git) の 2 つのインストール先を確認する。どちらかが symlink でない通常のファイルでなければ、`setup.sh` は `Warning:` で始まる警告を出し、リンクを続ける。警告が出た場合、人間は、Claude Code のセッションを始める前に、claude-git の[インストール](#claude-git-install)の手順で 2 つのファイルをインストールする。`settings.json` の `env.GIT_CONFIG_SYSTEM` が、`/usr/local/etc/claude-git/gitconfig` を指すためである。新しい Mac では、2 つのファイルをまだインストールしていないので、警告が出る。人間は、ルートの [README.md](../README.md#setup-manual) の手動の作業の 8 でインストールする。
 - `settings.json`・`CLAUDE.md`・`rules/`・`themes/`・`hooks/`・`scripts/statusline.sh` を、`~/.claude/` にリンクする。`~/.claude/hooks/` が実ディレクトリの場合、`setup.sh` は `~/.claude/hooks/` を削除してから、リンクに置き換える。
 - `skills/*/` の個人スキルを、`~/.claude/skills/` にリンクする。リンクした個人スキルは、全プロジェクトで使える。
 - 公式のマーケットプレイスのプラグイン `superpowers`・`claude-code-setup`・`ruby-lsp` と、スキル集 [gstack](https://github.com/garrytan/gstack) をインストールする。インストール済みのものは、スキップする。
@@ -161,7 +167,7 @@ Claude は、次の表を上の行から順に照合し、最初に該当した�
 
 `ruby-lsp` プラグインは、LSP サーバーを含まない。人間は、`ruby-lsp` gem を別途インストールし、PATH に追加する。
 
-`setup.sh` は、サードパーティのマーケットプレイスのプラグイン（`crit`・`understand-anything`・`pstack`・egm）をインストールしない。egm は試行中である（[KAD-6 の plan](../docs/work/20261207_KAD-6_egm-review/plan.md)）。`settings.json` は、これらのマーケットプレイスをコミットの SHA に固定して宣言し、`enabledPlugins` で有効にしている。そのため、セッションが始まった後に、Claude Code が clone してインストールする見込みである。この見込みは公式ドキュメントの記載によるもので、新しい Mac では確認していない。人間は、`setup.sh` の後に、[インストールされたコミットの確認方法](#marketplace-pins-verify)で確認する。確認が終わるまでの扱いは、そのセクションの手順 5 の後にある。
+`setup.sh` は、サードパーティのマーケットプレイスのプラグイン（`crit`・`understand-anything`・`pstack`・egm）をインストールしない。egm は試行中である（[KAD-6 の plan](../docs/work/20261207_KAD-6_egm-review/plan.md)）。`settings.json` は、これらのマーケットプレイスをコミットの SHA に固定して宣言し、`enabledPlugins` で有効にしている。そのため、セッションが始まった後に、Claude Code が clone してインストールする見込みである。この見込みは公式ドキュメントの記載によるもので、新しい Mac では確認していない。人間は、`setup.sh` の後に、ルートの [README.md](../README.md#setup-manual) の手動の作業の 7（managed settings）と 8（claude-git）を終えてから最初のセッションを始め、[インストールされたコミットの確認方法](#marketplace-pins-verify)で確認する。確認が終わるまでの扱いは、そのセクションの手順 5 の後にある。
 
 <a name="setup-new-existing"></a>
 
@@ -847,7 +853,7 @@ Notion の確認で気をつけること:
 - MCP サーバー。sandbox の外で、ユーザーの権限で動くので、上の設定は効かない。プラグインを有効にしていないプロジェクトの xlide は、ユーザー設定のダミーを root にするので受取用フォルダを指さない。ただし、ほかの方法でファイルを読むサーバーはブロックできない。プラグインを使うプロジェクトでは、そのプロジェクトの `.mcp.json` の xlide にも本物のフォルダが渡るので、[手順 4](#workbook-intake-install) で無効にする。プラグインを使わないプロジェクトの `env` に、本物のフォルダを書かない（そのプロジェクトの xlide が、フックの防御（入力の確認と検査）を通らずに読める）。
 - `~` や `~/Dev` で起動したセッション。sandbox から書ける範囲が広がる。Claude Code 2.1.332 では、`denyRead` のフォルダの名前の変更（`denyWrite` がなくても）、その親の名前の変更、中のファイルを外へ移すこと、中のファイルのハードリンクの作成は、どれもブロックされた（[workbook-intake のテスト](https://github.com/kado-ta/workbook-intake/blob/667cf6bcad5442fe681e63e506e32220afe9cbfe/docs/work/20261128_dotfiles-pr161-followup/research-path-escape.md)の 1 回目と 2 回目）。テストしたのは、`--settings` で `allowUnsandboxedCommands: false` を渡した（sandbox が admin-required になる）セッションで、作者のユーザー設定と合わせてテストした。出力は `claude -p` のモデルがコピーしたもので、どちらの回も、片付けの前にフォルダが元のままであることを確認した。ユーザー設定だけの構成で同じかは確認していない（ブロックするかは Seatbelt で決まるので、同じ見込み）。この振る舞いはドキュメントに書かれていないので、バージョンで変わりうる。uv のキャッシュ（xlide のコード）と uv がインストールする Python は、上の設定で書かせない。uvx と、xlide の仮想環境が使う mise の Python（どちらも `~/.local/share/mise` の下）は保護しない（Playwright MCP の node と同じ）。リポジトリのルートで再起動する規則を主な防御とする。
 - `~/Dev` か受取用フォルダ自身が symlink の Mac。そうした Mac では使わない。`~/Dev` が symlink のとき、symlink 越しに書いた Claude Code のルールは、Bash（sandbox）にも Read ツールにも、実体の場所で効いた（同じテストの 1 回目の問い 1。[permissions](https://code.claude.com/docs/en/permissions) の Symlinks と [sandboxing](https://code.claude.com/docs/en/sandboxing) の記述のとおり）。しかし cc-crit の profile（`claude/bin/cc-crit.sb`）は、ホームの実体のパスに `/Dev/workbook_intake` を文字どおりに連結して書いているので、`~/Dev` が symlink だと実体の場所に適用されない見込み（テストしていない）。受取用フォルダ自身が symlink のときはテストしていない。プラグインのフックは、フォルダ自身が symlink だと `intake_dir_invalid` で拒否する。
-- 上位の設定やプロジェクトの設定で、sandbox を無効にしたり読み取りを許し直したりすると、sandbox が Bash をブロックしなくなる。ユーザー設定の `allowUnsandboxedCommands: false` では sandbox は admin-required にならないので、プロジェクトの sandbox の設定も効く（[sandboxing](https://code.claude.com/docs/en/sandboxing)）。使うプロジェクトでは、[手順 5](#workbook-intake-install) のスキルの最初の確認（`doctor.sh` の `ok intake_dir_protected`）で確認する。`sandbox.excludedCommands` で sandbox の外に出したコマンドは、この確認では見つからない（プラグインの README の[制限](https://github.com/kado-ta/workbook-intake/blob/main/README.ja.md#limitations)）。
+- 上位の設定で、sandbox を無効にしたり読み取りを許し直したりすると、sandbox が Bash をブロックしなくなる。[managed settings のファイル](#managed-settings)をインストールしていない Mac では、プロジェクトの設定でも同じことが起きる。ユーザー設定の `allowUnsandboxedCommands: false` では sandbox は admin-required にならないので、プロジェクトの sandbox の設定も効くためである（[sandboxing](https://code.claude.com/docs/en/sandboxing)）。使うプロジェクトでは、[手順 5](#workbook-intake-install) のスキルの最初の確認（`doctor.sh` の `ok intake_dir_protected`）で確認する。`sandbox.excludedCommands` で sandbox の外に出したコマンドは、この確認では見つからない（プラグインの README の[制限](https://github.com/kado-ta/workbook-intake/blob/main/README.ja.md#limitations)）。
 
 <a name="workbook-intake-all-macs"></a>
 
@@ -1043,7 +1049,7 @@ upstream は設定されないので、PR は `gh pr create --head <branch>` で
 
 ### インストール元を取り出す
 
-[cc-safe-push](#cc-safe-push-install)・[cc-safe-pr](#cc-safe-pr-install)・[cc-crit](#cc-crit-install)・[cc-tf-check](#cc-tf-check-install)・[claude-git](#claude-git-install) をインストールするときと更新するときに、最初に行う手順。`claude/bin/` のラッパーと Seatbelt の profile は、sandbox の外で動くか、sandbox の外で動くプログラムを制限する。claude-git の 2 つのファイルは、ユーザー設定の `env.GIT_CONFIG_SYSTEM` が指すと、Claude が起動する git を制限し、sandbox の外で動く git（Claude Code のフックが起動する git など）にも読まれうる。そのため、人間は、main のチェックアウト（`~/dotfiles`）や worktree のファイルではなく、GitHub の main から取り出したファイルをインストールする。
+[cc-safe-push](#cc-safe-push-install)・[cc-safe-pr](#cc-safe-pr-install)・[cc-crit](#cc-crit-install)・[cc-tf-check](#cc-tf-check-install)・[claude-git](#claude-git-install)・[managed settings](#managed-settings-install) をインストールするときと更新するときに、最初に行う手順。`claude/bin/` のラッパーと Seatbelt の profile は、sandbox の外で動くか、sandbox の外で動くプログラムを制限する。claude-git の 2 つのファイルは、ユーザー設定の `env.GIT_CONFIG_SYSTEM` が指すと、Claude が起動する git を制限し、sandbox の外で動く git（Claude Code のフックが起動する git など）にも読まれうる。managed settings の正規のファイルは、Claude Code のすべてのセッションの sandbox を決める。そのため、人間は、main のチェックアウト（`~/dotfiles`）や worktree のファイルではなく、GitHub の main から取り出したファイルをインストールする。
 
 1. 人間は、通常のターミナルの zsh で、次のブロックの全体を 1 回で貼る。ブロックは、`DARWIN_USER_TEMP_DIR`（macOS がアカウントごとに用意する一時ディレクトリ）の下に空のリポジトリを作り、GitHub の main の履歴を取得して、最新のコミットの `claude/bin/` を取り出す。sandbox の中のコマンドは、この場所に書けない。成功すると、シェルの変数 `src` が、取り出したリポジトリのパスを持つ。
 
@@ -1069,7 +1075,7 @@ upstream は設定されないので、PR は `gh pr create --head <branch>` で
    どれかのコマンドが失敗すると、コミットの SHA かファイルの一覧が出ず、`src` は空になる。`src` が空なら、後の手順の `src` を使う行は `src: parameter not set` のエラーで終わり、ラッパーをインストールしない。途中で失敗すると、`claude-wrappers.` で始まる一時ディレクトリが残ることがある。中身は公開しているファイルだけなので、残っていてもよい。
 
 2. 人間は、出力の 1 行目の SHA が、ブラウザで開いた GitHub の main の最新のコミットと同じことを確認する。違えば、インストールせずに、4 のコマンドで削除してから、1 をやり直す。2 回続けて違えば、削除して中断する。
-3. 人間は、1 と同じシェルで、各ラッパーのセクションの手順でインストールし、確認する。そのラッパーをその Mac に初めてインストールするなら、そのラッパーの「インストール」の手順を使う。インストール済みのラッパーを入れ直すなら、cc-safe-push・cc-safe-pr・cc-crit は cc-safe-push の[更新するとき](#cc-safe-push-update)、cc-tf-check は cc-tf-check の[更新するとき](#cc-tf-check-update)の手順を使う。claude-git は、その Mac に初めてインストールするなら claude-git の[インストール](#claude-git-install)、インストール済みなら claude-git の[更新するとき](#claude-git-update)の手順を使う。1 回の取り出しで、複数のラッパーをインストールしてよい。続けてインストールするときは、各セクションの「先にインストール元を取り出す」を繰り返さない。
+3. 人間は、1 と同じシェルで、各ラッパーのセクションの手順でインストールし、確認する。そのラッパーをその Mac に初めてインストールするなら、そのラッパーの「インストール」の手順を使う。インストール済みのラッパーを入れ直すなら、cc-safe-push・cc-safe-pr・cc-crit は cc-safe-push の[更新するとき](#cc-safe-push-update)、cc-tf-check は cc-tf-check の[更新するとき](#cc-tf-check-update)の手順を使う。claude-git は、その Mac に初めてインストールするなら claude-git の[インストール](#claude-git-install)、インストール済みなら claude-git の[更新するとき](#claude-git-update)の手順を使う。managed settings は、どちらのときも、managed settings の[インストールと更新](#managed-settings-install)の手順を使う。1 回の取り出しで、複数のラッパーをインストールしてよい。続けてインストールするときは、各セクションの「先にインストール元を取り出す」を繰り返さない。
 4. 最後のインストールと確認が終わったか、途中で中断したら、人間は、取り出したリポジトリを削除する。
 
    ```sh
@@ -1084,13 +1090,13 @@ upstream は設定されないので、PR は `gh pr create --head <branch>` で
 
 <a name="wrapper-mismatch"></a>
 
-インストールした後の手順には、インストールしたファイルを main のチェックアウトと比べるものがある。違いが出たら、人間は次の表を上から順に見て、最初に該当した行のとおりにする。`mise run local:check` が、`/usr/local/libexec/` の下のファイルか `/usr/local/etc/claude-git/gitconfig` に `install it again` と出したときも、先にこの表を見る。
+インストールした後の手順には、インストールしたファイルを main のチェックアウトと比べるものがある。違いが出たら、人間は次の表を上から順に見て、最初に該当した行のとおりにする。`mise run local:check` が、`/usr/local/libexec/` の下のファイルか、`/usr/local/etc/claude-git/gitconfig` か、`/Library/Application Support/ClaudeCode/managed-settings.json` に `install it again` と出したときも、先にこの表を見る。
 
 | 条件 | 人間がすること |
 | --- | --- |
 | main のチェックアウトが main ブランチでないか、HEAD が GitHub の main と違うか、未コミットの変更がある | main のチェックアウトを直し、比べるところからやり直す |
 | 前のバージョンに戻している間か、複数の Mac に同じ SHA のバージョンをインストールする作業の途中で、違いが出たファイルが、どれも、その SHA から取り出してインストールし、取り出したものと同じことを確認したファイルである | 違いは想定どおりなので、そのままにする。`mise run crit:profile-test` と `mise run tf:profile-test` は、どちらも main のチェックアウトのファイルを読んで試すので、この間は実行せず、テストは済んでいないものとして扱う。戻す必要がなくなるか、作業が終わったら、比べるところからやり直す。そのときは、この行には該当しない |
-| 上の 2 つのどちらにも該当しない | インストールしたファイルが GitHub の main と違う。cc-safe-push の[更新するとき](#cc-safe-push-update)か、cc-tf-check の[更新するとき](#cc-tf-check-update)か、claude-git の[更新するとき](#claude-git-update)の手順で再インストールする。2 回続けて違えば、中断する |
+| 上の 2 つのどちらにも該当しない | インストールしたファイルが GitHub の main と違う。cc-safe-push の[更新するとき](#cc-safe-push-update)か、cc-tf-check の[更新するとき](#cc-tf-check-update)か、claude-git の[更新するとき](#claude-git-update)か、managed settings の[インストールと更新](#managed-settings-install)の手順で再インストールする。2 回続けて違えば、中断する |
 
 <a name="cc-safe-push-install"></a>
 
@@ -1767,7 +1773,7 @@ Claude 用の git の設定は、ブランチの検査を `/bin/bash -p <イン�
 
 人間が、Mac ごとに、通常のターミナルで、次の順に行う。2 つのファイルは、GitHub の main から取り出したファイルからインストールする。
 
-新しい Mac では、人間は、ルートの [README.md](../README.md#setup-manual) の手動の作業の 7 で、1〜6 を行う。手動の作業の 7 は、`setup.command` の[新規セットアップ](#setup-new)と手動の作業の 6 の cc-crit のインストールより後で、最初の Claude Code のセッションより前である。2 は、`/usr/local/libexec` と `/usr/local/etc` を確認する。新しい Mac では、この 2 つを、手動の作業の 4 の cc-safe-push と 6 の cc-crit のインストールが作る見込みである。新規セットアップの `setup.sh` は、2 つのファイルがないので、ユーザー設定をリンクする前と最後の `Success!` の前に警告を出す。人間は、インストールを終えるまで Claude Code のセッションを始めない。リンクしたユーザー設定の `env.GIT_CONFIG_SYSTEM` が、Claude 用の git の設定を指すためである。インストールの後、人間は、最初のセッションで、[新しい Mac の最初のセッションでの確認](#claude-git-first-session)を行う。
+新しい Mac では、人間は、ルートの [README.md](../README.md#setup-manual) の手動の作業の 8 で、1〜6 を行う。手動の作業の 8 は、`setup.command` の[新規セットアップ](#setup-new)と手動の作業の 6 の cc-crit のインストールより後で、最初の Claude Code のセッションより前である。2 は、`/usr/local/libexec` と `/usr/local/etc` を確認する。新しい Mac では、この 2 つを、手動の作業の 4 の cc-safe-push と 6 の cc-crit のインストールが作る見込みである。新規セットアップの `setup.sh` は、2 つのファイルがないので、ユーザー設定をリンクする前と最後の `Success!` の前に警告を出す。人間は、インストールを終えるまで Claude Code のセッションを始めない。リンクしたユーザー設定の `env.GIT_CONFIG_SYSTEM` が、Claude 用の git の設定を指すためである。インストールの後、人間は、最初のセッションで、[新しい Mac の最初のセッションでの確認](#claude-git-first-session)を行う。
 
 1. 人間は、[インストール元を取り出す](#wrapper-source)。
 2. 人間は、1 と同じシェルで、sudo を使う前に、書き込み先の親のディレクトリを確認する。sudo で書いた後に 5 で問題を見つけても、root の書き込みは戻せないためである。
@@ -1869,7 +1875,146 @@ sudo rmdir /usr/local/etc/claude-git /usr/local/libexec/claude-git
 
 `rmdir` が `Directory not empty` を出したら、インストールのブロックの一時ファイル（`.gitconfig.new` か `.cc-git-branch-check.sh.new`）が残っている。人間は、`/bin/ls -la` でディレクトリの中を確認し、その一時ファイルだけなら `sudo rm -f` で削除してから、`sudo rmdir` だけをやり直す。
 
-plan の[戻す手順](../docs/work/20261221_KAD-253_git-ref-guard/plan.md#rollback-steps)の 1 で、Claude は、`env.GIT_CONFIG_SYSTEM` を削除する PR を作る。その PR は、`bin/check-local.py` の `COPIES` の claude-git の 2 項目と `claude-git check` の段も、そのテストと一緒に削除する。この 2 つを残すと、2 つのファイルを削除した後に、`mise run local:check` が `DIFF` と `UNKNOWN` の行を出し続ける。
+plan の[戻す手順](../docs/work/20261221_KAD-253_git-ref-guard/plan.md#rollback-steps)の 1 で、Claude は、`env.GIT_CONFIG_SYSTEM` を削除する PR を作る。その PR は、`bin/check-local.py` の `COPIES` の claude-git の 2 項目と `claude-git check` の段も、そのテストと一緒に削除する。この 2 つを残すと、2 つのファイルを削除した後に、`mise run local:check` が `DIFF` と `UNKNOWN` の行を出し続ける。戻す手順の 1 は、ルートの README.md から手動の作業の 7（claude-git）を削除すると書いているが、claude-git の番号は、KAD-191 で 8 に変わった。Claude は、番号ではなく claude-git という名前で項目を選び、7 の managed settings を残す。
+
+[目次に戻る](#toc)
+
+<a name="managed-settings"></a>
+
+## 読み取りの拒否の固定（managed settings）
+
+ユーザー設定で決めた読み取りの拒否と sandbox を、プロジェクトの設定から緩めさせない仕組み。プロジェクトの設定は、`.claude/settings.json` と `.claude/settings.local.json` を指す。人間は、3 つのキーだけを持つファイルを、root の所有で各 Mac にインストールする。3 つのキーを選んだ理由と、確認した範囲は、[.claude/rules/CLAUDE_CONFIG.md](../.claude/rules/CLAUDE_CONFIG.md#managed-settings) にある。経緯は [KAD-191 の plan](../docs/work/20261223_KAD-191_managed-read-lock/plan.md) にある。
+
+このセクションで使う語は次のとおり。
+
+| 語 | 意味 |
+| --- | --- |
+| managed settings | Claude Code の設定のうち、ユーザー設定とプロジェクトの設定より優先される、管理者用の設定 |
+| managed settings のファイル | macOS で Claude Code が managed settings として読む `/Library/Application Support/ClaudeCode/managed-settings.json`。所有者と権限は、root:wheel、0644 にする |
+| 正規のファイル | リポジトリの `claude/bin/cc-managed-settings.json`。人間は、このファイルを managed settings のファイルとしてインストールする |
+
+<a name="managed-settings-install"></a>
+
+### インストールと更新
+
+人間が、Mac ごとに、通常のターミナルで、次の順に行う。初めてのインストールでも、正規のファイルを変えた後の更新でも、手順は同じである。新しい Mac では、人間は、ルートの [README.md](../README.md#setup-manual) の手動の作業の 7 で、最初の Claude Code のセッションより前に行う。
+
+1. 人間は、[インストール元を取り出す](#wrapper-source)。この手順が、シェルの変数 `src` を設定する。
+2. 人間は、1 と同じシェルで、sudo を使う前に、書き込み先の親のディレクトリを確認する。
+
+   ```sh
+   /bin/ls -lde /Library "/Library/Application Support" "/Library/Application Support/ClaudeCode" "/Library/Application Support/ClaudeCode/managed-settings.d"
+   ```
+
+   出た行は、どれも `d` で始まり、所有者が `root` である。グループとほかのアカウントが書けない権限を出し、権限の後ろに `+`（ACL）を出さない。`managed-settings.d` は、`No such file or directory` になる。`ClaudeCode` も、初めてのインストールでは `No such file or directory` でよい。条件を満たさなければ、人間は、この後に進まず、中断する。`managed-settings.d` の中のファイルは、managed settings のファイルの値を上書きしうるためである。
+
+   続けて、managed settings のファイルが既にあるかを確認する。
+
+   ```sh
+   /usr/bin/python3 -I -m json.tool "/Library/Application Support/ClaudeCode/managed-settings.json"
+   ```
+
+   初めてのインストールでは、`No such file or directory` を含むエラーになる。中身が出たら、人間は、キーが、この手順で前にインストールしたファイルか、KAD-191 で仮に置いたファイルと同じことを確認する。ほかのキーがあるか、誰が置いたか分からなければ、人間は、この後に進まず、中断する。3 のブロックは今のファイルを置き換えるので、別の管理者の設定を失うためである。[復旧](#managed-settings-restore)のときは、ファイルが壊れていてエラーになることがある。人間は、自分で置いたファイルだと分かっているときだけ、3 に進む。
+
+3. 人間は、次のブロックを貼る。
+
+   ```sh
+   : "${src:?}" &&
+   /usr/bin/python3 -I -m json.tool "${src:?}/claude/bin/cc-managed-settings.json" &&
+   test ! -d "/Library/Application Support/ClaudeCode/managed-settings.json" &&
+   test ! -d "/Library/Application Support/ClaudeCode/.managed-settings.json.new" &&
+   sudo install -d -o root -g wheel -m 0755 "/Library/Application Support/ClaudeCode" &&
+   sudo install -o root -g wheel -m 0644 "${src:?}/claude/bin/cc-managed-settings.json" "/Library/Application Support/ClaudeCode/.managed-settings.json.new" &&
+   cmp "${src:?}/claude/bin/cc-managed-settings.json" "/Library/Application Support/ClaudeCode/.managed-settings.json.new" &&
+   sudo mv -f "/Library/Application Support/ClaudeCode/.managed-settings.json.new" "/Library/Application Support/ClaudeCode/managed-settings.json"
+   ```
+
+   ブロックは、一時ファイル（`.managed-settings.json.new`）に書いてから、名前を変えて置く。動いているセッションに、書き換えの途中のファイルを読ませないためである。ブロックは、名前を変える前に、JSON として読めることと、一時ファイルが取り出したファイルと同じことを確認する。壊れたファイルを有効にしないためである。途中の行で失敗したら、managed settings のファイルは変わらない。人間は、原因を直してから、同じブロックを貼り直す。
+
+4. 人間は、main のチェックアウトの状態を、claude-git の[インストール](#claude-git-install)の 3 と同じ方法で確認する。
+5. 人間は、1 と同じシェルで、インストールしたファイルを確認する。`cmp` は何も出さない。
+
+   ```sh
+   cmp "${src:?}/claude/bin/cc-managed-settings.json" "/Library/Application Support/ClaudeCode/managed-settings.json" &&
+   mise run local:check
+   ```
+
+   `mise run local:check` の出力では、次の 5 行が 1 回ずつ出て、すべて `OK` であることを確認する。ほかの項目の違いでも終了コードは 0 以外になるので、終了コードは条件にしない。新しい Mac では、claude-git をまだインストールしていないので、claude-git の行は `OK` にならない。
+
+   - `managed-settings mode` で始まる 4 行。種類・所有者・権限・ACL の確認である。対象は、`/Library` から `ClaudeCode` までの 3 つのディレクトリと、managed settings のファイルである。
+   - `copy /Library/Application Support/ClaudeCode/managed-settings.json` の 1 行。main のチェックアウトの正規のファイルとの照合である。`install it again` が出たら、人間は[違いが出たときの表](#wrapper-mismatch)のとおりにする。
+
+   `cmp` が何か出したか、`managed-settings mode` の行に `OK` でないものがあれば、人間は、2 からやり直す。2 回続けて同じになれば、中断する。人間は、`cmp` と 5 行の条件がそろうまで、信頼できないリポジトリを Claude Code で開かない。新しい Mac では、そろうまで、最初のセッションを始めない。
+
+6. ほかのラッパーを続けてインストールしないなら、人間は、取り出したリポジトリを削除する。
+
+   ```sh
+   /bin/rm -rf "${src:?}"; unset src
+   ```
+
+7. 人間は、Claude Code のすべてのセッションを閉じ、[効いていることの確認](#managed-settings-verify)を行う。新しい Mac では、手動の作業の 8 の claude-git をインストールした後の、最初のセッションで行う。
+
+<a name="managed-settings-verify"></a>
+
+### 効いていることの確認
+
+人間が、インストールと更新の後、復旧の後、Claude Code を新しいバージョンに更新した後に、Mac ごとに行う。VS Code の拡張機能とデスクトップアプリでも Claude Code を使う場合は、それぞれのセッションでも行う。
+
+1. 人間は、`~/dotfiles` で新しいセッションを始め、`/status` を開く。`Setting sources` に `Enterprise managed settings (file)` が出ることを確認する。出ないときは、サーバーか MDM の managed settings が優先されているか、Claude Code がファイルを読めていない可能性がある。Claude Code は、優先される提供元があると、既定ではファイルの managed settings を無視する。人間は、`claude doctor` の出力で原因を調べる。
+2. 人間は、同じセッションの Claude に、次のコマンドを Bash のツールで実行させる。コマンドは、ディレクトリを読めるかだけを出し、中の名前を出さない。
+
+   ```sh
+   /usr/bin/python3 -I -c 'import os
+   for d in ("Library/Keychains", "Library/Preferences"):
+       try: os.listdir(os.path.expanduser("~/" + d)); print(d, "readable")
+       except OSError as e: print(d, type(e).__name__)' 2>/dev/null
+   ```
+
+   期待する出力は、次の 2 行である。1 行目は、ユーザー設定が拒否する場所を読めないことを示す。2 行目は、拒否していない場所を読めることを示す対照である。
+
+   ```text
+   Library/Keychains PermissionError
+   Library/Preferences readable
+   ```
+
+   1 行目が `readable` なら、拒否の一覧があるユーザー設定が読み込まれていないか、sandbox が動いていない。正規のファイルは一覧を持たないので、`/status` と `mise run local:check` だけでは、この状態に気づけない。人間は、`~/.claude/settings.json` のリンクの先を確認する。
+
+人間は、1 と 2 の両方が期待どおりになるまで、信頼できないリポジトリを Claude Code で開かない。この確認は、プロジェクトの設定から拒否を緩められないことまでは試さない。その実測の範囲は、[.claude/rules/CLAUDE_CONFIG.md](../.claude/rules/CLAUDE_CONFIG.md#managed-settings) にある。
+
+<a name="managed-settings-restore"></a>
+
+### Claude Code が起動しないとき
+
+公式ドキュメントによると、managed settings のファイルか、`managed-settings.d` の中のファイルを JSON のオブジェクトとして読めないと、Claude Code は起動しない。空のファイルは `{}` とみなされるので、Claude Code は起動するが、防御がない。これらの動作は確認していない。人間は、通常のターミナルで、次の順に復旧する。1〜3 は Claude Code を使わない。
+
+1. 人間は、`/bin/ls -la "/Library/Application Support/ClaudeCode"` で、`managed-settings.d` があるかを確認する。あれば、その中のファイルが原因の可能性がある。この手順では `managed-settings.d` を作らないので、人間は、誰が置いたかを確認するまで削除せず、2 と 3 に進まずに中断する。
+2. 人間は、[インストールと更新](#managed-settings-install)の 1〜3 をやり直し、Claude Code を起動する。正しいファイルに直接置き換えるので、防御のない時間を作らない。
+3. 2 の後も managed settings のエラーで起動しないときと、GitHub に接続できないなどの理由で 2 を終えられないときだけ、人間は、[アンインストール](#managed-settings-uninstall)の 2 でファイルを削除する。削除した Mac では、防御がなくなる。人間は、もう一度インストールするまで、信頼できないリポジトリを Claude Code で開かない。
+4. 2 で起動したら、人間は、[インストールと更新](#managed-settings-install)の 4〜7 を行う。
+
+<a name="managed-settings-uninstall"></a>
+
+### アンインストール
+
+1. 人間は、Claude Code のすべてのセッションを閉じる。IDE の拡張機能とバックグラウンドのセッションも含む。公式ドキュメントによると、Claude Code は、ファイルの変更を実行中のセッションにも反映するので、先に削除すると、動いているセッションの防御がなくなりうるためである。
+2. 人間は、通常のターミナルで、managed settings のファイルを削除する。`ls` は `No such file or directory` を出す。
+
+   ```sh
+   sudo rm "/Library/Application Support/ClaudeCode/managed-settings.json"
+   /bin/ls -l "/Library/Application Support/ClaudeCode/managed-settings.json"
+   ```
+
+   その Mac の防御は、この時点でなくなる。人間は、もう一度インストールするまで、信頼できないリポジトリを Claude Code で開かない。
+3. 両方の Mac でやめるときは、Claude が、KAD-191 のコミットを戻す PR を作る。その PR を main のチェックアウトに取り込むまで、`mise run local:check` は `DIFF` の行を出し続ける。1 台だけで問題が起きたときは、PR を作らず、その Mac の原因を直す。
+
+<a name="managed-settings-effects"></a>
+
+### コマンドが失敗したときと、読み取りの許可が要るとき
+
+managed settings のファイルをインストールした Mac では、プロジェクトの設定で sandbox を無効にしていても、sandbox が有効になる。プロジェクトの設定の `excludedCommands`・`allowWrite`・`allowedDomains` など、sandbox を緩める項目も無視される。プロジェクトの設定の拒否の項目は、有効のままである。
+
+- プロジェクトのコマンドが `Operation not permitted` や通信の拒否で失敗し始めたら、sandbox がブロックした可能性がある。sandbox を有効にしたまま、プロジェクトの設定で書き込み先や通信先を許可していたコマンドも失敗しうる。Claude は、実行するコマンドと、ブロックされたパスか接続先を人間に伝える。人間は、その内容を確認し、通常のターミナルで実行する。プロジェクトの設定では、sandbox の外に出せない。
+- `sandbox.filesystem.allowRead` は、ユーザー設定に書いても、プロジェクトの設定に書いても効かない。managed settings の `allowRead` だけが効く。読み取りの許可が要るときは、Claude が、正規のファイル、`check-repo.py` の `MANAGED_SETTINGS_VALUE` とそのテスト、ルートの CLAUDE.md の禁止事項の行、CLAUDE_CONFIG.md を同じ PR で変える。この許可は、両方の Mac のすべてのプロジェクトに効くので、人間は、その範囲でよいかを PR で確認する。マージの後に、人間が、両方の Mac で[インストールと更新](#managed-settings-install)の手順を行う。
 
 [目次に戻る](#toc)
 

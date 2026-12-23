@@ -82,6 +82,22 @@ push のレビュー（依頼 `{"push": …}`）では、cc-crit が承認の記
 
 計測の記録は、test-report の [Task 1 の実測](../../docs/work/20261221_KAD-253_git-ref-guard/test-report.md#task-1) の Step 6 と、[Task 2 の実測](../../docs/work/20261221_KAD-253_git-ref-guard/test-report.md#task-2) にある。設計は [design](../../docs/work/20261221_KAD-253_git-ref-guard/design.md) と [plan](../../docs/work/20261221_KAD-253_git-ref-guard/plan.md) を参照する。この層で扱わない経路と、受容したリスクは、Linear の KAD-253 に記録している。
 
+<a name="managed-settings"></a>
+
+## 読み取りの拒否の固定（managed settings）
+
+正規のファイル（`claude/bin/cc-managed-settings.json`）を、人間が root の所有で `/Library/Application Support/ClaudeCode/managed-settings.json` にインストールする。プロジェクトの設定（`.claude/settings.json` と `.claude/settings.local.json`）から、ユーザー設定の読み取りの拒否と sandbox を緩めさせないためである。手順は [claude/README.md](../../claude/README.md#managed-settings) にある。
+
+- 3 つのキーを選んだ理由: `sandbox.filesystem.allowManagedReadPathsOnly` は、`allowRead` を managed settings のものだけ有効にし、`denyRead` はすべてのスコープのものを合わせる。`sandbox.enabled: true` と `sandbox.allowUnsandboxedCommands: false` の組は、公式ドキュメントが挙げる、sandbox を緩めるプロジェクトの設定の項目（`excludedCommands`・`allowWrite`・`allowedDomains` など）を無視させる。`allowManagedReadPathsOnly` だけでは、プロジェクトの設定がほかの項目で sandbox を緩められるので、人間が 2026-12-23 に 3 つを選んだ。プロジェクトの設定の拒否の項目と `autoAllowBashIfSandboxed` は、有効のままである。
+- `allowRead` の扱い: ユーザー設定に `allowRead` を書いても効かない。要るときは、正規のファイル、`check-repo.py` の `MANAGED_SETTINGS_VALUE` とそのテスト、ルートの CLAUDE.md の禁止事項の行、このセクションを同じ PR で変え、両方の Mac で再インストールする。managed settings の `allowRead` は、両方の Mac のすべてのプロジェクトに効く。ユーザー設定の `allowRead` の検査（`app-data` など）は、managed settings のファイルがない Mac のために残す。
+- 拒否の一覧は、ユーザー設定に残す。正規のファイルは一覧を持たないので、ユーザー設定が読み込まれないセッションでは、読み取りの拒否は効かない。sandbox を起動できないときに Claude Code を止める `sandbox.failIfUnavailable: true` も、ユーザー設定にだけある。
+- 提供元の優先の順は、サーバー、MDM、ファイルである。優先される提供元があると、Claude Code は、既定ではファイルを無視する。ただし `allowManagedReadPathsOnly` は、どの提供元にあっても有効になる。同じディレクトリの `managed-settings.d` のファイルは、名前の順に後から合わさる。単独の値は後のファイルの値に置き換わり、一覧は結合し、オブジェクトはキーごとに合わさる。`mise run local:check` は、ほかの提供元と `managed-settings.d` を見つけないので、人間がインストールのときに `/status` と `ls` で確認する。
+- バージョン: 2 つのキーの組がプロジェクトの設定を無視するのは、Claude Code 2.1.285 以上である。sandbox の真偽値のキーの値が不正なときに厳しい側の値とみなすのは、2.1.283 以上である。例外は 2 つある。引用符で囲んだ `"true"` と `"false"` は、その真偽値とみなされる。`failIfUnavailable` の不正な値は、捨てられる。
+- 検査: `check-repo.py` の `managed-settings` は、正規のファイルが symlink でない通常のファイルで、重複したキーがなく、中身が `MANAGED_SETTINGS_VALUE` と同じことを確認する。Python は `True == 1` とみなすので、JSON の文字列どうしで比べる。`bin/check-local.py` は、インストールしたファイルの中身と、`/Library` からの各ディレクトリとファイルの種類・所有者・権限・ACL を確認する。
+- 確認した範囲: 2026-12-23 に、Claude Code 2.1.355 の 2 台の Mac の Bash のツールで、`allowRead`・`excludedCommands`・`sandbox.enabled` の 3 項目が、プロジェクトの設定からは効かないことを実測した。ユーザー設定の `excludedCommands` のラッパー（cc-crit）は、1 台で、今までどおり sandbox の外で動いた。ほかの項目と、ファイルが壊れたときの動作は、公式ドキュメントの記述に頼る。Monitor のツールとサブエージェントでは確認していない。Read ツールなど、sandbox の外で動くツールには効かないので、`permissions.deny` の `Read(…)` のルールを残す。
+
+残る経路は Linear の KAD-191 に記録している。経緯は [docs/work/20261223_KAD-191_managed-read-lock/plan.md](../../docs/work/20261223_KAD-191_managed-read-lock/plan.md) を参照する。
+
 <a name="playwright-mcp"></a>
 
 ## Playwright MCP
