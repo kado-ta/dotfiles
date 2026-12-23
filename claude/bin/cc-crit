@@ -22,6 +22,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import posixpath
 import pwd
 import re
 import shutil
@@ -99,7 +100,14 @@ COMMENT_ID = re.compile(r"[cr]_[0-9a-f]{6,16}\Z")
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 # ファイル名では、改行とタブも含めて制御文字を拒否する。
 CONTROL_ANY = re.compile(r"[\x00-\x1f\x7f]")
-FIELDS = {"review": {"files", "push"}, "reply": {"session", "replies"}}
+FIELDS = {"review": {"files", "push", "comments"}, "reply": {"session", "replies"}}
+# 人間が読む前に付けるコメント（事前コメント）。種類ごとの見出しを、本文の頭に付ける。
+COMMENT_KINDS = {"decision": "【判断】", "focus": "【重点】", "risk": "【リスク】", "unverified": "【未確認】"}
+COMMENT_REQUIRED = {"kind", "path", "body"}
+MAX_COMMENTS = 50
+COMMENTS_FORMAT = ('a review request must have comments: a list of {"kind": "decision|focus|risk|unverified", '
+                   '"path": "<path from the repository root>", "line": <number>, "body": "<text>"}; '
+                   'write [] when there is nothing to point out')
 # push のレビュー。承認の記録と、リポジトリ・ブランチ・HEAD の判定は、root 所有の cc-safe-push と cc-safe-pr に任せる。
 PUSH_DIR = Path("/usr/local/libexec/claude-push")
 PUSH_FIELDS = {"since", "pr"}
@@ -263,6 +271,46 @@ def parse_replies(obj: dict[str, Any]) -> dict[str, Any]:
     return {"session": session, "replies": result}
 
 
+def is_plain_text(value: Any, control: re.Pattern[str]) -> bool:
+    """空でなく、control の制御文字と、対になっていないサロゲートを含まない文字列かを返す。"""
+    return (isinstance(value, str) and bool(value) and not control.search(value)
+            and not any(unicodedata.category(ch) == "Cs" for ch in value))
+
+
+def parse_comments(value: Any) -> list[dict[str, Any]]:
+    """人間が読む前に付けるコメントの形を確かめ、本文の頭に種類の見出しを付けて返す。
+
+    エラーメッセージには、依頼の値を入れず、0 から数えた番号だけを入れる。
+    """
+    if not isinstance(value, list):
+        raise Denied(COMMENTS_FORMAT)
+    if len(value) > MAX_COMMENTS:
+        raise Denied(f"comments must be a list of at most {MAX_COMMENTS} comments")
+    result = []
+    seen = set()
+    for i, item in enumerate(value):
+        if not isinstance(item, dict) or not COMMENT_REQUIRED <= set(item) <= COMMENT_REQUIRED | {"line"}:
+            raise Denied(f"comments[{i}] must have kind, path and body, and may have line")
+        kind, path, body = item["kind"], item["path"], item["body"]
+        if not isinstance(kind, str) or kind not in COMMENT_KINDS:
+            raise Denied(f"comments[{i}].kind must be one of {', '.join(COMMENT_KINDS)}")
+        # crit は \ を / に置き換えるので、照合と投稿で別のファイルになる。正規化した相対パスだけを通す。
+        if (not is_plain_text(path, CONTROL_ANY) or "\\" in path or path.startswith("/")
+                or path == "." or path.split("/")[0] == ".." or posixpath.normpath(path) != path):
+            raise Denied(f"comments[{i}].path must be a normalized path from the repository root")
+        # bool は int の一種なので、型そのもので比べる。
+        if "line" in item and (type(item["line"]) is not int or item["line"] < 1):
+            raise Denied(f"comments[{i}].line must be a positive integer")
+        if not is_plain_text(body, CONTROL) or len(body) > MAX_BODY:
+            raise Denied(f"comments[{i}].body must be 1 to {MAX_BODY} characters without control characters")
+        # 次のラウンドでは、行を見ずに、パスと本文で投稿済みかを決める。
+        if (kind, path, body) in seen:
+            raise Denied(f"comments[{i}] repeats the kind, path and body of an earlier comment")
+        seen.add((kind, path, body))
+        result.append({"path": path, "line": item.get("line"), "body": COMMENT_KINDS[kind] + body})
+    return result
+
+
 def load_module(name: str, path: Path) -> Any:
     loader = importlib.machinery.SourceFileLoader(name, str(path))
     spec = importlib.util.spec_from_loader(loader.name, loader)
@@ -329,11 +377,12 @@ def parse_request(raw: bytes, op: str, pr_module: Any = None) -> dict[str, Any]:
     if op == "review":
         if not set(obj) <= FIELDS["review"]:
             raise Denied("request has unknown fields")
+        comments = parse_comments(obj.get("comments"))
         if "push" in obj:
             if "files" in obj:
                 raise Denied("a push review cannot have files")
-            return {"push": parse_push(obj["push"], pr_module or load_push_wrappers()[0])}
-        return {"files": parse_files(obj.get("files", []))}
+            return {"push": parse_push(obj["push"], pr_module or load_push_wrappers()[0]), "comments": comments}
+        return {"files": parse_files(obj.get("files", [])), "comments": comments}
     if set(obj) != FIELDS["reply"]:
         raise Denied("request has missing or unknown fields")
     return parse_replies(obj)

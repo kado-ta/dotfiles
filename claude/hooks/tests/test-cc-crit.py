@@ -38,6 +38,16 @@ def reply_request(**changes):
     return data
 
 
+def comment(**changes):
+    data = {"kind": "decision", "path": "docs/plan.md", "line": 1, "body": "A 案を推奨する"}
+    data.update(changes)
+    return {k: v for k, v in data.items() if v is not None}
+
+
+# PR の文面のない push の依頼では使われない。インストールしたラッパーを読み込ませないために渡す。
+FAKE_PR = SimpleNamespace()
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="cc-crit-")
@@ -105,13 +115,13 @@ class ClaimTests(Base):
 
 class ParseReviewTests(Base):
     def parse(self, data):
-        return wrapper.parse_request(json.dumps(data).encode("utf-8"), "review")
+        return wrapper.parse_request(json.dumps({"comments": [], **data}).encode("utf-8"), "review")
 
     def test_files_are_returned(self):
-        self.assertEqual(self.parse({"files": ["docs/plan.md"]}), {"files": ["docs/plan.md"]})
+        self.assertEqual(self.parse({"files": ["docs/plan.md"]}), {"files": ["docs/plan.md"], "comments": []})
 
     def test_omitted_files_mean_the_branch_diff(self):
-        self.assertEqual(self.parse({}), {"files": []})
+        self.assertEqual(self.parse({}), {"files": [], "comments": []})
 
     def test_too_many_files_are_denied(self):
         self.assertDenied(self.parse, {"files": [f"f{i}.md" for i in range(wrapper.MAX_FILES + 1)]})
@@ -132,6 +142,96 @@ class ParseReviewTests(Base):
         self.assertDenied(self.parse, reply_request())
 
 
+class ParseCommentsTests(Base):
+    """人間が読む前に付けるコメント（依頼の comments）の形。"""
+
+    def parse(self, comments):
+        return wrapper.parse_request(json.dumps({"comments": comments}).encode("utf-8"), "review")["comments"]
+
+    def denied(self, comments):
+        with self.assertRaises(wrapper.Denied) as cm:
+            self.parse(comments)
+        reason = cm.exception.reason
+        # 「知らないキー」など、別の理由の拒否で通さない。
+        self.assertTrue(reason.startswith("comments") or '"kind"' in reason, reason)
+        self.assertNotIn("SECRET", reason)
+        return reason
+
+    def test_heading_is_added_for_each_kind(self):
+        for kind, heading in (("decision", "【判断】"), ("focus", "【重点】"),
+                              ("risk", "【リスク】"), ("unverified", "【未確認】")):
+            with self.subTest(kind=kind):
+                self.assertEqual(self.parse([comment(kind=kind)]),
+                                 [{"path": "docs/plan.md", "line": 1, "body": heading + "A 案を推奨する"}])
+
+    def test_missing_comments_are_denied_with_the_format(self):
+        for data in ({}, {"files": ["docs/plan.md"]}, {"push": {}}):
+            with self.subTest(data=data):
+                with self.assertRaises(wrapper.Denied) as cm:
+                    wrapper.parse_request(json.dumps(data).encode(), "review", FAKE_PR)
+                self.assertIn('"kind"', cm.exception.reason)
+                self.assertIn("[]", cm.exception.reason)
+
+    def test_empty_list_is_accepted(self):
+        self.assertEqual(self.parse([]), [])
+
+    def test_line_may_be_omitted(self):
+        self.assertIsNone(self.parse([comment(line=None)])[0]["line"])
+
+    def test_non_list_is_denied(self):
+        for value in ({}, "SECRET", None):
+            with self.subTest(value=value):
+                self.assertIn('"kind"', self.denied(value))
+
+    def test_unknown_or_missing_keys_are_denied(self):
+        for key in ("author", "resolved", "scope", "end_line"):
+            with self.subTest(added=key):
+                self.denied([comment(**{key: "SECRET"})])
+        for key in ("kind", "path", "body"):
+            with self.subTest(removed=key):
+                self.denied([comment(**{key: None})])
+        self.denied(["SECRET"])
+
+    def test_unknown_kind_is_denied(self):
+        for kind in ("Decision", "SECRET", "", 1, ["risk"]):
+            with self.subTest(kind=kind):
+                self.denied([comment(kind=kind)])
+
+    def test_line_must_be_a_positive_integer(self):
+        for line in (0, -1, True, 1.0, "1", None):
+            with self.subTest(line=line):
+                self.denied([{**comment(), "line": line}])
+
+    def test_body_limits(self):
+        for body in ("a" * wrapper.MAX_BODY, "a\n\tb"):
+            self.assertEqual(self.parse([comment(body=body)])[0]["body"], "【判断】" + body)
+        for body in ("", "a" * (wrapper.MAX_BODY + 1), "SECRET\x1b[31m", "SECRET\r", "SECRET\x00",
+                     "SECRET" + chr(0xD800), 1):
+            with self.subTest(body=body if body == 1 else body[:10]):
+                self.denied([comment(body=body)])
+
+    def test_path_limits(self):
+        for path in ("", "SECRET\n", 1, "SECRET" + chr(0xD800), "a\\SECRET", "/SECRET", "./SECRET", "a//SECRET",
+                     "a/../SECRET", "SECRET/", "..", "../SECRET", "."):
+            with self.subTest(path=path):
+                self.denied([comment(path=path)])
+
+    def test_count_limits(self):
+        many = [comment(body=str(i)) for i in range(51)]
+        self.assertEqual(len(self.parse(many[:50])), 50)
+        self.denied(many)
+
+    def test_same_kind_path_and_body_is_denied(self):
+        # 行だけが違うものは、2 回目からのラウンドで同じコメントとみなされる。
+        self.assertIn("comments[1]", self.denied([comment(line=1), comment(line=2)]))
+
+    def test_same_body_with_another_kind_is_accepted(self):
+        self.assertEqual(len(self.parse([comment(kind="focus"), comment(kind="risk")])), 2)
+
+    def test_reply_does_not_accept_comments(self):
+        self.assertDenied(wrapper.parse_request, json.dumps(reply_request(comments=[])).encode("utf-8"), "reply")
+
+
 class ParsePushTests(Base):
     """push のレビューの依頼（{"push": {"since": …, "pr": {…}}}）。"""
 
@@ -140,16 +240,16 @@ class ParsePushTests(Base):
         self.pr_module, _ = wrapper.load_push_wrappers(BIN)
 
     def parse(self, data):
-        return wrapper.parse_request(json.dumps(data).encode("utf-8"), "review", self.pr_module)
+        return wrapper.parse_request(json.dumps({"comments": [], **data}).encode("utf-8"), "review", self.pr_module)
 
     def pr(self, **changes):
         return {"title": "feat: demo", "body": "body", "base": "main", "draft": False, **changes}
 
     def test_push_without_pr_is_accepted(self):
-        self.assertEqual(self.parse({"push": {}}), {"push": {"since": None, "pr": None}})
+        self.assertEqual(self.parse({"push": {}}), {"push": {"since": None, "pr": None}, "comments": []})
         since = "a" * 40
         self.assertEqual(self.parse({"push": {"since": since, "pr": self.pr()}}),
-                         {"push": {"since": since, "pr": self.pr()}})
+                         {"push": {"since": since, "pr": self.pr()}, "comments": []})
 
     def test_push_with_files_is_denied(self):
         self.assertDenied(self.parse, {"files": [], "push": {}})
@@ -180,9 +280,9 @@ class ParsePushTests(Base):
         self.assertEqual(self.parse({"push": {"pr": emoji}})["push"]["pr"], emoji)
 
     def test_files_review_is_unchanged(self):
-        self.assertEqual(self.parse({"files": ["docs/plan.md"]}), {"files": ["docs/plan.md"]})
-        self.assertEqual(self.parse({}), {"files": []})
-        self.assertEqual(wrapper.parse_request(b"{}", "review"), {"files": []})
+        self.assertEqual(self.parse({"files": ["docs/plan.md"]}), {"files": ["docs/plan.md"], "comments": []})
+        self.assertEqual(self.parse({}), {"files": [], "comments": []})
+        self.assertEqual(wrapper.parse_request(b'{"comments": []}', "review"), {"files": [], "comments": []})
 
 
 class PushWrapperLoadTests(Base):
@@ -555,8 +655,8 @@ class RunBase(Base):
         lines = self.calls.read_text(encoding="utf-8").splitlines()
         return [c for c in map(json.loads, lines) if c["tool"] == tool]
 
-    def review(self, files=("docs/plan.md",)):
-        self.write_request({"files": list(files)})
+    def review(self, files=("docs/plan.md",), comments=()):
+        self.write_request({"files": list(files), "comments": list(comments)})
         return self.main("review")
 
 
@@ -1687,7 +1787,7 @@ class PushReviewTests(CopyBase):
 
     def push_review(self, push=None, mode="started"):
         self.set_mode(mode)
-        self.write_request({"push": push if push is not None else {}})
+        self.write_request({"push": push if push is not None else {}, "comments": []})
         return self.main("review")
 
     def records(self):
@@ -1820,7 +1920,7 @@ class PushReviewTests(CopyBase):
         self.assertIn("base branch", self.stderr)
 
     def test_branch_diff_and_file_reviews_are_unchanged(self):
-        for request in ({}, {"files": ["docs/plan.md"]}):
+        for request in ({"comments": []}, {"files": ["docs/plan.md"], "comments": []}):
             with self.subTest(request=request):
                 self.calls.unlink(missing_ok=True)
                 self.write_request(request)
@@ -2470,7 +2570,7 @@ class MainTests(RunBase):
     def test_missing_tools_fail_closed(self):
         for name in ("SANDBOX_EXEC", "CRIT", "PROFILE"):
             with self.subTest(name=name), mock.patch.object(wrapper, name, str(self.root / "missing")):
-                self.write_request({"files": []})
+                self.write_request({"files": [], "comments": []})
                 self.assertEqual(self.main("review"), 2)
                 with contextlib.suppress(FileNotFoundError):
                     Path(REQUEST).unlink()
@@ -2481,7 +2581,7 @@ class MainTests(RunBase):
 class SigtermTests(RunBase):
     def test_sigterm_stops_crit_and_does_not_open_the_browser(self):
         self.set_mode("hang")
-        self.write_request({"files": ["docs/plan.md"]})
+        self.write_request({"files": ["docs/plan.md"], "comments": []})
         launcher = textwrap.dedent(f"""\
             import importlib.machinery, importlib.util, sys
             from pathlib import Path
