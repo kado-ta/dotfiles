@@ -767,9 +767,10 @@ class RunBase(Base):
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.object(sys, "argv", ["cc-crit", *args]), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = wrapper.main()
-        self.stdout, self.stderr = out.getvalue(), err.getvalue()
-        return code
+            try:
+                return wrapper.main()
+            finally:
+                self.stdout, self.stderr = out.getvalue(), err.getvalue()
 
     def recorded(self, tool):
         if not self.calls.exists():
@@ -1081,6 +1082,69 @@ class PreReviewCommentTests(RunBase):
             self.assertEqual(self.review(comments=[comment()]), 1)
         self.assertNotApproved()
         self.assertEqual((self.posts(), self.api.shutdowns()), ([], []))
+        # スキルは、このときに開き直さない。同じ依頼をもう一度出しても、ラウンドは進まない。
+        self.assertNotIn("retry", self.stderr)
+        self.assertIn("left running", self.stderr)
+
+    def test_lock_is_released_before_the_comments_are_posted(self):
+        self.assertEqual(self.review(comments=[comment()]), 0, self.stderr)
+        self.assertEqual((self.root / "lockcheck-comment").read_text(), "acquired")
+
+    def test_early_finish_in_a_later_round_is_not_approval(self):
+        self.connect()
+        self.finish_with(self.listed(body="人間の返事", author="someone"))
+        self.assertEqual(self.review(comments=[comment()], hold=False), 1)
+        self.assertClosed()
+        self.assertIn("finished before the comments were added", self.stderr)
+        self.assertIn("人間の返事", self.stdout)
+
+    def assertInterrupted(self, name, **review):
+        """name の呼び出しの中で SIGTERM を受けても、承認とは出さず、人間の返事を出力に残す。"""
+        def interrupted(*args):
+            # 偽の crit が最後まで出すのを待ってから、中断する。
+            deadline = time.monotonic() + 10
+            while threads[0].is_alive() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            wrapper.on_sigterm(signal.SIGTERM, None)
+
+        threads = []
+        real = wrapper.ClientOutput.__init__
+
+        def record(output, stream):
+            real(output, stream)
+            threads.append(output.thread)
+
+        human = self.listed(body="人間の返事", author="someone")
+        self.finish_with(self.listed(), human)
+        with mock.patch.object(wrapper.ClientOutput, "__init__", record), \
+                mock.patch.object(wrapper, name, interrupted), self.assertRaises(SystemExit):
+            self.review(comments=[comment()], **review)
+        self.assertNotIn("approved: true", self.stdout)
+        self.assertNotIn("The review was approved", self.stdout)
+        self.assertEqual(self.stdout.count("人間の返事"), 1)
+
+    def test_interruption_after_the_approval_keeps_the_replies(self):
+        self.assertInterrupted("check_verdict")
+
+    def test_interruption_while_posting_keeps_the_replies(self):
+        self.assertInterrupted("send_comments", hold=False)
+
+    def test_unreadable_output_is_not_a_normal_end(self):
+        class Stream:
+            def __iter__(self):
+                yield "first\n"
+                raise UnicodeDecodeError("utf-8", b"SECRET", 0, 1, "SECRET")
+
+            def close(self):
+                pass
+
+        output = wrapper.ClientOutput(Stream())
+        lines = iter(output)
+        self.assertEqual(next(lines), "first\n")
+        with self.assertRaises(wrapper.Failed) as cm:
+            next(lines)
+        self.assertNotIn("SECRET", cm.exception.reason)
+        output.close()
 
     def test_failure_after_the_new_round_closes_the_review(self):
         self.connect()
@@ -1197,8 +1261,25 @@ class PreReviewCommentTests(RunBase):
     def test_reading_the_rounds_has_a_time_limit(self):
         registry = self.connect()
         self.assertEqual(wrapper.review_rounds(registry), {self.ports[0]: 1})
-        with mock.patch.object(wrapper, "ROUNDS_TIMEOUT", 0):
-            self.assertEqual(wrapper.review_rounds(registry), {})
+        # 応答しない daemon が前のポートにあっても、後ろのポートのラウンドを読む。全体は制限時間で打ち切る。
+        (registry / "111111111111.json").write_text(json.dumps(
+            {"pid": self.api.daemon.pid, "port": self.ports[1], "host": "127.0.0.1"}), encoding="utf-8")
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        limits = []
+
+        def api(port, path, query=None, method="GET", timeout=None):
+            limits.append(timeout)
+            if port == self.ports[0]:
+                gate.wait(5)
+                raise wrapper.Failed("no answer")
+            return self.api(port, path, query, method, timeout)
+
+        with mock.patch.object(wrapper, "ROUNDS_TIMEOUT", 0.3), mock.patch.object(wrapper, "crit_api", api):
+            start = time.monotonic()
+            self.assertEqual(wrapper.review_rounds(registry), {self.ports[1]: 1})
+            self.assertLess(time.monotonic() - start, 3)
+        self.assertEqual(limits, [0.3, 0.3])
 
     def test_session_pid_reads_only_the_named_session(self):
         registry = self.connect()
@@ -1285,6 +1366,7 @@ class CritApiTests(unittest.TestCase):
 
         def connect(conn):
             self.assertEqual((conn.host, conn.port), ("127.0.0.1", self.port))
+            self.limit = conn.timeout
             conn.sock, other = socket.socketpair()
             thread = threading.Thread(target=serve, args=(other,), daemon=True)
             thread.start()
@@ -1308,6 +1390,12 @@ class CritApiTests(unittest.TestCase):
     def test_post_is_sent(self):
         wrapper.crit_api(self.port, "/api/shutdown", {"pid": "1"}, method="POST")
         self.assertEqual(self.seen, [("POST", "/api/shutdown?pid=1")])
+
+    def test_time_limit_reaches_the_connection(self):
+        for timeout, expected in ((None, wrapper.API_TIMEOUT), (2, 2)):
+            with self.subTest(timeout=timeout):
+                wrapper.crit_api(self.port, "/api/session", timeout=timeout)
+                self.assertEqual(self.limit, expected)
 
     def test_loading_is_not_ready(self):
         self.answer = (503, b'{"status": "loading"}')

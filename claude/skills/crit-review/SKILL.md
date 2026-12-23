@@ -157,12 +157,15 @@ push のレビューの範囲の base と HEAD の差分に、GitHub Actions の
   | --- | --- | --- |
   | 2 で `comments[<番号>]`（0 から数える） | 番号の事前コメントの場所か形を直して、開き直す | 開き直した画面でレビューする |
   | 1 で `could not add the comments`・`did not appear in the review`・`was not ready in time` など、投稿か読み込みの失敗 | 同じ依頼で 1 回だけ開き直す。また失敗したら中断し、理由と選べる方法を伝えて、返事を待つ | 中断したときは、方法を選ぶ |
-  | 1 で `the review finished before the comments were added` | 出力に残った人間のコメントと返事に対応してから、開き直す | 開き直した画面で、残りをレビューする |
-  | 1 で `crit approved the review with…`・`without…`（承認の照合が合わない） | 上と同じ | 開き直した画面で、未解決のコメントを解決して Finish Review を押す |
-  | 1 で `did not start a new round`・`cannot tell whether…started a new round` | 開き直さずに中断する。別のセッションが同じレビューを開いていないかを聞き、下のコマンドを、出力にあるポートの番号を入れて示す | 別のセッションで開いていれば、そこで終える。開いていなければ、crit を終了させて伝える |
+  | 1 で `the review finished before the comments were added` | 出力に残った人間のコメントと返事に対応し、下の「前のコメントが消えたとき」のとおりに開き直す | 開き直した画面で、残りをレビューする |
+  | 1 で `crit approved the review with…`・`without…`（承認の照合が合わない） | 上と同じ | 開き直した画面で、コメントを解決して Finish Review を押す |
+  | 1 で `the output of crit could not be read` | 同じ依頼で 1 回だけ開き直す。また失敗したら中断し、理由を伝えて、返事を待つ | 中断したときは、方法を選ぶ |
+  | 1 で `did not start a new round`・`cannot tell whether…started a new round`・`cannot confirm that the review on port <番号> is cc-crit's` | 開き直さずに中断する。別のセッションが同じレビューを開いていないかを聞き、下のコマンドを、出力にあるポートの番号を入れて示す | 別のセッションで開いていれば、そこで終える。開いていなければ、crit を終了させて伝える |
   | `the review on port <番号> is still running` が付いている | 下のコマンドを、その番号を入れて示す | crit を終了させて伝える |
 
-  人間が通常のターミナルで実行するコマンド: `lsof -nP -iTCP:<ポート> -sTCP:LISTEN` で crit の PID を調べ、`kill <PID>` で終了させる。付いたコメントは残る（push のレビューを除く）。
+  人間が通常のターミナルで実行するコマンド: `lsof -nP -iTCP:<ポート> -sTCP:LISTEN` で crit の PID を調べ、`kill <PID>` で終了させる。付いたコメントは残る（push のレビューと、下の「前のコメントが消えたとき」を除く）。
+
+  前のコメントが消えたとき: crit は、承認を出すとレビューのファイルを削除する。`cc-crit` がその承認を認めずに 1 で終わったときと、承認の後に中断したときは、次のレビューが空の画面で始まり、未解決だったコメントは出力の `ALL COMMENTS (JSON):` の次の行にしか残らない。開き直すときは、その中の未解決の事前コメントを `comments` にもう一度書く。未解決の人間のコメントは、内容と、どう対応したかをチャットで伝える。
 - 終了コード 1（`FAILED`）で `run cc-crit alone` と出た: 連結や前置きがあって sandbox の中で動いた。単独で実行し直す。
 - `cc-crit` がない: インストールは dotfiles の `claude/README.md` の cc-crit のセクションにあり、人間が `sudo` で行う。
 - 1 ラウンド目の待機を途中で中断した（バックグラウンドのタスクの停止など）: crit が daemon も停止する。付いたコメントはレビューのファイルに残るので、1 から実行し直せば開き直せる。2 ラウンド目以降に中断したときは、daemon は残る。push のレビューは毎回新しいコピーで開くので、中断したレビューのコメントは引き継がれない。

@@ -259,11 +259,15 @@ class ProfileTests(unittest.TestCase):
         commits = []
         for text in ("# Probe\n\n- old\n", "# Probe\n\n- new\n- step\n"):
             (work / "plan.md").write_text(text)
-            git("add", "plan.md")
+            git("add", ".")
             git("commit", "-q", "-m", "probe")
             commits.append(git("rev-parse", "HEAD"))
-        comments = [{"path": "plan.md", "line": 3, "body": "【重点】probe"}]
-        for kind, args in (("files", ["plan.md"]), ("diff", ["--range", "..".join(commits), "--no-ignore"])):
+            # 2 つ目のコミットで追加する空のファイルには、ファイル単位のコメントを付ける。
+            (work / "empty.md").touch()
+        comments = [{"path": "plan.md", "line": 3, "body": "【重点】probe"},
+                    {"path": "empty.md", "line": None, "body": "【重点】probe"}]
+        for kind, args in (("files", ["plan.md", "empty.md"]),
+                           ("diff", ["--range", "..".join(commits), "--no-ignore"])):
             with self.subTest(kind=kind), mock.patch.object(wrapper, "PROFILE", self.test_profile):
                 argv = wrapper.sandbox_argv(self.home_real, self.crit_home,
                                             [CRIT, "--no-open", "-p", str(free_port(PORTS)),
@@ -278,8 +282,8 @@ class ProfileTests(unittest.TestCase):
                     type(self).crit_port = port
                     session = wrapper.SESSION_IN_LINE.search(started.group(0)).group(1)
                     where = (kind, work, self.home_real, self.crit_home)
-                    self.assertEqual(wrapper.add_comments(port, session, comments, None, *where), (1, 0))
-                    self.assertEqual(wrapper.add_comments(port, session, comments, None, *where), (0, 1))
+                    self.assertEqual(wrapper.add_comments(port, session, comments, None, *where), (2, 0))
+                    self.assertEqual(wrapper.add_comments(port, session, comments, None, *where), (0, 2))
                     self.assertTrue(wrapper.shut_down(port, pid))
                 finally:
                     wrapper.end_client(proc, wait=False)

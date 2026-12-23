@@ -116,8 +116,7 @@ READY_TIMEOUT = 150
 # 接続した後、次のラウンドが始まるのを待つ秒数。
 ROUND_TIMEOUT = 30
 POLL = 0.2
-# 起動の前に、動いている daemon のラウンドを読む秒数。1 つのポートと、全体。
-ROUND_READ_TIMEOUT = 2
+# 起動の前に、動いている daemon のラウンドを読む秒数。すべてのポートを同時に読む。
 ROUNDS_TIMEOUT = 5
 # つなぎ直したラウンドで、場所の照合をやり直すまでの秒数。
 RECHECK = 3.0
@@ -1044,22 +1043,25 @@ def review_rounds(registry: Path) -> dict[int, int]:
     """動いている daemon の、ポートごとの review_round。読めないポートは入れない。
 
     起動のロックを持ったまま読むので、ほかの cc-crit を長く待たせないように、短い時間で打ち切る。
+    応答の遅い daemon が、ほかのポートを読む時間を使い切らないように、同時に読む。
     """
-    result = {}
+    result: dict[int, int] = {}
+
+    def read(port: int) -> None:
+        with contextlib.suppress(Failed):
+            session = crit_api(port, "/api/session", {"scope": "all"}, timeout=ROUNDS_TIMEOUT)
+            if isinstance(session, dict) and type(session.get("review_round")) is int:
+                result[port] = session["review_round"]
+
+    threads = [threading.Thread(target=read, args=(port,), daemon=True)
+               for port, pids in sorted(session_entries(registry).items()) if any(map(pid_alive, pids))]
     deadline = time.monotonic() + ROUNDS_TIMEOUT
-    for port, pids in sorted(session_entries(registry).items()):
-        left = deadline - time.monotonic()
-        if left <= 0:
-            break
-        if not any(pid_alive(pid) for pid in pids):
-            continue
-        try:
-            session = crit_api(port, "/api/session", {"scope": "all"}, timeout=min(ROUND_READ_TIMEOUT, left))
-        except Failed:
-            continue
-        if isinstance(session, dict) and type(session.get("review_round")) is int:
-            result[port] = session["review_round"]
-    return result
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(max(0, deadline - time.monotonic()))
+    # 打ち切った後に届いた値で、返した結果を変えさせない。
+    return dict(result)
 
 
 def shut_down(port: int, pid: int) -> bool:
@@ -1174,15 +1176,14 @@ def open_browser(port: int) -> None:
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False)
 
 
-def maybe_open(line: str, registry: Path) -> bool:
-    """crit の出力の 1 行を見て、必要ならブラウザを開く。開いたら True。"""
+def maybe_open(line: str, registry: Path) -> None:
+    """crit の出力の 1 行を見て、必要ならブラウザを開く。"""
     m = STARTED.search(line)
     if m:
         port, pid = int(m.group(1)), int(m.group(2))
         if verify_endpoint(registry, port, pid):
             open_browser(port)
-            return True
-        return False
+        return
     m = CONNECTED.search(line)
     if m:
         port = int(m.group(1))
@@ -1192,8 +1193,6 @@ def maybe_open(line: str, registry: Path) -> bool:
         if pid is not None and health is not None and health.get("browser_clients") is False \
                 and verify_endpoint(registry, port, pid):
             open_browser(port)
-            return True
-    return False
 
 
 def profile_text(count: int) -> str:
@@ -1941,7 +1940,8 @@ def run_review(files: list[str], top: Path, home_real: Path, crit_home: Path, lo
                 if not new:
                     after = rounds.get(endpoint)
                     if after is None:
-                        raise Failed(f"cannot tell whether the review on port {endpoint} started a new round; retry")
+                        raise Failed(f"cannot tell whether the review on port {endpoint} started a new round; "
+                                     "it was left running")
                     # ラウンドが進まなければ、ほかの client が待っている。その daemon は終了させない。
                     wait_session(endpoint, after)
                     owned = (endpoint, pid)
@@ -1956,15 +1956,13 @@ def run_review(files: list[str], top: Path, home_real: Path, crit_home: Path, lo
             raise Failed("no free port is left for cc-crit; approve or close the open reviews and retry")
         if any(map(says_approved, held)):
             check_verdict(held, comments)
-        for line in held:
-            show(line)
+        while held:
+            show(held.pop(0))
         return code
     except Stop as stop:
         if owned is not None and not shut_down(*owned):
             stop.reason += f"; the review on port {owned[0]} is still running"
         end_client(child, wait=owned is not None)
-        sys.stdout.write("".join(failure_lines(held + output.close())))
-        sys.stdout.flush()
         raise
     finally:
         lock.release()
@@ -1972,7 +1970,9 @@ def run_review(files: list[str], top: Path, home_real: Path, crit_home: Path, lo
         # client が daemon も止める（crit の installDaemonSignalHandler）。つなぎ直したラウンドでは daemon は残る。
         # どちらでも、付いたコメントはレビューのファイルに残る。
         end_client(child, wait=False)
-        output.close()
+        # 失敗でも中断でも、まだ出していない行を出す。承認の後は、人間の返事がここにしか残らない。
+        sys.stdout.write("".join(failure_lines(held + output.close())))
+        sys.stdout.flush()
 
 
 def run_reply(request: dict[str, Any], top: Path, home_real: Path, crit_home: Path) -> int:
