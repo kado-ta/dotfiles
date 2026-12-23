@@ -71,8 +71,8 @@ Claude は、指摘を plan と実装に照合し、`find` の指摘は手元で
 
 2026-12-23 に、Claude が sandbox の中で実行した。
 
-- 実装の前: `WaitStartTest` の 5 件と、`PrepareTest` の `test_prepare_rejects_other_forms` が、`wait-start` がないという理由で失敗した。`test-check-repo.py` も、`test_codex_handoff_rules_pass` を含む、最小構成が通ることを前提にするテストが失敗した。
-- 実装の後: `test-codex-handoff.py` の 304 件が通った。
+- 実装の前: `WaitStartTest` の 5 件と `test_prepare_rejects_other_forms` が、`wait-start` がないという理由で失敗した。`test-check-repo.py` では、`test_codex_handoff_rules_pass` が失敗した。最小構成が通ることを前提にするほかのテストも、同じ理由で失敗した。
+- 実装の後: `test-codex-handoff.py` の 304 件と、`test-check-repo.py` の 453 件が通った。
 - 改変したコピー: 改変していないコピーでは、3 つのテストが通った。Claude が次の改変を 1 つずつ加えると、対応するテストが失敗した。
 
 | 改変 | 失敗したテスト | 失敗の内容 |
@@ -82,6 +82,43 @@ Claude は、指摘を plan と実装に照合し、`find` の指摘は手元で
 | symlink をたどって調べる | `test_wait_start_ignores_other_directories` | symlink があるだけで、0 秒で終わった |
 | ディレクトリでなくても、あれば終わる | 同上 | symlink でも通常のファイルでも、0 秒で終わった |
 | `parse` が `wait-start` の余分な引数を無視する | `test_prepare_rejects_other_forms` | 2 ではなく 0 で終わった |
+
+<a name="task-2"></a>
+
+## Task 2 の確認
+
+2026-12-23 に、Claude が、直した SKILL.md を読んで確認した。実際の通知では確認していない。
+
+plan の「場面ごとの扱い」の表の各行に、対応する文がある。
+
+| 場面 | SKILL.md の対応する箇所 |
+| --- | --- |
+| 人間が初めて貼る | 「`/review` と並行するとき」の開始の合図 |
+| `wait-start` と `wait` の通知が同じターンに届く | 同じセクションの、1 回だけ始める項目と、読み手が終わるまで `result` を実行しない項目 |
+| 開始の直後に Codex が失敗する | 開始の合図と、同じセクションの「Codex が失敗したとき」の項目 |
+| 人間が、同じコマンドを貼り直す | 4 の、`wait` だけを始め直す段落と、1 回だけ始める項目 |
+| `/review` を始める前に `prepare` をやり直す | 4 の最後の段落 |
+| `/review` を始めた後に `prepare` をやり直す | 4 の最後の段落と、5 の、始めた後に渡し直すときの文 |
+| 貼られないまま、`wait` が 1 回目の途中終了をする | 「`wait` が途中終了したとき」の手順 3 と、表の 1 行目 |
+| 人間が返信しないまま、`wait` が次の途中終了をする | 同じセクションの手順 2 |
+| その後に、人間が貼る | 「`/review` と並行するとき」の、`wait` を始め直す項目 |
+| `wait` が終了コード 2 で終わるか、終了コードを出さずに停止する | 同じセクションの、`wait` の通知の項目 |
+| 貼られた後に、`wait` が途中終了する | 「`wait` が途中終了したとき」の最初の段落 |
+| 途中終了の通知より前に、Codex を停止したと人間が伝える | 「失敗したとき」の、人間が伝えたときの番号の 2 |
+| 人間が「不要」と返信する | 「`/review` と並行するとき」の「不要」の項目 |
+
+次の 4 つの順序も、SKILL.md だけを読んでたどった。結果は plan の P3〜P6 と同じになった。
+
+| 順序 | SKILL.md での結果 |
+| --- | --- |
+| `prepare` をやり直した後に、前の `wait-start` の 0 の通知が届く | 最後に始めたタスクの通知ではないので、照合せずに無視する |
+| 「不要」の返信と `wait-start` の 0 の通知が、同じターンに届く | 「不要」を優先し、2 つのタスクを停止して `/review` を 1 回始める。編集の前に、Codex が終わったか停止したことを人間に確認する |
+| `wait` が 2 回途中終了して動いていないときに、「実施」の返信が届く | `wait` を始め直し、`/review` を始める |
+| `wait-start` の通知より先に、`marker directory: present` の途中終了の通知が届く | `wait` を始め直して `/review` を始める。後の `wait-start` の通知では始め直さない |
+
+- 「実施」の返信を求める文は、`wait-start` が使えないときの文だけになった。
+- `commit-staged-pr` の手順は、取り下げを codex-handoff の定義に任せている。直した定義で、`wait-start` も停止すると読める。
+- plan の P4 は、nonce が違うときに `prepare` からやり直すと書いている。SKILL.md では、今の `wait` の扱いにそろえて 1 からやり直す。1 からのやり直しは `prepare` を含む。
 
 <a name="counterexample-candidates"></a>
 
