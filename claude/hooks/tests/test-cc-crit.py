@@ -737,6 +737,29 @@ class ReviewTests(RunBase):
         self.assertNotIn("crit comment", prompt)
         self.assertNotIn("crit --session", prompt)
 
+    def finish_prompts(self):
+        self.assertEqual(self.review(), 0, self.stderr)
+        prompts = self.config()["prompts"]
+        self.assertEqual(set(prompts), {"on_finish_unresolved", "on_finish_approved"})
+        return prompts.items()
+
+    def test_both_finish_prompts_list_all_comments(self):
+        for name, prompt in self.finish_prompts():
+            with self.subTest(name=name):
+                self.assertTrue(prompt.startswith("inline:"))
+                lines = prompt.splitlines()
+                self.assertEqual(lines.count("ALL COMMENTS (JSON):"), 1)
+                self.assertEqual(wrapper.COMMENTS_HEADER, "ALL COMMENTS (JSON):")
+                self.assertEqual(lines[lines.index(wrapper.COMMENTS_HEADER) + 1],
+                                 "{{if .comments_json}}{{.comments_json}}{{else}}[]{{end}}")
+                self.assertNotIn("comments_unresolved_json", prompt)
+
+    def test_finish_prompts_have_no_verdict_line(self):
+        # 承認かどうかは、crit が出すこの行で決める。案内文の行と取り違えさせない。
+        for name, prompt in self.finish_prompts():
+            with self.subTest(name=name):
+                self.assertFalse({"approved: true", "approved: false"} & {line.strip() for line in prompt.splitlines()})
+
     def config(self):
         return json.loads((self.crit_home / ".crit.config.json").read_text(encoding="utf-8"))
 
