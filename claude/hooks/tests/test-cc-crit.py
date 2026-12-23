@@ -1125,7 +1125,8 @@ class PreReviewCommentTests(RunBase):
         human = self.listed(body="人間の返事", author="someone")
         self.finish_with(human)
         self.assertEqual(self.review(comments=[comment()], hold=False), 1)
-        self.assertNotApproved()
+        self.assertClosed()
+        self.assertIn("finished before the comments were added", self.stderr)
         self.assertIn("ALL COMMENTS (JSON):\n" + json.dumps([human], ensure_ascii=False) + "\n", self.stdout)
 
     def test_slow_client_after_early_approval(self):
@@ -1133,7 +1134,7 @@ class PreReviewCommentTests(RunBase):
         self.finish_with()
         self.flag("linger")
         self.assertEqual(self.review(comments=[comment()], hold=False), 1)
-        self.assertNotApproved()
+        self.assertClosed()
 
     def test_large_output_does_not_block_the_check(self):
         # パイプの大きさ（64 KiB）を超えても、出力を読み続ける。

@@ -244,6 +244,47 @@ class ProfileTests(unittest.TestCase):
             proc.wait(timeout=10)
             proc.stdout.close()
 
+    def test_pre_review_comments_are_loaded(self):
+        # cc-crit が使う crit の API の応答の形と、投稿・重複の除外・daemon の終了を、本物の crit で確かめる。
+        work = self.root / "comments-work"
+        env = {**self.env(), "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@e",
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@e"}
+
+        def git(*args):
+            return subprocess.run([GIT, "-C", str(work), *args], check=True, env=env,
+                                  capture_output=True, text=True).stdout.strip()
+
+        work.mkdir()
+        git("init", "-q", "-b", "feature/probe")
+        commits = []
+        for text in ("# Probe\n\n- old\n", "# Probe\n\n- new\n- step\n"):
+            (work / "plan.md").write_text(text)
+            git("add", "plan.md")
+            git("commit", "-q", "-m", "probe")
+            commits.append(git("rev-parse", "HEAD"))
+        comments = [{"path": "plan.md", "line": 3, "body": "【重点】probe"}]
+        for kind, args in (("files", ["plan.md"]), ("diff", ["--range", "..".join(commits), "--no-ignore"])):
+            with self.subTest(kind=kind), mock.patch.object(wrapper, "PROFILE", self.test_profile):
+                argv = wrapper.sandbox_argv(self.home_real, self.crit_home,
+                                            [CRIT, "--no-open", "-p", str(free_port(PORTS)),
+                                             "-o", str(self.crit_home / ".crit"), *args])
+                proc = subprocess.Popen(argv, cwd=work, env=wrapper.crit_env(self.crit_home),
+                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                output = wrapper.ClientOutput(proc.stdout)
+                try:
+                    started = next((m for m in map(wrapper.STARTED.search, output) if m), None)
+                    self.assertIsNotNone(started, "crit did not start")
+                    port, pid = int(started.group(1)), int(started.group(2))
+                    type(self).crit_port = port
+                    session = wrapper.SESSION_IN_LINE.search(started.group(0)).group(1)
+                    where = (kind, work, self.home_real, self.crit_home)
+                    self.assertEqual(wrapper.add_comments(port, session, comments, None, *where), (1, 0))
+                    self.assertEqual(wrapper.add_comments(port, session, comments, None, *where), (0, 1))
+                    self.assertTrue(wrapper.shut_down(port, pid))
+                finally:
+                    wrapper.end_client(proc, wait=False)
+                    output.close()
+
     def test_write_crit_dir_allowed(self):
         p = self.crit_home / ".crit" / "probe"
         self.assertAllowed(f"attempt(lambda: open({str(p)!r}, 'w').close())")

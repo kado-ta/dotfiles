@@ -80,6 +80,29 @@ P5 の差分は、60 行のファイルの 20 行目と 45 行目を変えたも
 | F13 | 低 | テストの土台が実装と合わない | 土台の指定とテストを加える |
 | F14 | 低 | design と plan が食い違う | design を直し、前提の実測を承認の前に移す |
 
+<a name="negative-tests"></a>
+
+## 否定テストの確認
+
+2026-12-24 に、Claude が sandbox の中で、cc-crit のコピーから防御を 1 つずつ外し、`ParseCommentsTests` と `PreReviewCommentTests` を実行した。何も外さないコピーでは、45 件すべてが通った。
+
+| 外した防御 | 失敗したテスト |
+| --- | --- |
+| `comments` の必須の確認 | `test_missing_comments_are_denied_with_the_format` |
+| キーの完全一致 | `test_unknown_or_missing_keys_are_denied` |
+| 場所の照合の呼び出し | `test_bad_place_posts_nothing` など 5 件 |
+| 読み込みの確認 | `test_unloaded_comment_closes_the_review` |
+| `check_verdict` の呼び出し | `test_unconfirmed_approval_is_not_shown` など 3 件 |
+| `check_verdict` の未解決の確認 | `test_approval_needs_every_comment_resolved` など 3 件 |
+| 投稿の後に、レビューが先に終わっていないかの確認 | `test_finish_before_the_comments_is_not_approval`・`test_slow_client_after_early_approval` |
+| `review_round` の待ち | `test_review_held_by_another_client_is_left_running` |
+| 失敗したときの `shut_down` | `test_bad_place_posts_nothing` など 8 件 |
+| `review_round` が増えないときに終了させない条件 | `test_review_held_by_another_client_is_left_running` |
+
+「投稿の後に、レビューが先に終わっていないかの確認」は、1 回目にはどのテストも失敗しなかった。承認の照合が代わりに失敗を出し、テストはブラウザを開かないことを見ていなかった。2 件のテストに、ブラウザを開かないことの確認を加えた。加えた後は、2 件とも失敗した。
+
+本物の crit を使うテスト（`test_pre_review_comments_are_loaded`）は、sandbox の中ではスキップされる。まだ動かしていない。
+
 <a name="pitfall-candidates"></a>
 
 ## 落とし穴の候補
