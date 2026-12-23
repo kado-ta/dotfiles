@@ -1,0 +1,8 @@
+{
+  "$schema": "https://www.schemastore.org/claude-code-keybindings.json",
+  "$docs": "https://code.claude.com/docs/en/keybindings",
+  "bindings": [
+    { "context": "Pane", "bindings": { "ctrl+x ctrl+x": "pane:close" } },
+    { "context": "PaneField", "bindings": { "ctrl+x ctrl+x": "pane:close" } }
+  ]
+}

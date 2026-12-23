@@ -68,6 +68,8 @@ link "${SCRIPT_DIR}/hooks" "${CLAUDE_DIR}/hooks"
 
 [ -d "${CLAUDE_DIR}/scripts" ] || mkdir -p "${CLAUDE_DIR}/scripts"
 link "${SCRIPT_DIR}/scripts/statusline.sh" "${CLAUDE_DIR}/scripts/statusline.sh"
+# 実ファイルが残っている Mac では link がここで止まるので、フックのリンクより後に置く。
+link "${SCRIPT_DIR}/keybindings.json" "${CLAUDE_DIR}/keybindings.json"
 
 # プラグインが user スコープに入っているかを返す。
 # claude plugins list は、全プロジェクトの project・local スコープのものも、無効なものも返す。
