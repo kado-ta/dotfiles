@@ -19,6 +19,7 @@ Claude Code の設定を管理するディレクトリ。`setup.sh` で `~/.clau
 - [フック](#hooks)
   - [Vault のノートの点検](#vault-note-check)
 - [サブエージェント](#agents)
+- [キーバインド](#keybindings)
 - [MCP サーバー](#mcp)
   - [Playwright MCP](#playwright-mcp)
   - [コネクタ（Linear・Notion）](#connector-mcp)
@@ -153,7 +154,7 @@ Claude は、次の表を上の行から順に照合し、最初に該当した�
 `setup.sh` は、次を行う。
 
 - `settings.json` をリンクする前に、[claude-git](#claude-git) の 2 つのインストール先を確認する。どちらかが symlink でない通常のファイルでなければ、`setup.sh` は `Warning:` で始まる警告を出し、リンクを続ける。警告が出た場合、人間は、Claude Code のセッションを始める前に、claude-git の[インストール](#claude-git-install)の手順で 2 つのファイルをインストールする。`settings.json` の `env.GIT_CONFIG_SYSTEM` が、`/usr/local/etc/claude-git/gitconfig` を指すためである。新しい Mac では、2 つのファイルをまだインストールしていないので、警告が出る。人間は、ルートの [README.md](../README.md#setup-manual) の手動の作業の 7 でインストールする。
-- `settings.json`・`CLAUDE.md`・`rules/`・`themes/`・`hooks/`・`scripts/statusline.sh` を、`~/.claude/` にリンクする。`~/.claude/hooks/` が実ディレクトリの場合、`setup.sh` は `~/.claude/hooks/` を削除してから、リンクに置き換える。
+- `settings.json`・`CLAUDE.md`・`rules/`・`themes/`・`hooks/`・`scripts/statusline.sh` を、`~/.claude/` にリンクする。`keybindings.json` も、`~/.claude/` にリンクする。`keybindings.json` の説明は、[キーバインド](#keybindings) にある。`~/.claude/hooks/` が実ディレクトリの場合、`setup.sh` は `~/.claude/hooks/` を削除してから、リンクに置き換える。
 - `skills/*/` の個人スキルを、`~/.claude/skills/` にリンクする。リンクした個人スキルは、全プロジェクトで使える。
 - 公式のマーケットプレイスのプラグイン `superpowers`・`claude-code-setup`・`ruby-lsp` と、スキル集 [gstack](https://github.com/garrytan/gstack) をインストールする。インストール済みのものは、スキップする。
 - `mcp/*.json` の MCP サーバーを、`scripts/register-mcp.sh` で user スコープに登録する。登録済みのサーバーは、置き換える。ネットワークや npm が使えずに登録が失敗した場合、`setup.sh` は `Warning: MCP servers were not registered.` で始まる警告を出して先に進む。警告が出た場合、人間は、原因を直してから、通常のターミナルで `/bin/bash ~/dotfiles/claude/scripts/register-mcp.sh` を実行し、登録をやり直す。MCP サーバーの説明は、[MCP サーバー](#mcp) にある。
@@ -169,7 +170,7 @@ Claude は、次の表を上の行から順に照合し、最初に該当した�
 
 | 状況 | `setup.sh` の動作 | 人間が行うこと |
 | --- | --- | --- |
-| `~/.claude/` の下の次のどれかが、リンクでないファイルかディレクトリ: `settings.json`・`CLAUDE.md`・`rules/`・`themes/`・`scripts/statusline.sh`・`skills/<個人スキルの名前>/`。`~/.claude/hooks` がファイルの場合も、この行に該当する | 中身が失われないよう、削除せずに `Not a symlink: <パス>. Move or remove it, then rerun.` を出し、そこで終了する。`setup.command` から実行した場合は、`setup.command` も終了し、後の `codex/setup.sh`・`vscode/setup.sh` を実行しない | メッセージの `<パス>` の中身をほかの場所へ移し、`<パス>` を削除してから、最初に実行したスクリプト（`setup.sh` か `setup.command`）をもう一度実行する。`~/.claude/themes/` の中の、`/theme` で作ったテーマは、`claude/themes/` に移す |
+| `~/.claude/` の下の次のどれかが、リンクでないファイルかディレクトリ: `settings.json`・`CLAUDE.md`・`rules/`・`themes/`・`scripts/statusline.sh`・`keybindings.json`・`skills/<個人スキルの名前>/`。`~/.claude/hooks` がファイルの場合も、この行に該当する | 中身が失われないよう、削除せずに `Not a symlink: <パス>. Move or remove it, then rerun.` を出し、そこで終了する。`setup.command` から実行した場合は、`setup.command` も終了し、後の `codex/setup.sh`・`vscode/setup.sh` を実行しない | メッセージの `<パス>` の中身をほかの場所へ移し、`<パス>` を削除してから、最初に実行したスクリプト（`setup.sh` か `setup.command`）をもう一度実行する。`~/.claude/themes/` の中の、`/theme` で作ったテーマは、`claude/themes/` に移す |
 | `~/.claude/agents` が実ディレクトリ | 警告を出し、`~/.claude/agents` をそのまま残す | 中のファイルをほかの場所へ移し、`~/.claude/agents/` を削除してから、もう一度実行する。このリポジトリは公開しているので、`claude/agents/` へ移すのは、公開してよく、`check-repo.py` の `agent-definitions` を通る定義だけにする |
 | `~/.claude/agents` がほかの場所へのリンク | 警告を出し、`~/.claude/agents` をそのまま残す | リンクを削除してから、もう一度実行する。リンクを削除しても、リンク先は残る |
 
@@ -633,6 +634,19 @@ git diff --no-index -- claude/hooks/vault/check_note.py "$new"
 - ファイル名は、リポジトリの Markdown の規則（英大文字と `_`）に合わせる。Claude Code は frontmatter の `name` で区別するので、ファイル名と一致しなくてよい。
 - `check-repo.py` の `agent-definitions` が、frontmatter のキー（`name`・`description`・`tools`・`model`・`omitClaudeMd` だけ）と、`tools` が読み取り系の 5 つ（`Read`・`Grep`・`Glob`・`WebFetch`・`WebSearch`）からであることを確認する。`Skill` は追加しない（読み込むスキル次第で、読むだけという前提を確認できないため。`salesforce-help` の手順は `Read` で読む）。値は、YAML が書いたとおりの文字列に読む 1 行の平文だけを許可する。`tools` を省くと、使えるツールをすべて引き継ぐのでブロックする。ツールを追加するときは、検査の `AGENT_TOOLS` も変える。`omitClaudeMd` は、値が `true` のときだけ許可する。このキーは、サブエージェントを CLAUDE.md を読まずに始めるだけで、ツールも権限も追加しない。
 - プロジェクトの `.claude/agents/` に同じ名前の定義があると、そちらが優先される。
+
+[目次に戻る](#toc)
+
+<a name="keybindings"></a>
+
+## キーバインド
+
+`keybindings.json` は、Claude Code のキーの割り当てを追加する設定で、`setup.sh` が `~/.claude/keybindings.json` にリンクする。書き方は、公式ドキュメントの [keybindings](https://code.claude.com/docs/en/keybindings) にある。
+
+- 追加した割り当て: `ctrl+x ctrl+x` で、プラグインが Claude Code の画面に表示するペインを閉じる。既定の割り当ての `ctrl+x x` は、日本語入力がオンのとき、2 打目の `x` を日本語入力が受け取るので効かない。`ctrl+x ctrl+x` は、日本語入力がオンでも効く。
+- 2 つのコンテキスト: コンテキストは、割り当てが効く画面の部分を表す名前である。`Pane` はペインにフォーカスがあるとき、`PaneField` はペインの中の入力欄か選択欄にフォーカスがあるときに効く。どちらでもペインを閉じられるよう、両方に割り当てる。
+- VSCode の警告: VSCode は `Pane` と `PaneField` に、使えない値だという警告を出す。`$schema` が指す公開スキーマに、この 2 つのコンテキストがないためである。どちらも公式ドキュメントにあり、Claude Code では動くので、この警告には対応しない。2026-12-23 に、公開スキーマと公式ドキュメントを確認した。
+- 変更の反映: `keybindings.json` の変更は、Claude Code を再起動しなくても反映される。リンクの先のファイルを直接書き換えたときも、`git pull` を想定して、リンクの先のファイルを削除して作り直したときも、反映された。2026-12-23 に、Claude Code 2.1.357 の動作中のセッションで実測した。
 
 [目次に戻る](#toc)
 
