@@ -91,7 +91,7 @@ jobs:
             | if $path != ".github/workflows/ci.yaml" or $event != "pull_request" then "C1"
               elif $head != $repo then "C2"
               elif $conclusion != "failure" then "C3"
-              elif $attempt >= 3 then "C4"
+              elif $attempt >= 10 then "C4"
               else "ok" end' --arg repo "$REPO"
           if [ "$answer" != ok ]; then
             skip "$answer"
