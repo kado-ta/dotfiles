@@ -24,6 +24,7 @@ import json
 import os
 import posixpath
 import pwd
+import queue
 import re
 import shutil
 import signal
@@ -31,13 +32,14 @@ import socket
 import stat
 import subprocess
 import sys
+import threading
 import time
 import unicodedata
 import urllib.parse
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, Iterator, NamedTuple
 
 sys.dont_write_bytecode = True
 
@@ -114,6 +116,16 @@ READY_TIMEOUT = 150
 # 接続した後、次のラウンドが始まるのを待つ秒数。
 ROUND_TIMEOUT = 30
 POLL = 0.2
+# 起動の前に、動いている daemon のラウンドを読む秒数。1 つのポートと、全体。
+ROUND_READ_TIMEOUT = 2
+ROUNDS_TIMEOUT = 5
+# つなぎ直したラウンドで、場所の照合をやり直すまでの秒数。
+RECHECK = 3.0
+# 投稿したコメントが画面に読み込まれるのを待つ秒数。
+LOAD_TIMEOUT = 30
+# daemon の終了を待つ秒数と、client の終了を待つ秒数。
+STOP_TIMEOUT = 35
+CLIENT_TIMEOUT = 5
 COMMENTS_FORMAT = ('a review request must have comments: a list of {"kind": "decision|focus|risk|unverified", '
                    '"path": "<path from the repository root>", "line": <number>, "body": "<text>"}; '
                    'write [] when there is nothing to point out')
@@ -1003,14 +1015,129 @@ def session_entries(registry: Path) -> dict[int, set[int]]:
     """
     result: dict[int, set[int]] = {}
     for path in sorted(registry.glob("*.json")):
-        try:
-            entry = json.loads(path.read_text(encoding="utf-8"))
-            port, pid, host = entry["port"], entry["pid"], entry.get("host", "")
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            continue
-        if type(port) is int and type(pid) is int and port in PORTS and host in ("", "127.0.0.1"):
+        entry = read_session(path)
+        if entry is not None:
+            port, pid = entry
             result.setdefault(port, set()).add(pid)
     return result
+
+
+def read_session(path: Path) -> tuple[int, int] | None:
+    """session ファイルの、ポートと PID。読めないか、cc-crit の範囲の外なら None。"""
+    try:
+        entry = json.loads(path.read_text(encoding="utf-8"))
+        port, pid, host = entry["port"], entry["pid"], entry.get("host", "")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    if type(port) is int and type(pid) is int and port in PORTS and host in ("", "127.0.0.1"):
+        return port, pid
+    return None
+
+
+def session_pid(registry: Path, session_id: str, port: int) -> int | None:
+    """session の daemon の PID。同じポートの古い記録と取り違えないように、その session のファイルだけを読む。"""
+    entry = read_session(registry / f"{session_id}.json")
+    return entry[1] if entry is not None and entry[0] == port else None
+
+
+def review_rounds(registry: Path) -> dict[int, int]:
+    """動いている daemon の、ポートごとの review_round。読めないポートは入れない。
+
+    起動のロックを持ったまま読むので、ほかの cc-crit を長く待たせないように、短い時間で打ち切る。
+    """
+    result = {}
+    deadline = time.monotonic() + ROUNDS_TIMEOUT
+    for port, pids in sorted(session_entries(registry).items()):
+        left = deadline - time.monotonic()
+        if left <= 0:
+            break
+        if not any(pid_alive(pid) for pid in pids):
+            continue
+        try:
+            session = crit_api(port, "/api/session", {"scope": "all"}, timeout=min(ROUND_READ_TIMEOUT, left))
+        except Failed:
+            continue
+        if isinstance(session, dict) and type(session.get("review_round")) is int:
+            result[port] = session["review_round"]
+    return result
+
+
+def shut_down(port: int, pid: int) -> bool:
+    """crit の daemon を終了させ、プロセスが終わったかを返す。crit は、PID が違う要求を拒否する。"""
+    deadline = time.monotonic() + STOP_TIMEOUT
+    asked = False
+    while pid_alive(pid):
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return False
+        if not asked:
+            try:
+                crit_api(port, "/api/shutdown", {"pid": str(pid)}, method="POST", timeout=min(API_TIMEOUT, left))
+                asked = True
+            except NotReady:
+                pass  # 準備が終わるまで、繰り返す
+            except Failed:
+                asked = True  # 先に終わり始めていることがあるので、プロセスが終わるのを待つ
+        time.sleep(POLL)
+    return True
+
+
+def send_comments(payload: list[dict[str, Any]], session: str, cwd: Path, home_real: Path,
+                  crit_home: Path) -> subprocess.CompletedProcess:
+    """crit comment で、コメントか返信をまとめて送る。author はここで固定し、中身は標準入力だけで渡す。"""
+    argv = sandbox_argv(home_real, crit_home, [CRIT, "comment", "--session", session, "--json", "--author", AUTHOR])
+    return subprocess.run(argv, cwd=cwd, env=crit_env(crit_home), input=json.dumps(payload, ensure_ascii=False),
+                          text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+
+
+def own_comments(port: int) -> list[tuple[str, int, str, bool]]:
+    """crit が読み込んだ、Claude のコメント。パス・行（ファイルへのコメントは 0）・本文・解決済みか。"""
+    api = "/api/files/comments"
+    answer = crit_api(port, api)
+    if not isinstance(answer, dict):
+        raise unexpected(port, api)
+    result = []
+    for path, items in answer.items():
+        if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+            raise unexpected(port, api)
+        result += [(path, item.get("start_line", 0), item.get("body"), bool(item.get("resolved")))
+                   for item in items if item.get("author") == AUTHOR]
+    return result
+
+
+def add_comments(port: int, session_id: str, comments: list[dict[str, Any]], after: int | None, kind: str, cwd: Path,
+                 home_real: Path, crit_home: Path) -> tuple[int, int]:
+    """事前コメントの場所を確かめ、まだないものを投稿し、画面に読み込まれるまで待つ。投稿した件数と、除いた件数を返す。"""
+    try:
+        session = wait_session(port, after)
+        try:
+            check_places(port, session, comments, kind)
+        except Denied:
+            if after is None:
+                raise
+            # つなぎ直した直後は、crit の一覧が古いことがある。1 回だけ、すべて読み直す。
+            time.sleep(RECHECK)
+            check_places(port, wait_session(port, after), comments, kind)
+        # 前のラウンドで付けたものは、行が動いても、解決済みでも、付け直さない。
+        existing = {(path, body) for path, _, body, _ in own_comments(port)}
+        new = [c for c in comments if (c["path"], c["body"]) not in existing]
+        if new:
+            payload = [{"path": c["path"], **({"scope": "file"} if c["line"] is None else {"line": c["line"]}),
+                        "body": c["body"]} for c in new]
+            if send_comments(payload, session_id, cwd, home_real, crit_home).returncode != 0:
+                raise Failed("crit could not add the comments")
+            expected = {(c["path"], c["line"] or 0, c["body"], False) for c in new}
+            deadline = time.monotonic() + LOAD_TIMEOUT
+            while not expected.issubset(own_comments(port)):
+                if time.monotonic() >= deadline:
+                    raise Failed("the comments did not appear in the review")
+                time.sleep(POLL)
+        return len(new), len(comments) - len(new)
+    except Stop:
+        raise
+    except Exception as e:
+        # 例外の文には、コマンドの出力やコメントの本文が入りうる。
+        raise Failed(f"could not add the comments ({type(e).__name__})") from None
 
 
 def port_listening(port: int) -> bool:
@@ -1601,7 +1728,8 @@ def stop_daemon(copy: Path, home_real: Path, crit_home: Path) -> None:
                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
 
 
-def run_push_review(push: dict[str, Any], top: Path, home_real: Path, crit_home: Path, lock: StartLock) -> int:
+def run_push_review(push: dict[str, Any], top: Path, home_real: Path, crit_home: Path, lock: StartLock,
+                    comments: list[dict[str, Any]]) -> int:
     """push のレビュー。承認されたら、cc-safe-push と cc-safe-pr が照らし合わせる記録を書く。"""
     _, policy = load_push_wrappers()
     d = policy.evaluate(top)
@@ -1635,7 +1763,7 @@ def run_push_review(push: dict[str, Any], top: Path, home_real: Path, crit_home:
             lines: list[str] = []
             try:
                 # --no-ignore: crit の既定の ignore_patterns（.crit/）で、画面からファイルを外させない。
-                code = run_review([], copy, home_real, crit_home, start_lock,
+                code = run_review([], copy, home_real, crit_home, start_lock, comments,
                                   ("--range", f"{base}..{listing}", "--no-ignore"), lines)
             finally:
                 stop_daemon(copy, home_real, crit_home)
@@ -1659,10 +1787,117 @@ def run_push_review(push: dict[str, Any], top: Path, home_real: Path, crit_home:
         remove_copy(copy, crit_home)
 
 
+class ClientOutput:
+    """crit の出力を、別のスレッドで読み続ける。
+
+    読まずにいると、大きな出力で client が止まり、レビューが終わったことに気付けない。
+    """
+
+    def __init__(self, stream: Any):
+        self.stream = stream
+        self.queue: queue.SimpleQueue[str | None] = queue.SimpleQueue()
+        self.pending: list[str] = []  # キューから取り出したが、まだ渡していない行
+        self.ended = False
+        self.broken = False
+        self.thread = threading.Thread(target=self.read, daemon=True)
+        self.thread.start()
+
+    def read(self) -> None:
+        try:
+            for line in self.stream:
+                self.queue.put(line)
+        except (OSError, ValueError):
+            self.broken = True
+        finally:
+            self.queue.put(None)
+
+    def __iter__(self) -> Iterator[str]:
+        while True:
+            if self.pending:
+                yield self.pending.pop(0)
+                continue
+            line = None if self.ended else self.queue.get()
+            if line is None:
+                self.ended = True
+                if self.broken:
+                    raise Failed("the output of crit could not be read")
+                return
+            yield line
+
+    def waiting(self) -> list[str]:
+        """今までに届いて、まだ渡していない行。待たない。"""
+        while not self.ended:
+            try:
+                line = self.queue.get_nowait()
+            except queue.Empty:
+                break
+            if line is None:
+                self.ended = True
+            else:
+                self.pending.append(line)
+        return self.pending
+
+    def close(self) -> list[str]:
+        """client が終わった後に呼ぶ。残りの行を返す。"""
+        self.thread.join(timeout=CLIENT_TIMEOUT)
+        if not self.thread.is_alive():
+            self.stream.close()
+        rest, self.pending = self.waiting(), []
+        return rest
+
+
+def end_client(child: subprocess.Popen, wait: bool) -> None:
+    """crit の client を終わらせる。wait なら、先に自分で終わるのを待つ。"""
+    if wait:
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            child.wait(timeout=CLIENT_TIMEOUT)
+    if child.poll() is None:
+        child.terminate()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            child.wait(timeout=CLIENT_TIMEOUT)
+
+
+def says_approved(line: str) -> bool:
+    return line.startswith(APPROVED_LINE)
+
+
+def check_verdict(lines: list[str], comments: list[dict[str, Any]]) -> None:
+    """承認の出力の全コメントが解決済みで、依頼した事前コメントがすべてあることを確かめる。"""
+    texts = [line.rstrip("\n") for line in lines]
+    try:
+        # JSON の中の改行はエスケープされるので、コメントの本文では見出しの行を作れない。
+        listed = json.loads(texts[texts.index(COMMENTS_HEADER) + 1])
+    except (ValueError, IndexError, RecursionError):
+        raise Failed("crit approved the review without a readable list of comments; open it again")
+    if not isinstance(listed, list) or not all(isinstance(item, dict) for item in listed):
+        raise Failed("crit approved the review without a readable list of comments; open it again")
+    if not all(item.get("resolved") is True for item in listed):
+        raise Failed("crit approved the review with unresolved comments; open it again")
+    for i, comment in enumerate(comments):
+        if not any(item.get("path") == comment["path"] and item.get("body") == comment["body"]
+                   and item.get("author") == AUTHOR for item in listed):
+            raise Failed(f"crit approved the review without comments[{i}]; open it again")
+
+
+def failure_lines(lines: list[str]) -> list[str]:
+    """失敗で終わるときに出す行。承認の行があれば、その後ろは全コメントの JSON だけにする。
+
+    承認の後は crit がレビューのファイルを削除するので、人間の返事はこの出力にしか残らない。
+    """
+    start = next((i for i, line in enumerate(lines) if says_approved(line)), None)
+    if start is None:
+        return lines
+    header = next((i for i in range(start, len(lines)) if lines[i].rstrip("\n") == COMMENTS_HEADER), len(lines))
+    return lines[:start] + lines[header:header + 2]
+
+
 def run_review(files: list[str], top: Path, home_real: Path, crit_home: Path, lock: StartLock,
-               extra: tuple[str, ...] = (), captured: list[str] | None = None) -> int:
+               comments: list[dict[str, Any]], extra: tuple[str, ...] = (), captured: list[str] | None = None) -> int:
     registry = crit_home / ".crit" / "sessions"
+    kind = "files" if files else "push" if extra else "diff"
     free = check_ports(registry)
+    # つなぎ直したときに、次のラウンドが始まったことを見分けるために、起動の前に読む。
+    rounds = review_rounds(registry) if comments else {}
     # 空きがなくても、同じ session の daemon が生きていれば、crit は -p を使わずにつなぐ。
     # 生きていなければ、範囲内の使用中のポートで待ち受けに失敗して終わる。
     port = PORTS[0] if free is None else free
@@ -1670,44 +1905,79 @@ def run_review(files: list[str], top: Path, home_real: Path, crit_home: Path, lo
                         [CRIT, "--no-open", "-p", str(port), "-o", str(crit_home / ".crit"), *extra, *files])
     child = subprocess.Popen(argv, cwd=top, env=crit_env(crit_home), stdin=subprocess.DEVNULL,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    opened = False
+    output = ClientOutput(child.stdout)
     started = False
+    owned: tuple[int, int] | None = None  # 失敗したときに終了させてよい daemon の、ポートと PID
+    held: list[str] = []  # 承認かどうかの行から後ろ。照合するまで出さない
+
+    def show(line: str) -> None:
+        sys.stdout.write(line)
+        sys.stdout.flush()
+        if captured is not None:
+            captured.append(line)
+
     try:
-        for line in child.stdout:
-            sys.stdout.write(line)
-            sys.stdout.flush()
-            if captured is not None:
-                captured.append(line)
-            if STARTED.search(line) or CONNECTED.search(line):
-                # daemon がポートで待ち受けたか、既存の daemon につないだ。ほかの cc-crit を通す。
-                started = True
-                lock.release()
-            if not opened:
-                opened = maybe_open(line, registry)
+        for line in output:
+            if held or line.startswith("approved:"):
+                held.append(line)
+                continue
+            show(line)
+            new = STARTED.search(line)
+            m = new or CONNECTED.search(line)
+            if started or m is None:
+                continue
+            # daemon がポートで待ち受けたか、既存の daemon につないだ。ほかの cc-crit を通す。
+            started = True
+            lock.release()
+            endpoint, session_id = int(m.group(1)), SESSION_IN_LINE.search(line).group(1)
+            pid = int(new.group(2)) if new else session_pid(registry, session_id, endpoint) if comments else None
+            verified = pid is not None and verify_endpoint(registry, endpoint, pid)
+            if new and verified:
+                owned = (endpoint, pid)
+            if comments:
+                if not verified:
+                    raise Failed(f"cannot confirm that the review on port {endpoint} is cc-crit's")
+                after = None
+                if not new:
+                    after = rounds.get(endpoint)
+                    if after is None:
+                        raise Failed(f"cannot tell whether the review on port {endpoint} started a new round; retry")
+                    # ラウンドが進まなければ、ほかの client が待っている。その daemon は終了させない。
+                    wait_session(endpoint, after)
+                    owned = (endpoint, pid)
+                added, existing = add_comments(endpoint, session_id, comments, after, kind, top, home_real, crit_home)
+                if child.poll() is not None or any(text.startswith("approved:") for text in output.waiting()):
+                    raise Failed("the review finished before the comments were added; open it again")
+                print(f"PRE-REVIEW COMMENTS: added {added}, already there {existing}", flush=True)
+            maybe_open(line, registry)
         code = child.wait()
         if free is None and not started and code != 0:
             # 承認されたレビューの daemon は止まる。止まっていないのは、まだ開いているレビュー。
             raise Failed("no free port is left for cc-crit; approve or close the open reviews and retry")
+        if any(map(says_approved, held)):
+            check_verdict(held, comments)
+        for line in held:
+            show(line)
         return code
+    except Stop as stop:
+        if owned is not None and not shut_down(*owned):
+            stop.reason += f"; the review on port {owned[0]} is still running"
+        end_client(child, wait=owned is not None)
+        sys.stdout.write("".join(failure_lines(held + output.close())))
+        sys.stdout.flush()
+        raise
     finally:
         lock.release()
         # SIGTERM などで抜けたときは、crit の client を止める。client が daemon を起動したラウンドでは、
         # client が daemon も止める（crit の installDaemonSignalHandler）。つなぎ直したラウンドでは daemon は残る。
         # どちらでも、付いたコメントはレビューのファイルに残る。
-        if child.poll() is None:
-            child.terminate()
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                child.wait(timeout=5)
-        child.stdout.close()
+        end_client(child, wait=False)
+        output.close()
 
 
 def run_reply(request: dict[str, Any], top: Path, home_real: Path, crit_home: Path) -> int:
-    # 標準入力には reply_to と body だけを渡す。author はここで固定する。
-    payload = json.dumps(request["replies"], ensure_ascii=False)
-    argv = sandbox_argv(home_real, crit_home,
-                        [CRIT, "comment", "--session", request["session"], "--json", "--author", AUTHOR])
-    cp = subprocess.run(argv, cwd=top, env=crit_env(crit_home), input=payload, text=True,
-                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+    # 標準入力には reply_to と body だけを渡す。
+    cp = send_comments(request["replies"], request["session"], top, home_real, crit_home)
     sys.stdout.write(cp.stdout)
     return cp.returncode
 
@@ -1729,9 +1999,10 @@ def execute(op: str) -> int:
         # crit は toplevel で動かす。どのサブディレクトリから呼んでも、同じレビューと信頼の判定になる。
         write_config(crit_home, top, pwd.getpwuid(os.getuid()).pw_name)
         if "push" in request:
-            return run_push_review(request["push"], top, home_real, crit_home, lock)
+            return run_push_review(request["push"], top, home_real, crit_home, lock, request["comments"])
         if op == "review":
-            return run_review(resolve_files(request["files"], cwd, top), top, home_real, crit_home, lock)
+            return run_review(resolve_files(request["files"], cwd, top), top, home_real, crit_home, lock,
+                              request["comments"])
         lock.release()
         return run_reply(request, top, home_real, crit_home)
     finally:
