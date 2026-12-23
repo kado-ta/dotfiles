@@ -1,6 +1,7 @@
 import contextlib
 import fcntl
 import hashlib
+import http.server
 import importlib.machinery
 import importlib.util
 import io
@@ -17,6 +18,7 @@ import textwrap
 import threading
 import time
 import unittest
+import urllib.parse
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -580,6 +582,56 @@ def free_ports(count):
             s.close()
 
 
+def hunk(start, count):
+    return {"OldStart": 1, "OldCount": 1, "NewStart": start, "NewCount": count, "Header": "@@", "Lines": []}
+
+
+class FakeApi:
+    """crit の API の偽物。応答の形は、crit 0.25.1 で実測したものに合わせる（KAD-311 の test-report）。"""
+
+    def __init__(self, calls):
+        self.calls = calls
+        self.files = [{"path": "docs/plan.md", "status": "modified", "file_type": "markdown", "comment_count": 0}]
+        self.hunks = {}
+        self.contents = {"docs/plan.md": "# plan\n"}
+        self.comments = {}
+        self.round = 1
+        self.loading = 0  # この回数だけ、準備中（503）を返す
+        self.requests = []
+
+    def posted(self):
+        """偽の crit が受け取った投稿を、パスごとに返す。返信は除く。"""
+        result = {}
+        if self.calls.exists():
+            for call in map(json.loads, self.calls.read_text(encoding="utf-8").splitlines()):
+                if call["tool"] == "crit" and call["argv"][:1] == ["comment"]:
+                    for item in json.loads(call["stdin"]):
+                        if "path" in item:
+                            line = item.get("line", 0)
+                            result.setdefault(item["path"], []).append(
+                                {"id": "c_000001", "start_line": line, "end_line": line, "body": item["body"],
+                                 "author": call["argv"][call["argv"].index("--author") + 1]})
+        return result
+
+    def __call__(self, port, path, query=None, method="GET", timeout=None):
+        self.requests.append((method, port, path, query))
+        if self.loading:
+            self.loading -= 1
+            raise wrapper.NotReady("crit is still loading")
+        if (method, path, query) == ("GET", "/api/session", {"scope": "all"}):
+            return {"mode": "git", "review_round": self.round, "files": self.files, "session_key": "abcdefabcdef"}
+        if (method, path) == ("GET", "/api/file/diff") and query["scope"] == "all":
+            return {"hunks": self.hunks[query["path"]]}
+        if (method, path) == ("GET", "/api/file"):
+            return {"content": self.contents[query["path"]], "path": query["path"]}
+        if (method, path, query) == ("GET", "/api/files/comments", None):
+            result = {name: list(items) for name, items in self.comments.items()}
+            for name, items in self.posted().items():
+                result.setdefault(name, []).extend(items)
+            return result
+        raise AssertionError(f"unexpected request: {method} {path} {query}")
+
+
 class RunBase(Base):
     def setUp(self):
         super().setUp()
@@ -604,7 +656,10 @@ class RunBase(Base):
         # 手元の Mac の本物の設定ファイルは、どのテストも読まない。
         self.other = self.home / "Dev" / "other-repo"
         self.deny_config = self.root / "etc" / "claude-crit" / "deny-read-dirs"
+        self.api = FakeApi(self.calls)
         for name, value in (
+            ("crit_api", self.api),
+            ("POLL", 0.01),
             ("SANDBOX_EXEC", str(self.fake_sandbox)),
             ("CRIT", str(self.fake_crit)),
             ("OPEN", str(self.fake_open)),
@@ -658,6 +713,206 @@ class RunBase(Base):
     def review(self, files=("docs/plan.md",), comments=()):
         self.write_request({"files": list(files), "comments": list(comments)})
         return self.main("review")
+
+
+class PlaceTests(RunBase):
+    """事前コメントの場所を、crit の画面に出る範囲と照合する。"""
+
+    def check(self, kind, *places):
+        comments = [{"path": path, "line": line, "body": "SECRET"} for path, line in places]
+        wrapper.check_places(self.ports[0], wrapper.wait_session(self.ports[0]), comments, kind)
+
+    def refused(self, kind, *places):
+        with self.assertRaises(wrapper.Denied) as cm:
+            self.check(kind, *places)
+        reason = cm.exception.reason
+        self.assertNotIn("SECRET", reason)
+        for path, _ in places:
+            self.assertNotIn(path, reason)
+        return reason
+
+    def file(self, path, hunks=None, content=None, **changes):
+        self.api.files.append({"path": path, "status": "modified", **changes})
+        self.api.hunks[path] = hunks
+        self.api.contents[path] = content
+
+    def test_path_must_be_in_the_review(self):
+        self.file("gone.md", hunks=[hunk(1, 3)], content="a\n", orphaned=True)
+        for kind in ("files", "diff", "push"):
+            for path in ("other.md", "gone.md"):
+                for line in (1, None):
+                    with self.subTest(kind=kind, path=path, line=line):
+                        self.assertIn("comments[0]", self.refused(kind, (path, line)))
+
+    def test_file_review_accepts_only_existing_lines(self):
+        self.file("three.md", content="a\nb\nc\n")
+        self.file("no-newline.md", content="a\nb\nc")
+        self.file("separator.md", content="a\u2028b\r\nc\n")
+        self.check("files", ("three.md", 1), ("three.md", 3), ("no-newline.md", 3), ("separator.md", 2))
+        for place in (("three.md", 4), ("three.md", None), ("no-newline.md", 4), ("separator.md", 3)):
+            with self.subTest(place=place):
+                self.refused("files", place)
+        self.assertIn("1 to 3", self.refused("files", ("three.md", 4)))
+
+    def test_empty_file_accepts_only_a_file_comment(self):
+        self.file("empty.md", content="")
+        self.check("files", ("empty.md", None))
+        self.refused("files", ("empty.md", 1))
+
+    def test_diff_without_new_lines_accepts_only_a_file_comment(self):
+        self.file("deleted.md", hunks=[hunk(1, 5)], status="deleted")
+        self.file("renamed.md", hunks=[], status="renamed")
+        self.file("null.md", hunks=None, status="renamed")
+        self.file("emptied.md", hunks=[hunk(0, 0)])
+        for kind in ("diff", "push"):
+            for path in ("deleted.md", "renamed.md", "null.md", "emptied.md"):
+                with self.subTest(kind=kind, path=path):
+                    self.check(kind, (path, None))
+                    self.refused(kind, (path, 1))
+
+    def test_diff_accepts_lines_between_the_first_and_the_last_hunk(self):
+        # 画面の範囲の外の行は、ファイルの先頭に出てしまう。間に、削除だけの hunk（NewCount が 0）を挟む。
+        self.file("a.md", hunks=[hunk(17, 7), hunk(2, 0), hunk(42, 6)])
+        for kind in ("diff", "push"):
+            with self.subTest(kind=kind):
+                self.check(kind, ("a.md", 17), ("a.md", 30), ("a.md", 47))
+                for line in (16, 48, 2, None):
+                    self.assertIn("17 to 47", self.refused(kind, ("a.md", line)))
+
+    def test_push_listing_accepts_a_file_comment(self):
+        listing = wrapper.LISTING_PATH
+        self.file(listing, hunks=[hunk(1, 9)], status="added")
+        self.check("push", (listing, None), (listing, 1), (listing, 9))
+        self.refused("push", (listing, 10))
+        self.refused("diff", (listing, None))
+
+    def test_reason_has_the_index_and_no_values(self):
+        self.file("a.md", hunks=[hunk(17, 7)])
+        reason = self.refused("diff", ("a.md", 17), ("a.md", 3))
+        self.assertIn("comments[1]", reason)
+        self.assertIn("17 to 23", reason)
+
+    def test_all_places_are_checked_before_the_result(self):
+        self.file("a.md", hunks=[hunk(1, 9)])
+        self.assertIn("comments[9]", self.refused("diff", *[("a.md", i) for i in range(1, 10)], ("a.md", 10)))
+
+    def test_unexpected_answers_become_failures(self):
+        port = self.ports[0]
+        for hunks in ("x", [1], [{"NewStart": "1", "NewCount": 1}], [{"NewStart": 1}], {"a": 1}):
+            self.api.files = [{"path": "a.md", "status": "modified"}]
+            self.api.hunks["a.md"] = hunks
+            with self.subTest(hunks=hunks), self.assertRaises(wrapper.Failed):
+                self.check("diff", ("a.md", 1))
+        self.api.contents["a.md"] = None
+        with self.assertRaises(wrapper.Failed):
+            self.check("files", ("a.md", 1))
+        for files in (None, {}, ["a.md"], [{"path": 1}]):
+            self.api.files = files
+            with self.subTest(files=files), self.assertRaises(wrapper.Failed):
+                self.check("files", ("a.md", 1))
+        self.api.files = []
+        for value in (None, "1", True):
+            self.api.round = value
+            with self.subTest(round=value), self.assertRaises(wrapper.Failed):
+                wrapper.wait_session(port)
+
+
+class WaitSessionTests(RunBase):
+    def test_waits_until_crit_is_ready(self):
+        self.api.loading = 2
+        self.assertEqual(wrapper.wait_session(self.ports[0])["review_round"], 1)
+        self.assertEqual(len(self.api.requests), 3)
+
+    def test_waits_for_the_next_round(self):
+        rounds = iter((1, 1, 2))
+        with mock.patch.object(FakeApi, "round", property(lambda _: next(rounds), lambda *_: None), create=True):
+            self.assertEqual(wrapper.wait_session(self.ports[0], after=1)["review_round"], 2)
+
+    def test_gives_up_at_the_limit(self):
+        with mock.patch.object(wrapper, "READY_TIMEOUT", 0.05), mock.patch.object(wrapper, "ROUND_TIMEOUT", 0.05):
+            with self.assertRaises(wrapper.Failed):
+                wrapper.wait_session(self.ports[0], after=1)
+            self.api.loading = 10 ** 6
+            with self.assertRaises(wrapper.Failed):
+                wrapper.wait_session(self.ports[0])
+
+
+class CritApiTests(unittest.TestCase):
+    """本物の crit_api を、偽の HTTP の応答で動かす。
+
+    localhost で待ち受けられない環境でも動かせるように、接続だけを socketpair に差し替える。
+    """
+
+    def setUp(self):
+        self.answer = (200, b"{}")
+        self.seen = []
+        test = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                test.seen.append((self.command, self.path))
+                status, body = test.answer
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                with contextlib.suppress(OSError):
+                    self.wfile.write(body)
+
+            do_POST = do_GET
+
+            def log_message(self, *args):
+                pass
+
+        def serve(sock):
+            with sock, contextlib.suppress(OSError):
+                Handler(sock, ("127.0.0.1", 0), None)
+
+        def connect(conn):
+            self.assertEqual((conn.host, conn.port), ("127.0.0.1", self.port))
+            conn.sock, other = socket.socketpair()
+            thread = threading.Thread(target=serve, args=(other,), daemon=True)
+            thread.start()
+            self.addCleanup(thread.join, 5)
+
+        self.port = 47950
+        patcher = mock.patch.object(wrapper.http.client.HTTPConnection, "connect", connect)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_query_is_encoded(self):
+        self.answer = (200, json.dumps({"content": "日本語"}).encode())
+        name = "docs/日本 語%#&.md"
+        self.assertEqual(wrapper.crit_api(self.port, "/api/file", {"path": name}), {"content": "日本語"})
+        [(method, target)] = self.seen
+        self.assertEqual(method, "GET")
+        path, _, query = target.partition("?")
+        self.assertEqual(path, "/api/file")
+        self.assertEqual(urllib.parse.parse_qs(query), {"path": [name]})
+
+    def test_post_is_sent(self):
+        wrapper.crit_api(self.port, "/api/shutdown", {"pid": "1"}, method="POST")
+        self.assertEqual(self.seen, [("POST", "/api/shutdown?pid=1")])
+
+    def test_loading_is_not_ready(self):
+        self.answer = (503, b'{"status": "loading"}')
+        with self.assertRaises(wrapper.NotReady):
+            wrapper.crit_api(self.port, "/api/session")
+
+    def test_errors_are_failures_without_the_content(self):
+        with mock.patch.object(wrapper, "MAX_RESPONSE", 1000):
+            for answer in ((404, b"SECRET"), (500, b"SECRET"), (409, b"SECRET"), (302, b"SECRET"), (200, b"SECRET"),
+                           (200, b'"\xffSECRET"'), (200, b'"' + b"SECRET" * 200 + b'"'), (200, b"[" * 990)):
+                with self.subTest(status=answer[0], size=len(answer[1])):
+                    self.answer = answer
+                    with self.assertRaises(wrapper.Failed) as cm:
+                        wrapper.crit_api(self.port, "/api/session", {"scope": "SECRET"})
+                    self.assertNotIsInstance(cm.exception, wrapper.NotReady)
+                    self.assertNotIn("SECRET", cm.exception.reason)
+
+    def test_no_server_is_a_failure(self):
+        with mock.patch.object(wrapper.http.client.HTTPConnection, "connect", side_effect=ConnectionRefusedError), \
+                self.assertRaises(wrapper.Failed):
+            wrapper.crit_api(self.port, "/api/session")
 
 
 class ReviewTests(RunBase):

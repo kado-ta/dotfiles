@@ -33,6 +33,7 @@ import subprocess
 import sys
 import time
 import unicodedata
+import urllib.parse
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -105,6 +106,14 @@ FIELDS = {"review": {"files", "push", "comments"}, "reply": {"session", "replies
 COMMENT_KINDS = {"decision": "【判断】", "focus": "【重点】", "risk": "【リスク】", "unverified": "【未確認】"}
 COMMENT_REQUIRED = {"kind", "path", "body"}
 MAX_COMMENTS = 50
+# crit の HTTP の API。1 回の読み取りの秒数と、応答の大きさの上限。
+API_TIMEOUT = 30
+MAX_RESPONSE = 64 * 1024 * 1024
+# crit の準備を待つ秒数。crit の準備の上限は 120 秒。
+READY_TIMEOUT = 150
+# 接続した後、次のラウンドが始まるのを待つ秒数。
+ROUND_TIMEOUT = 30
+POLL = 0.2
 COMMENTS_FORMAT = ('a review request must have comments: a list of {"kind": "decision|focus|risk|unverified", '
                    '"path": "<path from the repository root>", "line": <number>, "body": "<text>"}; '
                    'write [] when there is nothing to point out')
@@ -208,6 +217,10 @@ class Stop(Exception):
 
 class Failed(Stop):
     pass
+
+
+class NotReady(Failed):
+    """crit がまだ準備中（503）。"""
 
 
 class Denied(Stop):
@@ -864,6 +877,123 @@ def crit_health(port: int) -> dict[str, Any] | None:
     finally:
         conn.close()
     return data if isinstance(data, dict) and data.get("status") == "ok" else None
+
+
+def crit_api(port: int, path: str, query: dict[str, str] | None = None, method: str = "GET",
+             timeout: float | None = None) -> Any:
+    """127.0.0.1:port の crit の API の応答を JSON として返す。準備中（503）は NotReady、ほかの誤りは Failed。
+
+    応答にはレビューするファイルの中身が入るので、エラーメッセージに含めない。
+    """
+    target = f"{path}?{urllib.parse.urlencode(query)}" if query else path
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=API_TIMEOUT if timeout is None else timeout)
+    try:
+        conn.request(method, target)
+        resp = conn.getresponse()
+        status, raw = resp.status, resp.read(MAX_RESPONSE + 1)
+    except (OSError, http.client.HTTPException):
+        raise Failed(f"crit on port {port} did not answer {path}")
+    finally:
+        conn.close()
+    if status == 503:
+        raise NotReady(f"crit on port {port} is still loading")
+    if status != 200:
+        raise Failed(f"crit on port {port} answered {path} with status {status}")
+    if len(raw) > MAX_RESPONSE:
+        raise Failed(f"the answer of crit on port {port} to {path} is too large")
+    try:
+        return json.loads(raw)
+    except (ValueError, RecursionError):
+        raise Failed(f"the answer of crit on port {port} to {path} is not valid JSON")
+
+
+def unexpected(port: int, path: str) -> Failed:
+    return Failed(f"the answer of crit on port {port} to {path} has an unexpected form")
+
+
+def wait_session(port: int, after: int | None = None) -> dict[str, Any]:
+    """crit の準備が終わるまで待ち、レビューの状態を返す。after があれば、その次のラウンドが始まるまで待つ。"""
+    path = "/api/session"
+    deadline = time.monotonic() + (READY_TIMEOUT if after is None else ROUND_TIMEOUT)
+    while True:
+        try:
+            session = crit_api(port, path, {"scope": "all"})
+        except NotReady:
+            pass
+        else:
+            if not isinstance(session, dict) or type(session.get("review_round")) is not int:
+                raise unexpected(port, path)
+            if after is None or session["review_round"] > after:
+                return session
+        if time.monotonic() >= deadline:
+            if after is None:
+                raise Failed(f"crit on port {port} was not ready in time")
+            raise Failed(f"the review on port {port} did not start a new round")
+        time.sleep(POLL)
+
+
+def file_lines(port: int, path: str) -> tuple[int, int] | None:
+    """ファイルの中身の、最初と最後の行の番号。中身が空なら None。"""
+    api = "/api/file"
+    answer = crit_api(port, api, {"path": path})
+    content = answer.get("content") if isinstance(answer, dict) else None
+    if not isinstance(content, str):
+        raise unexpected(port, api)
+    # crit と同じく、\n だけで分ける。末尾の改行の後は、行に数えない。
+    lines = content.split("\n")
+    count = len(lines) - (lines[-1] == "")
+    return (1, count) if count else None
+
+
+def diff_lines(port: int, path: str) -> tuple[int, int] | None:
+    """差分の画面に出る、新しい側の最初と最後の行の番号。新しい側の行が出なければ None。
+
+    この範囲の外の行へのコメントは、ファイルの先頭に出てしまう（KAD-311 の test-report）。
+    """
+    api = "/api/file/diff"
+    answer = crit_api(port, api, {"path": path, "scope": "all"})
+    hunks = answer.get("hunks", ()) if isinstance(answer, dict) else ()
+    if hunks is None:  # Go の空の slice
+        return None
+    if not isinstance(hunks, list):
+        raise unexpected(port, api)
+    ranges = []
+    for hunk in hunks:
+        start, count = (hunk.get("NewStart"), hunk.get("NewCount")) if isinstance(hunk, dict) else (None, None)
+        if type(start) is not int or type(count) is not int:
+            raise unexpected(port, api)
+        if count > 0:
+            ranges.append((start, start + count - 1))
+    return (min(first for first, _ in ranges), max(last for _, last in ranges)) if ranges else None
+
+
+def check_places(port: int, session: dict[str, Any], comments: list[dict[str, Any]], kind: str) -> None:
+    """コメントの場所が、画面に出るかを確かめる。kind は files（ファイル）・diff（差分）・push のどれか。"""
+    entries = session.get("files")
+    if not isinstance(entries, list) or not all(isinstance(f, dict) and isinstance(f.get("path"), str)
+                                                for f in entries):
+        raise unexpected(port, "/api/session")
+    # orphaned は、前のラウンドのコメントだけが残り、今のレビューにはないファイル。
+    files = {f["path"]: f for f in entries if not f.get("orphaned")}
+    shown: dict[str, tuple[int, int] | None] = {}
+    for i, comment in enumerate(comments):
+        path, line = comment["path"], comment["line"]
+        if path not in files:
+            raise Denied(f"comments[{i}].path is not in this review")
+        if path not in shown:
+            if kind == "files":
+                shown[path] = file_lines(port, path)
+            else:
+                shown[path] = None if files[path].get("status") == "deleted" else diff_lines(port, path)
+        if shown[path] is None:
+            if line is not None:
+                raise Denied(f"comments[{i}] must not have line; the file has no lines on the screen")
+            continue
+        first, last = shown[path]
+        if line is None and kind == "push" and path == LISTING_PATH:
+            continue
+        if line is None or not first <= line <= last:
+            raise Denied(f"comments[{i}] must have a line from {first} to {last}")
 
 
 def session_entries(registry: Path) -> dict[int, set[int]]:
