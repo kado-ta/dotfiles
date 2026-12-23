@@ -89,6 +89,7 @@ jobs:
           python3 -B claude/scripts/test-language-drift-stats.py
           python3 -B claude/scripts/test-trust-audit.py
           python3 -B claude/scripts/test-salesforce-dev-docs.py
+          python3 -B claude/scripts/test-marketplace-bump.py
 
       # 手元の状態の検査（bin/check-local.py）そのものは動かさず、偽の HOME と偽の ghostty・herdr を使う単体テストだけを実行する。
       - name: Tests for the local check
@@ -246,6 +247,7 @@ jobs:
             claude/scripts/test-update-skills.py \
             claude/scripts/test-update-modern-web-guidance.py \
             claude/scripts/test-register-mcp.py \
+            claude/scripts/test-marketplace-bump.py \
             config/linear/test-*.sh
 
   # PR で変わった文書を textlint と prh で点検する（KAD-201）。main への push では動かさない。
