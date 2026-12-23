@@ -29,6 +29,7 @@ Claude Code の設定を管理するディレクトリ。`setup.sh` で `~/.clau
   - [プラグインのバージョンを更新する](#workbook-intake-update)
   - [受取用フォルダを変える](#workbook-intake-folder)
   - [プラグインをアンインストールする](#workbook-intake-remove)
+- [codex-handoff の結果のファイル](#codex-handoff)
 - [cc-safe-push](#cc-safe-push)
   - [動作](#cc-safe-push-policy)
   - [インストール元を取り出す](#wrapper-source)
@@ -972,6 +973,36 @@ Notion の確認で気をつけること:
    ```
 
 2. どの Mac でも使わなくなったら、先に各 Mac で、Claude Code のセッションをすべて閉じてから受取用フォルダを空にする（項目を削除すると、残ったブックが全 Mac で Claude から読め、書けるようになる）。残すブックは、Claude Code を起動するフォルダとその下ではない場所に移す（フォルダの外のファイルは保護されず、そこで起動したセッションは確認なしに読める）。手順 1 で残した `disabledMcpjsonServers` の項目は、空にした後に削除する。その後、`settings.json` の上の項目を削除する。cc-crit からも受取用フォルダの項目を削除して、全 Mac で再インストールする。`SKILL_INVENTORY.md` の行を削除する。`claude plugin marketplace list` に workbook-intake が残っていれば、`claude plugin marketplace remove workbook-intake` を実行する（残るかは確認していない）。`marketplace remove` は、最後のスコープから削除すると、そこからインストールしたプラグインをアンインストールし、データ（確認の記録）も削除できる範囲で削除する（[plugins/cli-reference](https://code.claude.com/docs/en/plugins/cli-reference)）。手順 1 で `--keep-data` を付けて残した記録まで削除されるかは、確認していない。
+
+[目次に戻る](#toc)
+
+<a name="codex-handoff"></a>
+
+## codex-handoff の結果のファイル
+
+codex-handoff は、Claude が Codex のレビューを人間に渡し、結果を読むためのスキルである。人間が貼ったコマンドの Codex は、結果を `~/Library/Caches/codex-handoff/<セッション>/<受け渡し>/` の `review.txt` と `challenge.txt` に書く。結果には、Codex が読んだファイルの内容が入りうる。
+
+codex-handoff は、このファイルを自動では削除しない。要らなくなったら、人間が、通常のターミナルで次のコマンドを順に実行する。コマンドは、すべての worktree とセッションの受け渡しを対象にし、結果を読んだかは区別しない。そのため、人間は、どの worktree でも Codex の受け渡しをしておらず、必要な結果を読み終えたときに実行する。
+
+1. 削除の対象を確認する。最後に変わってから 31 日以上たった受け渡しのディレクトリが出る。
+
+   ```sh
+   find ~/Library/Caches/codex-handoff -mindepth 2 -maxdepth 2 -type d -mtime +30 -print
+   ```
+
+2. 確認した対象を削除する。受け渡しのディレクトリにある、Codex の終了コードを書いたファイル（`review` と `challenge`）も、一緒に削除される。
+
+   ```sh
+   find ~/Library/Caches/codex-handoff -mindepth 2 -maxdepth 2 -type d -mtime +30 -exec /bin/rm -r {} +
+   ```
+
+3. 空のセッションのディレクトリを削除する。手順 2 で空になったものだけでなく、もともと空だったものも削除される。
+
+   ```sh
+   find ~/Library/Caches/codex-handoff -mindepth 1 -maxdepth 1 -type d -empty -delete
+   ```
+
+同じ内容は、Codex の記録にも残る。記録の場所は `~/.codex/sessions` で、環境変数 `CODEX_HOME` が空でなければ `$CODEX_HOME/sessions` である。上のコマンドは、Codex の記録を削除しない。
 
 [目次に戻る](#toc)
 
