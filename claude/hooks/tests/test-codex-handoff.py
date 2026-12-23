@@ -14,6 +14,7 @@ import io
 import json
 import os
 import re
+import select
 import shlex
 import shutil
 import stat
@@ -1869,7 +1870,8 @@ class PrepareTest(Base):
         よう command・builtin を付ける。"""
         root, pattern = aq(str(self.marker_root.parent)), aq("[0-9a-f]" * 16)
         cleanup = (f"[[ -d {root} ]] && command /usr/bin/env LC_ALL=C COMMAND_MODE=unix2003 /usr/bin/find {root} "
-                   f"-mindepth 2 -maxdepth 2 -type d -name {pattern} -mtime +30 -exec /bin/rm -rf -- '{{}}' +")
+                   f"-mindepth 2 -maxdepth 2 -type d -name {pattern} -mtime +30 -exec /bin/rm -rf -- '{{}}' + "
+                   "|| builtin true")
         directory = aq(str(self.marker_root / nonce))
         quoted = [self.quoted_marker(n, nonce) for n in names]
         fills = "; ".join(f'[[ -s {m} ]] || builtin echo "exit=interrupted" > {m}' for m in quoted)
@@ -2546,12 +2548,16 @@ class PrepareTest(Base):
         locked = self.aged(self.marker_root / ("a" * 16), 32)
         out = self.run_script("prepare", "review")
         self.assertEqual(out.returncode, 0, out.stderr)
+        marker = self.marker_path("review", self.nonce())
         locked.chmod(0o500)
         try:
-            self.run_command(command_line(out.stdout), stderr="Permission denied")
+            # ERR_EXIT のシェルは、失敗したコマンドで終わる。片付けの失敗では終わらせない。
+            for prefix in ("", "setopt ERR_EXIT;"):
+                with self.subTest(prefix=prefix):
+                    self.run_command(prefix + command_line(out.stdout), stderr="Permission denied")
+                    self.assertEqual(marker.read_text(encoding="utf-8"), "exit=0\n")
         finally:
             locked.chmod(0o700)  # tearDown が一時のディレクトリを削除できるように、先に戻す
-        self.assertEqual(self.marker_path("review", self.nonce()).read_text(encoding="utf-8"), "exit=0\n")
 
     def test_handed_command_can_be_pasted_again_after_the_retention(self):
         cmd, _, _ = self.run_handed("review")
@@ -4035,20 +4041,21 @@ class WaitStartTest(Base):
         self.assertEqual((code, lines[-1], elapsed), (0, self.STARTED, 0))
 
     def test_wait_start_ignores_other_directories(self):
-        # 別の nonce のディレクトリ、symlink、通常のファイルでは終わらない。
+        # 別の nonce のディレクトリだけがあるとき、symlink、通常のファイルでは終わらない。
         path = self.marker_path("review").parent
         target = self.marker_root / "elsewhere"
 
         def replace_with_directory():
-            path.unlink()
+            path.unlink(missing_ok=True)
             path.mkdir()
 
-        for make in (lambda: path.symlink_to(target), lambda: path.write_text("x", encoding="utf-8")):
+        for kind, make in (("absent", lambda: None), ("symlink", lambda: path.symlink_to(target)),
+                           ("file", lambda: path.write_text("x", encoding="utf-8"))):
             shutil.rmtree(self.marker_root, ignore_errors=True)
             target.mkdir(parents=True)
             self.write_marker("review", "exit=0\n", nonce="fedcba9876543210")
             make()
-            with self.subTest(symlink=path.is_symlink()):
+            with self.subTest(kind=kind):
                 code, _, elapsed = self.run_with_fake_clock("cmd_wait_start", events={600: replace_with_directory})
                 self.assertEqual((code, elapsed), (0, 600))
 
@@ -4060,6 +4067,19 @@ class WaitStartTest(Base):
         out = self.run_script("wait-start")
         self.assertEqual(out.returncode, 2)
         self.assertIn("no prepared Codex run", out.stderr)
+
+    def test_wait_start_prints_the_nonce_while_waiting(self):
+        # Claude は、コマンドを示す前にこの行を読む。終わるまでバッファに残ると、wait-start を使えないとみなす。
+        self.write_state("2026-12-23T09:00:00.000Z")
+        with subprocess.Popen([sys.executable, "-I", "-B", str(SCRIPT), "wait-start"], cwd=self.repo, env=self.env,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
+            try:
+                ready, _, _ = select.select([proc.stdout], [], [], 20)
+                self.assertTrue(ready, "no output while waiting")
+                self.assertEqual(proc.stdout.readline(), f"nonce: {NONCE} (mode: review)\n")
+                self.assertIsNone(proc.poll())
+            finally:
+                proc.kill()
 
     def test_wait_start_runs_from_the_command_line(self):
         self.write_state("2026-12-23T09:00:00.000Z")

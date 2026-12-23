@@ -1004,7 +1004,7 @@ codex-handoff を使わなくなった Mac では、この削除が動かない�
    find ~/Library/Caches/codex-handoff -mindepth 1 -maxdepth 1 -type d -empty -delete
    ```
 
-同じ内容は、Codex の記録にも残る。記録の場所は `~/.codex/sessions` で、環境変数 `CODEX_HOME` が空でなければ `$CODEX_HOME/sessions` である。貼ったコマンドの削除も、上のコマンドも、Codex の記録を削除しない。
+同じ内容は、Codex の記録にも残ることが多いが、残らないこともある。削除した結果を、必ず Codex の記録から読めるわけではない。Codex の記録の場所は `~/.codex/sessions` で、環境変数 `CODEX_HOME` が空でなければ `$CODEX_HOME/sessions` である。貼ったコマンドの削除も、上のコマンドも、Codex の記録を削除しない。
 
 [目次に戻る](#toc)
 

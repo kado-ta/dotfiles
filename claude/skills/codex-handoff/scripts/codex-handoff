@@ -753,11 +753,12 @@ def cleanup_command(root):
     """root（すべてのセッションの目印のルート）の下の、古い目印のディレクトリを削除するコマンド。sandbox からは削除できない
     ので、貼るコマンドで行う。find は 24 時間単位で切り捨てた日数を比べるので、消えるのは 31 日たったものから。ほかの
     セッションの進行中の受け渡しは、この日数で保護する。名前の範囲はロケールで、日数の数え方は COMMAND_MODE で変わるので、
-    環境を固定する。[[ -d ]] は、初めて使う Mac で find のエラーを出さないため。"""
+    環境を固定する。[[ -d ]] は、初めて使う Mac で find のエラーを出さないため。末尾の || は、ERR_EXIT のシェルを片付けの
+    失敗で終わらせず、後ろの Codex を始めるため。"""
     quoted = sh_quote(str(root))
     return (f"[[ -d {quoted} ]] && command /usr/bin/env LC_ALL=C COMMAND_MODE=unix2003 /usr/bin/find {quoted} "
             f"-mindepth 2 -maxdepth 2 -type d -name {sh_quote('[0-9a-f]' * 16)} -mtime +{KEEP_DAYS} "
-            "-exec /bin/rm -rf -- '{}' +")
+            "-exec /bin/rm -rf -- '{}' + || builtin true")
 
 
 def zsh_quote(text):
