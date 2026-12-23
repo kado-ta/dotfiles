@@ -1864,12 +1864,16 @@ class PrepareTest(Base):
         return aq(str(self.marker_path(name, nonce)))
 
     def expected(self, pieces, names, nonce):
-        """目印のディレクトリを作り、前の実行の目印を消してから順に実行し、中断で書かれなかった目印を zsh の always で埋める形。
-        先頭の空白は、HIST_IGNORE_SPACE でシェルの履歴に残さないため。alias に左右されないよう command・builtin を付ける。"""
+        """古い目印のディレクトリを片付け、目印のディレクトリを作り、前の実行の目印を消してから順に実行し、中断で書かれなかった
+        目印を zsh の always で埋める形。先頭の空白は、HIST_IGNORE_SPACE でシェルの履歴に残さないため。alias に左右されない
+        よう command・builtin を付ける。"""
+        root, pattern = aq(str(self.marker_root.parent)), aq("[0-9a-f]" * 16)
+        cleanup = (f"[[ -d {root} ]] && command /usr/bin/env LC_ALL=C COMMAND_MODE=unix2003 /usr/bin/find {root} "
+                   f"-mindepth 2 -maxdepth 2 -type d -name {pattern} -mtime +30 -exec /bin/rm -rf -- '{{}}' +")
         directory = aq(str(self.marker_root / nonce))
         quoted = [self.quoted_marker(n, nonce) for n in names]
         fills = "; ".join(f'[[ -s {m} ]] || builtin echo "exit=interrupted" > {m}' for m in quoted)
-        return (f" {{ command mkdir -p -m 700 {directory} && command rm -f -- {' '.join(quoted)} && {{ "
+        return (f" {cleanup}; {{ command mkdir -p -m 700 {directory} && command rm -f -- {' '.join(quoted)} && {{ "
                 + "; ".join(pieces) + f" }} }} always {{ {fills} }}")
 
     def review_piece(self, nonce, scope="--uncommitted"):
@@ -2397,8 +2401,9 @@ class PrepareTest(Base):
         log, stdin = self.run_command(cmd, review_exit, exec_exit, **extra_env)
         return cmd, log, stdin
 
-    def run_command(self, cmd, review_exit=0, exec_exit=0, interactive=False, **extra_env):
+    def run_command(self, cmd, review_exit=0, exec_exit=0, interactive=False, stderr="", **extra_env):
         """渡したコマンドを偽の codex で zsh に実行させ、偽の codex の記録の行と、標準入力のコピーのパスを返す。
+        標準エラーは空であることを確かめる。stderr を渡したときは、その文字列を含むことを確かめる。
         interactive なら、ユーザーのターミナルと同じく対話の zsh（-i）で、自分のプロセスグループで動かす。対話の zsh は、
         Ctrl-C で止まったコマンドの後も always の部分を動かす（-i のない zsh は、always を動かさずに終わる）。"""
         stub = self.tmp / "bin"
@@ -2419,7 +2424,10 @@ class PrepareTest(Base):
         done = subprocess.run(["/bin/zsh", "-f", *(["-i"] if interactive else []), "-c", cmd], cwd=self.tmp, env=env,
                               capture_output=True, text=True, check=False, start_new_session=interactive,
                               stdin=subprocess.DEVNULL if interactive else None)
-        self.assertEqual(done.stderr, "")
+        if stderr:
+            self.assertIn(stderr, done.stderr)
+        else:
+            self.assertEqual(done.stderr, "")
         return log.read_text(encoding="utf-8").splitlines(), stdin
 
     def test_handed_command_runs_in_zsh(self):
@@ -2429,7 +2437,7 @@ class PrepareTest(Base):
         cmd, log, _ = self.run_handed("review")
         nonce = self.nonce()
         # 先頭の空白で、HIST_IGNORE_SPACE の zsh の履歴にプロンプトを残さない。
-        self.assertTrue(cmd.startswith(" { command mkdir -p -m 700 "), cmd[:40])
+        self.assertTrue(cmd.startswith(" [[ -d "), cmd[:40])
         self.assertEqual(self.marker_path("review", nonce).read_text(encoding="utf-8"), "exit=0\n")
         # 履歴を固定する環境変数は、codex exec review にだけ渡る。
         self.assertEqual(log, [f"cwd={self.top}", "env=1|/dev/null/none|'core.commitgraph'='false'", "arg=exec",
@@ -2500,6 +2508,61 @@ class PrepareTest(Base):
         nonce = self.nonce()
         self.assertEqual(self.marker_path("review", nonce).read_text(encoding="utf-8"), "exit=2\n")
         self.assertFalse((self.marker_root / nonce / "review.txt").exists())
+
+    def aged(self, path, days):
+        """古い目印のディレクトリを作る。中のファイルとディレクトリの時刻を days 日前にする。"""
+        path.mkdir(parents=True)
+        (path / "review").write_text("exit=0\n", encoding="utf-8")
+        when = time.time() - days * 86400
+        for item in (path / "review", path):
+            os.utime(item, (when, when))
+        return path
+
+    def test_handed_command_removes_only_old_handoffs(self):
+        root = self.marker_root.parent
+        other = root / "22222222-2222-3333-4444-555555555555"
+        old = [self.aged(self.marker_root / ("a" * 16), 31.1), self.aged(other / ("b" * 16), 32)]
+        kept = [self.aged(other / ("c" * 16), 30.9), self.aged(other / ("d" * 16), 0),
+                self.aged(other / "notes", 60), self.aged(other / ("E" * 16), 60), self.aged(other / ("0" * 17), 60),
+                self.aged(other / "sub" / ("f" * 16), 60), self.aged(root / ("1" * 16), 60)]
+        outside = self.aged(self.tmp / "outside" / ("2" * 16), 60)
+        (other / ("3" * 16)).symlink_to(outside)
+        os.utime(other / ("3" * 16), (0, 0), follow_symlinks=False)
+        (root / "33333333-2222-3333-4444-555555555555").symlink_to(outside.parent)
+        lone = self.aged(root / "44444444-2222-3333-4444-555555555555" / ("a" * 16), 32)
+        # 判定に使うのはディレクトリ自身の時刻で、中のファイルの時刻ではない。
+        os.utime(old[1] / "review")
+        os.utime(kept[1] / "review", (0, 0))
+        # 通常のターミナルのロケールと、日数の数え方を変える変数があっても、対象は変わらない。
+        self.run_handed("review", LC_ALL="ja_JP.UTF-8", COMMAND_MODE="legacy")
+        self.assertEqual([p for p in [*old, lone] if p.exists()], [])
+        self.assertTrue(lone.parent.is_dir())  # 空になったセッションのディレクトリは残す
+        self.assertEqual([p for p in kept if not (p / "review").exists()], [])
+        self.assertTrue((outside / "review").exists())
+        self.assertTrue((other / ("3" * 16)).is_symlink())
+        self.assertEqual(self.marker_path("review", self.nonce()).read_text(encoding="utf-8"), "exit=0\n")
+
+    def test_handed_command_runs_codex_when_the_cleanup_fails(self):
+        locked = self.aged(self.marker_root / ("a" * 16), 32)
+        out = self.run_script("prepare", "review")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        locked.chmod(0o500)
+        try:
+            self.run_command(command_line(out.stdout), stderr="Permission denied")
+        finally:
+            locked.chmod(0o700)  # tearDown が一時のディレクトリを削除できるように、先に戻す
+        self.assertEqual(self.marker_path("review", self.nonce()).read_text(encoding="utf-8"), "exit=0\n")
+
+    def test_handed_command_can_be_pasted_again_after_the_retention(self):
+        cmd, _, _ = self.run_handed("review")
+        marker = self.marker_path("review", self.nonce())
+        when = time.time() - 32 * 86400
+        for item in (marker, marker.parent):
+            os.utime(item, (when, when))
+        self.assertLess(marker.parent.stat().st_birthtime, when + 86400)  # 作成時刻も古くなっている
+        self.run_command(cmd)
+        self.assertEqual(marker.read_text(encoding="utf-8"), "exit=0\n")
+        self.assertGreater(marker.parent.stat().st_birthtime, when + 86400)
 
     def test_prepare_reports_ignored_agents_file(self):
         # Codex は git が無視している AGENTS.md も読むが、status には出ない。

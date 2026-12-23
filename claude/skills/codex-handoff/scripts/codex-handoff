@@ -51,6 +51,8 @@ POLL_SECONDS = 2
 # wait が途中終了するまでの、目印の状態が変わらない時間（ナノ秒。20 分ちょうどを含む）。Mac のスリープのあいだは数えない
 # よう、起きている時間（awake_ns）で数える。
 STALL_NS = 20 * 60 * 10**9
+# 目印のディレクトリ（目印と結果のファイル）を残す日数。
+KEEP_DAYS = 30
 # git のプロセスごとの制限時間（秒）。ローカルの確認、GitHub への問い合わせ、先端の取得。
 LOCAL_TIMEOUT = 10
 QUERY_TIMEOUT = 20
@@ -747,6 +749,17 @@ def sh_quote(word):
     return "'" + word.replace("'", "'\"'\"'") + "'"
 
 
+def cleanup_command(root):
+    """root（すべてのセッションの目印のルート）の下の、古い目印のディレクトリを削除するコマンド。sandbox からは削除できない
+    ので、貼るコマンドで行う。find は 24 時間単位で切り捨てた日数を比べるので、消えるのは 31 日たったものから。ほかの
+    セッションの進行中の受け渡しは、この日数で保護する。名前の範囲はロケールで、日数の数え方は COMMAND_MODE で変わるので、
+    環境を固定する。[[ -d ]] は、初めて使う Mac で find のエラーを出さないため。"""
+    quoted = sh_quote(str(root))
+    return (f"[[ -d {quoted} ]] && command /usr/bin/env LC_ALL=C COMMAND_MODE=unix2003 /usr/bin/find {quoted} "
+            f"-mindepth 2 -maxdepth 2 -type d -name {sh_quote('[0-9a-f]' * 16)} -mtime +{KEEP_DAYS} "
+            "-exec /bin/rm -rf -- '{}' +")
+
+
 def zsh_quote(text):
     """zsh の $'...' にする。1 行にし、見えない文字は UTF-8 のバイトの \\xHH にする（\\u はロケールに左右される）。
     `!` は対話の zsh の履歴展開に当たらないよう \\x21 にする。"""
@@ -1069,7 +1082,9 @@ def cmd_prepare(ctx, mode, over_limit):
     # 埋めず、result は前の結果のファイルを今回の結果として出す。先頭の空白で、HIST_IGNORE_SPACE の zsh の永続の履歴に
     # プロンプトを残さない。alias に左右されないよう command・builtin を付ける。
     fills = "; ".join(f'[[ -s {q} ]] || builtin echo "exit=interrupted" > {q}' for q in quoted.values())
-    command = (f" {{ command mkdir -p -m 700 {sh_quote(str(marker_dir))} && command rm -f -- {' '.join(quoted.values())}"
+    # 片付けは、目印のディレクトリを作る前に置く（古いコマンドを貼り直しても、作ったばかりのディレクトリを消さない）。
+    # 片付けが失敗しても Codex を始めるよう、&& ではなく ; でつなぐ。エラーは捨てずにターミナルに出す。
+    command = (f" {cleanup_command(marker_dir.parent.parent)}; {{ command mkdir -p -m 700 {sh_quote(str(marker_dir))} && command rm -f -- {' '.join(quoted.values())}"
                + " && { " + "; ".join(pieces) + f" }} }} always {{ {fills} }}")
     if len(command) > MAX_COMMAND:
         raise Refused(f"the command would be too long ({len(command)} characters; the limit is {MAX_COMMAND}); "
