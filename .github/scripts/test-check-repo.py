@@ -34,7 +34,7 @@ WRAPPER_COMMANDS = [
 SUDO_DENY = "Bash(sudo *)"
 CODEX_HANDOFF = "~/.claude/skills/codex-handoff/scripts/codex-handoff"
 CODEX_HANDOFF_RULES = [f"Bash({CODEX_HANDOFF} {args})"
-                       for args in ("prepare review", "prepare full", "prepare challenge", "wait", "result")]
+                       for args in ("prepare review", "prepare full", "prepare challenge", "wait", "wait-start", "result")]
 CODEX_HANDOFF_SCRIPT = "claude/skills/codex-handoff/scripts/codex-handoff"
 CODEX_HANDOFF_MARKERS = "~/Library/Caches/codex-handoff"
 CODEX_HANDOFF_EDIT_DENY = f"Edit({CODEX_HANDOFF_MARKERS}/**)"
@@ -230,6 +230,19 @@ PARANOID_CONFIG = '[settings]\nparanoid = ["config", "env_files"]\n'
 GITCONFIG = "[merge]\n\tff = false\n[rerere]\n\tenabled = false\n"
 # Claude が起動する git に Claude 用の git の設定を渡す env（claude-git）。check-repo.py の定数と同じ値。
 CLAUDE_GIT_CONFIG = "/usr/local/etc/claude-git/gitconfig"
+# managed settings の正規のファイル（KAD-191）。期待する中身は、check-repo.py の定数から作らずに、ここに直接書く。
+MANAGED_SETTINGS = "claude/bin/cc-managed-settings.json"
+MANAGED_SETTINGS_TEXT = """{
+  "sandbox": {
+    "enabled": true,
+    "allowUnsandboxedCommands": false,
+    "filesystem": {
+      "allowManagedReadPathsOnly": true
+    }
+  }
+}
+"""
+MANAGED_SETTINGS_EXACT_ERROR = f"{MANAGED_SETTINGS}: must be exactly the value of MANAGED_SETTINGS_VALUE in check-repo.py"
 CLAUDE_GIT_ENV_ERROR = 'claude/settings.json: env.GIT_CONFIG_SYSTEM must be "/usr/local/etc/claude-git/gitconfig"'
 CLAUDE_GIT_HOOK_ERROR = "bin/.gitconfig: must not set keys in the hook section"
 # リンク用のスクリプト（aws/link.sh の形）の部品。判定は SCRIPT_DIR= の後に置き、その前には空行・コメント・先頭の source の
@@ -543,6 +556,7 @@ class CheckRepoTests(unittest.TestCase):
         self.write("claude/hooks/guard-connector-mcp.sh", CONNECTOR_HOOK_TEXT)
         self.write("claude/hooks/ask-gh-pr-write.sh", "#!/bin/bash\n")
         self.write_playwright_args(["cli.js", "--output-dir", PLAYWRIGHT_OUTPUT_DIR])
+        self.write(MANAGED_SETTINGS, MANAGED_SETTINGS_TEXT)
         self.write("claude/scripts/status.sh", "#!/bin/bash\n", 0o755)
         self.write(CODEX_HANDOFF_SCRIPT, "#!/usr/bin/python3 -I\n", 0o755)
         self.write("README.md", README)
@@ -1128,10 +1142,12 @@ class CheckRepoTests(unittest.TestCase):
         self.assertIn("PASS codex-handoff", out)
 
     def test_codex_handoff_missing_rule_fails(self):
-        data = settings()
-        data["permissions"]["allow"].remove(f"Bash({CODEX_HANDOFF} wait)")
-        self.write_settings(data)
-        self.assert_fails("FAIL codex-handoff")
+        for args in ("wait", "wait-start"):
+            with self.subTest(args=args):
+                data = settings()
+                data["permissions"]["allow"].remove(f"Bash({CODEX_HANDOFF} {args})")
+                self.write_settings(data)
+                self.assert_fails("FAIL codex-handoff")
 
     def test_codex_handoff_wildcard_rule_fails(self):
         # パスや引数を自由に渡せる形にさせない。
@@ -1247,7 +1263,7 @@ class CheckRepoTests(unittest.TestCase):
         # deny・ask は allow より先に評価されるので、当たると待ち受けが確認や拒否で止まる。
         # 末尾が 1 つの " *" だけの規則は、引数のない形にも当たる（Claude Code の仕様。厳しい側に倒す）。
         for key, rule in (("deny", f"Bash({CODEX_HANDOFF} wait)"), ("ask", "Bash(~/*)"),
-                          ("deny", f"Bash({CODEX_HANDOFF} wait *)")):
+                          ("deny", f"Bash({CODEX_HANDOFF} wait *)"), ("deny", f"Bash({CODEX_HANDOFF} wait-start)")):
             with self.subTest(key=key, rule=rule):
                 data = settings()
                 data["permissions"][key].append(rule)
@@ -1265,7 +1281,7 @@ class CheckRepoTests(unittest.TestCase):
                     self.assert_fails("FAIL codex-handoff", f"permissions.{key} rules ['{rule}'] match")
 
     def test_codex_handoff_tool_name_globs_fail(self):
-        # ツール名の glob の deny ルールと ask ルールも、決まった 5 つの allow ルールより先に評価される（KAD-143 の D6）。
+        # ツール名の glob の deny ルールと ask ルールも、決まった 6 つの allow ルールより先に評価される（KAD-143 の D6）。
         for key in ("deny", "ask"):
             for rule in ("*", "B*", "*sh", "B*h", "Bash*", "B*(x)"):
                 with self.subTest(key=key, rule=rule):
@@ -3381,6 +3397,90 @@ class CheckRepoTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.write("bin/.gitconfig", text)
                 self.assert_claude_git()
+
+    def assert_managed_settings(self, error=None):
+        """managed-settings の節が、error だけの FAIL の節（None なら PASS の節）と完全一致するか。
+
+        完全一致で比べるので、失敗の文にファイルのキーの名前や値が混ざれば失敗する。
+        """
+        code, out = self.check()
+        expected = f"FAIL managed-settings\n  {error}\n" if error else "PASS managed-settings\n"
+        self.assertEqual(check_section(out, "managed-settings"), expected, out)
+        self.assertEqual(code, 1 if error else 0, out)
+
+    def test_managed_settings_changed_fails(self):
+        # Python は True == 1 とみなすので、等しい数値も試す。
+        for path, value in ((("sandbox", "enabled"), True), (("sandbox", "allowUnsandboxedCommands"), False),
+                            (("sandbox", "filesystem", "allowManagedReadPathsOnly"), True)):
+            for case, new in (("removed", None), ("inverted", not value), ("number", int(value)),
+                              ("string", json.dumps(value))):
+                with self.subTest(key=path[-1], case=case):
+                    data = json.loads(MANAGED_SETTINGS_TEXT)
+                    parent = data
+                    for key in path[:-1]:
+                        parent = parent[key]
+                    if case == "removed":
+                        del parent[path[-1]]
+                    else:
+                        parent[path[-1]] = new
+                    self.write(MANAGED_SETTINGS, json.dumps(data))
+                    self.assert_managed_settings(MANAGED_SETTINGS_EXACT_ERROR)
+
+    def test_managed_settings_extra_key_fails(self):
+        for path, key, value in (((), "permissions", {}), (("sandbox",), "excludedCommands", []),
+                                 (("sandbox", "filesystem"), "allowRead", [])):
+            with self.subTest(key=key):
+                data = json.loads(MANAGED_SETTINGS_TEXT)
+                parent = data
+                for name in path:
+                    parent = parent[name]
+                parent[key] = value
+                self.write(MANAGED_SETTINGS, json.dumps(data))
+                self.assert_managed_settings(MANAGED_SETTINGS_EXACT_ERROR)
+
+    def test_managed_settings_duplicate_key_fails(self):
+        # json.loads は後の値を使うので、誤った値が前にあると、値の比較だけでは見つからない。
+        text = json.dumps(json.loads(MANAGED_SETTINGS_TEXT))
+        for right, wrong in ((text[1:-1], '"sandbox": {}'), ('"enabled": true', '"enabled": false'),
+                             ('"allowManagedReadPathsOnly": true', '"allowManagedReadPathsOnly": false')):
+            for case, pair in (("wrong first", (wrong, right)), ("wrong last", (right, wrong)), ("same", (right, right))):
+                with self.subTest(key=right.split(":")[0], case=case):
+                    self.write(MANAGED_SETTINGS, replaced(text, right, ", ".join(pair)))
+                    self.assert_managed_settings(f"{MANAGED_SETTINGS}: duplicate key")
+
+    def test_managed_settings_invalid_fails(self):
+        for case, content in (("not JSON", b'{"sandbox": '), ("empty", b""), ("not UTF-8", b'{"sandbox": "\xff"}')):
+            with self.subTest(case=case):
+                (self.root / MANAGED_SETTINGS).write_bytes(content)
+                self.assert_managed_settings(f"{MANAGED_SETTINGS}: not valid JSON")
+
+    def test_managed_settings_not_an_object_fails(self):
+        self.write(MANAGED_SETTINGS, f"[{MANAGED_SETTINGS_TEXT}]")
+        self.assert_managed_settings(MANAGED_SETTINGS_EXACT_ERROR)
+
+    def test_managed_settings_missing_fails(self):
+        self.git("rm", "-qf", "--", MANAGED_SETTINGS)
+        self.assert_managed_settings(f"{MANAGED_SETTINGS}: missing")
+
+    def test_managed_settings_symlink_fails(self):
+        self.write("claude/bin/real.json", MANAGED_SETTINGS_TEXT)
+        (self.root / MANAGED_SETTINGS).unlink()
+        (self.root / MANAGED_SETTINGS).symlink_to("real.json")
+        self.assert_managed_settings(f"{MANAGED_SETTINGS}: not a regular file")
+
+    def test_managed_settings_directory_fails(self):
+        self.git("rm", "-qf", "--", MANAGED_SETTINGS)
+        (self.root / MANAGED_SETTINGS).mkdir(parents=True)
+        self.assert_managed_settings(f"{MANAGED_SETTINGS}: not a regular file")
+
+    def test_managed_settings_passes(self):
+        reordered = {"sandbox": {"filesystem": {"allowManagedReadPathsOnly": True}, "allowUnsandboxedCommands": False,
+                                 "enabled": True}}
+        for case, text in (("canonical", MANAGED_SETTINGS_TEXT), ("key order", json.dumps(reordered, indent=2)),
+                           ("whitespace", json.dumps(json.loads(MANAGED_SETTINGS_TEXT), separators=(",", ":")))):
+            with self.subTest(case=case):
+                self.write(MANAGED_SETTINGS, text)
+                self.assert_managed_settings()
 
     def test_link_guard_forms_pass(self):
         # 今の 10 本の判定は、$SCRIPT_DIR と ${SCRIPT_DIR}、空白とタブのインデントで書き方が分かれている。

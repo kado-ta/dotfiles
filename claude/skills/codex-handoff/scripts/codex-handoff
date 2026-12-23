@@ -6,6 +6,9 @@
                           ユーザーに渡すコマンドを出す。コマンドは終わると完了の目印に終了コードを書く
   codex-handoff wait      目印がそろうまで待ち、終了コードを出す（Bash のバックグラウンドで実行する）。そろう前に、目印の
                           状態が起きている時間で 20 分変わらなければ、目印の状態を出して 3 で終わる
+  codex-handoff wait-start
+                          渡したコマンドが貼られて動き始める（目印のディレクトリができる）まで待つ（Bash のバックグラウンドで
+                          実行する）
   codex-handoff result    このブランチの Codex の結果と実行回数を出す
 
 sandbox の中で動き、Codex は実行しない。渡すコマンドは sandbox の外で動くので、sandbox から書ける場所を
@@ -48,6 +51,8 @@ POLL_SECONDS = 2
 # wait が途中終了するまでの、目印の状態が変わらない時間（ナノ秒。20 分ちょうどを含む）。Mac のスリープのあいだは数えない
 # よう、起きている時間（awake_ns）で数える。
 STALL_NS = 20 * 60 * 10**9
+# 目印のディレクトリ（目印と結果のファイル）を残す日数。
+KEEP_DAYS = 30
 # git のプロセスごとの制限時間（秒）。ローカルの確認、GitHub への問い合わせ、先端の取得。
 LOCAL_TIMEOUT = 10
 QUERY_TIMEOUT = 20
@@ -78,7 +83,7 @@ NO_RESULT = ("(no final message: the handed command has not finished with exit=0
 NOT_RUN = "(no marker directory: the handed command has not run yet)"
 NO_HANDOFF = "no current handoff: no prepared Codex run in this session for this repository and branch"
 NO_OTHERS = "(no other runs)"
-USAGE = "usage: codex-handoff prepare {review|full|challenge} [--over-limit] | wait | result"
+USAGE = "usage: codex-handoff prepare {review|full|challenge} [--over-limit] | wait | wait-start | result"
 # Codex がリポジトリの直下で開く名前（先に読む順）。
 AGENTS_NAMES = ("AGENTS.override.md", "AGENTS.md")
 # pathspec の解釈を変える環境変数。照会の pathspec の magic を外したり、照会を失敗させたりする。
@@ -744,6 +749,18 @@ def sh_quote(word):
     return "'" + word.replace("'", "'\"'\"'") + "'"
 
 
+def cleanup_command(root):
+    """root（すべてのセッションの目印のルート）の下の、古い目印のディレクトリを削除するコマンド。sandbox からは削除できない
+    ので、貼るコマンドで行う。find は 24 時間単位で切り捨てた日数を比べるので、消えるのは 31 日たったものから。ほかの
+    セッションの進行中の受け渡しは、この日数で保護する。名前の範囲はロケールで、日数の数え方は COMMAND_MODE で変わるので、
+    環境を固定する。[[ -d ]] は、初めて使う Mac で find のエラーを出さないため。末尾の || は、ERR_EXIT のシェルを片付けの
+    失敗で終わらせず、後ろの Codex を始めるため。"""
+    quoted = sh_quote(str(root))
+    return (f"[[ -d {quoted} ]] && command /usr/bin/env LC_ALL=C COMMAND_MODE=unix2003 /usr/bin/find {quoted} "
+            f"-mindepth 2 -maxdepth 2 -type d -name {sh_quote('[0-9a-f]' * 16)} -mtime +{KEEP_DAYS} "
+            "-exec /bin/rm -rf -- '{}' + || builtin true")
+
+
 def zsh_quote(text):
     """zsh の $'...' にする。1 行にし、見えない文字は UTF-8 のバイトの \\xHH にする（\\u はロケールに左右される）。
     `!` は対話の zsh の履歴展開に当たらないよう \\x21 にする。"""
@@ -1066,7 +1083,9 @@ def cmd_prepare(ctx, mode, over_limit):
     # 埋めず、result は前の結果のファイルを今回の結果として出す。先頭の空白で、HIST_IGNORE_SPACE の zsh の永続の履歴に
     # プロンプトを残さない。alias に左右されないよう command・builtin を付ける。
     fills = "; ".join(f'[[ -s {q} ]] || builtin echo "exit=interrupted" > {q}' for q in quoted.values())
-    command = (f" {{ command mkdir -p -m 700 {sh_quote(str(marker_dir))} && command rm -f -- {' '.join(quoted.values())}"
+    # 片付けは、目印のディレクトリを作る前に置く（古いコマンドを貼り直しても、作ったばかりのディレクトリを消さない）。
+    # 片付けが失敗しても Codex を始めるよう、&& ではなく ; でつなぐ。エラーは捨てずにターミナルに出す。
+    command = (f" {cleanup_command(marker_dir.parent.parent)}; {{ command mkdir -p -m 700 {sh_quote(str(marker_dir))} && command rm -f -- {' '.join(quoted.values())}"
                + " && { " + "; ".join(pieces) + f" }} }} always {{ {fills} }}")
     if len(command) > MAX_COMMAND:
         raise Refused(f"the command would be too long ({len(command)} characters; the limit is {MAX_COMMAND}); "
@@ -1109,7 +1128,7 @@ def marker_state(marker_dir, markers):
 
 def valid_state(state, ctx):
     """state が prepare の書く形（mode と目印の組、nonce、今のリポジトリとブランチ）か。state は sandbox から書けるので、
-    wait と result は、この形でなければ今回の受け渡しとして扱わない。"""
+    wait・wait-start・result は、この形でなければ今回の受け渡しとして扱わない。"""
     if not isinstance(state, dict):
         return False
     mode, markers, nonce = state.get("mode"), state.get("markers"), state.get("nonce")
@@ -1236,6 +1255,18 @@ def cmd_wait(ctx):
     return 0 if ok else 1
 
 
+def cmd_wait_start(ctx):
+    """貼ったコマンドが動き始める（目印のディレクトリを作る）まで待つ。貼るまでの時間は決まらないので、時間では終わらない。"""
+    state = load_state(ctx)
+    if not valid_state(state, ctx):
+        raise Refused("no prepared Codex run in this session (run prepare first)")
+    print(f"nonce: {state['nonce']} (mode: {state['mode']})", flush=True)
+    while not marker_state(ctx["marker_root"] / state["nonce"], state["markers"])[0]:
+        time.sleep(POLL_SECONDS)
+    print("started: the marker directory exists")
+    return 0
+
+
 def show_handoff(ctx, state, runs, now):
     """今回の結果のセクションを出し、今回の受け渡しの回と判定した回を返す。結果のファイルの中身は、その名前の目印の中身が
     exit=0 のときだけ今回の結果にする（同じコマンドを再実行して失敗したときの前の中身と、書いている途中の中身を出さない）。"""
@@ -1318,7 +1349,7 @@ def cmd_result(ctx):
 
 
 def parse(argv):
-    if argv in (["wait"], ["result"]):
+    if argv in (["wait"], ["wait-start"], ["result"]):
         return argv[0], None, False
     if argv[:1] == ["prepare"] and len(argv) in (2, 3) and argv[1] in MODES and argv[2:] in ([], ["--over-limit"]):
         return "prepare", argv[1], len(argv) == 3
@@ -1336,6 +1367,8 @@ def main(argv):
             return cmd_prepare(ctx, mode, over_limit)
         if command == "wait":
             return cmd_wait(ctx)
+        if command == "wait-start":
+            return cmd_wait_start(ctx)
         return cmd_result(ctx)
     except Refused as e:
         print(f"codex-handoff: {visible(str(e))}", file=sys.stderr)

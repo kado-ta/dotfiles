@@ -14,6 +14,7 @@ import io
 import json
 import os
 import re
+import select
 import shlex
 import shutil
 import stat
@@ -446,6 +447,28 @@ class Base(unittest.TestCase):
         path = self.marker_path(name, nonce)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
+
+    def run_with_fake_clock(self, function, mode="review", events=None):
+        """偽の時計で function（cmd_wait か cmd_wait_start）を動かし、(終了コード, 出力の行, 終わったときの経過秒) を返す。
+        偽の sleep は時計を進め、進めた後の経過秒が events のキーにあれば、その関数を呼ぶ。"""
+        self.write_state("2026-12-22T09:00:00.000Z", mode=mode)
+        module = self.load_module()
+        ctx = {"top": self.top, "branch": BRANCH, "state_dir": self.state_dir, "marker_root": self.marker_root}
+        clock = {"t": 0}
+        events = events or {}
+
+        def fake_sleep(seconds):
+            clock["t"] += seconds
+            if clock["t"] > 7200:
+                raise AssertionError(f"{function} did not end within 7200 seconds of the fake clock")
+            if clock["t"] in events:
+                events[clock["t"]]()
+
+        out = io.StringIO()
+        with mock.patch.object(module, "awake_ns", lambda: clock["t"] * 10**9), \
+                mock.patch.object(module.time, "sleep", fake_sleep), contextlib.redirect_stdout(out):
+            code = getattr(module, function)(ctx)
+        return code, out.getvalue().splitlines(), clock["t"]
 
     def result_path(self, name, nonce=NONCE):
         """結果のファイルのパス。目印と同じディレクトリで、review は review.txt、challenge は challenge.txt。"""
@@ -1842,12 +1865,17 @@ class PrepareTest(Base):
         return aq(str(self.marker_path(name, nonce)))
 
     def expected(self, pieces, names, nonce):
-        """目印のディレクトリを作り、前の実行の目印を消してから順に実行し、中断で書かれなかった目印を zsh の always で埋める形。
-        先頭の空白は、HIST_IGNORE_SPACE でシェルの履歴に残さないため。alias に左右されないよう command・builtin を付ける。"""
+        """古い目印のディレクトリを片付け、目印のディレクトリを作り、前の実行の目印を消してから順に実行し、中断で書かれなかった
+        目印を zsh の always で埋める形。先頭の空白は、HIST_IGNORE_SPACE でシェルの履歴に残さないため。alias に左右されない
+        よう command・builtin を付ける。"""
+        root, pattern = aq(str(self.marker_root.parent)), aq("[0-9a-f]" * 16)
+        cleanup = (f"[[ -d {root} ]] && command /usr/bin/env LC_ALL=C COMMAND_MODE=unix2003 /usr/bin/find {root} "
+                   f"-mindepth 2 -maxdepth 2 -type d -name {pattern} -mtime +30 -exec /bin/rm -rf -- '{{}}' + "
+                   "|| builtin true")
         directory = aq(str(self.marker_root / nonce))
         quoted = [self.quoted_marker(n, nonce) for n in names]
         fills = "; ".join(f'[[ -s {m} ]] || builtin echo "exit=interrupted" > {m}' for m in quoted)
-        return (f" {{ command mkdir -p -m 700 {directory} && command rm -f -- {' '.join(quoted)} && {{ "
+        return (f" {cleanup}; {{ command mkdir -p -m 700 {directory} && command rm -f -- {' '.join(quoted)} && {{ "
                 + "; ".join(pieces) + f" }} }} always {{ {fills} }}")
 
     def review_piece(self, nonce, scope="--uncommitted"):
@@ -2291,11 +2319,18 @@ class PrepareTest(Base):
             self.assertRegex(file, r"\A[A-Za-z0-9.]+\Z")
 
     def test_prepare_rejects_other_forms(self):
-        # 受け付けるのは prepare {review|full|challenge} [--over-limit]・wait・result だけ。
+        # 受け付けるのは prepare {review|full|challenge} [--over-limit]・wait・wait-start・result だけ。有効な state と目印を
+        # 置き、使い方の行も照合する（state がないと、誤って受け付けても 2 で終わり、区別できない）。
+        self.write_state("2026-12-23T09:00:00.000Z")
+        self.write_marker("review", "exit=0\n")
         for args in (["prepare"], ["prepare", "x"], ["prepare", "review", "extra"], ["prepare", "--over-limit"],
-                     ["prepare", "review", "--over-limit", "x"], ["wait", "now"], ["result", "x"], ["status"], []):
+                     ["prepare", "review", "--over-limit", "x"], ["wait", "now"], ["wait", "start"],
+                     ["wait-start", "now"], ["result", "x"], ["status"], []):
             with self.subTest(args=args):
-                self.assertEqual(self.run_script(*args).returncode, 2)
+                out = self.run_script(*args)
+                self.assertEqual(out.returncode, 2)
+                self.assertIn("usage: codex-handoff prepare {review|full|challenge} [--over-limit] | wait | wait-start | result",
+                              out.stderr)
 
     def test_prepare_requires_env(self):
         no_sid = {k: v for k, v in self.env.items() if k != "CLAUDE_CODE_SESSION_ID"}
@@ -2368,8 +2403,9 @@ class PrepareTest(Base):
         log, stdin = self.run_command(cmd, review_exit, exec_exit, **extra_env)
         return cmd, log, stdin
 
-    def run_command(self, cmd, review_exit=0, exec_exit=0, interactive=False, **extra_env):
+    def run_command(self, cmd, review_exit=0, exec_exit=0, interactive=False, stderr="", **extra_env):
         """渡したコマンドを偽の codex で zsh に実行させ、偽の codex の記録の行と、標準入力のコピーのパスを返す。
+        標準エラーは空であることを確かめる。stderr を渡したときは、その文字列を含むことを確かめる。
         interactive なら、ユーザーのターミナルと同じく対話の zsh（-i）で、自分のプロセスグループで動かす。対話の zsh は、
         Ctrl-C で止まったコマンドの後も always の部分を動かす（-i のない zsh は、always を動かさずに終わる）。"""
         stub = self.tmp / "bin"
@@ -2390,7 +2426,10 @@ class PrepareTest(Base):
         done = subprocess.run(["/bin/zsh", "-f", *(["-i"] if interactive else []), "-c", cmd], cwd=self.tmp, env=env,
                               capture_output=True, text=True, check=False, start_new_session=interactive,
                               stdin=subprocess.DEVNULL if interactive else None)
-        self.assertEqual(done.stderr, "")
+        if stderr:
+            self.assertIn(stderr, done.stderr)
+        else:
+            self.assertEqual(done.stderr, "")
         return log.read_text(encoding="utf-8").splitlines(), stdin
 
     def test_handed_command_runs_in_zsh(self):
@@ -2400,7 +2439,7 @@ class PrepareTest(Base):
         cmd, log, _ = self.run_handed("review")
         nonce = self.nonce()
         # 先頭の空白で、HIST_IGNORE_SPACE の zsh の履歴にプロンプトを残さない。
-        self.assertTrue(cmd.startswith(" { command mkdir -p -m 700 "), cmd[:40])
+        self.assertTrue(cmd.startswith(" [[ -d "), cmd[:40])
         self.assertEqual(self.marker_path("review", nonce).read_text(encoding="utf-8"), "exit=0\n")
         # 履歴を固定する環境変数は、codex exec review にだけ渡る。
         self.assertEqual(log, [f"cwd={self.top}", "env=1|/dev/null/none|'core.commitgraph'='false'", "arg=exec",
@@ -2471,6 +2510,65 @@ class PrepareTest(Base):
         nonce = self.nonce()
         self.assertEqual(self.marker_path("review", nonce).read_text(encoding="utf-8"), "exit=2\n")
         self.assertFalse((self.marker_root / nonce / "review.txt").exists())
+
+    def aged(self, path, days):
+        """古い目印のディレクトリを作る。中のファイルとディレクトリの時刻を days 日前にする。"""
+        path.mkdir(parents=True)
+        (path / "review").write_text("exit=0\n", encoding="utf-8")
+        when = time.time() - days * 86400
+        for item in (path / "review", path):
+            os.utime(item, (when, when))
+        return path
+
+    def test_handed_command_removes_only_old_handoffs(self):
+        root = self.marker_root.parent
+        other = root / "22222222-2222-3333-4444-555555555555"
+        old = [self.aged(self.marker_root / ("a" * 16), 31.1), self.aged(other / ("b" * 16), 32)]
+        kept = [self.aged(other / ("c" * 16), 30.9), self.aged(other / ("d" * 16), 0),
+                self.aged(other / "notes", 60), self.aged(other / ("E" * 16), 60), self.aged(other / ("0" * 17), 60),
+                self.aged(other / "sub" / ("f" * 16), 60), self.aged(root / ("1" * 16), 60)]
+        outside = self.aged(self.tmp / "outside" / ("2" * 16), 60)
+        (other / ("3" * 16)).symlink_to(outside)
+        os.utime(other / ("3" * 16), (0, 0), follow_symlinks=False)
+        (root / "33333333-2222-3333-4444-555555555555").symlink_to(outside.parent)
+        lone = self.aged(root / "44444444-2222-3333-4444-555555555555" / ("a" * 16), 32)
+        # 判定に使うのはディレクトリ自身の時刻で、中のファイルの時刻ではない。
+        os.utime(old[1] / "review")
+        os.utime(kept[1] / "review", (0, 0))
+        # 通常のターミナルのロケールと、日数の数え方を変える変数があっても、対象は変わらない。
+        self.run_handed("review", LC_ALL="ja_JP.UTF-8", COMMAND_MODE="legacy")
+        self.assertEqual([p for p in [*old, lone] if p.exists()], [])
+        self.assertTrue(lone.parent.is_dir())  # 空になったセッションのディレクトリは残す
+        self.assertEqual([p for p in kept if not (p / "review").exists()], [])
+        self.assertTrue((outside / "review").exists())
+        self.assertTrue((other / ("3" * 16)).is_symlink())
+        self.assertEqual(self.marker_path("review", self.nonce()).read_text(encoding="utf-8"), "exit=0\n")
+
+    def test_handed_command_runs_codex_when_the_cleanup_fails(self):
+        locked = self.aged(self.marker_root / ("a" * 16), 32)
+        out = self.run_script("prepare", "review")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        marker = self.marker_path("review", self.nonce())
+        locked.chmod(0o500)
+        try:
+            # ERR_EXIT のシェルは、失敗したコマンドで終わる。片付けの失敗では終わらせない。
+            for prefix in ("", "setopt ERR_EXIT;"):
+                with self.subTest(prefix=prefix):
+                    self.run_command(prefix + command_line(out.stdout), stderr="Permission denied")
+                    self.assertEqual(marker.read_text(encoding="utf-8"), "exit=0\n")
+        finally:
+            locked.chmod(0o700)  # tearDown が一時のディレクトリを削除できるように、先に戻す
+
+    def test_handed_command_can_be_pasted_again_after_the_retention(self):
+        cmd, _, _ = self.run_handed("review")
+        marker = self.marker_path("review", self.nonce())
+        when = time.time() - 32 * 86400
+        for item in (marker, marker.parent):
+            os.utime(item, (when, when))
+        self.assertLess(marker.parent.stat().st_birthtime, when + 86400)  # 作成時刻も古くなっている
+        self.run_command(cmd)
+        self.assertEqual(marker.read_text(encoding="utf-8"), "exit=0\n")
+        self.assertGreater(marker.parent.stat().st_birthtime, when + 86400)
 
     def test_prepare_reports_ignored_agents_file(self):
         # Codex は git が無視している AGENTS.md も読むが、status には出ない。
@@ -3839,26 +3937,7 @@ class WaitStallTest(Base):
     STALLED = "stalled: the markers have not changed for 20 minutes of awake time"
 
     def run_wait(self, mode="review", events=None):
-        """偽の時計で cmd_wait を動かし、(終了コード, 出力の行, 終わったときの経過秒) を返す。偽の sleep は時計を進め、
-        進めた後の経過秒が events のキーにあれば、その関数を呼ぶ。"""
-        self.write_state("2026-12-22T09:00:00.000Z", mode=mode)
-        module = self.load_module()
-        ctx = {"top": self.top, "branch": BRANCH, "state_dir": self.state_dir, "marker_root": self.marker_root}
-        clock = {"t": 0}
-        events = events or {}
-
-        def fake_sleep(seconds):
-            clock["t"] += seconds
-            if clock["t"] > 7200:
-                raise AssertionError("wait did not end within 7200 seconds of the fake clock")
-            if clock["t"] in events:
-                events[clock["t"]]()
-
-        out = io.StringIO()
-        with mock.patch.object(module, "awake_ns", lambda: clock["t"] * 10**9), \
-                mock.patch.object(module.time, "sleep", fake_sleep), contextlib.redirect_stdout(out):
-            code = module.cmd_wait(ctx)
-        return code, out.getvalue().splitlines(), clock["t"]
+        return self.run_with_fake_clock("cmd_wait", mode=mode, events=events)
 
     def test_wait_stalls_after_twenty_awake_minutes(self):
         # 経過秒がちょうど 1200 で終わる（1198 では終わらない）ことで、20 分を含む境目も確認する。
@@ -3944,6 +4023,71 @@ class WaitStallTest(Base):
         code, lines, elapsed = self.run_wait()
         self.assertEqual((code, elapsed), (3, 1200))
         self.assertIn("marker directory: absent", lines)
+
+
+class WaitStartTest(Base):
+    """wait-start は、貼ったコマンドが目印のディレクトリを作った時点で終わる（KAD-296）。"""
+
+    STARTED = "started: the marker directory exists"
+
+    def test_wait_start_returns_when_the_marker_directory_appears(self):
+        # 20 分（1200 秒）を過ぎても終わらず、ディレクトリができた時点で終わる。
+        code, lines, elapsed = self.run_with_fake_clock("cmd_wait_start", mode="full", events={
+            3600: lambda: self.marker_path("review").parent.mkdir(parents=True)})
+        self.assertEqual((code, elapsed), (0, 3600))
+        self.assertEqual(lines, [f"nonce: {NONCE} (mode: full)", self.STARTED])
+
+    def test_wait_start_returns_at_once_when_codex_already_failed(self):
+        self.write_marker("review", "exit=1\n")
+        code, lines, elapsed = self.run_with_fake_clock("cmd_wait_start")
+        self.assertEqual((code, lines[-1], elapsed), (0, self.STARTED, 0))
+
+    def test_wait_start_ignores_other_directories(self):
+        # 別の nonce のディレクトリだけがあるとき、symlink、通常のファイルでは終わらない。
+        path = self.marker_path("review").parent
+        target = self.marker_root / "elsewhere"
+
+        def replace_with_directory():
+            path.unlink(missing_ok=True)
+            path.mkdir()
+
+        for kind, make in (("absent", lambda: None), ("symlink", lambda: path.symlink_to(target)),
+                           ("file", lambda: path.write_text("x", encoding="utf-8"))):
+            shutil.rmtree(self.marker_root, ignore_errors=True)
+            target.mkdir(parents=True)
+            self.write_marker("review", "exit=0\n", nonce="fedcba9876543210")
+            make()
+            with self.subTest(kind=kind):
+                code, _, elapsed = self.run_with_fake_clock("cmd_wait_start", events={600: replace_with_directory})
+                self.assertEqual((code, elapsed), (0, 600))
+
+    def test_wait_start_refuses_without_a_valid_state(self):
+        out = self.run_script("wait-start")
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("no prepared Codex run", out.stderr)
+        self.write_state("2026-12-23T09:00:00.000Z", branch="other")
+        out = self.run_script("wait-start")
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("no prepared Codex run", out.stderr)
+
+    def test_wait_start_prints_the_nonce_while_waiting(self):
+        # Claude は、コマンドを示す前にこの行を読む。終わるまでバッファに残ると、wait-start を使えないとみなす。
+        self.write_state("2026-12-23T09:00:00.000Z")
+        with subprocess.Popen([sys.executable, "-I", "-B", str(SCRIPT), "wait-start"], cwd=self.repo, env=self.env,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
+            try:
+                ready, _, _ = select.select([proc.stdout], [], [], 20)
+                self.assertTrue(ready, "no output while waiting")
+                self.assertEqual(proc.stdout.readline(), f"nonce: {NONCE} (mode: review)\n")
+                self.assertIsNone(proc.poll())
+            finally:
+                proc.kill()
+
+    def test_wait_start_runs_from_the_command_line(self):
+        self.write_state("2026-12-23T09:00:00.000Z")
+        self.marker_path("review").parent.mkdir(parents=True)
+        out = self.run_script("wait-start")
+        self.assertEqual((out.returncode, out.stdout), (0, f"nonce: {NONCE} (mode: review)\n{self.STARTED}\n"))
 
 
 if __name__ == "__main__":
