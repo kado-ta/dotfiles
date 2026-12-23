@@ -1,7 +1,7 @@
 #!/bin/bash
 # Status line displaying two lines:
 #   cwd ⎇ branch
-#   [Claude] ctx% | 5h% | 7d% | cost | model | effort   [Codex] 5h% | 7d%
+#   [Claude] model | effort | ctx% | 5h% | 7d% | cost   [Codex] 5h% | 7d%
 # The [Claude] / [Codex] labels are bold (shown without the brackets), so they do not rely on hue.
 # Percent segments (ctx / 5h / 7d) use threshold colors;
 # cwd / branch / model / effort use fixed colors.
@@ -79,6 +79,14 @@ fi
 
 parts=()
 
+if [ -n "$MODEL" ]; then
+    parts+=("${BLUE}${MODEL}${RESET}")
+fi
+
+if [ -n "$EFFORT" ]; then
+    parts+=("${MAGENTA}${EFFORT}${RESET}")
+fi
+
 if [ -n "$CTX" ]; then
     parts+=("ctx $(pick_color "$CTX")${CTX}%${RESET}")
 else
@@ -95,14 +103,6 @@ fi
 
 if [ -n "$COST" ]; then
     parts+=("$(printf '$%.2f' "$COST")")
-fi
-
-if [ -n "$MODEL" ]; then
-    parts+=("${BLUE}${MODEL}${RESET}")
-fi
-
-if [ -n "$EFFORT" ]; then
-    parts+=("${MAGENTA}${EFFORT}${RESET}")
 fi
 
 print_group Claude "${parts[@]}"
