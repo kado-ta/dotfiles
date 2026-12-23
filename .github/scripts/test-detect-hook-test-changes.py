@@ -45,7 +45,20 @@ HOOK_TEST_INPUTS = (
     "config/.gitattributes",
 )
 # 一覧から除くパス。テストが読まないファイルだけにする。
-EXCLUDED = ("claude/skills/codex-handoff/SKILL.md",)
+EXCLUDED = (
+    "claude/skills/codex-handoff/SKILL.md",
+    "claude/bin/cc-managed-settings.json",
+    "claude/scripts/language-drift-stats.py",
+    "claude/scripts/skill-usage.py",
+    "claude/scripts/skills-check.py",
+    "claude/scripts/statusline.sh",
+    "claude/scripts/trust-audit.py",
+    "claude/scripts/test-language-drift-stats.py",
+    "claude/scripts/test-salesforce-dev-docs.py",
+    "claude/scripts/test-skill-usage.py",
+    "claude/scripts/test-skills-check.py",
+    "claude/scripts/test-trust-audit.py",
+)
 HOOK_CHANGE = {"claude/hooks/guard.sh": "#!/bin/bash\necho changed\n"}
 DOCS_CHANGE = {"docs/notes.md": "# Notes\n\nchanged\n"}
 

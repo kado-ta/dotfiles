@@ -180,10 +180,17 @@ jobs:
           echo "base: $base"
           rc=0
           # macOS のランナーは大文字・小文字を区別しないので、claude/Hooks/tests/test-x.sh などもテストの glob に入る。
-          # codex-handoff の SKILL.md は、どのテストも読まないので除く。ほかのファイルは、増えたものも含めて対象にする。
+          # :(exclude) のファイルは、hook-tests のどのテストも読まないので除く。読むテストを足したら、ここから消す。
+          # ほかのファイルは、増えたものも含めて対象にする。
           git --icase-pathspecs diff --quiet "$base" HEAD -- \
             claude/hooks claude/bin claude/scripts claude/mcp claude/settings.json .claude/settings.json claude/skills/codex-handoff config/linear \
-            ':(exclude)claude/skills/codex-handoff/SKILL.md' claude/skills/.gitattributes \
+            ':(exclude)claude/skills/codex-handoff/SKILL.md' ':(exclude)claude/bin/cc-managed-settings.json' \
+            ':(exclude)claude/scripts/language-drift-stats.py' ':(exclude)claude/scripts/skill-usage.py' \
+            ':(exclude)claude/scripts/skills-check.py' ':(exclude)claude/scripts/statusline.sh' \
+            ':(exclude)claude/scripts/trust-audit.py' ':(exclude)claude/scripts/test-language-drift-stats.py' \
+            ':(exclude)claude/scripts/test-salesforce-dev-docs.py' ':(exclude)claude/scripts/test-skill-usage.py' \
+            ':(exclude)claude/scripts/test-skills-check.py' ':(exclude)claude/scripts/test-trust-audit.py' \
+            claude/skills/.gitattributes \
             .github/workflows/ci.yaml .github/scripts/run-tests.sh .github/scripts/test-run-tests.py \
             .gitattributes claude/.gitattributes .claude/.gitattributes .github/.gitattributes .github/scripts/.gitattributes config/.gitattributes || rc=$?
           case "$rc" in
