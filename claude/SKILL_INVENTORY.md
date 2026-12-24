@@ -191,7 +191,7 @@ Google の elephant-goldfish-model。2026-12-07 から試行中で、使うの�
 
 | スキル | 機能 | 起動 | 状態 | 依存・制約 |
 | --- | --- | --- | --- | --- |
-| `/crit-review`（個人） | ファイルかブランチの差分を Crit で開き、人間のレビューを待つ | 自動 | 有効 | root 所有のラッパー `cc-crit` を使う。CLAUDE.md が、plan の承認と push・PR の前に使うと定めている |
+| `/crit-review`（個人） | ファイルかブランチの差分に、Claude の事前コメントを付けて Crit で開き、人間のレビューを待つ | 自動 | 有効 | root 所有のラッパー `cc-crit` を使う。CLAUDE.md が、plan の承認と push・PR の前に使うと定めている |
 | `/crit:crit` | Crit の対話レビュー | 明示（説明文で限定） | 制限 | sandbox では `~/.crit` に書けず、localhost で待ち受けられないので動かない。`/crit-review` を使う |
 | `crit:crit-cli` | Crit のコメントを読み書きする | 自動（`/` には出ない） | 制限 | 同上。`crit comment` は直接実行しない |
 | `/crit:crit-story` | Crit のストーリーを作る | 明示（説明文で限定） | 制限 | 同上 |

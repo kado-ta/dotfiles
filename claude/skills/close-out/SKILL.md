@@ -69,7 +69,7 @@ description: Use when the user asks, in the dotfiles repository, for the close-o
    - 7 の 2 つ目の確認に該当するときは、PR の文面にも、直す前の穴の詳細がないことを確認する。
    - `docs/work/` の外を変えたときは、先に `/crit-review` でブランチの差分のレビューを開く。`docs/work/` だけなら省く。
    - PR のタイトル・本文・base の案を作り、`/crit-review` のセクション 6 の push のレビューを開く。コメントが付いたら、セクション 6 の「コミットを増やさない進め方」で直し、開き直す。
-9. push と PR を作る。HEAD が `APPROVED FOR PUSH:` の行の SHA と一致しなければ、push のレビューを開き直す。一致すれば、`cc-safe-push`、`cc-safe-pr create` の順に実行する。`cc-safe-push` が `SSH authentication failed` で失敗したら、人間に頼む前に 1 回だけ再実行する（ルートの CLAUDE.md の PR のワークフロー）。ほかの拒否か失敗のときは、グローバルの CLAUDE.md の Git / GitHub セクションに従う。人間が代わりに push したら、`cc-safe-pr create` から続ける。`gh pr checks` で CI が終わるまで待つ。チェックが 1 件も出なければ、通ったとみなさず、待ってからもう一度確認する。CI が失敗したら、失敗したジョブと原因を報告し、Linear に書く前に聞いて待つ。
+9. push と PR を作る。HEAD が `APPROVED FOR PUSH:` の行の SHA と一致しなければ、push のレビューを開き直す。一致したら、`ALL COMMENTS (JSON):` の返事を読み、変更を求める返事があれば、直して開き直す。なければ、`cc-safe-push`、`cc-safe-pr create` の順に実行する。`cc-safe-push` が `SSH authentication failed` で失敗したら、人間に頼む前に 1 回だけ再実行する（ルートの CLAUDE.md の PR のワークフロー）。ほかの拒否か失敗のときは、グローバルの CLAUDE.md の Git / GitHub セクションに従う。人間が代わりに push したら、`cc-safe-pr create` から続ける。`gh pr checks` で CI が終わるまで待つ。チェックが 1 件も出なければ、通ったとみなさず、待ってからもう一度確認する。CI が失敗したら、失敗したジョブと原因を報告し、Linear に書く前に聞いて待つ。
 10. Linear に記録する。Issue にコメントを書く。Issue の今の状態を読み、扱いと照合する。開けておく扱いで、状態が Done か Canceled なら、人間が In Progress に戻す必要を報告で伝える。閉じる扱いなら、今の状態と、クローズアウトの PR のマージで Done になる見込みを伝える。報告を返して終える。
 
 <a name="stops"></a>

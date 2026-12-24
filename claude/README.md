@@ -1339,10 +1339,17 @@ Claude は個人スキル `/crit-review`（`claude/skills/crit-review/SKILL.md`�
 
 | コマンド                                        | 依頼ファイル                                                         | 動作                                                                                                 |
 | ----------------------------------------------- | -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `/usr/local/libexec/claude-crit/cc-crit review` | `{"files": ["path"]}`、ブランチの差分なら `{}`、push のレビューなら `{"push": {…}}` | crit をポート 47810〜47829 で起動してブラウザを開き、Finish Review まで待つ。push のレビューは承認を記録する |
+| `/usr/local/libexec/claude-crit/cc-crit review` | `{"files": ["path"], "comments": […]}`、ブランチの差分なら `{"comments": […]}`、push のレビューなら `{"push": {…}, "comments": […]}` | crit をポート 47810〜47829 で起動し、`comments` の事前コメントを付けてからブラウザを開き、Finish Review まで待つ。push のレビューは承認を記録する |
 | `/usr/local/libexec/claude-crit/cc-crit reply`  | `{"session": "<id>", "replies": [{"reply_to": "c_…", "body": "…"}]}` | 既存のコメント（行・ファイルは `c_`、レビュー全体は `r_`）に返信する。author は `Claude Code` に固定 |
 
 終了コードは、0 が成功、1 が失敗、2 が拒否。依頼ファイルは実行のたびに削除される。
+
+事前コメントは、人間が読み始める前に、Claude が見てほしい箇所に付けるコメントである。種類は、【判断】・【重点】・【リスク】・【未確認】の 4 つである。`comments` は必須で、付けるものがなければ、Claude は `[]` を書く。書き方は `/crit-review` のセクション 1 にある。cc-crit は、次の順に動く。
+
+1. crit を起動し、コメントの場所が画面に出る範囲にあることを、crit の API で確認する。1 件でも外れていれば、1 件も付けずに拒否する。
+2. 全件を `crit comment` で付け、画面に読み込まれたことを確認してから、ブラウザを開く。
+3. 1 と 2 に失敗したら、ブラウザを開かず、自分が起動した crit の daemon を終了させる。
+4. 人間が全件を解決して Finish Review を押すと、承認になる。cc-crit は、全コメントが解決済みで、依頼したコメントがすべてあることを照合してから、`approved: true` を出す。
 
 review の依頼に `{"push": {"since": "<SHA>", "pr": {…}}}` を書くと、push のレビューになる（形式と進め方は `/crit-review` のセクション 6）。cc-crit は、作業リポジトリの bundle から、ハッシュを確認したコピーを `~/.cc-crit/tmp` に作り、範囲の上に「公開されるもの一覧」（`.cc-crit-push/PUSH.md`。外から入る値はコードスパンか囲みの中に置き、描画しても隠せないようにする）だけを追加した表示用のコミットを置いて、crit を range モードで開く（`--no-ignore` を付け、crit の既定の除外の `.crit/` も画面に出す）。cc-crit は、一覧の先頭に、範囲で変わる GitHub Actions のファイルを出す。crit を更新したら、cc-crit の `CRIT_HIDDEN_EXTENSIONS` が crit の拡張子の除外の一覧と合っているかと、range モードのファイルの一覧の作り方（`git diff --name-status -z -M`。一覧に書く画面の件数を合わせるため）が変わっていないかを確認する。レビューを始めるときに、そのブランチの前の承認の記録を削除する。crit の起動（または接続した）の行の後に、判定の行が `approved: true` の 1 つだけ出て、終了コードが 0 のときだけ、承認の記録を `~/.cc-crit/approvals/` に書き、`APPROVED FOR PUSH:` の行を出す。リポジトリ・ブランチ・HEAD は cc-safe-push と同じ判定を使うので、cc-crit は `/usr/local/libexec/claude-push/` の cc-safe-pr と cc-safe-push を読み込む。ただし、cc-crit は、送り先のブランチが GitHub の既定のブランチかを確認しない。cc-safe-push が、push のときに GitHub に問い合わせて確認する。
 
@@ -1422,7 +1429,7 @@ rm "$t"
 
 ### 更新するとき
 
-`cc-crit` か `cc-crit.sb` を変更したら、cc-safe-push の[更新するとき](#cc-safe-push-update)の手順で再度インストールする。再インストールする前に、開いたままの Crit のレビューを Finish Review で閉じ、`lsof -nP -iTCP:47810-47829 -sTCP:LISTEN` で何も出ないことを確認する。cc-crit の crit は、このポートの範囲で待ち受ける。`pgrep -x crit` は、Crit プラグインやターミナルの crit も数えるので、この確認には使わない。cc-crit は、同じレビューの daemon が動いていればそれに接続する。動いている daemon は、再インストールした後も古い profile のまま使われ続ける。crit、git、macOS を更新したら、profile のテストをやり直す（`mise run crit:profile-test`）。profile は crit と git の実行ファイルの場所と、動作に要る権限に依存する。
+`cc-crit` か `cc-crit.sb` を変更したら、cc-safe-push の[更新するとき](#cc-safe-push-update)の手順で再度インストールする。再インストールする前に、開いたままの Crit のレビューを Finish Review で閉じ、`lsof -nP -iTCP:47810-47829 -sTCP:LISTEN` で何も出ないことを確認する。cc-crit の crit は、このポートの範囲で待ち受ける。`pgrep -x crit` は、Crit プラグインやターミナルの crit も数えるので、この確認には使わない。cc-crit は、同じレビューの daemon が動いていればそれに接続する。動いている daemon は、再インストールした後も古い profile のまま使われ続ける。crit、git、macOS を更新したら、profile のテストをやり直す（`mise run crit:profile-test`）。profile は crit と git の実行ファイルの場所と、動作に要る権限に依存する。このテストは、cc-crit が事前コメントに使う crit の API の応答の形も、本物の crit で確認する。応答の形が変わると、事前コメントのあるレビューは開かなくなる。
 
 未解決のコメントが残ったレビューの daemon は、Finish Review の後も残る（次のラウンドで接続するため）。`lsof` で出た PID は、通常のターミナルで `kill <PID>` で停止してから再インストールする（Claude Code の sandbox の中の `lsof` には、ほかのプロセスの待ち受けが出ない）。`~/.cc-crit` は削除しない。コメントの履歴と push の承認の記録があり、停止したレビューも開き直せば続きから使える。
 
