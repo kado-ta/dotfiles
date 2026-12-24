@@ -191,12 +191,12 @@ Google の elephant-goldfish-model。2026-12-07 から試行中で、使うの�
 
 | スキル | 機能 | 起動 | 状態 | 依存・制約 |
 | --- | --- | --- | --- | --- |
-| `/crit-review`（個人） | ファイルかブランチの差分を Crit で開き、人間のレビューを待つ | 自動 | 有効 | root 所有のラッパー `cc-crit` を使う。CLAUDE.md が、plan の承認と push・PR の前に使うと定めている |
+| `/crit-review`（個人） | ファイルかブランチの差分に、Claude の事前コメントを付けて Crit で開き、人間のレビューを待つ | 自動 | 有効 | root 所有のラッパー `cc-crit` を使う。CLAUDE.md が、plan の承認と push・PR の前に使うと定めている |
 | `/crit:crit` | Crit の対話レビュー | 明示（説明文で限定） | 制限 | sandbox では `~/.crit` に書けず、localhost で待ち受けられないので動かない。`/crit-review` を使う |
 | `crit:crit-cli` | Crit のコメントを読み書きする | 自動（`/` には出ない） | 制限 | 同上。`crit comment` は直接実行しない |
 | `/crit:crit-story` | Crit のストーリーを作る | 明示（説明文で限定） | 制限 | 同上 |
 | `/commit-staged-pr`（個人） | ステージ済みの変更だけを commit し、push と PR まで進める | 自動 | 有効 | cc-safe-push・cc-safe-pr を使う |
-| `/codex-handoff`（個人） | Codex のレビューと challenge のコマンドをユーザーに渡し、完了の目印をバックグラウンドで待って、結果を読む | 自動 | 有効 | 引数は `review`・`full`・`challenge`（なければ Claude が選ぶ）。スクリプト（`scripts/codex-handoff`）は sandbox の中で動き、Codex は実行しない。`permissions.allow` に追加するのは決まった 5 つの形の完全一致だけ（`check-repo.py` の `codex-handoff` が確認する）。渡すコマンドは zsh の `always` を使う。1 ブランチ 5 回の上限を超えるときは、スクリプトがブロックする。計画は [作業文書](../docs/work/20261128_KAD-38_codex-handoff/plan.md) |
+| `/codex-handoff`（個人） | Codex のレビューと challenge のコマンドをユーザーに渡し、完了の目印をバックグラウンドで待って、結果を読む | 自動 | 有効 | 引数は `review`・`full`・`challenge`（なければ Claude が選ぶ）。スクリプト（`scripts/codex-handoff`）は sandbox の中で動き、Codex は実行しない。`permissions.allow` に追加するのは決まった 6 つの形の完全一致だけ（`check-repo.py` の `codex-handoff` が確認する）。渡すコマンドは zsh の `always` を使う。1 ブランチ 5 回の上限を超えるときは、スクリプトがブロックする。計画は [作業文書](../docs/work/20261128_KAD-38_codex-handoff/plan.md) |
 | `code-style`（個人） | 命名・品質・スタイルの規則 | 自動 | 有効 | 全リポジトリに適用される個人の既定。リポジトリの規約・formatter・linter を優先する |
 | `salesforce-help`（個人） | help.salesforce.com の記事を読む | 自動 | 有効 | — |
 | `salesforce-dev-docs`（個人） | developer.salesforce.com の文書（Object Reference・Apex・REST API・SOQL と SOSL・LWC など）を、Playwright MCP で読む。英語の新しいドキュメントは `.md` の Markdown を、それ以外は描画した DOM を、見出し・語・目次の単位で返す | 自動 | 有効 | WebFetch はこのサイトで 403 になる（2026-12-22 に確認）。分離したコンテキストで、ユーザーのブラウザの Cookie を使わず、User-Agent を変えずに読む（2026-12-22 にユーザーが許可した。サイトがこのコンテキストに置いた Cookie は、Playwright MCP が終わるまで残り、後の取得で送られる）。抽出の関数は SKILL.md の中にあり、`claude/scripts/test-salesforce-dev-docs.py` が node で試す（CI でも動く）。`docs-researcher` には任せない（規則の Overlapping skills） |

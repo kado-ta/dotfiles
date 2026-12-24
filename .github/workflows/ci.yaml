@@ -78,6 +78,10 @@ jobs:
       - name: Tests for hook test change detection
         run: python3 -B .github/scripts/test-detect-hook-test-changes.py
 
+      # retry-runner.yaml のスクリプトを抜き出し、偽の gh で試す。GitHub とは通信しない。
+      - name: Tests for the runner retry workflow
+        run: python3 -B .github/scripts/test-retry-runner.py
+
       - name: Tests for the gitleaks install script
         run: python3 -B .github/scripts/test-install-gitleaks-bottle.py
 
@@ -90,6 +94,7 @@ jobs:
           python3 -B claude/scripts/test-token-usage.py
           python3 -B claude/scripts/test-trust-audit.py
           python3 -B claude/scripts/test-salesforce-dev-docs.py
+          python3 -B claude/scripts/test-marketplace-bump.py
 
       # 手元の状態の検査（bin/check-local.py）そのものは動かさず、偽の HOME と偽の ghostty・herdr を使う単体テストだけを実行する。
       - name: Tests for the local check
@@ -149,8 +154,8 @@ jobs:
             echo "hook_tests=true" >> "$GITHUB_OUTPUT"
             exit 0
           }
-          # 再実行は人が頼む確認なので、判定せずに動かす。判定し直すと、前の試行で動いて失敗した hook-tests を
-          # 飛ばし、run を緑にしうる。main への push の run でも動かすので、マージした結果を macOS で確かめたいときは、
+          # 再実行（人間が頼むものと、retry-runner.yaml の自動のもの）は、判定せずに動かす。判定し直すと、前の試行で動いて
+          # 失敗した hook-tests を飛ばし、run を緑にしうる。main への push の run でも動かすので、マージした結果を macOS で確かめたいときは、
           # その run を Re-run all jobs する。
           if [ "${GITHUB_RUN_ATTEMPT:-1}" -gt 1 ]; then
             echo "hook_tests=true" >> "$GITHUB_OUTPUT"
@@ -176,8 +181,17 @@ jobs:
           echo "base: $base"
           rc=0
           # macOS のランナーは大文字・小文字を区別しないので、claude/Hooks/tests/test-x.sh などもテストの glob に入る。
+          # :(exclude) のファイルは、hook-tests のどのテストも読まないので除く。読むテストを足したら、ここから消す。
+          # ほかのファイルは、増えたものも含めて対象にする。
           git --icase-pathspecs diff --quiet "$base" HEAD -- \
             claude/hooks claude/bin claude/scripts claude/mcp claude/settings.json .claude/settings.json claude/skills/codex-handoff config/linear \
+            ':(exclude)claude/skills/codex-handoff/SKILL.md' ':(exclude)claude/bin/cc-managed-settings.json' \
+            ':(exclude)claude/scripts/language-drift-stats.py' ':(exclude)claude/scripts/skill-usage.py' \
+            ':(exclude)claude/scripts/skills-check.py' ':(exclude)claude/scripts/statusline.sh' \
+            ':(exclude)claude/scripts/trust-audit.py' ':(exclude)claude/scripts/test-language-drift-stats.py' \
+            ':(exclude)claude/scripts/test-salesforce-dev-docs.py' ':(exclude)claude/scripts/test-skill-usage.py' \
+            ':(exclude)claude/scripts/test-skills-check.py' ':(exclude)claude/scripts/test-trust-audit.py' \
+            claude/skills/.gitattributes \
             .github/workflows/ci.yaml .github/scripts/run-tests.sh .github/scripts/test-run-tests.py \
             .gitattributes claude/.gitattributes .claude/.gitattributes .github/.gitattributes .github/scripts/.gitattributes config/.gitattributes || rc=$?
           case "$rc" in
@@ -247,6 +261,7 @@ jobs:
             claude/scripts/test-update-skills.py \
             claude/scripts/test-update-modern-web-guidance.py \
             claude/scripts/test-register-mcp.py \
+            claude/scripts/test-marketplace-bump.py \
             config/linear/test-*.sh
 
   # PR で変わった文書を textlint と prh で点検する（KAD-201）。main への push では動かさない。

@@ -30,6 +30,9 @@ HOOK_TEST_INPUTS = (
     "claude/settings.json",
     ".claude/settings.json",
     "claude/skills/codex-handoff/scripts/codex-handoff",
+    "claude/skills/codex-handoff/new-input.json",
+    "claude/skills/codex-handoff/.gitattributes",
+    "claude/skills/.gitattributes",
     "config/linear/linear-archive.sh",
     ".github/workflows/ci.yaml",
     ".github/scripts/run-tests.sh",
@@ -40,6 +43,21 @@ HOOK_TEST_INPUTS = (
     ".github/.gitattributes",
     ".github/scripts/.gitattributes",
     "config/.gitattributes",
+)
+# 一覧から除くパス。テストが読まないファイルだけにする。
+EXCLUDED = (
+    "claude/skills/codex-handoff/SKILL.md",
+    "claude/bin/cc-managed-settings.json",
+    "claude/scripts/language-drift-stats.py",
+    "claude/scripts/skill-usage.py",
+    "claude/scripts/skills-check.py",
+    "claude/scripts/statusline.sh",
+    "claude/scripts/trust-audit.py",
+    "claude/scripts/test-language-drift-stats.py",
+    "claude/scripts/test-salesforce-dev-docs.py",
+    "claude/scripts/test-skill-usage.py",
+    "claude/scripts/test-skills-check.py",
+    "claude/scripts/test-trust-audit.py",
 )
 HOOK_CHANGE = {"claude/hooks/guard.sh": "#!/bin/bash\necho changed\n"}
 DOCS_CHANGE = {"docs/notes.md": "# Notes\n\nchanged\n"}
@@ -243,6 +261,9 @@ class DetectHookTestChangesTests(unittest.TestCase):
         found = re.search(r'diff --quiet "\$base" HEAD --(.*?)\|\| rc=', self.script.read_text(encoding="utf-8"), re.S)
         self.assertIsNotNone(found, "cannot find the git diff pathspec in the step")
         specs = found.group(1).replace("\\\n", " ").split()
+        excluded = [s for s in specs if s.startswith("':(exclude)")]
+        self.assertEqual(excluded, [f"':(exclude){rel}'" for rel in EXCLUDED])
+        specs = [s for s in specs if s not in excluded]
         def under(rel, spec):
             return rel == spec or rel.startswith(spec + "/")
         self.assertEqual([s for s in specs if not any(under(rel, s) for rel in HOOK_TEST_INPUTS)], [])
@@ -261,6 +282,17 @@ class DetectHookTestChangesTests(unittest.TestCase):
         target, tip = self.pr(DOCS_CHANGE)
         self.run_step("pull_request", head_sha=tip)
         self.assert_decided("false", target)
+
+    # T18: 除いたパスだけの変更は飛ばし、実装も一緒に変えたら動かす。
+    def test_pr_changing_only_excluded_paths_skips(self):
+        for rel in EXCLUDED:
+            with self.subTest(rel):
+                target, tip = self.pr({rel: "changed\n"})
+                self.run_step("pull_request", head_sha=tip)
+                self.assert_decided("false", target)
+                target, tip = self.pr({rel: "changed\n", "claude/skills/codex-handoff/scripts/codex-handoff": "changed\n"})
+                self.run_step("pull_request", head_sha=tip)
+                self.assert_decided("true", target)
 
     # T3: 分岐した点ではなく、マージ先の先端と比べる。
     def test_pr_compares_with_the_merge_target(self):

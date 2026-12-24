@@ -38,6 +38,7 @@
       "Bash(~/.claude/skills/codex-handoff/scripts/codex-handoff prepare full)",
       "Bash(~/.claude/skills/codex-handoff/scripts/codex-handoff prepare challenge)",
       "Bash(~/.claude/skills/codex-handoff/scripts/codex-handoff wait)",
+      "Bash(~/.claude/skills/codex-handoff/scripts/codex-handoff wait-start)",
       "Bash(~/.claude/skills/codex-handoff/scripts/codex-handoff result)",
       "Bash(gh *)",
       "Bash(pnpm *)",

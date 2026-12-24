@@ -1,0 +1,159 @@
+name: Retry unacquired runners
+
+# CI の run が、ランナーを取得できなかったジョブだけで失敗したとき、失敗したジョブを再実行する。
+# 条件 C1〜C7 と理由は docs/work/20261223_macos-runner-retry/design.md にある。
+#
+# workflow_run は、信頼しないコードを取得すると危険なので zizmor が警告する。このワークフローは、コードもアーティファクトも
+# 取得せず、main にあるこのファイルのスクリプトだけを動かすので、この 1 件だけを除外する。
+on:
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  retry:
+    name: Retry unacquired runners
+    # 起動の回数を減らすための条件。正しい判定は、スクリプトが API の値で行う。
+    if: ${{ github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.event == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      # 失敗したジョブの再実行。再実行だけに絞った権限はない。
+      actions: write
+      # ジョブの注記を読む。
+      checks: read
+      # 開いている PR と、その先端のコミットを読む。
+      pull-requests: read
+    steps:
+      # test-retry-runner.py が、id: retry の run: を抜き出してテストする。
+      - name: Rerun the jobs that never got a runner
+        id: retry
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          # ログには、run の ID・試行の番号・条件の番号・API の種類・HTTP の状態コードだけを出す。ブランチの名前と、
+          # gh と jq のエラーの文は出さない。
+          dir=$(mktemp -d "$RUNNER_TEMP/retry.XXXXXX")
+
+          fail() {
+            echo "::error::$1"
+            exit 1
+          }
+
+          skip() {
+            echo "skip: run $RUN_ID attempt $RUN_ATTEMPT $1"
+            exit 0
+          }
+
+          # call <API の種類> <gh api の引数>...: 応答の本文を $dir/body に書く。失敗したら、その場で終わる。
+          call() {
+            local kind=$1 err status="no HTTP status"
+            shift
+            if ! gh api "$@" > "$dir/body" 2> "$dir/err"; then
+              err=$(< "$dir/err")
+              if [[ $err =~ HTTP\ [0-9][0-9][0-9] ]]; then
+                status=${BASH_REMATCH[0]}
+              fi
+              fail "$kind failed ($status)"
+            fi
+          }
+
+          # ask <API の種類> <jq の式> [jq の引数]...: 応答を読み、結果を answer に入れる。型が想定と違えば終わる。
+          # null を「条件を満たさない」と読み違えないよう、式は、使う値の型を必ず確認する。
+          # -s で配列に入れてから .[0] を読む。空の応答は null になり、型の確認で終わる（-s がないと、何も出さずに成功する）。
+          # 式の中の $ は jq の変数で、シェルには展開させない（下の SC2016 の除外）。
+          ask() {
+            local kind=$1 filter=$2
+            shift 2
+            if ! answer=$(jq -rs "$@" '
+              def string: if type == "string" then . else error("type") end;
+              def number: if type == "number" then . else error("type") end;
+              def array: if type == "array" then . else error("type") end;
+              # 削除された fork の run では、head_repository が null になる。
+              def head_repo: .head_repository | if . == null then null else .full_name | string end;
+              .[0] | '"$filter" "$dir/body" 2> /dev/null); then
+              fail "$kind returned an unexpected response"
+            fi
+          }
+
+          run="repos/$REPO/actions/runs/$RUN_ID"
+
+          call run "$run/attempts/$RUN_ATTEMPT"
+          # shellcheck disable=SC2016
+          ask run '
+            (.path | string) as $path | (.event | string) as $event | (.conclusion | string) as $conclusion
+            | (.run_attempt | number) as $attempt | head_repo as $head
+            | if $path != ".github/workflows/ci.yaml" or $event != "pull_request" then "C1"
+              elif $head != $repo then "C2"
+              elif $conclusion != "failure" then "C3"
+              elif $attempt >= 10 then "C4"
+              else "ok" end' --arg repo "$REPO"
+          if [ "$answer" != ok ]; then
+            skip "$answer"
+          fi
+          ask run '.head_branch | string'
+          branch=$answer
+          ask run '.head_sha | string'
+          sha=$answer
+          ask run '.run_number | number'
+          number=$answer
+
+          # C5: 成功でも skipped でもないジョブが、すべて取得失敗である。飛ばされたジョブの runner_id は null なので、
+          # 型は、残りのジョブだけで確認する。
+          call jobs "$run/attempts/$RUN_ATTEMPT/jobs?per_page=100"
+          # shellcheck disable=SC2016
+          ask jobs '
+            (.jobs | array) as $jobs
+            | if (.total_count | number) != ($jobs | length) then error("incomplete") else . end
+            | [$jobs[] | select((.conclusion | string) as $c | $c != "success" and $c != "skipped")
+               | {id: (.id | number), conclusion, runner: (.runner_id | number), steps: (.steps | array | length)}]
+            | if length > 0 and all(.[]; .conclusion == "cancelled" and .runner == 0 and .steps == 0)
+              then .[].id else "C5" end'
+          if [ "$answer" = C5 ]; then
+            skip C5
+          fi
+          # 手動で取り消したジョブも、ここまでは同じ値になりうるので、注記で見分ける。
+          for id in $answer; do
+            call annotations "repos/$REPO/check-runs/$id/annotations?per_page=100"
+            # shellcheck disable=SC2016
+            ask annotations '
+              array | map(if has("message") then .message else error("message") end)
+              | any(.[]; type == "string" and contains($text))' \
+              --arg text "The job was not acquired by Runner of type hosted even after multiple attempts"
+            if [ "$answer" != true ]; then
+              skip C5
+            fi
+          done
+
+          # C6: 開いている PR が 1 つだけで、その先端がこの run のコミットである。
+          call pulls --method GET "repos/$REPO/pulls" -f state=open -f "head=${REPO%%/*}:$branch"
+          # shellcheck disable=SC2016
+          ask pulls 'array | map(.head.sha | string) | . == [$sha]' --arg sha "$sha"
+          if [ "$answer" != true ]; then
+            skip C6
+          fi
+
+          # C7: 同じブランチに新しい run がなく（再実行すると、新しい run を取り消しうる）、まだ再実行されていない。
+          call runs --method GET "repos/$REPO/actions/workflows/ci.yaml/runs" \
+            -f "branch=$branch" -f event=pull_request -f per_page=100
+          # shellcheck disable=SC2016
+          ask runs '
+            .workflow_runs | array | map({head: head_repo, number: (.run_number | number)})
+            | any(.[]; .head == $repo and .number > $number)' --arg repo "$REPO" --argjson number "$number"
+          if [ "$answer" != false ]; then
+            skip C7
+          fi
+          call latest "$run"
+          # shellcheck disable=SC2016
+          ask latest '.run_attempt | number | tostring == $attempt' --arg attempt "$RUN_ATTEMPT"
+          if [ "$answer" != true ]; then
+            skip C7
+          fi
+
+          call rerun --method POST "$run/rerun-failed-jobs"
+          echo "rerun: run $RUN_ID attempt $RUN_ATTEMPT"

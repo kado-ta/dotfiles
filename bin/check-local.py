@@ -112,6 +112,9 @@ SOURCE_COMMAND = re.compile(r"(?<![\w$./-])(?:source|eval)(?![\w./-])|(?:^|[\s;&
 # ブランチの検査と Claude 用の git の設定（KAD-253）のインストール先。どちらも root:wheel、0644 にする。
 CLAUDE_GIT_CHECK = "/usr/local/libexec/claude-git/cc-git-branch-check.sh"
 CLAUDE_GIT_CONFIG = "/usr/local/etc/claude-git/gitconfig"
+# managed settings のファイル（KAD-191）のインストール先と、途中のディレクトリ。ファイルは root:wheel、0644 にする。
+MANAGED_SETTINGS_DIRS = ("/Library", "/Library/Application Support", "/Library/Application Support/ClaudeCode")
+MANAGED_SETTINGS = "/Library/Application Support/ClaudeCode/managed-settings.json"
 
 # リンクではなくコピーで入れるファイル（リポジトリの相対パス、入れた先。~/ は HOME の下）。codex/setup.sh の install と、
 # claude/README.md の sudo install で入れる。並行したセッションの入れ直しで古い版に戻ったことがあるので、中身のバイトを
@@ -127,6 +130,7 @@ COPIES = (
     ("claude/bin/cc-tf-check.sb", "/usr/local/libexec/claude-tf/cc-tf-check.sb"),
     ("claude/bin/cc-git-branch-check.sh", CLAUDE_GIT_CHECK),
     ("claude/bin/cc-git.gitconfig", CLAUDE_GIT_CONFIG),
+    ("claude/bin/cc-managed-settings.json", MANAGED_SETTINGS),
 )
 
 # claude-git check の段。インストール先の途中のディレクトリは、所有者が root で、グループとその他が書けないことを確認する。
@@ -726,8 +730,9 @@ def check_copies(root: Path, copies: List[Tuple[str, Path]], home: Path) -> List
 
 
 def check_claude_git_modes(paths: Sequence[Tuple[str, str]], owner_uid: int = 0, owner_gid: int = 0,
-                           ls_path: str = "/bin/ls") -> List[Result]:
+                           ls_path: str = "/bin/ls", prefix: str = "claude-git") -> List[Result]:
     """インストール先のディレクトリ（種類が "dir"）とファイル（"file"）の、種類・所有者・グループ・権限・ACL を確認する。
+    prefix は、結果の行の名前の先頭。
 
     種類・所有者・グループ・権限・symlink は os.lstat で読み、ACL だけを ls -lde の表示で読む。途中のディレクトリは、
     呼ぶ側がパスとして渡す。ファイルは、所有者が owner_uid、グループが owner_gid、権限が 0644 と完全一致することを
@@ -736,7 +741,7 @@ def check_claude_git_modes(paths: Sequence[Tuple[str, str]], owner_uid: int = 0,
     """
     results = []
     for path, kind in paths:
-        label = f"claude-git mode {path}"
+        label = f"{prefix} mode {path}"
         try:
             st = os.lstat(path)
         except (FileNotFoundError, NotADirectoryError):
@@ -935,6 +940,12 @@ def check_claude_git(previous: Sequence[Result], home: Path) -> List[Result]:
     return claude_git_stage(copy_results, check_claude_git_modes(paths), run)
 
 
+def check_managed_settings() -> List[Result]:
+    """managed-settings check の段。インストール先の種類・所有者・権限を確認する（中身は copies check で比べる）。"""
+    paths = [(d, "dir") for d in MANAGED_SETTINGS_DIRS] + [(MANAGED_SETTINGS, "file")]
+    return check_claude_git_modes(paths, prefix="managed-settings")
+
+
 def branch_problem(root: Path) -> Optional[str]:
     """チェックアウトが main ブランチなら None、違えば理由。.git/HEAD を git を動かさずに読み、ブランチ名の形でない
     中身は出さない（リンクの指す先のファイルの中身を出力に出さないため）。"""
@@ -972,6 +983,7 @@ def main(argv: List[str]) -> int:
         ("copies check", lambda: check_copies(root, installed_copies(home), home)),
         # copies check の結果を使うので、その後に置く。
         ("claude-git check", lambda: check_claude_git(results, home)),
+        ("managed-settings check", check_managed_settings),
     )
     for label, stage in stages:
         # 1 つの段の思わぬ失敗で、ほかの段の結果を失わない。
