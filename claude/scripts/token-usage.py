@@ -1,14 +1,15 @@
 """Claude Code のトークンの使用量と、PR ごとに人間が呼ばれた回数を集計する（KAD-298。日付は UTC）。
 
 使い方（<since> <until> は YYYY-MM-DD。until は含まない）:
-  gh pr list --state merged --limit 1000 --json number,title,headRefName,mergedAt > <prs.json>
+  gh pr list --state merged --limit 1000 --json number,title,headRefName,mergedAt,additions,deletions > <prs.json>
   /usr/bin/python3 -I -B claude/scripts/token-usage.py usage <since> <until> <prs.json>
   /usr/bin/python3 -I -B claude/scripts/token-usage.py rework <since> <until> <prs.json> [<ref>]
 
 usage: ~/.claude/projects の記録を読む。dotfiles の PR は prs.json で、ほかのリポジトリは PR を作ったブランチで数える。
   main・worktree-* などの行は、同じセッションで次に使った（なければ最後に使った）作業ブランチの分にする。
+  同じブランチ名の PR が複数あれば、記録の時刻の後に最初にマージした PR の分にする。
 rework: 今のリポジトリの <ref>（既定は origin/main）の履歴で、変えた行の半分以上が直前 14 日以内の行である fix の PR を数える。
-  文書だけの変更は除く。
+  文書だけの変更は除く。履歴にない PR があれば、割合を出さない（先に <ref> を更新する）。
 
 会話の中身・ブランチ名・リポジトリ名は出さない。スキルとツールの名前は出るので、業務のリポジトリのものは公開しない。金額は、公開のリポジトリに書かない（KAD-298 の D15）。
 """
@@ -38,7 +39,7 @@ HAIKU_LONG = ("claude-haiku-5-5", 100000, 5)  # 入力が 10 万トークンを�
 DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 COMMANDS = (
     ("crit", re.compile(r"(?:^|[\s/])cc-crit review\s*$")),
-    ("codex", re.compile(r"/codex-handoff prepare (?:review|full|challenge)\s*$")),
+    ("codex", re.compile(r"/codex-handoff prepare (?:review|full|challenge)(?: --over-limit)?\s*$")),
     ("pr_create", re.compile(r"(?:^|[\s/])(?:cc-safe-pr|gh pr) create\b")),
 )
 CALLS = ("permission", "question", "crit", "codex", "chat")
@@ -57,8 +58,8 @@ def transcripts():
 
 def scan(path, sub, since, until, emit):
     """数える項目だけを emit する。項目は [種類, 重複を除くキー, 時刻, セッション, ブランチ, dotfiles か, サブエージェントか, …]。"""
-    tools = {}
-    first = True
+    tools, codex = {}, set()
+    first, branch = True, None
     with open(path, encoding="utf-8", errors="replace") as lines:
         for line in lines:
             if '"assistant"' not in line and '"user"' not in line:
@@ -74,6 +75,10 @@ def scan(path, sub, since, until, emit):
             blocks = [b for b in message.get("content") or [] if isinstance(b, dict)] if isinstance(message.get("content"), list) else []
             in_period = since <= ts[:10] < until
             base = [ts, d.get("sessionId"), d.get("gitBranch") or "", "/dotfiles" in (d.get("cwd") or ""), sub]
+            # 改名した後のブランチ名が、数えない行にだけ残ることがある。
+            if in_period and base[2] != branch:
+                branch = base[2]
+                emit(["branch", d.get("uuid"), *base])
             if d["type"] == "assistant":
                 for b in blocks:
                     if b.get("type") == "tool_use":
@@ -100,7 +105,12 @@ def scan(path, sub, since, until, emit):
                         for kind, pattern in COMMANDS:
                             if pattern.search(command):
                                 emit([kind, b.get("id"), *base])
+                                if kind == "codex":
+                                    codex.add(b.get("id"))
             elif in_period:
+                for b in blocks:
+                    if b.get("type") == "tool_result" and b.get("is_error") and b.get("tool_use_id") in codex:
+                        emit(["codex_failed", b["tool_use_id"], *base])
                 decision = d.get("permissionDecision")
                 if isinstance(decision, dict) and str(decision.get("source")).startswith("user"):
                     tool = next((tools.get(b.get("tool_use_id")) for b in blocks if b.get("type") == "tool_result"), None)
@@ -198,12 +208,24 @@ def merged_prs(path, since, until):
 
 def usage_report(since, until, prs_path):
     rows, problems = collect(since, until)
+    failed = {r[1] for r in rows if r[0] == "codex_failed"}
+    prs = collections.defaultdict(list)
+    with open(prs_path, encoding="utf-8") as f:
+        for p in sorted(json.load(f), key=lambda p: p.get("mergedAt") or ""):
+            prs[p["headRefName"]].append(p)
     units = assign_units(rows)
+    for i, unit in enumerate(units):
+        if unit and unit[0] and unit[1] in prs:
+            same = prs[unit[1]]
+            pr = next((p for p in same if p["mergedAt"] >= rows[i][2]), same[-1])
+            units[i] = (*unit, pr["number"])
     per_unit = collections.defaultdict(collections.Counter)
     usd, share, skills = collections.Counter(), collections.Counter(), collections.Counter()
     reasons, unpriced, starts = collections.Counter(), collections.Counter(), []
     for row, unit in zip(rows, units):
         kind = row[0]
+        if kind in ("branch", "codex_failed") or (kind == "codex" and row[1] in failed):
+            continue
         if kind != "request":
             per_unit[unit][kind] += 1
             if kind == "permission":
@@ -215,6 +237,7 @@ def usage_report(since, until, prs_path):
         cost = price(model, tokens)
         if cost is None:
             unpriced[str(model)] += 1
+            per_unit[unit]["unpriced"] += 1
             continue
         usd["total"] += cost
         usd["subagent"] += cost if row[6] else 0
@@ -233,15 +256,20 @@ def usage_report(since, until, prs_path):
         calls["total"] = summary([sum(c[k] for k in CALLS) for c in counted])
         return {"prs": len(counted), "usd": summary([c["usd"] for c in counted]), "human_calls": calls}
 
-    merged = {(True, p["headRefName"]) for p in merged_prs(prs_path, since, until)}
+    merged = {(True, p["headRefName"], p["number"]): p for p in merged_prs(prs_path, since, until)}
     known = [u for u in merged if u in per_unit]
+    lines = sum(merged[u]["additions"] + merged[u]["deletions"] for u in known)
+    calls = sum(per_unit[u][k] for u in known for k in CALLS)
+    per_1000 = {"lines": lines, "usd": round(sum(per_unit[u]["usd"] for u in known) / lines * 1000, 2) if lines else None,
+                "human_calls": round(calls / lines * 1000, 2) if lines else None}
     return {
         "period": [since, until], "requests": sum(r[0] == "request" for r in rows), "usd_total": round(total, 2),
         "subagent_share": portion(usd["subagent"]), "over_200k_share": portion(usd["over_200k"]),
         "model_effort_share": {k: portion(v) for k, v in share.most_common()},
         "skill_share": {k: portion(v) for k, v in skills.most_common(20)},
         "session_start_tokens": {"n": len(starts), "median": statistics.median(starts) if starts else None},
-        "dotfiles": {**group(known), "prs_without_records": len(merged) - len(known)},
+        "dotfiles": {**group(known), "prs_without_records": len(merged) - len(known),
+                     "prs_with_unpriced_requests": sum(per_unit[u]["unpriced"] > 0 for u in known), "per_1000_lines": per_1000},
         "other": group([u for u, c in per_unit.items() if u and not u[0] and c["pr_create"]]),
         "permission_reasons": dict(reasons.most_common(10)),
         "unpriced_requests": dict(unpriced), "invalid_lines": problems["invalid"], "unreadable_files": problems["unreadable"],
@@ -255,10 +283,15 @@ def git(*args):
 def is_rework(sha, merged_at):
     """マージコミットが変えた・削除した行のうち、半分以上が REWORK_DAYS 日以内の行か。"""
     changed = recent = 0
-    for name in git("diff", "--name-only", "-z", "--diff-filter=MD", f"{sha}^1", sha).split("\0"):
-        if not name or DOCS.search(name):
+    fields = iter(git("diff", "--name-status", "-z", "-M", "--diff-filter=MDR", f"{sha}^1", sha).split("\0"))
+    for status in fields:
+        if not status:
             continue
-        for start, count in re.findall(r"^@@ -(\d+)(?:,(\d+))? ", git("diff", "-U0", f"{sha}^1", sha, "--", name), re.M):
+        name = next(fields)
+        paths = [name, next(fields)] if status[0] == "R" else [name]
+        if DOCS.search(paths[-1]):
+            continue
+        for start, count in re.findall(r"^@@ -(\d+)(?:,(\d+))? ", git("diff", "-U0", "-M", f"{sha}^1", sha, "--", *paths), re.M):
             if count == "0":
                 continue
             blame = git("blame", "--line-porcelain", "-L", f"{start},+{count or 1}", f"{sha}^1", "--", name)
@@ -281,8 +314,9 @@ def rework_report(since, until, prs_path, ref):
     found = [merges[n] for n in fixes if n in merges]
     with ThreadPoolExecutor(WORKERS) as pool:
         rework = sum(pool.map(lambda m: is_rework(*m), found))
-    return {"merged_prs": len(prs), "fix_prs": len(fixes), "fix_prs_not_in_history": len(fixes) - len(found),
-            "rework_prs": rework, "rework_share": round(rework / len(prs), 3) if prs else None}
+    missing = sum(p["number"] not in merges for p in prs)
+    return {"merged_prs": len(prs), "prs_not_in_history": missing, "fix_prs": len(fixes), "rework_prs": rework,
+            "rework_share": round(rework / len(prs), 3) if prs and not missing else None}
 
 
 def main(argv):

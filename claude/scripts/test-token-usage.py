@@ -31,7 +31,8 @@ class TokenUsageTest(unittest.TestCase):
         shutil.rmtree(self.home)
 
     def write_prs(self, prs, merged="2026-12-06T00:00:00Z"):
-        self.prs.write_text(json.dumps([{"number": n, "title": t, "headRefName": b, "mergedAt": merged} for n, t, b in prs]))
+        self.prs.write_text(json.dumps([{"number": n, "title": t, "headRefName": b, "mergedAt": merged,
+                                         "additions": 300, "deletions": 200} for n, t, b in prs]))
 
     def row(self, kind, message=None, branch="feat/a", cwd="/x/dotfiles", ts=None, **extra):
         self.n += 1
@@ -122,9 +123,41 @@ class TokenUsageTest(unittest.TestCase):
                          {"permission": 1, "question": 1, "crit": 1, "codex": 1, "chat": 1, "total": 5})
         self.assertEqual(self.usage()["permission_reasons"], {"rule:projectSettings Edit": 1})
 
+    def test_refused_codex_handoff_is_not_counted(self):
+        result = lambda tid, error: self.row("user", {"content": [{"type": "tool_result", "tool_use_id": tid, "is_error": error}]})
+        prepare = "~/.claude/skills/codex-handoff/scripts/codex-handoff prepare review"
+        self.write([self.bash("a", prepare), result("a", True), self.bash("b", prepare), result("b", False),
+                    self.bash("c", prepare + " --over-limit"), result("c", False)])
+        self.assertEqual(self.usage()["dotfiles"]["human_calls"]["codex"]["mean"], 2)
+        self.write([self.bash("a", prepare), result("a", True)])
+        self.assertEqual(self.usage()["dotfiles"]["human_calls"]["codex"]["mean"], 0)
+
     def test_default_branch_rows_go_to_the_next_work_branch_of_the_session(self):
         self.write([self.req("a", branch="worktree-x", out=50000), self.req("b", branch="feat/a", out=50000)])
         self.assertEqual(self.usage()["dotfiles"]["usd"]["mean"], 2)
+
+    def test_branch_renamed_before_a_row_that_is_not_counted(self):
+        self.write([self.req("a", branch="worktree-x", out=50000), self.row("user", {"content": []}, branch="feat/a")])
+        self.assertEqual(self.usage()["dotfiles"]["usd"]["mean"], 1)
+
+    def test_prs_that_reuse_a_branch_name_are_separated_by_merge_time(self):
+        self.write_prs([(1, "feat: a", "feat/a"), (2, "feat: b", "feat/a")])
+        prs = json.loads(self.prs.read_text())
+        prs[0]["mergedAt"] = "2026-12-04T00:00:00Z"
+        self.prs.write_text(json.dumps(prs))
+        self.write([self.req("a", out=50000, ts="2026-12-03T00:00:00.000Z"), self.req("b", out=150000)])
+        d = self.usage()["dotfiles"]
+        self.assertEqual((d["prs"], d["usd"]), (2, {"mean": 2, "median": 2}))
+
+    def test_values_per_1000_lines_use_only_prs_with_records(self):
+        self.write_prs([(1, "feat: a", "feat/a"), (2, "feat: b", "feat/b")])
+        self.write([self.req(out=50000), self.bash("c", "cc-crit review")])
+        self.assertEqual(self.usage()["dotfiles"]["per_1000_lines"], {"lines": 500, "usd": 2, "human_calls": 2})
+
+    def test_pr_with_only_unpriced_requests_has_records(self):
+        self.write([self.req(model="claude-new-9", out=1)])
+        d = self.usage()["dotfiles"]
+        self.assertEqual((d["prs"], d["prs_without_records"], d["prs_with_unpriced_requests"]), (1, 0, 1))
 
     def test_merged_pr_without_records_is_reported(self):
         self.write_prs([(1, "feat: a", "feat/a"), (2, "feat: b", "feat/b")])
@@ -167,7 +200,8 @@ class TokenUsageTest(unittest.TestCase):
         assigned = json.dumps([[str(self.projects / "p" / "b.jsonl"), False]])
         r = subprocess.run([sys.executable, "-I", "-B", str(SCRIPT), "worker", "2026-12-01", "2026-12-10"], input=assigned,
                            env=dict(os.environ, HOME=str(self.home)), capture_output=True, text=True, check=False)
-        self.assertEqual([json.loads(line)[1] for line in r.stdout.splitlines()], ["b"], r.stderr)
+        rows = [json.loads(line) for line in r.stdout.splitlines()]
+        self.assertEqual([row[1] for row in rows if row[0] == "request"], ["b"], r.stderr)
 
     def test_bad_arguments(self):
         for args in ((), ("usage", "2026-12-1", "2026-12-10", "x"), ("usage", "2026-12-10", "2026-12-01", "x"), ("other",)):
@@ -185,11 +219,14 @@ class TokenUsageTest(unittest.TestCase):
         repo = self.home / "repo"
         repo.mkdir()
         self.git(repo, "init", "-b", "main")
+        long = "".join(f"line {i}\n" for i in range(19))
 
-        def pr(number, day, name, text):
+        def pr(number, day, name, text, remove=None):
             self.git(repo, "switch", "-c", f"b{number}", day=day)
             (repo / name).parent.mkdir(exist_ok=True)
             (repo / name).write_text(text)
+            if remove:
+                (repo / remove).unlink()
             self.git(repo, "add", ".", day=day)
             self.git(repo, "commit", "-m", "x", day=day)
             self.git(repo, "switch", "main", day=day)
@@ -199,16 +236,23 @@ class TokenUsageTest(unittest.TestCase):
         pr(1, 1, "a.sh", "old\n")
         pr(2, 10, "b.sh", "new\n")
         pr(3, 10, "docs/c.md", "new\n")
+        pr(9, 10, "long.sh", long + "new\n")
         pr(4, 20, "b.sh", "fixed\n")       # 10 日前の行を直す
         pr(5, 20, "a.sh", "fixed\n")       # 19 日前の行を直す
         pr(6, 20, "docs/c.md", "fixed\n")  # 文書だけ
-        self.write_prs([(4, "fix: b", "b4"), (5, "fix: a", "b5"), (6, "fix(docs): c", "b6"), (7, "feat: d", "b7")],
+        pr(8, 20, "renamed.sh", long + "fixed\n", remove="long.sh")  # 改名と同時に、10 日前の行を直す
+        self.write_prs([(4, "fix: b", "b4"), (5, "fix: a", "b5"), (6, "fix(docs): c", "b6"), (8, "fix: d", "b8")],
                        merged="2026-12-20T00:00:00Z")
         for cwd in (repo, repo / "docs"):
             r = self.run_script("rework", "2026-12-20", "2026-12-21", str(self.prs), "main", cwd=cwd)
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertEqual(json.loads(r.stdout), {"merged_prs": 4, "fix_prs": 3, "fix_prs_not_in_history": 0,
-                                                    "rework_prs": 1, "rework_share": 0.25}, cwd)
+            self.assertEqual(json.loads(r.stdout), {"merged_prs": 4, "prs_not_in_history": 0, "fix_prs": 4,
+                                                    "rework_prs": 2, "rework_share": 0.5}, cwd)
+        # 履歴が古くて足りない PR があれば、割合を出さない。
+        self.write_prs([(4, "fix: b", "b4"), (7, "feat: e", "b7")], merged="2026-12-20T00:00:00Z")
+        r = self.run_script("rework", "2026-12-20", "2026-12-21", str(self.prs), "main", cwd=repo)
+        d = json.loads(r.stdout)
+        self.assertEqual((d["prs_not_in_history"], d["rework_share"]), (1, None))
 
 
 if __name__ == "__main__":
