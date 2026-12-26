@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-26
 ---
 
@@ -204,9 +204,9 @@ created: 2026-12-26
 ### Task 4: レビューと PR
 
 - [x] **Step 1: `/review` で差分をレビューし、採用した指摘を直す**
-- [ ] **Step 2: コミットし、push のレビューを Crit で開く。** 人間が承認するまで、Claude は push も PR の作成もしない
-- [ ] **Step 3: 承認の後、Claude が `cc-safe-push` と `cc-safe-pr` で push と PR の作成を行い、CI の結果を確認する。** PR のタイトルは `docs(claude): align pstack usage documentation with pinned version` とする
-- [ ] **Step 4: 人間が、[影響](#impact)の「計測」の時期に PR をマージする**
+- [x] **Step 2: コミットし、push のレビューを Crit で開く。** 人間が承認するまで、Claude は push も PR の作成もしない
+- [x] **Step 3: 承認の後、Claude が `cc-safe-push` と `cc-safe-pr` で push と PR の作成を行い、CI の結果を確認する。** PR のタイトルは `docs(claude): align pstack usage documentation with pinned version` とする
+- [x] **Step 4: 人間が、[影響](#impact)の「計測」の時期に PR をマージする。** 実際の時期は計測の前だった。[test-report](test-report.md#merge) に記録した
 
 <a name="impact"></a>
 
@@ -247,7 +247,7 @@ created: 2026-12-26
 この作業では実装しない。
 
 - 停止の指示を付けた `architect` の動作を実測する。手順と完了条件は、Linear の KAD-312 にある。
-- `blast-radius` を使う時期の記述を見直す（[Q1](#questions)）。
+- `blast-radius` を使う時期の記述を見直す（[Q1](#questions)）。Linear の KAD-313 で行う。
 - sandbox の中での `interrogate` の動作を実測する。`arena` の動作は、KAD-312 の確認で分かる範囲を記録する。
-- `skills-check.py` は、スキルの説明文と hooks の変化だけを見つけ、本文の変化を見つけない。F1 が残った原因である。改善案は、重点スキルと `arena` の本文とアダプタのハッシュをスナップショットに追加することである。
+- `skills-check.py` は、スキルの説明文と hooks の変化だけを見つけ、本文の変化を見つけない。F1 が残った原因である。改善案は、重点スキルと `arena` の本文とアダプタのハッシュをスナップショットに追加することである。Linear の KAD-314 で行う。
 - pstack を中心にする開発への移行は、別の作業で検討する。移行を決める前に、`poteto-mode` の人間に聞かずに進める方針と、plan の承認の規則との矛盾を解く必要がある。
