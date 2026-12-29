@@ -227,6 +227,116 @@ class FilesTest(unittest.TestCase):
                 self.assert_fails("not a regular file", *args)
                 shutil.rmtree(claude)
 
+    def copy_while_swapping(self, target, swap):
+        """copy の実行中の決まった時点で swap() を 1 回だけ呼び、(終了コード, stderr) を返す。
+
+        時点は、target を最初に lstat か stat で調べた直後か、最初に os.open で開く直前の、早いほう。
+        調べてから、パスで開き直す作り方なら、調べた後に差し替わる。
+        """
+        module = self.load_module()
+        parent = os.stat(target.parent)
+        swapped = []
+        real_lstat, real_stat, real_open = os.lstat, os.stat, os.open
+
+        def swap_once(path, dir_fd):
+            if dir_fd is None:
+                matched = str(path) == str(target)
+            else:
+                matched = str(path) == target.name and os.path.samestat(os.fstat(dir_fd), parent)
+            if matched and not swapped:
+                swapped.append(path)
+                swap()
+
+        def after(real):
+            def inspect(path, *args, **options):
+                result = real(path, *args, **options)
+                swap_once(path, options.get("dir_fd"))
+                return result
+            return inspect
+
+        def fake_open(path, *args, **options):
+            swap_once(path, options.get("dir_fd"))
+            return real_open(path, *args, **options)
+
+        def timed_out(*_):
+            raise AssertionError("copy blocked")
+
+        stderr = io.StringIO()
+        previous = signal.signal(signal.SIGALRM, timed_out)
+        signal.alarm(10)
+        try:
+            with mock.patch.object(module.os, "lstat", after(real_lstat)), \
+                    mock.patch.object(module.os, "stat", after(real_stat)), \
+                    mock.patch.object(module.os, "open", fake_open), \
+                    contextlib.redirect_stderr(stderr):
+                code = module.main(["copy", str(self.current), str(self.clone)])
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, previous)
+        self.assertEqual(len(swapped), 1)
+        return code, stderr.getvalue()
+
+    def make_outside(self):
+        outside = self.root / "outside"
+        outside.mkdir()
+        (outside / "settings.local.json").write_text('{"env": {"A": "secret-value"}}', encoding="utf-8")
+        return outside
+
+    def assert_not_copied(self, result, message):
+        self.assertEqual(result, (1, f"claude-clone-files: {message}\n"))
+        self.assertEqual(os.listdir(self.clone), [])
+
+    def test_copy_refuses_file_swapped_for_a_link(self):
+        outside = self.make_outside()
+        path = self.write_settings(self.current, "{}")
+
+        def swap():
+            path.unlink()
+            os.symlink(outside / "settings.local.json", path)
+
+        self.assert_not_copied(self.copy_while_swapping(path, swap), f"{path}: not a regular file")
+
+    def test_copy_refuses_directory_swapped_for_a_link(self):
+        outside = self.make_outside()
+        directory = self.write_settings(self.current, "{}").parent
+
+        def swap():
+            directory.rename(self.root / "moved")
+            os.symlink(outside, directory)
+
+        self.assert_not_copied(self.copy_while_swapping(directory, swap), f"{directory}: not a directory")
+
+    def test_copy_refuses_file_swapped_for_a_fifo(self):
+        path = self.write_settings(self.current, "{}")
+
+        def swap():
+            path.unlink()
+            os.mkfifo(path)
+
+        self.assert_not_copied(self.copy_while_swapping(path, swap), f"{path}: not a regular file")
+
+    def test_open_errors_name_the_file(self):
+        path = self.write_settings(self.current, "{}")
+        module = self.load_module()
+        real_open = os.open
+        cases = [
+            (errno.EPERM, os.strerror(errno.EPERM)),
+            # ソケットを開いたときのエラー。
+            (errno.EOPNOTSUPP, "not a regular file"),
+        ]
+        for number, reason in cases:
+            with self.subTest(errno=number):
+
+                def fake_open(name, *args, **options):
+                    if str(name) == path.name:
+                        raise OSError(number, os.strerror(number), str(name))
+                    return real_open(name, *args, **options)
+
+                stderr = io.StringIO()
+                with mock.patch.object(module.os, "open", fake_open), contextlib.redirect_stderr(stderr):
+                    code = module.main(["copy", str(self.current), str(self.clone)])
+                self.assert_not_copied((code, stderr.getvalue()), f"{path}: {reason}")
+
     def test_rejects_link_in_clone(self):
         target = self.root / "target"
         target.mkdir()

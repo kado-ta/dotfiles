@@ -13,6 +13,7 @@
   /usr/bin/python3 -I -B claude-clone-files.py swap <新しいディレクトリ> <専用クローン> <古い専用クローンの名前>
 """
 import ctypes
+import errno
 import json
 import math
 import os
@@ -86,31 +87,54 @@ def parse_settings(raw):
     return data
 
 
+def read_settings_file(repo):
+    """(中身のバイト列, 権限) を返す。.claude か設定がなければ (None, None)。
+
+    専用クローンは、読んでいる間にも sandbox の中のプロセスが書き換えられる。調べてからパスで開き直さず、
+    開いたディスクリプタをたどり、調べたものと同じものを読む。
+    """
+    path = settings_path(repo)
+    current, wrong_type = os.path.dirname(path), "not a directory"
+    descriptors = [os.open(repo, os.O_RDONLY | os.O_DIRECTORY)]
+    try:
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        descriptors.append(os.open(".claude", flags, dir_fd=descriptors[-1]))
+        current, wrong_type = path, "not a regular file"
+        # FIFO を開いて止まらないように、O_NONBLOCK を付ける。
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        descriptors.append(os.open("settings.local.json", flags, dir_fd=descriptors[-1]))
+        info = os.fstat(descriptors[-1])
+        if not stat.S_ISREG(info.st_mode):
+            raise FilesError(f"{path}: {wrong_type}")
+        with open(descriptors[-1], "rb", closefd=False) as file:
+            return file.read(), stat.S_IMODE(info.st_mode)
+    except FileNotFoundError:
+        return None, None
+    except OSError as error:
+        # symlink は ELOOP か ENOTDIR、ソケットは EOPNOTSUPP で開けない。
+        if error.errno in (errno.ELOOP, errno.ENOTDIR, errno.EOPNOTSUPP):
+            raise FilesError(f"{current}: {wrong_type}") from None
+        raise FilesError(f"{current}: {error.strerror}") from None
+    finally:
+        for descriptor in descriptors:
+            os.close(descriptor)
+
+
 def load_settings(repo):
     """(中身のバイト列, 解析した値, 権限) を返す。設定がなければ (None, None, None)。"""
     if not is_directory(repo):
         raise FilesError(f"{repo}: missing or not a directory")
-    directory = os.path.dirname(settings_path(repo))
-    info = lstat_or_none(directory)
-    if info is None:
+    raw, mode = read_settings_file(repo)
+    if raw is None:
         return None, None, None
-    if not stat.S_ISDIR(info.st_mode):
-        raise FilesError(f"{directory}: not a directory")
     path = settings_path(repo)
-    info = lstat_or_none(path)
-    if info is None:
-        return None, None, None
-    if not stat.S_ISREG(info.st_mode):
-        raise FilesError(f"{path}: not a regular file")
-    with open(path, "rb") as file:
-        raw = file.read()
     try:
         data = parse_settings(raw)
     except FilesError as error:
         raise FilesError(f"{path}: {error}") from None
     except (ValueError, RecursionError):
         raise FilesError(f"{path}: invalid JSON") from None
-    return raw, data, stat.S_IMODE(info.st_mode)
+    return raw, data, mode
 
 
 def serialize(data, path):
