@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-29
 ---
 
@@ -162,7 +162,7 @@ Claude は、PR があるブランチで `/review` を実行していない。�
 - [x] **Step 2: Claude が、変更をコミットし、差分をレビューする。** 規模とリスクの区分は、高リスクで、セキュリティの境界に触れる変更である。`claude/settings.json` が、ルーティングの規則のパスの表で該当するためである
   - Claude は、`codex-handoff` のコマンドを示し、人間が貼るか見送るまで待つ。その後、横断レビュー付きの `/review` と `/security-review` を行う。
   - Claude は、指摘の採否を決め、理由とともに人間に示す。
-- [ ] **Step 3: Claude が、採用した指摘を直し、Step 1 をもう一度行ってからコミットする。** その後、Claude が push のレビューを Crit で開く。人間が承認した後、Claude が push し、PR を作成し、CI の結果を確認する
+- [x] **Step 3: Claude が、採用した指摘を直し、Step 1 をもう一度行ってからコミットする。** その後、Claude が push のレビューを Crit で開く。人間が承認した後、Claude が push し、PR を作成し、CI の結果を確認する
   - PR のタイトル: `docs(claude): align rules with gstack 1.116 behavior (KAD-317)`
 
 <a name="after-merge"></a>
