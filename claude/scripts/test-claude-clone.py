@@ -5,6 +5,10 @@ FilesTest は claude-clone-files.py（.claude/settings.local.json を読み書�
 
 実行: /usr/bin/python3 -B claude/scripts/test-claude-clone.py
 """
+import contextlib
+import errno
+import importlib.util
+import io
 import json
 import os
 import re
@@ -15,6 +19,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 FILES_SCRIPT = Path(__file__).resolve().parent / "claude-clone-files.py"
 
@@ -304,6 +309,47 @@ class FilesTest(unittest.TestCase):
         missing = self.root / "missing"
         self.assert_fails("missing", "check", missing)
         self.assert_fails("missing", "copy", missing, self.clone)
+
+    def assert_stat_denied(self, denied, *args):
+        """denied の stat だけを PermissionError にして、main() が失敗を伝えることを確認する。
+
+        権限を変えずに再現するため、サブプロセスではなく読み込んだモジュールで実行する。
+        """
+        spec = importlib.util.spec_from_file_location("claude_clone_files", FILES_SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        real_stat = os.stat
+
+        def fake_stat(path, *rest, **options):
+            if str(path) == str(denied):
+                raise PermissionError(errno.EPERM, "Operation not permitted", str(path))
+            return real_stat(path, *rest, **options)
+
+        before = snapshot(self.root)
+        stderr = io.StringIO()
+        with mock.patch.dict(os.environ, HOME=str(self.home)), \
+                mock.patch.object(module.os, "stat", fake_stat), \
+                contextlib.redirect_stderr(stderr):
+            code = module.main([str(arg) for arg in args])
+        self.assertEqual(code, 1, stderr.getvalue())
+        self.assertEqual(
+            stderr.getvalue(), f"claude-clone-files: {denied}: Operation not permitted\n"
+        )
+        self.assertEqual(snapshot(self.root), before)
+
+    def test_write_clone_fails_on_unreadable_memory(self):
+        memory = self.make_memory(self.human)
+        self.write_settings(self.human, "{}")
+        self.assert_stat_denied(memory, "write-clone", self.human, self.clone)
+
+    def test_reports_unreadable_repository(self):
+        self.assert_stat_denied(self.human, "check", self.human)
+
+    def test_write_clone_ignores_memory_below_a_file(self):
+        # 親が通常のファイルなら、メモリのディレクトリは存在しえないので、読めない扱いにしない。
+        (self.home / ".claude").write_text("", encoding="utf-8")
+        self.assert_ok("write-clone", self.human, self.clone)
+        self.assertEqual(os.listdir(self.clone), [])
 
     def test_usage_errors(self):
         for args in ((), ("unknown", self.human), ("check",), ("copy", self.current)):

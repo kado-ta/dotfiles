@@ -34,6 +34,15 @@ def lstat_or_none(path):
         return None
 
 
+def is_directory(path):
+    # os.path.isdir は読めないときも False を返すので使わない。存在しえないとき（親が通常の
+    # ファイルのときを含む）だけ False にし、ほかの OSError は main() まで伝える。
+    try:
+        return stat.S_ISDIR(os.stat(path).st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+
+
 def reject_duplicate_keys(pairs):
     result = dict(pairs)
     if len(result) != len(pairs):
@@ -72,7 +81,7 @@ def parse_settings(raw):
 
 def load_settings(repo):
     """(中身のバイト列, 解析した値, 権限) を返す。設定がなければ (None, None, None)。"""
-    if not os.path.isdir(repo):
+    if not is_directory(repo):
         raise FilesError(f"{repo}: missing or not a directory")
     directory = os.path.dirname(settings_path(repo))
     info = lstat_or_none(directory)
@@ -154,7 +163,7 @@ def write_clone(human, clone):
             memory = os.path.abspath(
                 os.path.join(os.environ["HOME"], ".claude", "projects", name, "memory")
             )
-            if os.path.isdir(memory):
+            if is_directory(memory):
                 data = dict(data or {}, autoMemoryDirectory=memory)
                 raw = serialize(data, destination)
     if raw is not None:
