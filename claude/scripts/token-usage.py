@@ -4,6 +4,7 @@
   gh pr list --state merged --limit 1000 --json number,title,headRefName,mergedAt,additions,deletions > <prs.json>
   /usr/bin/python3 -I -B claude/scripts/token-usage.py usage <since> <until> <prs.json> [<checkout> <product-prs.json>]...
   /usr/bin/python3 -I -B claude/scripts/token-usage.py rework <since> <until> <prs.json> [<ref>]
+  /usr/bin/python3 -I -B claude/scripts/token-usage.py product-rework <since> <until> <checkout> <product-prs.json> [<checkout> <product-prs.json>]...
 
 プロダクトの一覧（<checkout> は、そのリポジトリを clone したディレクトリ）:
   gh pr list -R <owner/name> --state merged --limit 1000 --json number,title,headRefName,mergedAt,additions,deletions,changedFiles,files,mergeCommit > <product-prs.json>
@@ -15,6 +16,9 @@ usage: ~/.claude/projects の記録を読む。dotfiles とプロダクトの PR
   同じブランチ名の PR が複数あれば、記録の時刻の後に最初にマージした PR の分にする。
 rework: 今のリポジトリの <ref>（既定は origin/main）の履歴で、変えた行の半分以上が直前 14 日以内の行である fix の PR を数える。
   文書だけの変更は除く。履歴にない PR があれば、割合を出さない（先に <ref> を更新する）。
+product-rework: 渡したすべてのプロダクトの origin/HEAD の履歴で、rework と同じ条件の fix の PR を数える。
+  先に <checkout> の origin を fetch する。prs_not_in_history が 0 でなければ、履歴が足りず、割合を出さない。
+  single_parent_prs が 0 でなければ、マージの方法を確認する。squash と rebase は区別できず、rebase の PR では最後のコミットの行だけを数える。
 
 会話の中身・ブランチ名・リポジトリ名は出さない。スキルとツールの名前は出るので、業務のリポジトリのものは公開しない。金額は、公開のリポジトリに書かない（KAD-298 の D15）。
 """
@@ -51,6 +55,7 @@ CALLS = ("permission", "question", "crit", "codex", "chat")
 WORKERS = min(7, max(1, (os.cpu_count() or 2) // 2))
 DOCS = re.compile(r"(?:^|/)(?:docs/|README\.md$|SKILL_INVENTORY\.md$|skills-snapshot\.json$)")
 PRODUCT_DOCS = re.compile(r"\.md\Z|\Adocs/")
+PRODUCT_FIX = re.compile(r"fix[(:!]", re.I)
 # 追加と削除の行数の合計（KAD-298 の D36）。0 行の PR は、いちばん小さい大きさに入れる。
 SIZES = (("1-100", 0, 100), ("101-200", 101, 200), ("201-400", 201, 400), ("401-800", 401, 800), ("801-", 801, float("inf")))
 REWORK_DAYS = 14
@@ -321,8 +326,8 @@ def git(*args):
     return subprocess.run(["git", *args], capture_output=True, text=True, errors="replace", check=True).stdout
 
 
-def is_rework(sha, merged_at):
-    """マージコミットが変えた・削除した行のうち、半分以上が REWORK_DAYS 日以内の行か。"""
+def is_rework(sha, merged_at, docs=DOCS):
+    """マージしたコミットが 1 つ目の親から変えた・削除した行のうち、半分以上が REWORK_DAYS 日以内の行か。docs のパスは除く。"""
     changed = recent = 0
     fields = iter(git("diff", "--name-status", "-z", "-M", "--diff-filter=MDR", f"{sha}^1", sha).split("\0"))
     for status in fields:
@@ -330,7 +335,7 @@ def is_rework(sha, merged_at):
             continue
         name = next(fields)
         paths = [name, next(fields)] if status[0] == "R" else [name]
-        if DOCS.search(paths[-1]):
+        if docs.search(paths[-1]):
             continue
         for start, count in re.findall(r"^@@ -(\d+)(?:,(\d+))? ", git("diff", "-U0", "-M", f"{sha}^1", sha, "--", *paths), re.M):
             if count == "0":
@@ -360,21 +365,54 @@ def rework_report(since, until, prs_path, ref):
             "rework_share": round(rework / len(prs), 3) if prs and not missing else None}
 
 
+def product_rework_report(since, until, products):
+    """products は (チェックアウト, PR の一覧のパス) のリスト。"""
+    # 相対パスで渡せるように、ディレクトリを移動する前にすべて読む。
+    loaded = [(os.path.realpath(root), merged_prs(path, since, until)) for root, path in products]
+    total = collections.Counter()
+    for root, prs in loaded:
+        os.chdir(root)
+        os.chdir(git("rev-parse", "--show-toplevel").rstrip("\n"))
+        history = {}
+        for line in git("log", "--first-parent", "--format=%H %ct %P", "origin/HEAD", "--").splitlines():
+            sha, committed, *parents = line.split()
+            history[sha] = (int(committed), len(parents))
+        counted = [p for p in prs if not docs_only(p)]
+        found = [(p["title"], p["mergeCommit"]["oid"]) for p in counted if p["mergeCommit"] and p["mergeCommit"]["oid"] in history]
+        fixes = [sha for title, sha in found if PRODUCT_FIX.match(title)]
+        with ThreadPoolExecutor(WORKERS) as pool:
+            total["rework"] += sum(pool.map(lambda sha: is_rework(sha, history[sha][0], PRODUCT_DOCS), fixes))
+        total["prs"] += len(counted)
+        total["missing"] += len(counted) - len(found)
+        total["fixes"] += sum(bool(PRODUCT_FIX.match(p["title"])) for p in counted)
+        total["docs_only"] += len(prs) - len(counted)
+        total["single_parent"] += sum(history[sha][1] == 1 for _, sha in found)
+    return {"merged_prs": total["prs"], "prs_not_in_history": total["missing"], "fix_prs": total["fixes"],
+            "rework_prs": total["rework"],
+            "rework_share": round(total["rework"] / total["prs"], 3) if total["prs"] and not total["missing"] else None,
+            "docs_only_prs": total["docs_only"], "single_parent_prs": total["single_parent"]}
+
+
 def main(argv):
     if argv[:1] == ["worker"]:
         worker(*argv[1:])
         return 0
     command = argv[0] if argv else ""
-    size = {"usage": len(argv) >= 4 and len(argv) % 2 == 0, "rework": len(argv) in (4, 5)}.get(command, False)
-    products = list(zip(argv[4::2], argv[5::2])) if command == "usage" else []
+    size = {"usage": len(argv) >= 4 and len(argv) % 2 == 0, "rework": len(argv) in (4, 5),
+            "product-rework": len(argv) >= 5 and len(argv) % 2 == 1}.get(command, False)
+    pairs = {"usage": argv[4:], "product-rework": argv[3:]}.get(command, [])
+    products = list(zip(pairs[::2], pairs[1::2]))
     if (not size or not all(DATE.fullmatch(a) for a in argv[1:3]) or argv[1] >= argv[2]
             or not all(os.path.isdir(root) for root, _ in products)):
         print("使い方: token-usage.py usage <since> <until> <prs.json> [<checkout> <product-prs.json>]...\n"
               "        token-usage.py rework <since> <until> <prs.json> [<ref>]\n"
+              "        token-usage.py product-rework <since> <until> <checkout> <product-prs.json> [<checkout> <product-prs.json>]...\n"
               "（日付は UTC の YYYY-MM-DD、until は含まない。<checkout> は、存在するディレクトリ）", file=sys.stderr)
         return 2
     if command == "usage":
         report = usage_report(*argv[1:4], products)
+    elif command == "product-rework":
+        report = product_rework_report(*argv[1:3], products)
     else:
         report = rework_report(*argv[1:4], argv[4] if len(argv) == 5 else "origin/main")
     print(json.dumps(report, ensure_ascii=False, indent=2))

@@ -283,7 +283,9 @@ class TokenUsageTest(unittest.TestCase):
         self.write([self.req()])
         app, period = self.product("app", self.product_pr(1)), ("2026-12-01", "2026-12-10")
         for args in ((), ("usage", "2026-12-1", "2026-12-10", "x"), ("usage", "2026-12-10", "2026-12-01", "x"), ("other",),
-                     ("usage", *period, str(self.prs), app[0]), ("usage", *period, str(self.prs), app[0] + "-missing", app[1])):
+                     ("usage", *period, str(self.prs), app[0]), ("usage", *period, str(self.prs), app[0] + "-missing", app[1]),
+                     ("product-rework", *period), ("product-rework", *period, app[0]),
+                     ("product-rework", *period, app[0] + "-missing", app[1])):
             r = self.run_script(*args)
             self.assertEqual((r.returncode, r.stdout), (2, ""), args)
 
@@ -291,8 +293,62 @@ class TokenUsageTest(unittest.TestCase):
         date = f"2026-12-{day:02d}T00:00:00Z"
         env = {"PATH": os.environ["PATH"], "HOME": str(self.home), "GIT_CONFIG_SYSTEM": os.devnull, "GIT_AUTHOR_DATE": date,
                "GIT_COMMITTER_DATE": date}
-        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=repo, env=env, check=True,
-                       capture_output=True)
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=repo, env=env, check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def commit(self, repo, day, **files):
+        """files は、名前の / と . を __ と _ で書いたもの。コミットの ID を返す。"""
+        for name, text in files.items():
+            path = Path(repo) / name.replace("__", "/").replace("_", ".")
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(text)
+        self.git(repo, "add", ".", day=day)
+        self.git(repo, "commit", "-m", "x", day=day)
+        return self.git(repo, "rev-parse", "HEAD")
+
+    def merge(self, repo, day, **files):
+        self.git(repo, "switch", "-c", "work", day=day)
+        self.commit(repo, day, **files)
+        self.git(repo, "switch", "main", day=day)
+        self.git(repo, "merge", "--no-ff", "-m", "merge", "work", day=day)
+        self.git(repo, "branch", "-D", "work", day=day)
+        return self.git(repo, "rev-parse", "HEAD")
+
+    def merged_pr(self, number, title, oid, files=("a.sh",)):
+        return self.product_pr(number, files=files, title=title, mergedAt="2026-12-20T00:00:00Z", mergeCommit=oid and {"oid": oid})
+
+    def product_rework(self, *products):
+        r = self.run_script("product-rework", "2026-12-20", "2026-12-21", *products, cwd=self.home)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def test_product_rework_counts_merge_and_squash(self):
+        app, web = self.checkout("app"), self.checkout("app-web")
+        for repo in (app, web):
+            self.git(repo, "init", "-b", "main")
+        self.commit(app, 1, notes_md="old\n" * 5)
+        self.commit(app, 10, a_sh="new\n", b_sh="new\n")
+        self.commit(web, 10, c_sh="new\n", docs__a_md="new\n")
+        # notes.md の 19 日前の行は、文書なので数えない。数えると、手戻りの行が半分に届かない。
+        a = self.merge(app, 20, a_sh="fixed\n", notes_md="fixed\n" * 5)
+        b = self.commit(app, 20, b_sh="fixed\n")
+        c = self.merge(web, 20, c_sh="more\n")
+        d = self.merge(web, 20, docs__a_md="fixed\n")
+        for repo in (app, web):
+            self.git(repo, "update-ref", "refs/remotes/origin/HEAD", "HEAD")
+        self.product("app", self.merged_pr(1, "fix: a", a), self.merged_pr(2, "Fix(api)!: b", b))
+        self.product("app-web", self.merged_pr(1, "feat: c", c), self.merged_pr(2, "fix: d", d, files=["docs/a.md"]))
+        self.assertEqual(self.product_rework("app", "app.json", "app-web", "app-web.json"),
+                         {"merged_prs": 3, "prs_not_in_history": 0, "fix_prs": 2, "rework_prs": 2, "rework_share": 0.667,
+                          "docs_only_prs": 1, "single_parent_prs": 1})
+
+    def test_product_rework_needs_every_merge_commit(self):
+        app = self.checkout("app")
+        self.git(app, "init", "-b", "main")
+        self.commit(app, 10, a_sh="new\n")
+        self.git(app, "update-ref", "refs/remotes/origin/HEAD", "HEAD")
+        d = self.product_rework(*self.product("app", self.merged_pr(1, "fix: a", "0" * 40), self.merged_pr(2, "fix: b", None)))
+        self.assertEqual((d["prs_not_in_history"], d["rework_share"]), (2, None))
 
     def test_rework_counts_fixes_of_recent_lines(self):
         repo = self.home / "repo"

@@ -175,7 +175,7 @@ design.md は、この計画の前に、対象のリポジトリの PR のタイ
   - 出力: `rework` と同じ項目と、`docs_only_prs`・`single_parent_prs`。対象は、一覧の `mergedAt` が期間の中にある PR で、すべてのリポジトリの合計で計算する。`docs_only_prs` のほかの項目では、文書だけの PR を数えない。
   - `rework_share`: 1 つのリポジトリにでも履歴にない PR があるか、対象の PR が 0 本なら、`null`。
 
-- [ ] **Step 1: 失敗するテストを書く**
+- [x] **Step 1: 失敗するテストを書く**
 
   今の `test_rework_counts_fixes_of_recent_lines` の補助を使い、`origin/HEAD` を `git update-ref` で作る。PR の一覧の `mergeCommit` には、`git rev-parse` の値を入れる。
 
@@ -185,13 +185,13 @@ design.md は、この計画の前に、対象のリポジトリの PR のタイ
   | `test_product_rework_needs_every_merge_commit` | 履歴にない `mergeCommit` の PR が 1 本、`mergeCommit` が `null` の PR が 1 本 | `prs_not_in_history` が 2、`rework_share` が `null` |
   | `test_bad_arguments` に追加 | 組がない。存在しない `<checkout>` | 終了コード 2、標準出力は空 |
 
-- [ ] **Step 2: 失敗を確認する**
+- [x] **Step 2: 失敗を確認する**
 
   実行（Run）: `/usr/bin/python3 -B claude/scripts/test-token-usage.py`
 
   期待する結果（Expected）: `test_product_rework_` で始まる 2 つだけが失敗する。
 
-- [ ] **Step 3: 実装する**
+- [x] **Step 3: 実装する**
 
   - PR をマージしたコミットは、コミットの題ではなく `mergeCommit.oid` で決め、`git log --first-parent origin/HEAD` にあることを確認する。1 つ目の親との差分を使うので、`is_rework` は、マージコミットにも squash のコミットにも使える。
   - 修正の PR は、大文字と小文字を区別せず、タイトルの先頭を `fix[(:!]` と照合して決める。`fix` の直後に `(`・`:`・`!` がないタイトルは、Conventional Commits の形ではないので数えない。
@@ -200,7 +200,7 @@ design.md は、この計画の前に、対象のリポジトリの PR のタイ
   - PR の一覧は、ディレクトリを移動する前にすべて読む。相対パスで渡せるようにするためである。
   - docstring に、先に `<checkout>` の `origin` を fetch することを書く。Claude は sandbox の中からほかのリポジトリに書けないので、`prs_not_in_history` が 0 でなければ、人間に fetch を頼む。
 
-- [ ] **Step 4: 成功を確認して、コミットする**
+- [x] **Step 4: 成功を確認して、コミットする**
 
   実行（Run）: Step 2 と同じ。期待する結果（Expected）: すべて成功する。
 
