@@ -173,7 +173,7 @@
 
 ## egm（8）
 
-Google の elephant-goldfish-model。2026-12-07 から試行中で、使うのは `egm-review` だけ（[KAD-6 の plan](../docs/work/20261207_KAD-6_egm-review/plan.md)）。導入を決めるまで、規則とチートシートには記載しない。呼び出しは `/egm:<名前>`。8 件すべてが `disable-model-invocation: true` で、Claude が自分から起動することはない（Skill ツールが拒む。`egm-review` の中では、`egm-resolve` などの SKILL.md を読んで続けて実行する）。hooks と MCP はない。
+Google の elephant-goldfish-model。2026-12-07 から試行中で、使うのは `egm-review` だけ（[KAD-6 の plan](../docs/work/20261207_KAD-6_egm-review/plan.md)）。試行は、2 件を終えた日か 2027-02-28 の早いほうまで続ける（[条件](../docs/work/20261229_KAD-175_skill-routing-remeasurement/test-report.md#decision-egm)）。試行の間は、規則に、エージェントを `/egm:egm-review` の外で選ばないことと、対象の設計書で `/egm:egm-review` を提案することの 2 つを書く。導入を決めるまで、チートシートには記載しない。呼び出しは `/egm:<名前>`。8 件すべてが `disable-model-invocation: true` で、Claude が自分から起動することはない（Skill ツールが拒む。`egm-review` の中では、`egm-resolve` などの SKILL.md を読んで続けて実行する）。hooks と MCP はない。
 
 | スキル | 機能 | 起動 | 状態 | 依存・制約 |
 | --- | --- | --- | --- | --- |
@@ -401,3 +401,5 @@ egm をインストールした後の再計測では、egm のエージェント
 - マージの前の `claude -p` の起動テストの結果は、[test-report.md](../docs/work/20261207_KAD-5_epic-slicing/test-report.md#trigger) にある。
 
 2026-12-14 に、自動で起動する個人スキル `ja-doc-writing` と、常に読み込む規則 `JA_WRITING.md` を追加した（KAD-197）。日本語の文書を書く場面で起動するので、plan や design を書く `writing-plans`・`brainstorming` と同じ場面で動きうる。規則は main を pull した時点で効き、スキルはマージの後に `setup.sh` でリンクを張ってから使える。pull した日とリンクを張った日を Linear の KAD-175 に書き、KAD-175 の再計測では、計画系のスキルの起動を、その日の前後に分けて見る。KAD-197 のテストでは、2026-12-12〜14 に、採点者として egm の `egm-comprehension` を `/egm:egm-review` の外から直接起動した。このテストのセッションの egm の起動は、誤った選択に数えない。
+
+2026-12-29 に再計測し、「修正」と決めた（Linear の KAD-175。結果は [test-report.md](../docs/work/20261229_KAD-175_skill-routing-remeasurement/test-report.md)）。レビューの重複と、軽微な作業での計画系のスキルの起動は、どちらも 0 のままだった。誤った選択は 1 セッションだった。別のリポジトリの調査レポートのレビューで、Claude が egm のエージェント 2 つを `/egm:egm-review` の外で選んだ。規則に、egm のエージェントを `/egm:egm-review` の実行の中だけで使う 1 行を追加した。`/epic-slicing` の提案の誤りは見つからなかったので、epic-slicing はこのまま続ける。egm は、期限を決めて試行を続ける。試行の間だけ、対象の設計書で Claude が `/egm:egm-review` を提案する行も、規則の表に追加した。
