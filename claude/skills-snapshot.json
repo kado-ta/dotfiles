@@ -117,7 +117,7 @@
     }
   },
   "gstack": {
-    "version": "1.113.1.0"
+    "version": "1.116.1.0"
   },
   "plugin_hooks": {
     "crit@crit": [
@@ -192,9 +192,9 @@
       "user_invocable": true
     },
     "autoplan": {
-      "description": "sha256:c3289c70cee96adb",
+      "description": "sha256:8ed59d4aa813b92e",
       "dmi": false,
-      "hooks": "sha256:100661e8a4deef7c",
+      "hooks": null,
       "override": "off",
       "provider": "gstack",
       "user_invocable": true
@@ -376,7 +376,7 @@
       "user_invocable": true
     },
     "gstack-ship": {
-      "description": "sha256:97e3e5951b7172f7",
+      "description": "sha256:b232fd5234b19f8a",
       "dmi": false,
       "hooks": null,
       "override": "off",
@@ -917,14 +917,6 @@
       "hooks": null,
       "override": null,
       "provider": "pstack",
-      "user_invocable": true
-    },
-    "qa": {
-      "description": "sha256:cddc07d54c352ec8",
-      "dmi": false,
-      "hooks": null,
-      "override": "off",
-      "provider": "gstack",
       "user_invocable": true
     },
     "review": {
