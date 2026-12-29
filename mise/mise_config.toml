@@ -48,6 +48,8 @@ run = '/bin/bash -p "$HOME/.config/linear/linear-archive-run.sh"'
 # スクリプトは main のチェックアウトのものを使う。専用クローンの中のコピーは、sandbox から書けるので実行しない。
 [tasks."claude:clone"]
 description = "Claude 専用のクローンを ~/ClaudeWork に作る（--recreate <専用クローン> [<ブランチ>] で作り直す）"
+# グローバルのタスクは既定で $HOME で動き、相対パスが別の場所を指すため、呼び出し元のディレクトリで動かす。
+dir = "{{cwd}}"
 run = '/bin/bash -p "$HOME/dotfiles/claude/scripts/claude-clone.sh"'
 
 # プロジェクトの設定（config）と、_.source などが読むファイル（env_files）を、パスではなく中身で信頼する。

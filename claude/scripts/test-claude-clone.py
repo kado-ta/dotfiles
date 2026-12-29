@@ -1093,6 +1093,14 @@ class CloneTest(unittest.TestCase):
                 else:
                     shutil.rmtree(target)
 
+    def test_mise_task_runs_in_callers_directory(self):
+        # グローバルのタスクは、dir がないと $HOME で動き、相対パスが別の場所を指す。
+        config = (FILES_SCRIPT.parents[2] / "mise" / "mise_config.toml").read_text(encoding="utf-8")
+        section = re.search(r'^\[tasks\."claude:clone"\]\n((?:(?!\[).*\n)*)', config, re.M).group(1)
+        lines = section.splitlines()
+        self.assertEqual([line for line in lines if line.startswith("dir")], ['dir = "{{cwd}}"'])
+        self.assertIn('run = \'/bin/bash -p "$HOME/dotfiles/claude/scripts/claude-clone.sh"\'', lines)
+
     def test_origin_pattern_matches_wrapper(self):
         wrapper = (FILES_SCRIPT.parent.parent / "bin" / "cc-safe-push").read_text(encoding="utf-8")
         remote = re.search(r'^REMOTE = re\.compile\(r"(.*)\\Z"\)$', wrapper, re.M).group(1)
