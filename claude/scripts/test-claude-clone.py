@@ -314,14 +314,64 @@ class FilesTest(unittest.TestCase):
         self.assert_fails("missing", "check", missing)
         self.assert_fails("missing", "copy", missing, self.clone)
 
+    def load_module(self):
+        spec = importlib.util.spec_from_file_location("claude_clone_files", FILES_SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def make_swap_pair(self):
+        """入れ替える新しいディレクトリと今のディレクトリに、区別できる中身を置く。"""
+        (self.clone / "new").write_text("new", encoding="utf-8")
+        (self.current / "old").write_text("old", encoding="utf-8")
+
+    def test_swap(self):
+        self.make_swap_pair()
+        self.assert_ok("swap", self.clone, self.current, "current.old-1")
+        self.assertEqual(os.listdir(self.current), ["new"])
+        self.assertEqual(os.listdir(self.root / "current.old-1"), ["old"])
+        self.assertFalse(self.clone.exists())
+
+    def test_swap_failure_keeps_clone(self):
+        self.make_swap_pair()
+        module = self.load_module()
+        calls = []
+
+        def fail(source, destination, flag):
+            calls.append(flag)
+            raise module.FilesError(f"{destination}: injected failure")
+
+        before = snapshot(self.root)
+        stderr = io.StringIO()
+        with mock.patch.object(module, "rename_with_flag", fail), contextlib.redirect_stderr(stderr):
+            code = module.main(["swap", str(self.clone), str(self.current), "current.old-1"])
+        self.assertEqual(code, 1)
+        self.assertEqual(stderr.getvalue(), f"claude-clone-files: {self.current}: injected failure\n")
+        # 1 つ目の操作が失敗したら、名前を付ける操作は行わない。
+        self.assertEqual(calls, [module.RENAME_SWAP])
+        self.assertEqual(snapshot(self.root), before)
+
+    def test_swap_old_name_taken(self):
+        self.make_swap_pair()
+        # rename(2) は空のディレクトリを置き換えるので、空のディレクトリで確認する。
+        taken = self.root / "current.old-1"
+        taken.mkdir()
+        inode = taken.stat().st_ino
+        result = self.run_files("swap", self.clone, self.current, taken.name)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(f"{taken}: File exists", result.stderr)
+        self.assertIn(f"the new clone is at {self.current}, the old clone is still at {self.clone}", result.stderr)
+        self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
+        self.assertEqual(os.listdir(self.current), ["new"])
+        self.assertEqual(os.listdir(self.clone), ["old"])
+        self.assertEqual((taken.stat().st_ino, os.listdir(taken)), (inode, []))
+
     def assert_stat_denied(self, denied, *args):
         """denied の stat だけを PermissionError にして、main() が失敗を伝えることを確認する。
 
         権限を変えずに再現するため、サブプロセスではなく読み込んだモジュールで実行する。
         """
-        spec = importlib.util.spec_from_file_location("claude_clone_files", FILES_SCRIPT)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        module = self.load_module()
         real_stat = os.stat
 
         def fake_stat(path, *rest, **options):
@@ -356,7 +406,9 @@ class FilesTest(unittest.TestCase):
         self.assertEqual(os.listdir(self.clone), [])
 
     def test_usage_errors(self):
-        for args in ((), ("unknown", self.human), ("check",), ("copy", self.current)):
+        for args in (
+            (), ("unknown", self.human), ("check",), ("copy", self.current), ("swap", self.clone, self.current),
+        ):
             with self.subTest(args=args):
                 self.assert_fails("usage:", *args)
 
@@ -626,9 +678,296 @@ class CloneTest(unittest.TestCase):
         self.assert_refuses("Claude Code", self.human, env={"CLAUDECODE": "1"})
 
     def test_refuses_usage(self):
-        for args in ((), (self.human, "r", "extra")):
+        usage = "usage: claude-clone.sh <human checkout> [<name>] | --recreate <dedicated clone> [<branch>]"
+        cases = (
+            (),
+            (self.human, "r", "extra"),
+            ("--recreate",),
+            ("--recreate", self.work / "r", "main", "extra"),
+            ("--unknown",),
+            ("--unknown", self.human),
+        )
+        for args in cases:
             with self.subTest(args=args):
-                self.assert_refuses("usage:", *args)
+                self.assert_refuses(usage, *args)
+
+    def test_remote_name_is_origin(self):
+        with open(self.env["GIT_CONFIG_GLOBAL"], "a", encoding="utf-8") as config:
+            config.write("[clone]\n\tdefaultRemoteName = upstream\n")
+        self.assert_clones(self.human)
+        self.assertEqual(self.git(self.work / "r", "remote"), "origin\n")
+
+    def make_clone(self):
+        self.assert_clones(self.human)
+        return self.work / "r"
+
+    def old_clones(self):
+        return sorted(self.work.glob("r.old-*"))
+
+    def assert_keeps_clone(self, clone, *args, **options):
+        """clone の後で失敗したとき、今の専用クローンのパスと中身が変わらないことを確認する。"""
+        inode = clone.stat().st_ino
+        before = snapshot(clone)
+        result = self.run_clone("--recreate", clone, *args, **options)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual((clone.stat().st_ino, snapshot(clone)), (inode, before))
+        self.assertEqual(self.old_clones(), [])
+        left = self.temporaries()
+        self.assertEqual(len(left), 1, result.stderr)
+        self.assertIn(
+            f"the clone was not recreated; {clone} is unchanged. "
+            f"The new clone that was not put in place was left: {left[0]}\n",
+            result.stderr,
+        )
+        shutil.rmtree(left[0])
+        return result
+
+    def test_recreate_swaps(self):
+        clone = self.make_clone()
+        content = '{"env":{"A":"1"},\n     "permissions": {}}'
+        self.settings(clone).parent.mkdir(exist_ok=True)
+        self.settings(clone).write_text(content, encoding="utf-8")
+        self.config(clone, "claude.extra", "x")
+        (clone / "untracked").write_text("x", encoding="utf-8")
+        self.git(clone, "commit", "-q", "--allow-empty", "-m", "not pushed")
+        head = self.git(clone, "rev-parse", "HEAD")
+        inode = clone.stat().st_ino
+        # 作り直しは、人間のチェックアウトの安全網に触れない。
+        self.settings(self.human).unlink()
+        human_before = snapshot(self.human)
+
+        output = self.assert_clones("--recreate", clone).stdout
+
+        self.assertNotEqual(clone.stat().st_ino, inode)
+        self.assertEqual(self.config(clone, "--get", "url.https://github.com/.insteadOf"), "git@github.com:")
+        self.assertEqual(self.config(clone, "--get", "branch.autoSetupMerge"), "false")
+        self.assertEqual(self.config(clone, "--get", "claude.checkout"), str(self.human))
+        self.assertEqual(self.config(clone, "--get", "remote.origin.url"), "git@github.com:o/r.git")
+        self.assertNotIn("claude.extra", self.config(clone, "--list", "--name-only").splitlines())
+        self.assertEqual(self.settings(clone).read_text(encoding="utf-8"), content)
+        self.assertFalse((clone / "untracked").exists())
+        self.assertNotEqual(self.git(clone, "rev-parse", "HEAD"), head)
+
+        old = self.old_clones()
+        self.assertEqual(len(old), 1)
+        self.assertRegex(old[0].name, r"\Ar\.old-\d{8}-\d{6}\Z")
+        self.assertEqual(old[0].stat().st_ino, inode)
+        self.assertEqual((old[0] / "untracked").read_text(encoding="utf-8"), "x")
+        self.assertEqual(self.git(old[0], "rev-parse", "HEAD"), head)
+        self.assertEqual(self.temporaries(), [])
+        self.assertEqual(snapshot(self.human), human_before)
+
+        self.assertIn("Close the Claude Code and Codex sessions", output.splitlines()[0])
+        self.assertIn(f"Recreated: {clone}\n", output)
+        self.assertIn(f"The old clone is at: {old[0]}\n", output)
+        self.assertIn("Uncommitted and unpushed work is in the old clone", output)
+        self.assertNotIn("allowlist", output)
+
+    def test_recreate_checks_out_branch(self):
+        self.git(self.human, "switch", "-q", "-c", "feature/x")
+        self.git(self.human, "commit", "-q", "--allow-empty", "-m", "feature")
+        self.git(self.human, "push", "-q", "origin", "feature/x")
+        clone = self.make_clone()
+        self.assert_clones("--recreate", clone, "feature/x")
+        self.assertEqual(self.git(clone, "symbolic-ref", "HEAD"), "refs/heads/feature/x\n")
+        self.assertEqual(self.git(clone, "rev-parse", "HEAD"), self.git(self.human, "rev-parse", "HEAD"))
+
+    def test_recreate_refuses_tag(self):
+        self.git(self.root, "--git-dir", self.remote, "tag", "v1", "main")
+        result = self.assert_keeps_clone(self.make_clone(), "v1")
+        self.assertIn("v1: not a branch on GitHub", result.stderr)
+
+    def test_recreate_unknown_branch_keeps_clone(self):
+        result = self.assert_keeps_clone(self.make_clone(), "nope")
+        self.assertIn("Remote branch nope not found", result.stderr)
+
+    def test_recreate_refuses_branch_forms(self):
+        clone = self.make_clone()
+        for branch in ("-x", "a..b", "@{-1}", "a b", ""):
+            with self.subTest(branch=branch):
+                self.assert_refuses("invalid branch name", "--recreate", clone, branch)
+
+    def test_recreate_refuses_paths(self):
+        clone = self.make_clone()
+
+        def copy(path):
+            shutil.copytree(clone, path, symlinks=True)
+            return path
+
+        link = self.work / "link"
+        os.symlink(clone, link)
+        sub = clone / "sub"
+        sub.mkdir()
+        git_link = self.work / "git-link"
+        git_link.mkdir()
+        os.symlink(clone / ".git", git_link / ".git")
+        config_link = copy(self.work / "config-link")
+        (config_link / ".git" / "config").unlink()
+        os.symlink(clone / ".git" / "config", config_link / ".git" / "config")
+        under = "must be a directory directly under"
+        cases = [
+            (self.work / "missing", "cannot open the clone"),
+            ("", "cannot open the clone"),
+            (link, under),
+            (f"{link}/", under),
+            (sub, under),
+            (self.work, under),
+            (self.human, under),
+            (copy(self.root / "outside"), under),
+            (copy(self.work / ".tmp-r.abc"), "invalid clone name"),
+            (git_link, "not a dedicated clone"),
+            (config_link, "not a dedicated clone"),
+        ]
+        for path, reason in cases:
+            with self.subTest(path=path):
+                self.assert_refuses(reason, "--recreate", path)
+
+    def test_recreate_refuses_bad_checkout_value(self):
+        clone = self.make_clone()
+        plain = self.root / "plain"
+        plain.mkdir()
+        link = self.root / "link"
+        os.symlink(self.human, link)
+        git_link = self.root / "git-link"
+        git_link.mkdir()
+        os.symlink(self.human / ".git", git_link / ".git")
+        inside = self.work / "inside"
+        self.git(self.root, "clone", "-q", "git@github.com:o/r.git", inside)
+        not_path = "claude.checkout is not the on-disk path of a directory"
+        not_one = "claude.checkout must be one absolute path"
+        cases = [
+            ([], "cannot read claude.checkout"),
+            (["relative/value"], not_one),
+            ([str(self.human), str(self.human)], not_one),
+            (["$(touch x)"], not_one),
+            ([f"{self.root}/$(touch x)"], not_path),
+            ([f"{self.root}/missing"], not_path),
+            ([f"{self.human}/"], not_path),
+            ([str(link)], not_path),
+            ([str(plain)], "claude.checkout has no .git directory"),
+            ([str(git_link)], "claude.checkout has no .git directory"),
+            ([str(inside)], "claude.checkout is under ClaudeWork"),
+        ]
+        for values, reason in cases:
+            with self.subTest(values=values):
+                subprocess.run(
+                    ["git", "config", "--file", str(clone / ".git" / "config"),
+                     "--unset-all", "claude.checkout"], env=self.env,
+                )
+                for value in values:
+                    self.config(clone, "--add", "claude.checkout", value)
+                result = self.assert_refuses(reason, "--recreate", clone, cwd=self.root)
+                # 専用クローンの値は、ターミナルに出さない。
+                for value in values:
+                    self.assertNotIn(value, result.stderr.replace(str(clone), ""))
+        self.assertEqual(list(self.root.rglob("x")), [])
+
+    def test_recreate_refuses_mismatched_origin(self):
+        clone = self.make_clone()
+        url = "remote.origin.url"
+        with self.subTest(case="different repository"):
+            self.config(clone, url, "git@github.com:other/r.git")
+            result = self.assert_refuses("its origin differs from the origin of claude.checkout", "--recreate", clone)
+            self.assertNotIn("other/r", result.stderr)
+        with self.subTest(case="clone without origin"):
+            self.config(clone, "--unset", url)
+            self.assert_refuses("cannot read remote.origin.url", "--recreate", clone)
+        with self.subTest(case="checkout with another form"):
+            self.config(clone, url, "https://github.com/o/r.git")
+            self.config(self.human, url, "https://github.com/o/r.git")
+            self.assert_refuses("origin of claude.checkout must be a single URL", "--recreate", clone)
+
+    def test_recreate_swap_old_name_taken(self):
+        clone = self.make_clone()
+        (clone / "untracked").write_text("x", encoding="utf-8")
+        inode = clone.stat().st_ino
+        # 実行の時刻は指定できないので、この後の 90 秒の名前をすべて使っておく。
+        now = time.time()
+        taken = [
+            self.work / time.strftime("r.old-%Y%m%d-%H%M%S", time.localtime(now + offset))
+            for offset in range(90)
+        ]
+        for path in taken:
+            path.mkdir(exist_ok=True)
+        result = self.run_clone("--recreate", clone)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        left = self.temporaries()
+        self.assertEqual(len(left), 1, result.stderr)
+        self.assert_old_left_at_temporary(result, clone, left[0], inode)
+        self.assertIn("File exists", result.stderr)
+        self.assertNotIn("Recreated:", result.stdout)
+        self.assertEqual([os.listdir(path) for path in taken], [[]] * len(taken))
+
+    def assert_old_left_at_temporary(self, result, clone, temporary, inode):
+        self.assertEqual(temporary.stat().st_ino, inode)
+        self.assertEqual((temporary / "untracked").read_text(encoding="utf-8"), "x")
+        self.assertNotEqual(clone.stat().st_ino, inode)
+        self.assertTrue((clone / ".git").is_dir())
+        self.assertIn(
+            f"claude-clone: the new clone is at {clone}, but the OLD clone, with your uncommitted and "
+            f"unpushed work, is still at {temporary}. Do not delete it.\n",
+            result.stderr,
+        )
+        self.assertNotIn("is unchanged", result.stderr)
+        self.assertNotIn("was not recreated", result.stderr)
+        self.assertIn(f"may be left at {temporary}\n", result.stdout)
+
+    def test_recreate_reports_where_the_old_clone_is(self):
+        """swap の各時点で失敗させ、古い専用クローンの場所の表示が事実と合うことを確認する。"""
+        clone = self.make_clone()
+        scripts = self.root / "scripts"
+        scripts.mkdir()
+        shutil.copy(CLONE_SCRIPT, scripts)
+        # swap だけを置き換える偽の補助プログラム。ほかのサブコマンドは本物を動かす。
+        template = (
+            "import os, runpy, signal, sys\n"
+            f"real = runpy.run_path({str(FILES_SCRIPT)!r})\n"
+            "if sys.argv[1] != 'swap':\n"
+            "    sys.exit(real['main']())\n"
+            "new, clone, old_name = sys.argv[2:]\n"
+        )
+        cases = {
+            "before": "sys.exit(1)\n",
+            # 1 つ目の操作の直後に、スクリプトが中断のシグナルを受ける。
+            "between": "real['rename_with_flag'](new, clone, real['RENAME_SWAP'])\n"
+                       "os.kill(os.getppid(), signal.SIGTERM)\n",
+            "after": "real['main']()\nsys.exit(1)\n",
+            "moved": "os.rename(clone, clone + '-moved')\nsys.exit(1)\n",
+        }
+        for case, body in cases.items():
+            with self.subTest(case=case):
+                (clone / "untracked").write_text("x", encoding="utf-8")
+                inode = clone.stat().st_ino
+                (scripts / "claude-clone-files.py").write_text(template + body, encoding="utf-8")
+                result = subprocess.run(
+                    ["/bin/bash", "-p", str(scripts / "claude-clone.sh"), "--recreate", str(clone)],
+                    cwd=self.root, env=self.env, capture_output=True, text=True, encoding="utf-8", timeout=60,
+                )
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertNotIn("Recreated:", result.stdout)
+                left = self.temporaries()
+                old = self.old_clones()
+                if case == "before":
+                    self.assertEqual((clone.stat().st_ino, old), (inode, []))
+                    self.assertIn(f"{clone} is unchanged. ", result.stderr)
+                    self.assertIn(f"left: {left[0]}\n", result.stderr)
+                elif case == "between":
+                    self.assert_old_left_at_temporary(result, clone, left[0], inode)
+                elif case == "after":
+                    self.assertEqual((left, old[0].stat().st_ino), ([], inode))
+                    self.assertIn(
+                        f"the clone was recreated, but the command did not finish: the new clone is at {clone} "
+                        f"and the old clone, with your uncommitted and unpushed work, is at {old[0]}\n",
+                        result.stderr,
+                    )
+                    self.assertNotIn("is unchanged", result.stderr)
+                else:
+                    self.assertIn("cannot tell where the old clone is", result.stderr)
+                    self.assertIn(str(left[0]), result.stderr)
+                    self.assertNotIn("is unchanged", result.stderr)
+                    os.rename(f"{clone}-moved", clone)
+                for path in left + old:
+                    shutil.rmtree(path)
 
     def test_refuses_origin_forms(self):
         cases = [

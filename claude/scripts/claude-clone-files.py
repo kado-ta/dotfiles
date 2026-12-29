@@ -10,6 +10,7 @@
   /usr/bin/python3 -I -B claude-clone-files.py copy <今の専用クローン> <clone したディレクトリ>
   /usr/bin/python3 -I -B claude-clone-files.py add-safety-net <人間のチェックアウト>
   /usr/bin/python3 -I -B claude-clone-files.py place <一時的なディレクトリ> <専用クローン>
+  /usr/bin/python3 -I -B claude-clone-files.py swap <新しいディレクトリ> <専用クローン> <古い専用クローンの名前>
 """
 import ctypes
 import json
@@ -211,8 +212,22 @@ def place(temporary, clone):
     rename_with_flag(temporary, clone, RENAME_EXCL)
 
 
+def swap(new, clone, old_name):
+    """new と clone を 1 回の操作で入れ替えてから、古い専用クローン（new の場所）に old_name を付ける。
+
+    専用クローンのパスに何もない時点を作らない。
+    """
+    old = os.path.join(os.path.dirname(clone), old_name)
+    rename_with_flag(new, clone, RENAME_SWAP)
+    try:
+        rename_with_flag(new, old, RENAME_EXCL)
+    except FilesError as error:
+        raise FilesError(f"{error}; the new clone is at {clone}, the old clone is still at {new}") from None
+
+
 # サブコマンド名: (関数, 引数の数)
 COMMANDS = {
+    "swap": (swap, 3),
     "place": (place, 2),
     "check": (check, 1),
     "write-clone": (write_clone, 2),

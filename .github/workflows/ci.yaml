@@ -257,6 +257,7 @@ jobs:
           exec /bin/bash .github/scripts/run-tests.sh 3 \
             claude/hooks/tests/test-*.sh \
             claude/hooks/tests/test-*.py \
+            claude/scripts/test-claude-clone.py \
             claude/scripts/test-settings-home-paths.py \
             claude/scripts/test-update-skills.py \
             claude/scripts/test-update-modern-web-guidance.py \
