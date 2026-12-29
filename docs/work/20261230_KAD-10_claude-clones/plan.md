@@ -471,7 +471,7 @@ run = '/bin/bash -p "$HOME/dotfiles/claude/scripts/claude-clone.sh"'
 - 受け取るもの（Consumes）: なし
 - 渡すもの（Produces）: `check-repo.py` の定数 `DOTFILES_DENY_WRITE`。Task 9 が `~/dotfiles/.git` を追加する
 
-`DOTFILES_DENY_WRITE` は、次の 16 項目である。`~/dotfiles/mise` と `~/dotfiles/codex` は既にあるので、`claude/settings.json` に追加するのは 14 項目である。
+`DOTFILES_DENY_WRITE` は、次の 16 項目である。`~/dotfiles/mise`・`~/dotfiles/codex`・`~/dotfiles/claude` は既にあるので、`claude/settings.json` に追加するのは 13 項目である。`~/dotfiles/claude` は、KAD-322 が先に追加した。同じ項目を 2 つの定数で確認しないよう、KAD-322 の定数 `CLAUDE_DIR_DENY_WRITE` は `DOTFILES_DENY_WRITE` に含め、`MISE_DENY_WRITE` の `~/dotfiles/mise` も移す。KAD-322 の Edit の ask の検査（`CLAUDE_DIR_EDIT_ASK`）は変えない。
 
 ```text
 ~/dotfiles/claude        ~/dotfiles/zsh           ~/dotfiles/config        ~/dotfiles/mise
@@ -501,11 +501,11 @@ run = '/bin/bash -p "$HOME/dotfiles/claude/scripts/claude-clone.sh"'
 
 実行（Run）: `python3 -B .github/scripts/test-check-repo.py -k deny_write`
 
-期待する結果（Expected）: 新しい 2 つのテストが失敗する。`~/dotfiles/mise` だけは、今の検査も求めているので通る。`/usr/bin/python3 -I -B bin/test-check-local.py` も、リンクの一覧が空になるために失敗する。`-k` を付けなければ、今の検査が相対パスの項目を求めるので、ほかのテストも失敗する。Step 3 の後にすべて通る。
+期待する結果（Expected）: 新しい 2 つのテストが失敗する。`~/dotfiles/mise` と `~/dotfiles/claude` だけは、今の検査も求めているので通る。`/usr/bin/python3 -I -B bin/test-check-local.py` も、リンクの一覧が空になるために失敗する。`-k` を付けなければ、今の検査が相対パスの項目を求めるので、ほかのテストも失敗する。Step 3 の後にすべて通る。
 
 - [ ] **Step 3: `check-repo.py`・`check-local.py`・`claude/settings.json` を変える**
 
-`link_script_dirs` は、P9 のとおり `claude/settings.json` を読む。Claude は、14 項目を `sandbox.filesystem.denyWrite` に Edit ツールで追加する。
+`link_script_dirs` は、P9 のとおり `claude/settings.json` を読む。Claude は、13 項目を `sandbox.filesystem.denyWrite` に Edit ツールで追加する。
 
 - [ ] **Step 4: 人間が `.claude/settings.json` を変える（H2）**
 
