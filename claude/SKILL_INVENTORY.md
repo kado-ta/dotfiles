@@ -63,7 +63,7 @@
 | `test-driven-development` | 失敗するテスト → 実装 → リファクタ | 自動 | 有効 | 振る舞いを変えるとき。文書や設定だけの変更には該当しない |
 | `systematic-debugging` | 再現 → 原因の切り分け → 仮説の検証 → 修正 | 自動 | 有効 | — |
 | `verification-before-completion` | 完了と言う前に検証コマンドを実行し、結果を示す | 自動 | 有効 | — |
-| `requesting-code-review` | `general-purpose` のサブエージェントに差分のレビューを頼む | 自動 | 制限 | 今のブランチの差分のレビューは `/review` に一本化。`subagent-driven-development` の中のタスク単位のレビューは別 |
+| `requesting-code-review` | `general-purpose` のサブエージェントに差分のレビューを頼む | 自動 | 制限 | 今のブランチの差分のレビューは、[SKILL_ROUTING.md](rules/SKILL_ROUTING.md) の AI review のセクションの割り当て（`/review`・Codex）で行う。`subagent-driven-development` の中のタスク単位のレビューは別 |
 | `receiving-code-review` | 受けた指摘を検証してから対応する | 自動 | 有効 | — |
 | `using-git-worktrees` | 隔離した作業ツリーを作る | 自動 | 制限 | sandbox では `.git/worktrees` が読み取り専用で `git worktree add` が失敗する |
 | `finishing-a-development-branch` | 統合の方法を選ぶ（merge・push と PR・残す・捨てる） | 自動 | 制限 | `git push -u origin` と PR 作成の手順は CLAUDE.md の Git / GitHub セクション（cc-safe-push・cc-safe-pr）と合わないので使わない |
@@ -85,7 +85,7 @@
 
 | スキル | 機能（入力 → 出力） | 起動 | 状態 | 書き込み・依存・制約 |
 | --- | --- | --- | --- | --- |
-| `review` | ベースブランチとの差分（未 commit・未追跡も含む）をレビューし、直す | 自動 | 有効 | 1.110.0.0 から、既定では差分の大きさやリスクによらずサブエージェントを起動せず、メインの会話で 1 回レビューし、境界のケースの監査（edge-case-audit。1.109.0.0 で adversarial から改名）も同じ会話で行う。変わったファイルのリスクは、観点の手がかり（focus hints）として出すだけ。`--deep`（別名 `--army`）・`--all-specialists`・`--<専門の名前>` を付けるか、依頼の文に "full review"・"structured review"・"P1 gate" を書いたときだけ、リスクに該当する専門のサブエージェント（テスト、セキュリティ、API の契約、マイグレーションなど）を並列に起動し、境界のケースの監査もサブエージェントで行う（50 行未満の差分では状態遷移の専門のほかは起動せず、200 行以下の文書だけの差分では専門を起動しない）。そのとき差分が 200 行を超えると、横断の監査（cross-cutting。1.109.0.0 で Red Team から改名）のサブエージェントも起動する。規則では、複雑と高リスクの差分で `--deep` を付ける。自動で直せるものは直す。commit・push はしない。レビュー bot のコメントがあると PR に返信を投稿する（sandbox では 403）。Codex のレビューは `codex_reviews=disabled` で飛ばす |
+| `review` | ベースブランチとの差分（未 commit・未追跡も含む）をレビューし、直す | 自動 | 有効 | 1.114.0.0 から、`--deep`・`--army` と専門のサブエージェントはない。メインの会話で差分の全体を 1 回レビューする。revert で戻せない害があるか、あるか分からないときと、人が名指しで頼んだときだけ、横断レビュー（cross-cutting review。差分の全体を読むサブエージェント）と、別のモデルのレビュー（second model）を追加する。「full」「deep」と頼んでも追加されない。規則では、複雑と高リスクの差分で、横断レビューを名指しで頼む。自動で直せるものは直す。commit・push はしない。レビュー bot のコメントがあると PR に返信を投稿する（sandbox では 403）。Codex のレビューは `codex_reviews=disabled` で飛ばす |
 | `gstack-upgrade` | gstack を更新する | 自動 | 有効 | `~/.claude/skills` に書くので sandbox の外で実行する |
 
 <a name="gstack-limited"></a>
@@ -221,7 +221,7 @@ Google の elephant-goldfish-model。2026-12-07 から試行中で、使うの�
 
 | スキル・コマンド | 機能 | 起動 | 状態・制約 |
 | --- | --- | --- | --- |
-| `/code-review` | 差分のバグを探す（`--fix`・`--comment` あり） | 自動 | 制限。今のブランチの差分は `/review` に一本化。今のブランチ以外の PR は、作者を問わず、チェックアウトせずに `/code-review medium <PR の URL>` で読む（`--comment`・`--fix` は付けない。下の箇条書き） |
+| `/code-review` | 差分のバグを探す（`--fix`・`--comment` あり） | 自動 | 制限。今のブランチの差分には使わない（[SKILL_ROUTING.md](rules/SKILL_ROUTING.md) の AI review のセクションの割り当てのとおり、`/review` と Codex を使う）。今のブランチ以外の PR は、作者を問わず、チェックアウトせずに `/code-review medium <PR の URL>` で読む（`--comment`・`--fix` は付けない。下の箇条書き） |
 | `/simplify` | 変更したコードの重複・簡素化を直す | 自動 | 有効 |
 | `/security-review` | ブランチの未マージの変更のセキュリティレビュー | 自動 | 有効。セキュリティの境界に触れる変更で使う |
 | `/init` | CLAUDE.md を作る | 自動 | 有効 |
@@ -306,9 +306,9 @@ Google の elephant-goldfish-model。2026-12-07 から試行中で、使うの�
 | プロジェクトの運営 | `/pm-assist` | — | チケットや 1 日のタスクの分解、開発中の変更や設計のリスク（スキルなし）。何を作るかは `/office-hours`、機能の要件は `brainstorming`、実装の計画は `writing-plans`、PR への分割は `/epic-slicing` |
 | 機能の要件・設計 | `brainstorming` → `writing-plans` | `security-plan`（セキュリティの境界に触れる plan）、`/pstack:architect`（複雑か高リスク。停止の指示を付ける）、`/epic-slicing`（1 つのリポジトリで PR が 3 つ以上になる作業。明示だけで、Claude は提案する） | `/plan-eng-review`・`/autoplan`（無効）、`spec`（インストールされていない） |
 | 変更の影響 | Claude 自身の読解 | `/pstack:blast-radius`（高リスク） | `understand-diff`（グラフが前提） |
-| 差分のレビュー（今のブランチ） | `/review` | `/pstack:interrogate`（高リスクで実行による証明が要るとき） | 同じ差分に `/code-review`、`requesting-code-review` |
+| 差分のレビュー（今のブランチ） | AI review のセクションの割り当てのとおり（通常は Codex の `review`、複雑と高リスクは横断レビュー付きの `/review` と Codex） | `/pstack:interrogate`（高リスクで実行による証明が要るとき） | 同じ差分に `/code-review`、`requesting-code-review` |
 | 今のブランチ以外の PR のレビュー | `/code-review medium <PR の URL>`（チェックアウトしない。作者を問わない） | 全体が要るときは人間が読む | gstack の `/review`（チェックアウトして書き換える）、`/security-review`・`codex review`・`interrogate`（今のブランチを見る）、`--comment`・`--fix`、ローカルへの取り込み、`ultra`（Claude のアカウントに GitHub を接続する） |
-| 独立したモデルのレビュー | `/codex-handoff`（ユーザーが通常のターミナルで `codex exec review` を実行する） | challenge（`/codex-handoff full`・`challenge`。セキュリティの境界・設計判断を含む変更） | gstack の `codex`（インストールされていない）、`interrogate`・`arena`（Claude 同士） |
+| 独立したモデルのレビュー | `/codex-handoff`（ユーザーが通常のターミナルで `codex exec review` を実行する） | challenge（`/codex-handoff full`・`challenge`。複雑な変更と、高リスクか境界に触れる変更のうち、セキュリティの境界か設計判断を含むもの） | gstack の `codex`（インストールされていない）、`interrogate`・`arena`（Claude 同士） |
 | 計画の人間レビュー | `/crit-review` | — | `/crit:crit`（sandbox で動かない） |
 | セキュリティ | `/security-review`（実装の後） | `security-plan`（plan の段階）、plan の challenge（`/codex-handoff challenge`。高リスク、実装の前） | — |
 | コードの理解 | 通常の読解・Explore | `understand-chat`（グラフがあるとき）、`/pstack:how` | `/understand-anything:understand` を自分で起動しない |
