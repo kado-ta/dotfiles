@@ -440,10 +440,14 @@ fi
 # スクリプトは main のチェックアウトのものを使う。専用クローンの中のコピーは、sandbox から書けるので実行しない。
 [tasks."claude:clone"]
 description = "Claude 専用のクローンを ~/ClaudeWork に作る（--recreate <専用クローン> [<ブランチ>] で作り直す）"
+# グローバルのタスクは既定で $HOME で動き、相対パスが別の場所を指すため、呼び出し元のディレクトリで動かす。
+dir = "{{cwd}}"
 run = '/bin/bash -p "$HOME/dotfiles/claude/scripts/claude-clone.sh"'
 ```
 
-`ci.yaml` の `hook-tests` の一覧に、`claude/scripts/test-claude-clone.py` を追加する。
+`dir` の行は、実装のときに Claude が追加した。理由は、test-report の [Task 5 の実測](test-report.md#task-5)にある。
+
+`ci.yaml` の `hook-tests` の一覧に、`claude/scripts/test-claude-clone.py` を追加する。テストが `mise/mise_config.toml` を読むので、`changes` ジョブの対象のパスにも、このファイルと `mise/.gitattributes` を追加する。
 
 - [ ] **Step 5: テストが通ることを確認し、コミットする**
 
