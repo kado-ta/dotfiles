@@ -230,6 +230,19 @@ class TokenUsageTest(unittest.TestCase):
         d = self.usage(*app)["products"]
         self.assertEqual((d["prs"], d["docs_only_prs"], d["prs_with_truncated_files"]), (1, 0, 1))
 
+    def test_values_by_size_use_the_five_ranges(self):
+        sizes = (0, 100, 101, 200, 201, 400, 401, 800, 801)
+        prs = [self.product_pr(i, f"feat/{i}", additions=size - size // 3, deletions=size // 3) for i, size in enumerate(sizes)]
+        app = self.product("app", *prs)
+        self.prs.write_text(json.dumps(prs))
+        self.write([self.req(f"{cwd}{i}", branch=f"feat/{i}", out=50000, cwd=cwd) for cwd in ("/x/dotfiles", app[0]) for i in range(9)])
+        d = self.usage(*app)
+        for repo in ("dotfiles", "products"):
+            by_size = d[repo]["by_size"]
+            self.assertEqual({k: v["prs"] for k, v in by_size.items()},
+                             {"1-100": 2, "101-200": 2, "201-400": 2, "401-800": 2, "801-": 1}, repo)
+            self.assertEqual(by_size["801-"]["usd"]["mean"], 1, repo)
+
     def test_products_key_is_absent_without_products(self):
         self.write([self.req()])
         self.assertNotIn("products", self.usage())

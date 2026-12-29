@@ -10,6 +10,7 @@
 
 usage: ~/.claude/projects の記録を読む。dotfiles とプロダクトの PR は一覧で、ほかのリポジトリは PR を作ったブランチで数える。
   products は、渡したすべてのプロダクトの合計。文書だけの PR は、docs_only_prs のほかでは数えない。
+  by_size は、追加と削除の行数の合計で分けた、PR の大きさ別の値。
   main・worktree-* などの行は、同じセッションで次に使った（なければ最後に使った）作業ブランチの分にする。
   同じブランチ名の PR が複数あれば、記録の時刻の後に最初にマージした PR の分にする。
 rework: 今のリポジトリの <ref>（既定は origin/main）の履歴で、変えた行の半分以上が直前 14 日以内の行である fix の PR を数える。
@@ -50,6 +51,8 @@ CALLS = ("permission", "question", "crit", "codex", "chat")
 WORKERS = min(7, max(1, (os.cpu_count() or 2) // 2))
 DOCS = re.compile(r"(?:^|/)(?:docs/|README\.md$|SKILL_INVENTORY\.md$|skills-snapshot\.json$)")
 PRODUCT_DOCS = re.compile(r"\.md\Z|\Adocs/")
+# 追加と削除の行数の合計（KAD-298 の D36）。0 行の PR は、いちばん小さい大きさに入れる。
+SIZES = (("1-100", 0, 100), ("101-200", 101, 200), ("201-400", 201, 400), ("401-800", 401, 800), ("801-", 801, float("inf")))
 REWORK_DAYS = 14
 
 
@@ -281,13 +284,18 @@ def usage_report(since, until, prs_path, products):
         return {"prs": len(counted), "usd": summary([c["usd"] for c in counted]), "human_calls": calls}
 
     def merged_group(merged):
-        known = [u for u in merged if u in per_unit]
-        lines = sum(merged[u]["additions"] + merged[u]["deletions"] for u in known)
-        calls = sum(per_unit[u][k] for u in known for k in CALLS)
-        per_1000 = {"lines": lines, "usd": round(sum(per_unit[u]["usd"] for u in known) / lines * 1000, 2) if lines else None,
-                    "human_calls": round(calls / lines * 1000, 2) if lines else None}
-        return {**group(known), "prs_without_records": len(merged) - len(known),
-                "prs_with_unpriced_requests": sum(per_unit[u]["unpriced"] > 0 for u in known), "per_1000_lines": per_1000}
+        size = {u: p["additions"] + p["deletions"] for u, p in merged.items() if u in per_unit}
+
+        def values(names):
+            lines = sum(size[u] for u in names)
+            calls = sum(per_unit[u][k] for u in names for k in CALLS)
+            per_1000 = {"lines": lines, "usd": round(sum(per_unit[u]["usd"] for u in names) / lines * 1000, 2) if lines else None,
+                        "human_calls": round(calls / lines * 1000, 2) if lines else None}
+            return {**group(names), "per_1000_lines": per_1000}
+
+        by_size = {name: values([u for u, n in size.items() if low <= n <= high]) for name, low, high in SIZES}
+        return {**values(list(size)), "prs_without_records": len(merged) - len(size),
+                "prs_with_unpriced_requests": sum(per_unit[u]["unpriced"] > 0 for u in size), "by_size": by_size}
 
     in_period = {(repo, p["headRefName"], p["number"]): p for repo, path in listings for p in merged_prs(path, since, until)}
     dotfiles = {u: p for u, p in in_period.items() if u[0] is True}
