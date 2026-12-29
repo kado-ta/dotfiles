@@ -1,6 +1,6 @@
 # 落とし穴リスト
 
-[SKILL.md](SKILL.md) の手順 3 で、plan に当てはまる行を探す。各行は「plan で確認すること（根拠）」。根拠は dotfiles の作業記録（`docs/work/<ディレクトリ>/` の `test-report.md`・`plan.md`・`design.md`）と ADR（`docs/decisions/`）、dotfiles の `.claude/rules/CLAUDE_CONFIG.md` で、実装後のレビューで同じ種類の指摘が出た作業を指す。行を追加する方法とまとめる方法は [SKILL.md の指摘の蓄積](SKILL.md#accumulation) にある。セクション「前提の実測で確認すること」には、設計が頼る挙動と食い違った例を追加していく。
+[SKILL.md](SKILL.md) の手順 3 で、plan に当てはまる行を探す。各行は「**見出し文** plan で確認すること（根拠）」。根拠は dotfiles の作業記録（`docs/work/<ディレクトリ>/` の `test-report.md`・`plan.md`・`design.md`）と ADR（`docs/decisions/`）、dotfiles の `.claude/rules/CLAUDE_CONFIG.md` で、実装後のレビューで同じ種類の指摘が出た作業を指す。行を追加する方法とまとめる方法は [SKILL.md の指摘の蓄積](SKILL.md#accumulation) にある。セクション「前提の実測で確認すること」には、設計が頼る挙動と食い違った例を追加していく。
 
 <a name="general"></a>
 
