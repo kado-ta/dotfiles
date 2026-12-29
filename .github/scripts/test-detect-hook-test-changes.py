@@ -34,6 +34,8 @@ HOOK_TEST_INPUTS = (
     "claude/skills/codex-handoff/.gitattributes",
     "claude/skills/.gitattributes",
     "config/linear/linear-archive.sh",
+    "mise/mise_config.toml",
+    "mise/.gitattributes",
     ".github/workflows/ci.yaml",
     ".github/scripts/run-tests.sh",
     ".github/scripts/test-run-tests.py",

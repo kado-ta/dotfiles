@@ -192,6 +192,7 @@ jobs:
             ':(exclude)claude/scripts/test-salesforce-dev-docs.py' ':(exclude)claude/scripts/test-skill-usage.py' \
             ':(exclude)claude/scripts/test-skills-check.py' ':(exclude)claude/scripts/test-trust-audit.py' \
             claude/skills/.gitattributes \
+            mise/mise_config.toml mise/.gitattributes \
             .github/workflows/ci.yaml .github/scripts/run-tests.sh .github/scripts/test-run-tests.py \
             .gitattributes claude/.gitattributes .claude/.gitattributes .github/.gitattributes .github/scripts/.gitattributes config/.gitattributes || rc=$?
           case "$rc" in
