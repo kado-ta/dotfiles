@@ -7,7 +7,7 @@
 
 sandbox の外で動くので、sandbox から書ける場所（.github/scripts/ など）のファイルを実行も import もしない。
 ghostty・herdr・git は PATH から探さず、決まった場所のものだけを使う。herdr に渡す写しは、sandbox から書けないユーザー
-専用の一時ディレクトリに置く。リンク用のスクリプトは、sandbox から書けないディレクトリ（プロジェクト設定の
+専用の一時ディレクトリに置く。リンク用のスクリプトは、sandbox から書けないディレクトリ（claude/settings.json の
 denyWrite）の通常のファイルだけを読む。リポジトリの git も実行しない（git は .git/config の core.fsmonitor などで
 コードを動かすため）。git は、自分でユーザー専用の一時ディレクトリに作ったリポジトリでだけ実行する。インストールした
 ブランチの検査（KAD-253）を、実際の git で 1 回動かすためで、インストールしたファイルの中身・所有者・権限の確認が
@@ -50,11 +50,11 @@ TOOL_TIMEOUT = 60
 # .git/HEAD のブランチの参照（git が書く形）。
 BRANCH_HEAD = re.compile(r"ref: refs/heads/([\w./-]+)\n?", re.ASCII)
 
-# リンク用のスクリプトは、プロジェクト設定の sandbox.filesystem.denyWrite にある最上位のディレクトリ（./claude など）
-# のものだけを読む。sandbox から書けるディレクトリ（docs/、tmp/ など）のスクリプトを読むと、そこに書かれた任意の
-# パスを sandbox の外で調べて出力することになるため。
-PROJECT_SETTINGS = ".claude/settings.json"
-TOP_DIR_ENTRY = re.compile(r"\./([^/]+)/?")
+# リンク用のスクリプトは、ユーザー設定の sandbox.filesystem.denyWrite にある ~/dotfiles の直下のディレクトリ
+# （~/dotfiles/claude など）のものだけを読む。sandbox から書けるディレクトリ（docs/、tmp/ など）のスクリプトを読むと、
+# そこに書かれた任意のパスを sandbox の外で調べて出力することになるため。
+USER_SETTINGS = "claude/settings.json"
+TOP_DIR_ENTRY = re.compile(r"~/dotfiles/([^/]+)/?")
 
 # リンク用のスクリプト（denyWrite のディレクトリの *.sh）から、期待するリンクを読む。.github/scripts/check-repo.py の
 # link-sources の解析の一部を写す（sandbox から書ける場所のファイルを import しないため）。読めない形は UNKNOWN にする。
@@ -602,14 +602,14 @@ def script_links(root: Path, home: Path, rel: str) -> Tuple[List[Tuple[str, Path
 
 
 def link_script_dirs(root: Path) -> Set[str]:
-    """リンク用のスクリプトを読む最上位のディレクトリ（プロジェクト設定の denyWrite の ./<名前>）。読めなければ ValueError。"""
+    """リンク用のスクリプトを読む最上位のディレクトリ（ユーザー設定の denyWrite の ~/dotfiles/<名前>）。読めなければ ValueError。"""
     try:
-        settings = json.loads((root / PROJECT_SETTINGS).read_text(encoding="utf-8"))
+        settings = json.loads((root / USER_SETTINGS).read_text(encoding="utf-8"))
         deny_write = settings["sandbox"]["filesystem"]["denyWrite"]
     except (OSError, ValueError, KeyError, TypeError) as e:
-        raise ValueError(f"cannot read sandbox.filesystem.denyWrite in {PROJECT_SETTINGS} ({type(e).__name__})") from None
+        raise ValueError(f"cannot read sandbox.filesystem.denyWrite in {USER_SETTINGS} ({type(e).__name__})") from None
     if not isinstance(deny_write, list):
-        raise ValueError(f"sandbox.filesystem.denyWrite in {PROJECT_SETTINGS} is not a list")
+        raise ValueError(f"sandbox.filesystem.denyWrite in {USER_SETTINGS} is not a list")
     return {m.group(1) for m in (TOP_DIR_ENTRY.fullmatch(e) for e in deny_write if isinstance(e, str)) if m}
 
 
@@ -638,7 +638,7 @@ def expected_links(root: Path, home: Path) -> Tuple[List[Tuple[str, Path]], List
             continue
         if scripts and top not in allowed:
             unknowns.append(Result("UNKNOWN", f"link scripts in {top}/",
-                                   f"not read, because {top}/ is not in the denyWrite of {PROJECT_SETTINGS}"))
+                                   f"not read, because {top}/ is not in the denyWrite of {USER_SETTINGS}"))
             continue
         for name, mode in scripts:
             # リンクの指す先は、sandbox から書ける場所かもしれないので読まない。

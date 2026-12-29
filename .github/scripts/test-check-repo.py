@@ -60,10 +60,27 @@ MISE_CONFIG = [
     "**/.tool-versions",
 ]
 MISE_ASK = [f"Edit({p})" for p in MISE_CONFIG] + [f"Edit(//{p})" for p in MISE_CONFIG]
-MISE_DENY_WRITE = ["~/.config/mise", "~/dotfiles/mise", "~/.local/state/mise"]
+MISE_DENY_WRITE = ["~/.config/mise", "~/.local/state/mise"]
 MISE_EDIT_DENY = ["Edit(~/.local/state/mise/**)"]
 MISE_EDIT_ASK = ["Edit(~/dotfiles/mise/**)"]
-CLAUDE_DIR_DENY_WRITE = "~/dotfiles/claude"
+DOTFILES_DENY_WRITE = [
+    "~/dotfiles/claude",
+    "~/dotfiles/zsh",
+    "~/dotfiles/config",
+    "~/dotfiles/mise",
+    "~/dotfiles/mise.toml",
+    "~/dotfiles/ghostty",
+    "~/dotfiles/vscode",
+    "~/dotfiles/bin",
+    "~/dotfiles/codex",
+    "~/dotfiles/biome",
+    "~/dotfiles/obsidian",
+    "~/dotfiles/aws",
+    "~/dotfiles/init.command",
+    "~/dotfiles/setup.command",
+    "~/dotfiles/CLAUDE.md",
+    "~/dotfiles/.claude/rules",
+]
 CLAUDE_DIR_EDIT_ASK = "Edit(~/dotfiles/claude/**)"
 NPM_CACHE = "~/.npm"
 NPM_CACHE_EDIT_DENY = "Edit(~/.npm/**)"
@@ -174,7 +191,9 @@ PROJECT_ASK = [
     "Edit(/CLAUDE.md)",
     "Edit(/.claude/rules/**)",
 ]
-PROJECT_DENY_WRITE = [
+PROJECT_DENY_WRITE = ["./.claude/worktrees"]
+# プロジェクト設定に置くと、専用クローンの git が途中で失敗する相対パス。
+PROJECT_FORBIDDEN_DENY_WRITE = [
     "./claude",
     "./zsh",
     "./config",
@@ -191,7 +210,6 @@ PROJECT_DENY_WRITE = [
     "./setup.command",
     "./CLAUDE.md",
     "./.claude/rules",
-    "./.claude/worktrees",
 ]
 PROJECT_DENY = ["Edit(/.claude/worktrees/**)"]
 MWG_SKILL = "claude/skills/modern-web-guidance/SKILL.md"
@@ -329,8 +347,10 @@ def settings():
                 "allowWrite": ["~/.gstack/projects"],
                 "denyRead": CRIT_DENY_READ + LIMA_DENY_READ + PLAYWRIGHT_DENY_READ + OBSIDIAN_DENY_READ
                             + APP_DATA_DENY_READ,
-                "denyWrite": list(MISE_DENY_WRITE) + PLAYWRIGHT_DENY_WRITE + OBSIDIAN_DENY_WRITE + CODEX_DIR_DENY_WRITE
-                             + [CODEX_HANDOFF_MARKERS] + CRIT_DENY_WRITE + [NPM_CACHE, CLAUDE_DIR_DENY_WRITE],
+                # ~/dotfiles/codex は 2 つの一覧にあるので、重複を除く（1 つ削除するテストで、項目が残らないように）。
+                "denyWrite": list(dict.fromkeys(
+                    MISE_DENY_WRITE + PLAYWRIGHT_DENY_WRITE + OBSIDIAN_DENY_WRITE + CODEX_DIR_DENY_WRITE
+                    + [CODEX_HANDOFF_MARKERS] + CRIT_DENY_WRITE + [NPM_CACHE] + DOTFILES_DENY_WRITE)),
             },
             "credentials": {"preset": "standard"},
         },
@@ -1527,18 +1547,26 @@ class CheckRepoTests(unittest.TestCase):
         self.write_settings(data)
         self.assert_fails("FAIL edit-permissions", "permissions.deny lacks Edit(~/.npm/**)")
 
-    def test_missing_claude_dir_deny_write_fails(self):
-        data = settings()
-        data["sandbox"]["filesystem"]["denyWrite"].remove(CLAUDE_DIR_DENY_WRITE)
-        self.write_settings(data)
-        self.assert_fails("FAIL edit-permissions", "sandbox.filesystem.denyWrite lacks ~/dotfiles/claude")
+    def test_dotfiles_deny_write_missing_fails(self):
+        for path in DOTFILES_DENY_WRITE:
+            with self.subTest(path=path):
+                data = settings()
+                data["sandbox"]["filesystem"]["denyWrite"].remove(path)
+                self.write_settings(data)
+                code, out = self.check()
+                self.assertEqual(code, 1, out)
+                self.assertIn("FAIL edit-permissions", out)
+                # edit-permissions の失敗の行は 1 つだけ（2 つの定数で同じ項目を確認しない）。
+                section = re.split(r"(?m)^(?=PASS |FAIL )", out.split("FAIL edit-permissions\n", 1)[1])[0]
+                self.assertEqual(section.splitlines(),
+                                 [f"  claude/settings.json: sandbox.filesystem.denyWrite lacks {path}"])
 
     def test_replaced_claude_dir_deny_write_fails(self):
         for path in ("~/dotfiles/claude/skills", "~/dotfiles", "~/dotfiles/claude/", "dotfiles/claude"):
             with self.subTest(path=path):
                 data = settings()
                 deny_write = data["sandbox"]["filesystem"]["denyWrite"]
-                deny_write[deny_write.index(CLAUDE_DIR_DENY_WRITE)] = path
+                deny_write[deny_write.index("~/dotfiles/claude")] = path
                 self.write_settings(data)
                 self.assert_fails("FAIL edit-permissions", "sandbox.filesystem.denyWrite lacks ~/dotfiles/claude")
 
@@ -4247,11 +4275,15 @@ class CheckRepoTests(unittest.TestCase):
         self.write_project_settings(data)
         self.assert_fails("FAIL project-permissions", "hooks")
 
-    def test_project_removed_deny_write_fails(self):
-        data = project_settings()
-        data["sandbox"]["filesystem"]["denyWrite"].remove("./claude")
-        self.write_project_settings(data)
-        self.assert_fails("FAIL project-permissions", "./claude")
+    def test_project_deny_write_relative_fails(self):
+        # 専用クローンの git が途中で失敗するので、相対パスの項目はプロジェクト設定に戻させない。
+        for entry in PROJECT_FORBIDDEN_DENY_WRITE:
+            for path in (entry, entry + "/"):
+                with self.subTest(path=path):
+                    data = project_settings()
+                    data["sandbox"]["filesystem"]["denyWrite"].append(path)
+                    self.write_project_settings(data)
+                    self.assert_fails("FAIL project-permissions", f"denyWrite must not list {path}\n")
 
     def test_project_removed_ask_fails(self):
         data = project_settings()

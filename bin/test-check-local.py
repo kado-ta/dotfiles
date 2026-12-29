@@ -27,8 +27,9 @@ _spec.loader.exec_module(cl)
 # テストでは偽の一時ディレクトリに差し替えるので、本物は先に控える。
 REAL_PRIVATE_TEMP_DIR = cl.private_temp_dir
 
-# 偽のリポジトリのプロジェクト設定。リンク用のスクリプトは、ここにあるディレクトリのものだけを読む。
-DENY_WRITE = ["./aws", "./bin", "./claude", "./config", "./ghostty", "./mise.toml", "./.claude/rules"]
+# 偽のリポジトリのユーザー設定（claude/settings.json）。リンク用のスクリプトは、ここにあるディレクトリのものだけを読む。
+DENY_WRITE = [f"~/dotfiles/{name}" for name in ("aws", "bin", "claude", "config", "ghostty", "mise.toml",
+                                                ".claude/rules")]
 ESC = chr(0x1b)
 # リンク用のスクリプトのラッパー（aws/link.sh・claude/setup.sh と同じ形。8 行）。
 KNOWN_LINK = ('link() {\n'
@@ -62,7 +63,7 @@ class CheckLocalTest(unittest.TestCase):
         patcher = mock.patch.object(cl, "private_temp_dir", return_value=self.private)
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.write(".claude/settings.json",
+        self.write("claude/settings.json",
                    json.dumps({"sandbox": {"filesystem": {"denyWrite": DENY_WRITE}}}))
         self.write(".git/HEAD", "ref: refs/heads/main\n")
 
@@ -551,13 +552,20 @@ class CheckLocalTest(unittest.TestCase):
         (self.home / "probe").symlink_to(self.root / "zz/a")
         results = cl.check_links(self.root, self.home)
         self.assertEqual([(r.status, r.label) for r in results], [("UNKNOWN", "link scripts in zz/")])
-        self.assertIn("denyWrite", results[0].detail)
+        self.assertIn("claude/settings.json", results[0].detail)
+        # プロジェクト設定の項目と、~/dotfiles の直下でない項目は、読むディレクトリに数えない。
+        self.write(".claude/settings.json", json.dumps({"sandbox": {"filesystem": {"denyWrite": ["./zz"]}}}))
+        self.write("claude/settings.json", json.dumps({"sandbox": {"filesystem": {"denyWrite": DENY_WRITE + [
+            "./zz", "~/dotfiles/zz/x.sh", "~/zz", "~/dotfiles"]}}}))
+        pairs, unknowns = cl.expected_links(self.root, self.home)
+        self.assertEqual(pairs, [])
+        self.assertEqual([(r.status, r.label) for r in unknowns], [("UNKNOWN", "link scripts in zz/")])
 
-    def test_expected_links_without_the_project_settings_are_unknown(self):
+    def test_expected_links_without_the_user_settings_are_unknown(self):
         self.script("ghostty/link.sh", 'ln -snfv "$SCRIPT_DIR/a" "$HOME/a"\n')
         for text in (None, "{", '{"sandbox": {}}'):
             with self.subTest(text=text):
-                settings = self.root / ".claude/settings.json"
+                settings = self.root / "claude/settings.json"
                 if text is None:
                     settings.unlink()
                 else:
