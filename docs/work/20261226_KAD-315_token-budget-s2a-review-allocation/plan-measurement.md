@@ -94,7 +94,7 @@ design.md は、この計画の前に、対象のリポジトリの PR のタイ
     - `docs_only_prs`: 期間の中でマージした、文書だけの PR の数。記録の有無は問わない。ほかの項目では、文書だけの PR を数えない。
     - `prs_with_truncated_files`: 期間の中でマージした PR のうち、`files` の件数が `changedFiles` より少ないものの数。
 
-- [ ] **Step 1: 失敗するテストを書く**
+- [x] **Step 1: 失敗するテストを書く**
 
   一時ディレクトリの下に `app` と `app-web` を作り、`Path.resolve()` したパスを `cwd` に使う。プロダクトの PR の一覧には、`changedFiles` と `files` を追加する。`files` の形は `[{"path": "src/a.ts"}]` である。`out=50000` の Opus 5.5 のリクエスト 1 件が、1 ドルになる。
 
@@ -110,13 +110,13 @@ design.md は、この計画の前に、対象のリポジトリの PR のタイ
   | `test_products_key_is_absent_without_products` | プロダクトの指定なし | `products` がない |
   | `test_bad_arguments` に追加 | `<checkout>` だけで、一覧の引数がない。存在しない `<checkout>` | 終了コード 2、標準出力は空 |
 
-- [ ] **Step 2: 失敗を確認する**
+- [x] **Step 2: 失敗を確認する**
 
   実行（Run）: `/usr/bin/python3 -B claude/scripts/test-token-usage.py`
 
   期待する結果（Expected）: `products` の値を確認するテストが失敗し、前からあるテストは成功する。
 
-- [ ] **Step 3: 実装する**
+- [x] **Step 3: 実装する**
 
   - 親のプロセスは、`<checkout>` を `os.path.realpath` で解決し、子のプロセスに `worker <since> <until> <root>...` で渡す。
   - `scan` は、行の 6 番目の要素（今の「dotfiles か」）に `repo_of` の値を入れる。要素の数と順序は変えない。プロダクトを指定しなければ、行は今と同じになる。
@@ -129,7 +129,7 @@ design.md は、この計画の前に、対象のリポジトリの PR のタイ
   gh pr list -R <owner/name> --state merged --limit 1000 --json number,title,headRefName,mergedAt,additions,deletions,changedFiles,files,mergeCommit
   ```
 
-- [ ] **Step 4: 成功を確認して、コミットする**
+- [x] **Step 4: 成功を確認して、コミットする**
 
   実行（Run）: Step 2 と同じ。期待する結果（Expected）: すべて成功する。
 

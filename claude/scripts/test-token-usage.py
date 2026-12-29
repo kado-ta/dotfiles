@@ -57,8 +57,23 @@ class TokenUsageTest(unittest.TestCase):
         return subprocess.run([sys.executable, "-I", "-B", str(SCRIPT), *args], env=env, cwd=cwd,
                               capture_output=True, text=True, check=False)
 
-    def usage(self, since="2026-12-01", until="2026-12-10"):
-        r = self.run_script("usage", since, until, str(self.prs))
+    def checkout(self, name):
+        path = self.home / name
+        path.mkdir(exist_ok=True)
+        return str(path.resolve())
+
+    def product_pr(self, number, branch="feat/a", files=("src/a.ts",), **extra):
+        return {"number": number, "title": "feat: x", "headRefName": branch, "mergedAt": "2026-12-06T00:00:00Z", "additions": 300,
+                "deletions": 200, "changedFiles": len(files), "files": [{"path": p} for p in files], **extra}
+
+    def product(self, name, *prs):
+        """プロダクトのチェックアウトと PR の一覧を作り、引数の組を返す。"""
+        listing = self.home / f"{name}.json"
+        listing.write_text(json.dumps(prs))
+        return [self.checkout(name), str(listing)]
+
+    def usage(self, *products, since="2026-12-01", until="2026-12-10"):
+        r = self.run_script("usage", since, until, str(self.prs), *products)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertNotIn(SECRET, r.stdout + r.stderr)
         return json.loads(r.stdout)
@@ -171,6 +186,54 @@ class TokenUsageTest(unittest.TestCase):
         self.assertEqual(json.loads(r.stdout)["other"]["prs"], 1)
         self.assertNotIn("secret-", r.stdout + r.stderr)
 
+    def test_product_prs_are_pooled_across_repositories(self):
+        app = self.product("app", self.product_pr(1))
+        web = self.product("app-web", self.product_pr(1))
+        self.write([self.req("a", out=50000, cwd=app[0]), self.req("b", out=150000, cwd=web[0])])
+        d = self.usage(*app, *web)["products"]
+        self.assertEqual((d["repositories"], d["prs"], d["usd"]), (2, 2, {"mean": 2, "median": 2}))
+        self.assertEqual(d["per_1000_lines"], {"lines": 1000, "usd": 4, "human_calls": 0})
+
+    def test_same_branch_name_in_dotfiles_and_product_is_separate(self):
+        app = self.product("app", self.product_pr(1))
+        self.write([self.req("a", out=50000), self.req("b", out=150000, cwd=app[0])])
+        d = self.usage(*app)
+        self.assertEqual((d["dotfiles"]["usd"]["mean"], d["products"]["usd"]["mean"]), (1, 3))
+
+    def test_worktree_is_counted_but_sibling_prefix_is_not(self):
+        app = self.product("app", self.product_pr(1))
+        self.write([self.req("a", out=50000, cwd=app[0] + "/.claude/worktrees/x"),
+                    self.req("b", out=150000, cwd=self.checkout("app-web"))])
+        self.assertEqual(self.usage(*app)["products"]["usd"]["mean"], 1)
+
+    def test_symlinked_checkout_is_resolved(self):
+        app = self.product("app", self.product_pr(1))
+        (self.home / "link").symlink_to(app[0])
+        self.write([self.req("a", out=50000, cwd=app[0])])
+        self.assertEqual(self.usage(str(self.home / "link"), app[1])["products"]["prs"], 1)
+
+    def test_docs_only_product_prs_are_excluded(self):
+        app = self.product("app", self.product_pr(1, "feat/a", ["README.md", "docs/a.png"]),
+                           self.product_pr(2, "feat/b", ["docs/a.md", "src/a.ts"]), self.product_pr(3, "feat/c", ["app/docs/page.tsx"]))
+        self.write([self.req(b, branch=b, out=50000, cwd=app[0]) for b in ("feat/a", "feat/b", "feat/c")])
+        d = self.usage(*app)["products"]
+        self.assertEqual((d["prs"], d["docs_only_prs"]), (2, 1))
+
+    def test_docs_only_records_do_not_move_to_another_pr(self):
+        app = self.product("app", self.product_pr(1, files=["a.md"], mergedAt="2026-12-04T00:00:00Z"), self.product_pr(2))
+        self.write([self.req("a", out=50000, cwd=app[0], ts="2026-12-03T00:00:00.000Z"), self.req("b", out=150000, cwd=app[0])])
+        self.assertEqual(self.usage(*app)["products"]["usd"]["mean"], 3)
+
+    def test_truncated_file_list_is_not_docs_only(self):
+        app = self.product("app", self.product_pr(1, files=["a.md"], changedFiles=101))
+        self.write([self.req("a", out=50000, cwd=app[0])])
+        d = self.usage(*app)["products"]
+        self.assertEqual((d["prs"], d["docs_only_prs"], d["prs_with_truncated_files"]), (1, 0, 1))
+
+    def test_products_key_is_absent_without_products(self):
+        self.write([self.req()])
+        self.assertNotIn("products", self.usage())
+
     def test_session_start_context(self):
         self.write([self.req("a", read=100000, w1=7000), self.req("b", read=300000)])
         self.assertEqual(self.usage()["session_start_tokens"], {"n": 1, "median": 107000})
@@ -204,7 +267,10 @@ class TokenUsageTest(unittest.TestCase):
         self.assertEqual([row[1] for row in rows if row[0] == "request"], ["b"], r.stderr)
 
     def test_bad_arguments(self):
-        for args in ((), ("usage", "2026-12-1", "2026-12-10", "x"), ("usage", "2026-12-10", "2026-12-01", "x"), ("other",)):
+        self.write([self.req()])
+        app, period = self.product("app", self.product_pr(1)), ("2026-12-01", "2026-12-10")
+        for args in ((), ("usage", "2026-12-1", "2026-12-10", "x"), ("usage", "2026-12-10", "2026-12-01", "x"), ("other",),
+                     ("usage", *period, str(self.prs), app[0]), ("usage", *period, str(self.prs), app[0] + "-missing", app[1])):
             r = self.run_script(*args)
             self.assertEqual((r.returncode, r.stdout), (2, ""), args)
 
