@@ -165,7 +165,7 @@ Linear と Notion は claude.ai のコネクタ（Claude Code ではツール名
 - `permissions.deny` の `Bash(mise *linear:archive*)` は、Claude が誤ってアーカイブのタスクを実行しないための予防策で、防御の境界ではない（公式ドキュメントも、Bash のルールを境界とはしていない）。2 つのスクリプトも、環境変数 `CLAUDECODE` が空でなければ終了する。どちらも、誤って起動したときに終了させる印である。
 - スクリプトのパスの一部（`*linear-archive*` など）では deny を適用しない。適用すると、Claude がスクリプトを直すときの `git add` や `shellcheck` まで拒否されるため。
 - タスクには `description` と `run` だけを置き、`run` は `/bin/bash -p "$HOME/.config/linear/linear-archive-run.sh"` と完全一致にする。`env` などを追加すると、起動用のスクリプトに渡る環境が変わる。タスクがあれば、`check-repo.py` は、2 つのスクリプトが index に 100755 で入っていることも確認する。
-- main のチェックアウト（`~/dotfiles`）で `config/linear/` を作る・変える・削除する git の操作（pull・ブランチの切り替え・マージ）は、sandbox の中では途中で失敗する。今の `./config` と同じく、人間が通常のターミナルで行う。
+- main のチェックアウト（`~/dotfiles`）で `config/linear/` を作る・変える・削除する git の操作（pull・ブランチの切り替え・マージ）は、sandbox の中では途中で失敗する。ユーザー設定の denyWrite の `~/dotfiles/config` も、`config/` の全体を同じようにブロックする。人間が通常のターミナルで行う。
 
 この防御の外に残る経路は、Linear の KAD-219 に記録している。経緯は [docs/work/20261215_KAD-219_linear-archive/plan.md](../../docs/work/20261215_KAD-219_linear-archive/plan.md#d7) を参照する。
 
@@ -200,10 +200,11 @@ Edit・Write ツールは sandbox の外で動くので、`permissions` のル�
   - `check-repo.py` の `edit-permissions` は、この 2 つがあることに加えて、`allowWrite` の各項目が、許可した一覧（今は `~/.gstack/projects`）にも `additionalDirectories` にもあること（完全一致）を確認する。重なりを文字列で判定すると、絶対パス・`..`・大文字と小文字・glob の書き方で漏れるため。`permissions.allow` の Edit のルールも sandbox の書き込み範囲に入る（2026-12-07、2.1.337 のセッションの sandbox の設定で確認した）ので、Edit 系のツール名の allow ルールも、`EDIT_ALLOW` の一覧との完全一致で照合する。Claude Code がツール名の大文字と小文字を区別するかは確認していないので、Edit 系かどうかは区別せずに判定する。
   - 一つの設定で denyWrite を効かなくするものも確認する。`sandbox.enabled` が `true`、`sandbox.filesystem.disabled` が `false` 以外になっていないこと（ネットワークの隔離だけを残す）、`sandbox.allowUnsandboxedCommands` が `false`（既定は true で、allow ルールにマッチするコマンドは、確認なしで sandbox の外でもう一度動く）、`sandbox.failIfUnavailable` が `true`（既定は false で、sandbox を起動できないとき、コマンドが sandbox なしで動く）、`sandbox.allowAppleEvents` が `false` 以外になっていないこと（有効にすると、sandbox の中のコマンドが、確認なしに sandbox の外でアプリを起動できる。公式ドキュメントの settings-reference。[1Password の CLI（op）](#op-cli) の守りも外れる）。後続の Issue は Linear の KAD-162・KAD-163。
   - 経緯は [docs/work/20261207_KAD-7_npm-cache-deny-write/design.md](../../docs/work/20261207_KAD-7_npm-cache-deny-write/design.md) を参照する。
-- `sandbox.filesystem.denyWrite` の `~/dotfiles/claude` と `permissions.ask` の `Edit(~/dotfiles/claude/**)` で、`~/.claude` の下のリンクの実体（設定・指示・スキル・スクリプト）を保護する。sandbox は書き込みを実体のパスで判定するので、リンクの側ではなく実体の場所を書く。プロジェクト設定の `./claude` は、起動したチェックアウトの `claude/` だけを指すので、どこで起動したセッションにも効くよう、ユーザー設定に置く。スキルだけでなく `claude/` の全体にするのは、Edit の ask と範囲をそろえ、後から追加したものも保護するため。
+- `sandbox.filesystem.denyWrite` の `~/dotfiles/claude` と `permissions.ask` の `Edit(~/dotfiles/claude/**)` で、`~/.claude` の下のリンクの実体（設定・指示・スキル・スクリプト）を保護する。sandbox は書き込みを実体のパスで判定するので、リンクの側ではなく実体の場所を書く。どこで起動したセッションにも効くよう、ユーザー設定に置く。スキルだけでなく `claude/` の全体にするのは、Edit の ask と範囲をそろえ、後から追加したものも保護するため。
   - denyWrite は Bash と Monitor のコマンドだけをブロックし、Edit・Write ツールはブロックしないので、ask も残す。deny にすると、人間が承認しても Claude が編集できなくなる。
-  - main のチェックアウトの `claude/` を書き換える git の操作（pull・ブランチの切り替えなど）と、`claude/` に書くスクリプトは、どこで起動したセッションでも、sandbox の中では失敗する。`git switch` などは、終了コードが 0 でも `claude/` の下だけが古いまま残ることがある。`unable to unlink` が出たら `git status` を確認し、その状態でコミットしない。人間が通常のターミナルで行う。worktree の `claude/` には、この項目はマッチしない（プロジェクト設定の `./claude` が保護する）。
+  - main のチェックアウトの `claude/` を書き換える git の操作（pull・ブランチの切り替えなど）と、`claude/` に書くスクリプトは、どこで起動したセッションでも、sandbox の中では失敗する。`git switch` などは、終了コードが 0 でも `claude/` の下だけが古いまま残ることがある。`unable to unlink` が出たら `git status` を確認し、その状態でコミットしない。人間が通常のターミナルで行う。worktree と専用クローンの `claude/` には、この項目はマッチしない。Bash で書け、Edit・Write ツールは `.claude/settings.json` の `Edit(/claude/**)` の ask で承認を求める。
   - `check-repo.py` の `edit-permissions` が、この 2 つがあること（完全一致）と、同じ Edit のルールが deny にないことを確認する。経緯は [docs/work/20261230_KAD-322_skills-deny-write/design.md](../../docs/work/20261230_KAD-322_skills-deny-write/design.md) を参照する。
+- `sandbox.filesystem.denyWrite` には、`~/dotfiles/claude` と `~/dotfiles/mise` を含めて、`~/dotfiles/` で始まる 16 項目（`check-repo.py` の `DOTFILES_DENY_WRITE`）を置いている。`~` にリンクされるファイルの実体・セットアップのスクリプト・`~/dotfiles` で起動したセッションが読む指示を、Bash に書かせないため。前は `.claude/settings.json` に `./claude` のような相対パスで置いていた。相対パスは、起動したチェックアウトを指すので、worktree と専用クローン（[claude/README.md](../../claude/README.md#claude-clones)）でもマッチし、sandbox の中の git がブランチの切り替えやマージの途中で失敗する。main のチェックアウトだけにマッチするよう、ユーザー設定に、チェックアウトの場所を含むパスで置く。`edit-permissions` が 16 項目があることを確認し、`project-permissions` が、`.claude/settings.json` に相対パスの形で戻すことを拒否する。経緯は [docs/work/20261230_KAD-10_claude-clones/design.md](../../docs/work/20261230_KAD-10_claude-clones/design.md) を参照する。
 - mise の Edit の ask は、接頭辞のない形と `//**/` の形を併記している。`.git` は、接頭辞のない hooks の deny に加えて、`//**/` の形の hooks と config の ask を置いている。接頭辞のない形も、`/add-dir` で追加したディレクトリにマッチする（2026-11-16 に実測。`.git/hooks` と `.git/config` は、ask の `//**/` の形より先に、接頭辞のない deny で拒否された）。`//**/` の形は、文書が接頭辞のない形の起点をカレントディレクトリとしているので、`/cd` などで起点が変わったときの備えとして残している。
 - Edit の deny ルールは、sandbox の denyWrite にもなる（ask はならない）。`.git` の `//**/` の形を deny にすると、sandbox の中のどこでも `git init`・`git clone` が hooks のサンプルをコピーできずに失敗する見込みなので、ask にしている（deny にすると `check-repo.py` が失敗する）。接頭辞のない hooks の deny も、起動したディレクトリの中では同じ働きをする。入れ子のリポジトリの `git init`・`git clone` と、`hooks` という名前の階層を含む refs（`fix/hooks/x` のようなブランチ）への書き込みは、sandbox の中で失敗しうる。
 - `permissions.additionalDirectories` に `~/.gstack/projects` を追加している。gstack の `/office-hours`（明示だけ）は、Write ツールでそこに書く。`/review` は Bash から gstack のスクリプトで書く。sandbox の allowWrite にも入っていて、Bash はもともと書けるので、書ける範囲は広がらない。`additionalDirectories` は sandbox の書き込み範囲にもなるので、`check-repo.py` は allowWrite にも同じパスがあることを確認する。設定ファイルの `additionalDirectories` は、そのディレクトリの `.claude` の設定を読み込まない。ほかのディレクトリを追加すると、そこでは `blockWritesOutsideWorkingDirectories` が効かなくなるので、`check-repo.py` が失敗する。
@@ -283,7 +284,7 @@ sandbox の中では、どこにも `.obsidian` という名前のフォルダ�
 
 この設定でブロックされない経路は、Linear の KAD-19 に記録している。
 
-dotfiles で起動したセッションでは、`~/dotfiles/obsidian/`（Vault の設定ファイルの実体）に Bash から書けず、Edit ツールは承認を求める。プロジェクト設定の `./obsidian` の denyWrite と `Edit(/obsidian/**)` の ask による（`project-permissions`）。
+`~/dotfiles/obsidian/`（Vault の設定ファイルの実体）には、どこで起動したセッションでも Bash から書けない。ユーザー設定の `~/dotfiles/obsidian` の denyWrite による（`edit-permissions`）。dotfiles で起動したセッションでは、Edit ツールは承認を求める。プロジェクト設定の `Edit(/obsidian/**)` の ask による（`project-permissions`）。
 
 経緯は [docs/work/20261126_KAD-19_obsidian-vault-sandbox/plan.md](../../docs/work/20261126_KAD-19_obsidian-vault-sandbox/plan.md) を参照する。
 
@@ -314,7 +315,7 @@ Codex は sandbox の外でユーザーの権限で動き、trusted なリポジ
 
 - `sandbox.filesystem.denyWrite` の `/**/.codex` と、`permissions.deny` の `Edit(//**/.codex/**)`: 場所を問わず、`.codex` という名前で書かせない。大文字と小文字を変えた名前（`.CODEX` など）、`.codex` という名前の symlink、`mv` での名前の変更も拒否される（2026-12-07、Claude Code 2.1.337 で実測。Monitor とサブエージェントの Bash でも同じ）。Edit・Write 以外でファイルを書く組み込みのツール（NotebookEdit、`out_dir` に保存する Artifact の `read` と ArtifactData の読み取り）も、この Edit の deny で拒否される（2026-12-18、Claude Code 2.1.351 で実測。KAD-248）。Edit を ask ではなく deny にするのは、Claude に `.codex` を編集させる場面が少なく、許可の画面で設定や rules の中身を確認し切るのは難しいため（`.obsidian` と同じ）。
 - `allowWrite` に `.codex` を含むパスを置かない。同じ場所にマッチするときは denyWrite が勝つ（同じ日に実測）が、二重の防御として検査がブロックする。
-- `sandbox.filesystem.denyWrite` の `~/dotfiles/codex` と、`permissions.ask` の `Edit(~/dotfiles/codex/**)`: `~/.codex/AGENTS.md`（Codex のすべての実行が読む全体の指示）は、`codex/setup.sh` が `~/dotfiles/codex/AGENTS.md` へのリンクにする。sandbox は書き込みをリンクの先で判定するので、`.codex` の名前の規則では保護できない。dotfiles で起動したセッションからは、もとから書けない（プロジェクト設定の `./codex` の denyWrite と `Edit(/codex/**)` の ask）が、`~` で起動したセッションのために置く（mise の土台と同じ）。Claude が dotfiles の `codex/` を編集する場面はあるので、Edit は ask にする。
+- `sandbox.filesystem.denyWrite` の `~/dotfiles/codex` と、`permissions.ask` の `Edit(~/dotfiles/codex/**)`: `~/.codex/AGENTS.md`（Codex のすべての実行が読む全体の指示）は、`codex/setup.sh` が `~/dotfiles/codex/AGENTS.md` へのリンクにする。sandbox は書き込みをリンクの先で判定するので、`.codex` の名前の規則では保護できない。どこで起動したセッションにも効くよう、ユーザー設定に置く（mise の土台と同じ）。dotfiles で起動したセッションには、プロジェクト設定の `Edit(/codex/**)` の ask もある。Claude が dotfiles の `codex/` を編集する場面はあるので、Edit は ask にする。
 
 この設定の影響:
 
