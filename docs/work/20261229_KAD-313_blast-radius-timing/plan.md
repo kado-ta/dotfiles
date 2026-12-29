@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-29
 ---
 
@@ -133,9 +133,9 @@ Claude は、2026-12-29 に、`docs/work/` にある `/pstack:blast-radius` の�
   | `/usr/bin/python3 -I -B textlint/check-docs.py` に、この plan と `test-report.md` を渡す | `error` がない |
 
 - [x] **Step 2: Claude が、差分を「AI review」のセクションの手順で区分し、結果を `test-report.md` に書く。** 軽微のままなら、AI のレビューは使わない。軽微より重くなったら、割り当てられたレビューを行い、採用した指摘を直して Step 1 をもう一度行う
-- [ ] **Step 3: Claude が、[表](#files)のファイルを 1 つのコミットにし、push のレビューを Crit で開く。** 人間が承認した後、Claude が push し、PR を作成し、CI の結果を確認する
+- [x] **Step 3: Claude が、[表](#files)のファイルを 1 つのコミットにし、push のレビューを Crit で開く。** 人間が承認した後、Claude が push し、PR を作成し、CI の結果を確認する
   - PR のタイトル: `docs(claude): align blast-radius suggestion timing (KAD-313)`
-- [ ] **Step 4: Claude が、人間の決定と PR を、Linear の KAD-313 にコメントで記録する**
+- [x] **Step 4: Claude が、人間の決定と PR を、Linear の KAD-313 にコメントで記録する**
 
 <a name="rollback"></a>
 
