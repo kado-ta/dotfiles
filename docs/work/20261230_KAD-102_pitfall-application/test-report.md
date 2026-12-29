@@ -232,6 +232,14 @@ plan の Task 8 は、E2 の Issue を新しく作るとしていた。Issue を
 
 「秘密の値が」の項目の文は、元の教訓から変えた。元の教訓は、秘密の値を変数に持つ範囲を狭めることだけだった。人間が、範囲を狭めても値が送られうると指摘したので、送らない設定と、送る前に伏せる処理を対策にした。
 
+<a name="ai-review"></a>
+
+## AI のレビュー
+
+- 区分: 軽微。`docs/work/` の作業文書を除いて変わるのは、security-plan スキルの `SKILL.md` と `PITFALLS.md` の 2 つである。SKILL_ROUTING のパスの表の行には該当しない。
+- セキュリティの境界: 触れない。変えたのは、plan を書くときの確認の文である。push・PR の承認・権限・秘密情報の扱いについて、Claude がすることは変わらない。
+- 使うレビュー: `/review` と Codex のレビューは使わない。`superpowers:executing-plans` のブランチ全体のレビューのサブエージェントを、1 個起動する。
+
 <a name="contrast-candidates"></a>
 
 ## 対例の候補
