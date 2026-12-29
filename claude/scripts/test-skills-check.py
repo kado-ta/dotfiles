@@ -27,6 +27,7 @@ INVENTORY = textwrap.dedent("""\
     | 提供元 | バージョン | 入れ方 |
     | --- | --- | --- |
     | demo | 1.0.0 | plugin |
+    | pstack | 1.0.0 | plugin |
     | gstack | 1.0 | skills |
     | 個人スキル | — | personal |
 
@@ -57,7 +58,14 @@ INVENTORY = textwrap.dedent("""\
     ## Other
 
     `/demo:alpha`、`demo:beta`、`helper`、`/mine`、`/proj`。廃止された `/plan-eng-review` と、`/demo:<名前>`・`anthropic-skills:*` の形。
+
+    `how`、`why`、`architect`、`blast-radius`、`interrogate`、`arena`、`tdd`。
     """)
+
+# skills-check.py の TRACKED_FILES と同じ一覧。定数を読まずに書き、対象が気付かないうちに変わらないようにする
+PSTACK_SKILLS = ("how", "why", "architect", "blast-radius", "interrogate", "arena")
+ADAPTER = "docs/harness/claude-code.md"
+TRACKED = [f"pstack@cursor-plugins skills/{name}/SKILL.md" for name in PSTACK_SKILLS] + [f"pstack@cursor-plugins {ADAPTER}"]
 
 
 def write(path, text):
@@ -83,10 +91,16 @@ class SkillsCheckTest(unittest.TestCase):
               skill_md("beta", "Beta skill", "disable-model-invocation: true\n"))
         write(self.plugin / "agents" / "helper.md", "---\nname: helper\n---\n")
         self.write_hooks("echo start")
-        self.installed = {"version": 2, "plugins": {"demo@market": [{
-            "scope": "user", "installPath": str(self.plugin), "version": "1.0.0"}]}}
+        # プラグイン pstack（追跡対象の 7 つのファイルと、追跡対象でない tdd）
+        self.pstack = self.tmp / "cache" / "pstack" / "1.0.0"
+        for name in (*PSTACK_SKILLS, "tdd"):
+            write(self.pstack / "skills" / name / "SKILL.md", skill_md(name, f"{name} skill"))
+        write(self.pstack / ADAPTER, "# Adapter\n")
+        self.installed = {"version": 2, "plugins": {
+            "demo@market": [{"scope": "user", "installPath": str(self.plugin), "version": "1.0.0"}],
+            "pstack@cursor-plugins": [{"scope": "user", "installPath": str(self.pstack), "version": "1.0.0"}]}}
         self.write_installed()
-        self.settings = {"enabledPlugins": {"demo@market": True},
+        self.settings = {"enabledPlugins": {"demo@market": True, "pstack@cursor-plugins": True},
                          "skillOverrides": {"gone": "off", "router": "off", "gstack": "off",
                                             "careful": "user-invocable-only"}}
         self.write_settings()
@@ -343,13 +357,75 @@ class SkillsCheckTest(unittest.TestCase):
         self.assertNotIn("demo:helper tools", out)
 
     def test_old_snapshot_version_is_treated_as_missing(self):
-        # 形の古いスナップショット（version 1、agents が名前の配列）は、ないときと同じく作り直しを促し、文書の照合は続ける
+        # 形の古いスナップショットは、ないときと同じく作り直しを促し、文書の照合は続ける。
+        # version 1 は agents が名前の配列で、version 2 までは tracked_files がない
         self.snapshot()
         path = self.repo / "claude" / "skills-snapshot.json"
         data = json.loads(path.read_text(encoding="utf-8"))
-        data.update(version=1, agents=sorted(data["agents"]))
+        data.pop("tracked_files", None)
+        for old in (dict(data, version=1, agents=sorted(data["agents"])), dict(data, version=2)):
+            with self.subTest(version=old["version"]):
+                path.write_text(json.dumps(old), encoding="utf-8")
+                self.assert_check(1, f"snapshot version {old['version']} is not 3",
+                                  "== docs vs installed ==\n  none", "RESULT: 1 differences")
+
+    def append_body(self, path):
+        write(path, path.read_text(encoding="utf-8") + "\nNew step.\n")
+
+    def test_snapshot_records_tracked_files(self):
+        self.snapshot()
+        data = json.loads((self.repo / "claude" / "skills-snapshot.json").read_text(encoding="utf-8"))
+        self.assertEqual(data["version"], 3)
+        self.assertEqual(sorted(data.get("tracked_files", {})), sorted(TRACKED))
+
+    def test_tracked_skill_body_change_is_reported(self):
+        self.snapshot()
+        self.append_body(self.pstack / "skills" / "architect" / "SKILL.md")
+        self.assert_check(1, "tracked file changed: pstack@cursor-plugins skills/architect/SKILL.md "
+                             "(compare the docs with this file)", "RESULT: 1 differences")
+
+    def test_tracked_adapter_change_is_reported(self):
+        self.snapshot()
+        self.append_body(self.pstack / ADAPTER)
+        self.assert_check(1, f"tracked file changed: pstack@cursor-plugins {ADAPTER}", "RESULT: 1 differences")
+
+    def test_untracked_skill_body_change_is_not_reported(self):
+        self.snapshot()
+        self.append_body(self.plugin / "skills" / "alpha" / "SKILL.md")
+        self.append_body(self.pstack / "skills" / "tdd" / "SKILL.md")
+        self.assert_check(0, "RESULT: no differences")
+
+    def test_missing_tracked_file_is_reported_after_new_snapshot(self):
+        # スナップショットを作り直しても、追跡が気付かれずに終わらないよう、missing は残る
+        missing = (f"tracked file missing: pstack@cursor-plugins {ADAPTER} "
+                   "(check that the plugin is installed and enabled before changing TRACKED_FILES)")
+        self.snapshot()
+        (self.pstack / ADAPTER).unlink()
+        self.assert_check(1, f"tracked file removed: pstack@cursor-plugins {ADAPTER}", missing)
+        self.snapshot()
+        self.assert_check(1, missing, "RESULT: 1 differences")
+
+    def test_unreadable_tracked_file_is_an_error(self):
+        # 読めないことを「違いあり」（終了コード 1）と取り違えさせない
+        self.snapshot()
+        (self.pstack / ADAPTER).write_bytes(b"\xff\xfe")
+        self.assert_check(2, "ERROR: ", ADAPTER)
+
+    def test_disabled_plugin_reports_missing_tracked_files(self):
+        self.snapshot()
+        self.settings["enabledPlugins"]["pstack@cursor-plugins"] = False
+        self.write_settings()
+        out = self.assert_check(1)
+        self.assertEqual(out.count("tracked file missing: "), 7)
+        self.assertEqual(out.count("tracked file removed: "), 7)
+
+    def test_tracked_file_absent_from_snapshot_is_reported(self):
+        self.snapshot()
+        path = self.repo / "claude" / "skills-snapshot.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data.get("tracked_files", {}).pop(f"pstack@cursor-plugins {ADAPTER}", None)
         path.write_text(json.dumps(data), encoding="utf-8")
-        self.assert_check(1, "snapshot version 1 is not 2", "== docs vs installed ==\n  none", "RESULT: 1 differences")
+        self.assert_check(1, f"tracked file added: pstack@cursor-plugins {ADAPTER}", "RESULT: 1 differences")
 
     def test_removing_agent_tools_is_reported(self):
         # tools の行を消すと、すべてのツールを持つ

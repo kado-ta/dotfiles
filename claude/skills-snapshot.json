@@ -1168,5 +1168,14 @@
       "user_invocable": true
     }
   },
-  "version": 2
+  "tracked_files": {
+    "pstack@cursor-plugins docs/harness/claude-code.md": "sha256:289a9127a3597d7b",
+    "pstack@cursor-plugins skills/architect/SKILL.md": "sha256:f23b6e508f7ff0be",
+    "pstack@cursor-plugins skills/arena/SKILL.md": "sha256:85623708c7af425f",
+    "pstack@cursor-plugins skills/blast-radius/SKILL.md": "sha256:4248d03e22365207",
+    "pstack@cursor-plugins skills/how/SKILL.md": "sha256:50cd58f4a3e4df56",
+    "pstack@cursor-plugins skills/interrogate/SKILL.md": "sha256:41358b680e1d585e",
+    "pstack@cursor-plugins skills/why/SKILL.md": "sha256:6b65b3180f1f1bd3"
+  },
+  "version": 3
 }

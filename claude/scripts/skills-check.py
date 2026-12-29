@@ -35,6 +35,19 @@ NOT_SKILLS = {"plan-eng-review", "investigate", "tmp", "crit:profile-test"}
 GSTACK_SECTIONS = [("gstack-enabled", "enabled", "on"),
                    ("gstack-limited", "user-invocable-only", "user-invocable-only"),
                    ("gstack-off", "off", "off")]
+# 中身の変化も報告するファイル（プラグインの ID → プラグインの中のパス）。使うと決めたスキルの動作の説明を文書に書いていて、
+# 説明文が同じまま本文だけが変わると、文書が古くなるため。棚卸しで pstack のスキルの状態を変えたら、ここも一緒に直す。
+TRACKED_FILES = {
+    "pstack@cursor-plugins": (
+        "skills/how/SKILL.md",
+        "skills/why/SKILL.md",
+        "skills/architect/SKILL.md",
+        "skills/blast-radius/SKILL.md",
+        "skills/interrogate/SKILL.md",
+        "skills/arena/SKILL.md",
+        "docs/harness/claude-code.md",  # Cursor 向けの語を Claude Code に置き換える規則。スキルではない
+    ),
+}
 
 
 class Unreadable(Exception):
@@ -127,7 +140,8 @@ def collect(repo):
     enabled = settings.get("enabledPlugins", {})
     overrides = settings.get("skillOverrides", {})
     installed = load_json(CLAUDE / "plugins" / "installed_plugins.json").get("plugins", {})
-    state = {"version": 2, "plugins": {}, "gstack": None, "skills": {}, "agents": {}, "plugin_hooks": {}}
+    state = {"version": 3, "plugins": {}, "gstack": None, "skills": {}, "agents": {}, "plugin_hooks": {},
+             "tracked_files": {}}
     for name, entries in sorted(installed.items()):
         user = [e for e in entries if e.get("scope") == "user"]
         if not user:
@@ -148,6 +162,12 @@ def collect(repo):
             state["agents"][f"{short}:{agent_name}"] = entry
         if (root / "hooks" / "hooks.json").is_file():
             state["plugin_hooks"][name] = hook_lines(load_json(root / "hooks" / "hooks.json"))
+        for rel in TRACKED_FILES.get(name, ()):
+            try:
+                if (root / rel).is_file():
+                    state["tracked_files"][f"{name} {rel}"] = digest((root / rel).read_text(encoding="utf-8"))
+            except (OSError, ValueError) as e:
+                raise Unreadable(f"{root / rel}: {e}") from e
 
     skills_dir = CLAUDE / "skills"
     skills_root = skills_dir.resolve()
@@ -215,7 +235,23 @@ def diff_snapshot(old, new):
         a, b = set(old["plugin_hooks"].get(name, [])), set(new["plugin_hooks"].get(name, []))
         if a != b:
             out.append(f"plugin hooks changed: {name} (+{len(b - a)} -{len(a - b)})")
+    for name in sorted(set(old["tracked_files"]) | set(new["tracked_files"])):
+        a, b = old["tracked_files"].get(name), new["tracked_files"].get(name)
+        if a is None:
+            out.append(f"tracked file added: {name}")
+        elif b is None:
+            out.append(f"tracked file removed: {name}")
+        elif a != b:
+            out.append(f"tracked file changed: {name} (compare the docs with this file)")
     return out
+
+
+def missing_tracked(state):
+    """TRACKED_FILES にあり、有効なプラグインの中に見つからないファイル。スナップショットを作り直しても残るよう、毎回報告する。"""
+    return [f"tracked file missing: {plugin} {rel} "
+            "(check that the plugin is installed and enabled before changing TRACKED_FILES)"
+            for plugin, rels in TRACKED_FILES.items() for rel in rels
+            if f"{plugin} {rel}" not in state["tracked_files"]]
 
 
 def code_words(text):
@@ -320,10 +356,12 @@ def main():
     except Unreadable as e:
         print(f"ERROR: {e}")
         return 2
-    for title, lines in (("installed vs snapshot", changes), ("docs vs installed", docs)):
+    missing = missing_tracked(state)
+    for title, lines in (("installed vs snapshot", changes), ("tracked files vs installed", missing),
+                         ("docs vs installed", docs)):
         print(f"== {title} ==")
         print("\n".join(f"  {line}" for line in lines) or "  none")
-    total = len(changes) + len(docs)
+    total = len(changes) + len(missing) + len(docs)
     print(f"RESULT: {total} differences" if total else "RESULT: no differences")
     return 1 if total else 0
 
