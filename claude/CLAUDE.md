@@ -106,9 +106,11 @@ https://x.com/ai_database/status/2114184481951330365?s=12
 
 ## Cross-model review (Codex)
 
-- Codex はレビュワーとして使う。複雑か高リスクの変更と、セキュリティの境界に触れる変更（区分は `~/.claude/rules/SKILL_ROUTING.md` の Size and risk）では、完了前（ブランチの差分を `/crit-review` で開くときは、その前）に Codex レビューを提案する。その場合に Claude が `/review` を始めるときは、始める前に `/codex-handoff` でコマンドを作り、それを示して提案し、`/review` と並行して動かす。
+- Codex はレビュワーとして使う。`~/.claude/rules/SKILL_ROUTING.md` の AI review のセクションの割り当ての表に Codex がある変更（セキュリティの境界に触れる変更は、規模が軽微でも含む）では、実装の作業を完了と報告する前（ブランチの差分を `/crit-review` で開くときは、その前）に Codex レビューを提案する。`/review` も使う変更で Claude が `/review` を始めるときは、始める前に `/codex-handoff` でコマンドを作り、それを示して提案し、`/review` と並行して動かす。
 - Codex の指摘は鵜呑みにせず、採用/不採用と理由を整理して提示する。
-- Codex レビューは 1 タスク（PR）あたり最大 5 回までとする。5 回を超えて必要な場合は判断を仰ぐ。
+- Codex レビューの回数は、1 タスク（PR）あたり次のとおりとする。この回数を超えて必要な場合は判断を仰ぐ。
+  - 高リスクの変更と、セキュリティの境界に触れる変更: 最大 5 回。2 回目以降も、毎回、変更の全体を読ませる。
+  - 複雑な変更と通常の変更: 受け渡しは 1 回。直した部分は、Claude が差分を読み、テストか確認コマンドを実行して確認する。実装の前の challenge と、結果を得られずに失敗した受け渡しは、この 1 回に数えない。
 
 ## Tools
 
@@ -119,7 +121,7 @@ https://x.com/ai_database/status/2114184481951330365?s=12
 - Notion のページは Notion のコネクタ（`mcp__claude_ai_Notion__*`）で読む。WebFetch では読めない。
 - `mcp__claude-in-chrome__*` ツールは使わない。
 - サイト・API の動作をエンドツーエンドで確認する依頼では、画面とローカルのサーバーは上記の Playwright MCP で調べる（ローカルでない API には使わない）。gstack の `/review` の中の画面の確認はスキルの手順に従い、sandbox にブロックされたら、Playwright MCP で確認するかをユーザーに聞く。
-- 今のブランチの差分のレビューには gstack の `/review` を使う。Codex レビューの方針は「Cross-model review (Codex)」のとおりで、これを置き換えない。
+- 今のブランチの差分のレビューは、SKILL_ROUTING の AI review のセクションのとおりに、gstack の `/review` と Codex を使い分ける。
 - 今のブランチ以外の PR のレビュー依頼には、作者を問わず、チェックアウトせずに `/code-review medium <PR の URL>` を使う（番号だけなら `gh pr view` で URL にする。URL なら、読めないときにほかの差分をレビューせずに中断する）。`--comment`・`--fix` は付けない。高リスクでも、今のブランチを見るレビュー（`/security-review`・Codex・`interrogate`）は重ねない。`/review <番号>` で今のブランチ以外の PR を頼まれたら、始める前に中断してこちらを提案する。レビューのために PR をローカルに取り込まない（PR の hooks などが sandbox の外で動きうる）。`ultra` は、Claude のアカウントに GitHub を接続する必要があるので提案しない。
 - Crit での人間のレビューは `/crit-review` で開く。
   - 作業文書の design / plan を書き終えて承認を求めるときは、チャットで頼む代わりに `/crit-review <file>` で開く。`approved: true` が返ったら承認とみなす。
