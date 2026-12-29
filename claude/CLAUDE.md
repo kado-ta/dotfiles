@@ -120,17 +120,12 @@ https://x.com/ai_database/status/2114184481951330365?s=12
 - 静的なドキュメント参照（公式ドキュメント・MDN・GitHub README など、読むだけ）は `WebFetch` を使ってよい。`settings.json` の allow リストにないドメインは、取得前に許可を求める。
 - Notion のページは Notion のコネクタ（`mcp__claude_ai_Notion__*`）で読む。WebFetch では読めない。
 - `mcp__claude-in-chrome__*` ツールは使わない。
-- サイト・API の動作をエンドツーエンドで確認する依頼では、画面とローカルのサーバーは上記の Playwright MCP で調べる（ローカルでない API には使わない）。gstack の `/review` の中の画面の確認はスキルの手順に従い、sandbox にブロックされたら、Playwright MCP で確認するかをユーザーに聞く。
+- サイト・API の動作をエンドツーエンドで確認する依頼では、画面とローカルのサーバーは上記の Playwright MCP で調べる（ローカルでない API には使わない）。
 - 今のブランチの差分のレビューは、SKILL_ROUTING の AI review のセクションのとおりに、gstack の `/review` と Codex を使い分ける。
 - 今のブランチ以外の PR のレビュー依頼には、作者を問わず、チェックアウトせずに `/code-review medium <PR の URL>` を使う（番号だけなら `gh pr view` で URL にする。URL なら、読めないときにほかの差分をレビューせずに中断する）。`--comment`・`--fix` は付けない。高リスクでも、今のブランチを見るレビュー（`/security-review`・Codex・`interrogate`）は重ねない。`/review <番号>` で今のブランチ以外の PR を頼まれたら、始める前に中断してこちらを提案する。レビューのために PR をローカルに取り込まない（PR の hooks などが sandbox の外で動きうる）。`ultra` は、Claude のアカウントに GitHub を接続する必要があるので提案しない。
 - Crit での人間のレビューは `/crit-review` で開く。
   - 作業文書の design / plan を書き終えて承認を求めるときは、チャットで頼む代わりに `/crit-review <file>` で開く。`approved: true` が返ったら承認とみなす。
   - push のたびに（PR を作るときと、PR の後の追加の push も）、`/crit-review` の push のレビュー（セクション 6）を開き、`APPROVED FOR PUSH:` が出るまで push も PR の作成・編集もしない。中身のやり取りは、先にブランチの差分のレビューで行ってよい。AI のレビュー（`/review`・Codex など）をするときは、その指摘の採否を決め、採用したものを直した後に開く。
-
-<!--
-gstack の CLAUDE.md へのルーティング規則の追記案内は routing_declined で無効にしている。
-元に戻す方法: ~/.claude/skills/gstack/bin/gstack-config set routing_declined false
--->
 
 ## Hand-offs
 
