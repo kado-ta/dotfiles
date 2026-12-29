@@ -20,6 +20,13 @@ if [ -f "${SCRIPT_DIR}/../.git" ]; then
   exit 1
 fi
 
+# 専用クローンの .git はディレクトリなので、上の判定では中断しない。専用クローンの中から実行すると、
+# ~ のリンクが、sandbox から書ける場所を指す。
+if [ "${SCRIPT_DIR}/../.." -ef "$HOME/ClaudeWork" ]; then
+  echo "${SCRIPT_DIR} is in a dedicated Claude clone. Run this script from the main checkout (~/dotfiles) instead." >&2
+  exit 1
+fi
+
 # ここでは、Obsidian の main vault を対象とする。
 # 他の Vault への設定反映は、その Vault の .obsidian/ ディレクトリへこのディレクトリのファイルをコピーして反映する。
 OBSIDIAN_DIR="$HOME/Obsidian/main/.obsidian"

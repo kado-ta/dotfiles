@@ -193,6 +193,9 @@ SHELL_BLANK_OR_COMMENT = re.compile(r"\s*(?:#.*)?")
 # 実行されないことがあるので数えない。
 LINK_GUARD = re.compile(r'if \[ -f "\$(?:SCRIPT_DIR|\{SCRIPT_DIR\})/\.\./\.git" \]; then\s*')
 LINK_GUARD_SCRIPT_DIR = re.compile(r'\s*SCRIPT_DIR=\$\(cd "\$\(dirname "\$0"\)" && pwd\)\s*')
+# 専用クローン（~/ClaudeWork の直下の clone）は .git がディレクトリなので、worktree の判定では中断しない。
+# worktree の判定の直後（間は空行とコメントだけ）に置く。
+CLONE_GUARD = re.compile(r'if \[ "\$(?:SCRIPT_DIR|\{SCRIPT_DIR\})/\.\./\.\." -ef "\$HOME/ClaudeWork" \]; then\s*')
 # 引用符の中の \" は文字列を閉じない。行末の \" で次の行へ続く文字列（その中の exit 1）を echo として数えない。
 LINK_GUARD_ECHO = re.compile(r'\s*echo "(?:[^"\\]|\\.)*"(?: >&2)?\s*')
 # パイプやリダイレクトの付かない fi（後ろのコメントは可）。
@@ -2060,6 +2063,12 @@ def check_link_guard(root):
             errors.append(f'{rel}: runs ln without the worktree guard (if [ -f "$SCRIPT_DIR/../.git" ]; then '
                           'followed by only echo "..." lines and exit 1)')
             continue
+        # guard_exits が真なので、worktree の判定の fi は必ずある。その次の、空行とコメントでない行が専用クローンの判定。
+        fi = next(i for i in range(start + 1, len(lines)) if SHELL_FI_LINE.fullmatch(lines[i]))
+        clone = next((i for i in range(fi + 1, len(lines)) if not SHELL_BLANK_OR_COMMENT.fullmatch(lines[i])), None)
+        if clone is None or not CLONE_GUARD.fullmatch(lines[clone]) or not guard_exits(lines[clone + 1:]):
+            errors.append(f'{rel}: runs ln without the clone guard (if [ "$SCRIPT_DIR/../.." -ef "$HOME/ClaudeWork" ]; '
+                          'then followed by only echo "..." lines and exit 1, right after the worktree guard)')
         depth, script_dir = 0, False
         # 先頭の source の判定の 4 行だけを読み飛ばす。前置きに許す行の形は広げない（ほかの場所の return 1 などは拒む）。
         skipped = range(*(source_guard_span(lines) or (0, 0)))

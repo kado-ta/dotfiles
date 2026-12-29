@@ -254,6 +254,9 @@ SOURCE_GUARD = ('if [ -z "${BASH_SOURCE[0]:-}" ] || [ "${BASH_SOURCE[0]}" != "$0
 SOURCE_GUARD_MESSAGE = "Run this script directly, not by sourcing, evaluating or piping it."
 SCRIPT_DIR_LINE = 'SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)\n'
 GUARD = 'if [ -f "$SCRIPT_DIR/../.git" ]; then\n  echo "$SCRIPT_DIR is in a git worktree." >&2\n  exit 1\nfi\n'
+# 専用クローンの判定。worktree の判定の後に置く。
+CLONE_GUARD = ('if [ "$SCRIPT_DIR/../.." -ef "$HOME/ClaudeWork" ]; then\n'
+               '  echo "$SCRIPT_DIR is in a dedicated Claude clone." >&2\n  exit 1\nfi\n')
 # リンク元は本物の aws/link.sh と同じく変数で渡す（link-sources が LINK_SOURCE_VARIABLES で飛ばす）。aws/config は
 # secret-files で置けないので、"$SCRIPT_DIR/config" と直接書くと link-sources が失敗する。
 LINK_BODY = 'AWS_CONFIG_FILE="$SCRIPT_DIR/config"\nmkdir -p "$HOME/.aws"\nln -snfv "$AWS_CONFIG_FILE" "$HOME/.aws/config"\n'
@@ -430,9 +433,10 @@ def pinned_settings():
     return data
 
 
-def link_script(before="", guard=GUARD, body=LINK_BODY):
-    """before がなければ、body は 15 行目から始まる。"""
-    return "#!/bin/bash -e\n\n" + SOURCE_GUARD + "\n" + before + SCRIPT_DIR_LINE + "\n" + guard + "\n" + body
+def link_script(before="", guard=GUARD, body=LINK_BODY, clone=CLONE_GUARD):
+    """before がなければ、body は 20 行目から始まる。"""
+    return ("#!/bin/bash -e\n\n" + SOURCE_GUARD + "\n" + before + SCRIPT_DIR_LINE + "\n" + guard + "\n" + clone + "\n"
+            + body)
 
 
 def check_section(out, name):
@@ -3482,6 +3486,31 @@ class CheckRepoTests(unittest.TestCase):
                 self.write(MANAGED_SETTINGS, text)
                 self.assert_managed_settings()
 
+    def test_link_guard_without_clone_guard_fails(self):
+        # 専用クローンの .git はディレクトリなので、worktree の判定だけでは、専用クローンの中からリンクを張れる。
+        self.write("aws/link.sh", link_script(clone=""))
+        self.assert_fails("FAIL link-guard", "aws/link.sh: runs ln without the clone guard")
+
+    def test_clone_guard_forms_pass(self):
+        tabs = CLONE_GUARD.replace("$SCRIPT_DIR", "${SCRIPT_DIR}").replace("\n  ", "\n\t")
+        for name, text in (("plain", link_script()), ("tabs and braced", link_script(clone=tabs)),
+                           ("no blank line", link_script(guard=GUARD + CLONE_GUARD, clone="")),
+                           ("comments between", link_script(clone="# 専用クローン\n  # 字下げ\n\n" + CLONE_GUARD))):
+            with self.subTest(case=name):
+                self.write("aws/link.sh", text)
+                self.assert_passes()
+
+    def test_clone_guard_lookalikes_fail(self):
+        for name, clone in (("no exit", CLONE_GUARD.replace("  exit 1\n", "")),
+                            ("exit 0", CLONE_GUARD.replace("exit 1", "exit 0")),
+                            ("string comparison", CLONE_GUARD.replace(" -ef ", " = ")),
+                            ("other directory", CLONE_GUARD.replace('ClaudeWork"', 'ClaudeWork-old"')),
+                            ("pipe on fi", CLONE_GUARD.replace("fi\n", "fi | true\n")),
+                            ("line between", 'mkdir -p "$HOME/x"\n' + CLONE_GUARD)):
+            with self.subTest(case=name):
+                self.write("aws/link.sh", link_script(clone=clone))
+                self.assert_fails("FAIL link-guard", "aws/link.sh: runs ln without the clone guard")
+
     def test_link_guard_forms_pass(self):
         # 今の 10 本の判定は、$SCRIPT_DIR と ${SCRIPT_DIR}、空白とタブのインデントで書き方が分かれている。
         # 判定より前に、set・macOS の確認・CLAUDECODE の確認・コメントを置くものもある。
@@ -3607,7 +3636,8 @@ class CheckRepoTests(unittest.TestCase):
         # echo と fi は、前置きの形として許される。
         message = ("only blank lines, comments, the source guard, set, SCRIPT_DIR=... and if/echo/exit/fi checks "
                    "may come before the worktree guard")
-        moved = ("#!/bin/bash -e\nset -euo pipefail\n" + SOURCE_GUARD + SCRIPT_DIR_LINE + "\n" + GUARD + "\n" + LINK_BODY)
+        moved = ("#!/bin/bash -e\nset -euo pipefail\n" + SOURCE_GUARD + SCRIPT_DIR_LINE + "\n" + GUARD + CLONE_GUARD + "\n"
+                 + LINK_BODY)
         for name, text, numbers in (("return elsewhere", link_script(before="return 1 2>/dev/null || exit 1\n"), [8]),
                                     ("after set", moved, [3, 5])):
             with self.subTest(case=name):
@@ -3866,7 +3896,7 @@ class CheckRepoTests(unittest.TestCase):
     def test_link_source_missing_fails(self):
         # リンク元を消したり名前を変えたりしても、ln -snf は切れたリンクを黙って作る。
         self.write("ghostty/link.sh", link_script(body='ln -snfv "$SCRIPT_DIR/config" "$HOME/.config/ghostty/config"\n'))
-        self.assert_fails("FAIL link-sources", "ghostty/link.sh:15: link source ghostty/config is not in the repository")
+        self.assert_fails("FAIL link-sources", "ghostty/link.sh:20: link source ghostty/config is not in the repository")
         self.write("ghostty/config", "font-size = 12\n")
         self.assert_passes()
 
@@ -3920,7 +3950,7 @@ class CheckRepoTests(unittest.TestCase):
                 ('link () { ln -snfv "$SCRIPT_DIR/link.sh" "$HOME/x"; }\n', "cannot tell the link source")):
             with self.subTest(body=body):
                 self.write("ghostty/link.sh", link_script(body=body))
-                self.assert_fails("FAIL link-sources", "ghostty/link.sh:15:", fragment)
+                self.assert_fails("FAIL link-sources", "ghostty/link.sh:20:", fragment)
 
     def test_link_source_messages_hide_user_paths(self):
         # CI のログは公開されるので、リンク元に書かれたユーザー名を出さない（local-paths と同じ）。
@@ -3938,7 +3968,7 @@ class CheckRepoTests(unittest.TestCase):
         self.write("bin/link.sh", link_script(body=body))
         self.assert_passes()
         self.write("ghostty/link.sh", link_script(body=body))
-        self.assert_fails("FAIL link-sources", "ghostty/link.sh:16:", "cannot tell the link source")
+        self.assert_fails("FAIL link-sources", "ghostty/link.sh:21:", "cannot tell the link source")
 
     def test_ghostty_unbound_arrow_without_zsh_binding_fails(self):
         # unbind にしたキーはシェルに届き、zsh に割り当てがないと列の残り（;11A）が入力行に入る。Ghostty 1.4.0 が受け付ける
@@ -5148,6 +5178,44 @@ class SourceGuardRuntimeTests(unittest.TestCase):
                         cp = self.run_in_dir(args, text_input=text_input)
                     self.assertEqual((cp.returncode, cp.stdout), (1, ""), cp.stderr)
                     self.assertIn(SOURCE_GUARD_MESSAGE, cp.stderr)
+
+
+class CloneGuardRuntimeTests(unittest.TestCase):
+    """検査が求める専用クローンの判定（CLONE_GUARD）を、実際の bash で動かす。"""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="check-repo-clone-guard-")
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+
+    def assert_clone_guard(self, directory, refused):
+        directory.mkdir(parents=True, exist_ok=True)
+        script = directory / "g.sh"
+        script.write_text("#!/bin/bash\n" + SCRIPT_DIR_LINE + CLONE_GUARD + "echo REACHED\n", encoding="utf-8")
+        env = {k: v for k, v in os.environ.items() if k not in ("BASH_ENV", "ENV")}
+        env["HOME"] = str(self.home)
+        cp = subprocess.run(["/bin/bash", str(script)], env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                            text=True, timeout=10)
+        self.assertEqual((cp.returncode, cp.stdout), (1, "") if refused else (0, "REACHED\n"), cp.stderr)
+
+    def test_clone_guard_behaviour(self):
+        with self.subTest(case="main checkout without ClaudeWork"):
+            self.assert_clone_guard(self.home / "dotfiles/bin", refused=False)
+        work = self.home / "ClaudeWork"
+        with self.subTest(case="clone"):
+            self.assert_clone_guard(work / "dotfiles/bin", refused=True)
+        with self.subTest(case="symlink to clone"):
+            (work / "dotfiles-2/bin").mkdir(parents=True)
+            (self.home / "link").symlink_to(work / "dotfiles-2")
+            self.assert_clone_guard(self.home / "link/bin", refused=True)
+        # 大文字と小文字を区別しないボリュームでは、別の表記でも同じディレクトリを指す。
+        if (self.home / "claudework").exists():
+            with self.subTest(case="other letter case"):
+                self.assert_clone_guard(self.home / "claudework/DOTFILES/bin", refused=True)
+        with self.subTest(case="similar name"):
+            self.assert_clone_guard(self.home / "ClaudeWork-old/dotfiles/bin", refused=False)
+        with self.subTest(case="main checkout with ClaudeWork"):
+            self.assert_clone_guard(self.home / "dotfiles/bin", refused=False)
 
 
 if __name__ == "__main__":
