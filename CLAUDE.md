@@ -53,7 +53,7 @@ worktree は `claude -w <name>` で始める。この設定では EnterWorktree�
 - `sandbox.filesystem.allowWrite` に `~/.crit` 配下を追加しない。
 - `sandbox.network` の `allowUnixSockets`・`allowAllUnixSockets`・`allowLocalBinding`・`allowMachLookup` を設定しない（`check-repo.py` の `push-permissions` が失敗する）。
 - Colima（Lima）の VM に入る鍵（`~/.colima/_lima/_config`）を `denyRead` から削除しない。
-- `permissions.blockWritesOutsideWorkingDirectories`、`.git` の hooks の Edit の deny、mise の設定の Edit の ask、`Edit(~/.local/state/mise/**)` の deny と `Edit(~/dotfiles/mise/**)` の ask、`sandbox.filesystem.denyWrite` の `~/.config/mise`・`~/dotfiles/mise`・`~/.local/state/mise`、PreToolUse の `guard-additional-dirs.sh` の登録を削除しない（`check-repo.py` の `edit-permissions` が失敗する）。
+- `permissions.blockWritesOutsideWorkingDirectories`、`.git` の hooks の Edit の deny、mise の設定の Edit の ask、`Edit(~/.local/state/mise/**)` の deny と `Edit(~/dotfiles/mise/**)`・`Edit(~/dotfiles/claude/**)` の ask、`sandbox.filesystem.denyWrite` の `~/.config/mise`・`~/dotfiles/mise`・`~/dotfiles/claude`・`~/.local/state/mise`、PreToolUse の `guard-additional-dirs.sh` の登録を削除しない（`check-repo.py` の `edit-permissions` が失敗する）。
 - `sandbox.filesystem.denyWrite` の `~/.npm` と `permissions.deny` の `Edit(~/.npm/**)` を削除しない。`sandbox.enabled` と `sandbox.failIfUnavailable` を `true`、`sandbox.allowUnsandboxedCommands` を `false` のままにし、`sandbox.filesystem.disabled` と `sandbox.allowAppleEvents` を `false` 以外にしない。`sandbox.filesystem.allowWrite` には、`permissions.additionalDirectories` と同じ項目（今は `~/.gstack/projects`）だけを置く。`permissions.allow` の Edit 系（`Edit`・`Write`・`MultiEdit`・`NotebookEdit`）のルールは、`check-repo.py` の `EDIT_ALLOW` の一覧にあるものだけにする（追加するときは定数も変える。`check-repo.py` の `edit-permissions` が失敗する。理由は [.claude/rules/CLAUDE_CONFIG.md](.claude/rules/CLAUDE_CONFIG.md#edit-write-rules)）。
 - `claude/settings.json` の `sandbox.credentials.preset` は `"standard"` のままにし、キーを削除しない（`check-repo.py` の `credentials-preset` が失敗する）。`.claude/settings.json` には置かない（project 設定では無視される。理由は [.claude/rules/CLAUDE_CONFIG.md](.claude/rules/CLAUDE_CONFIG.md#credentials-preset)）。
 - `mise/mise_config.toml` の `paranoid` から `config`・`env_files` を削除しない（`mise-paranoid` が失敗する）。
@@ -87,7 +87,7 @@ worktree は `claude -w <name>` で始める。この設定では EnterWorktree�
 - ファイルは Read ツールで読む。Bash の `cat` は権限のルール（`Bash(cat **)` の deny）が拒否するので使わない。`head`・`tail` も、ファイルを読む目的では使わない。
 - worktree（`claude -w`）のセッションでは、名前に git を含むパス（`.github/` など）を引数にとる複合コマンド（`&&`・`;`・パイプ・リダイレクト・`cd`・`$(...)`）を Claude Code の worktree のガードがブロックする。1 つずつ実行するか、scratchpad のスクリプトにまとめて絶対パスで呼ぶ。
 - コマンドが sandbox・フック・権限のルールで拒否されたら、回避策を探さない。報告し、私が自分のターミナルで実行する正確なコマンドを伝える。
-- エージェントが Bash で書き込めないパス: `claude/`（プロジェクト設定の denyWrite。Edit・Write ツールは承認で書ける）。`claude/` に書くスクリプト（スナップショットの再生成の `mise run claude:skills-snapshot` など）は、手順を私に渡す。
+- エージェントが Bash で書き込めないパス: `claude/`（起動したチェックアウトの分はプロジェクト設定、`~/dotfiles/claude` はユーザー設定の denyWrite。Edit・Write ツールは承認で書ける）。`claude/` に書くスクリプト（スナップショットの再生成の `mise run claude:skills-snapshot` など）は、手順を私に渡す。
 - git の fetch は HTTPS の URL で行う（例: `git fetch https://github.com/<owner>/<repo>.git +refs/heads/main:refs/remotes/origin/main`）。SSH は `~/.ssh/known_hosts` を読めずに失敗する。`cc-safe-push` は SSH の origin を求めるので、origin の URL は変えない。
 
 <a name="issue-tracking"></a>
