@@ -1314,6 +1314,49 @@ class CheckLocalTest(unittest.TestCase):
         self.assertFalse((self.tmp / "ghostty.log.args").exists())
         self.assertFalse((self.tmp / "herdr.log.args").exists())
 
+    def move_root(self, dest):
+        """検査の通る準備をしたリポジトリを dest へ移し、以後の root にする。"""
+        self.write_configs()
+        self.fake_tool("ghostty")
+        self.fake_tool("herdr")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        self.root.rename(dest)
+        self.root = dest
+
+    def assert_refused_checkout(self, root):
+        code, lines = self.run_main(str(root))
+        self.assertEqual(code, 2)
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0].startswith("UNKNOWN checkout:"), lines)
+        self.assertFalse((self.tmp / "ghostty.log.args").exists())
+        self.assertFalse((self.tmp / "herdr.log.args").exists())
+        return lines[0]
+
+    def test_main_refuses_a_claude_clone(self):
+        self.move_root(self.home / "ClaudeWork/dotfiles-2")
+        self.assertIn("is a dedicated Claude clone", self.assert_refused_checkout(self.root))
+
+    def test_main_refuses_a_symlinked_claude_clone(self):
+        self.move_root(self.home / "ClaudeWork/dotfiles-2")
+        link = self.tmp / "link"
+        link.symlink_to(self.root)
+        self.assertIn("is a dedicated Claude clone", self.assert_refused_checkout(link))
+
+    def test_main_accepts_a_sibling_of_claudework(self):
+        # 名前が ClaudeWork で始まるだけのディレクトリは、専用クローンの置き場所ではない。
+        (self.home / "ClaudeWork").mkdir()
+        self.move_root(self.home / "ClaudeWork-old/dotfiles")
+        _, lines = self.run_main(str(self.root))
+        self.assertFalse(any("dedicated Claude clone" in line for line in lines), lines)
+        self.assertTrue((self.tmp / "ghostty.log.args").exists())
+
+    def test_main_reports_unreadable_claude_clone_parent(self):
+        # 確認できないときは、専用クローンでないとみなさない。
+        self.move_root(self.home / "ClaudeWork/dotfiles-2")
+        with mock.patch.object(cl.os.path, "samefile", side_effect=PermissionError):
+            line = self.assert_refused_checkout(self.root)
+        self.assertIn("PermissionError", line)
+
 
 if __name__ == "__main__":
     unittest.main()

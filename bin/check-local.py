@@ -963,12 +963,32 @@ def branch_problem(root: Path) -> Optional[str]:
     return None if m.group(1) == "main" else f"is on branch {m.group(1)}, not main"
 
 
+def in_claude_clone(root: Path, home: Path) -> bool:
+    """root が、専用クローンの置き場所（~/ClaudeWork）の直下なら True。大文字小文字やリンクで表記が違っても同じに
+    扱うので、文字列ではなくファイルの実体で比べる。置き場所がなければ False。ほかの OSError は呼び出し元に返す。"""
+    try:
+        return os.path.samefile(root.parent, home / "ClaudeWork")
+    except FileNotFoundError:
+        return False
+
+
 def main(argv: List[str]) -> int:
     root = Path(argv[1]).resolve() if len(argv) > 1 else Path(__file__).resolve().parents[1]
     home = Path.home()
     # worktree のリンク元は main のチェックアウトと別の場所なので、比べても意味がない。
     if (root / ".git").is_file():
         print(escape(f"UNKNOWN checkout: {display(root, home)} is a git worktree;"
+                     " run this in the main checkout (~/dotfiles)"))
+        return 2
+    # 専用クローンは Claude が書けるので、そこのファイルを比べる相手にしない。
+    try:
+        clone = in_claude_clone(root, home)
+    except OSError as e:
+        print(escape(f"UNKNOWN checkout: {display(root, home)} cannot be checked for being a dedicated Claude clone"
+                     f" ({type(e).__name__})"))
+        return 2
+    if clone:
+        print(escape(f"UNKNOWN checkout: {display(root, home)} is a dedicated Claude clone;"
                      " run this in the main checkout (~/dotfiles)"))
         return 2
     # ほかのブランチと比べると、コピーの DIFF に従って、マージ前のラッパーを root で入れうる。
