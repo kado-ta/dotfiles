@@ -95,6 +95,7 @@ jobs:
           python3 -B claude/scripts/test-trust-audit.py
           python3 -B claude/scripts/test-salesforce-dev-docs.py
           python3 -B claude/scripts/test-marketplace-bump.py
+          python3 -B claude/scripts/test-pitfall-candidates.py
 
       # 手元の状態の検査（bin/check-local.py）そのものは動かさず、偽の HOME と偽の ghostty・herdr を使う単体テストだけを実行する。
       - name: Tests for the local check
@@ -186,9 +187,11 @@ jobs:
           git --icase-pathspecs diff --quiet "$base" HEAD -- \
             claude/hooks claude/bin claude/scripts claude/mcp claude/settings.json .claude/settings.json claude/skills/codex-handoff config/linear \
             ':(exclude)claude/skills/codex-handoff/SKILL.md' ':(exclude)claude/bin/cc-managed-settings.json' \
-            ':(exclude)claude/scripts/language-drift-stats.py' ':(exclude)claude/scripts/skill-usage.py' \
+            ':(exclude)claude/scripts/language-drift-stats.py' ':(exclude)claude/scripts/pitfall-candidates.py' \
+            ':(exclude)claude/scripts/skill-usage.py' \
             ':(exclude)claude/scripts/skills-check.py' ':(exclude)claude/scripts/statusline.sh' \
             ':(exclude)claude/scripts/trust-audit.py' ':(exclude)claude/scripts/test-language-drift-stats.py' \
+            ':(exclude)claude/scripts/test-pitfall-candidates.py' \
             ':(exclude)claude/scripts/test-salesforce-dev-docs.py' ':(exclude)claude/scripts/test-skill-usage.py' \
             ':(exclude)claude/scripts/test-skills-check.py' ':(exclude)claude/scripts/test-trust-audit.py' \
             claude/skills/.gitattributes \

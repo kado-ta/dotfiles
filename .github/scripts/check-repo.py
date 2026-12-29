@@ -144,6 +144,11 @@ MISE_DENY_WRITE = ("~/.config/mise", "~/dotfiles/mise", "~/.local/state/mise")
 # グローバルの設定の実体は ask にする。~/.config/mise は MISE_ASK の **/.config/mise/** が当たる。
 MISE_EDIT_DENY = ("Edit(~/.local/state/mise/**)",)
 MISE_EDIT_ASK = ("Edit(~/dotfiles/mise/**)",)
+# ~/.claude の下のリンクの実体（設定・指示・スキル・スクリプト）は、このディレクトリにある。sandbox は書き込みを実体の
+# パスで判定するので、リンクの側ではなくここを、どこで起動したセッションでも Bash（sandbox の中）から書かせない。
+# denyWrite は Edit・Write ツールをブロックしないので、ask も確認する。deny にすると、承認しても編集できなくなる。
+CLAUDE_DIR_DENY_WRITE = "~/dotfiles/claude"
+CLAUDE_DIR_EDIT_ASK = "Edit(~/dotfiles/claude/**)"
 # npm の共有のキャッシュ。sandbox の外の npm と npx は、_cacache（パッケージの情報と tarball）と _npx（npx が実行する
 # パッケージ）を信用して使う。Claude Code の既定の書き込み範囲は版で変わりうる（2.1.330 では書けた）うえ、~ で起動すると
 # allowWrite の "." に入るので、どこで起動しても書かせない。Edit を ask に緩めても Bash の守りが残るよう、denyWrite にも置く。
@@ -1095,16 +1100,17 @@ def check_edit_permissions(root):
                for path in permissions.get("additionalDirectories", []) if path not in ADDITIONAL_DIRECTORIES]
     deny, ask = set(permissions.get("deny", [])), set(permissions.get("ask", []))
     errors += [f"{SETTINGS}: permissions.deny lacks {rule}" for rule in EDIT_DENY + MISE_EDIT_DENY if rule not in deny]
-    errors += [f"{SETTINGS}: permissions.ask lacks {rule}" for rule in MISE_ASK + EDIT_ASK + MISE_EDIT_ASK
-               if rule not in ask]
-    errors += [f"{SETTINGS}: permissions.deny: {rule} must not be a deny rule" for rule in EDIT_ASK if rule in deny]
+    errors += [f"{SETTINGS}: permissions.ask lacks {rule}"
+               for rule in MISE_ASK + EDIT_ASK + MISE_EDIT_ASK + (CLAUDE_DIR_EDIT_ASK,) if rule not in ask]
+    errors += [f"{SETTINGS}: permissions.deny: {rule} must not be a deny rule"
+               for rule in EDIT_ASK + (CLAUDE_DIR_EDIT_ASK,) if rule in deny]
     filesystem = settings.get("sandbox", {}).get("filesystem", {})
     errors += [f"{SETTINGS}: sandbox.filesystem.allowWrite lacks {path} (listed in permissions.additionalDirectories)"
                for path in permissions.get("additionalDirectories", [])
                if path in ADDITIONAL_DIRECTORIES and path not in filesystem.get("allowWrite", [])]
     deny_write = filesystem.get("denyWrite", [])
-    errors += [f"{SETTINGS}: sandbox.filesystem.denyWrite lacks {path}" for path in MISE_DENY_WRITE + (NPM_CACHE,)
-               if path not in deny_write]
+    errors += [f"{SETTINGS}: sandbox.filesystem.denyWrite lacks {path}"
+               for path in MISE_DENY_WRITE + (NPM_CACHE, CLAUDE_DIR_DENY_WRITE) if path not in deny_write]
     if NPM_CACHE_EDIT_DENY not in deny:
         errors.append(f"{SETTINGS}: permissions.deny lacks {NPM_CACHE_EDIT_DENY}")
     # allowWrite は許可した一覧との完全一致で照らす。重なりを文字列で判定すると、絶対パス・".."・大文字と小文字・glob で漏れる。

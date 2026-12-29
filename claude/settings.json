@@ -634,6 +634,7 @@
       "denyWrite": [
         "~/.config/mise",
         "~/dotfiles/mise",
+        "~/dotfiles/claude",
         "~/.local/state/mise",
         "~/.local/share/claude-mcp",
         "~/Library/Caches/playwright-mcp",
