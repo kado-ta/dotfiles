@@ -167,7 +167,7 @@ gstack・プラグイン・crit の CLI を更新し、modern-web-guidance の�
 | --- | ------------------------------------------------------ | ------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
 | 1   | まとめて更新する                                       | ユーザーが通常のターミナルで                      | `/bin/bash ~/dotfiles/claude/scripts/update-skills.sh`（dotfiles では `mise run claude:update`） |
 | 2   | インストールされている状態と文書を照合し、違いがあれば文書を直す   | Claude が dotfiles のセッションで（再起動の前に） | `/sync-skill-docs`（「gstack を更新した」と伝えるだけでもよい）                                  |
-| 3   | スナップショットを再生成する（2 で文書を直したときだけ） | ユーザーが通常のターミナルで                      | 2 の最後に Claude が示す `/usr/bin/python3 -B <root>/claude/scripts/skills-check.py snapshot`    |
+| 3   | スナップショットを再生成する（2 で違いが出たときだけ） | ユーザーが通常のターミナルで                      | 2 の最後に Claude が示す `/usr/bin/python3 -B <root>/claude/scripts/skills-check.py snapshot`    |
 | 4   | 文書の差分を承認する                                   | ユーザーが Crit で                                | 2 の最後に Claude が開く `/crit-review`                                                          |
 | 5   | Claude Code を再起動する                               | ユーザー                                          | 更新した hooks とプラグインは、再起動した後のセッションで読み込まれる                            |
 
