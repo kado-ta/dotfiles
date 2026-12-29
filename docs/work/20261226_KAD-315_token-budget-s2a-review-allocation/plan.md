@@ -288,11 +288,11 @@ created: 2026-12-26
 ## 実装の後
 
 1. Claude は、epic.md を[書き戻しのチェックリスト](../../../claude/skills/epic-slicing/EPIC_TEMPLATE.md#write-back)のとおりに更新する。Q3 と Q4 を `決定` にし、割り当ての契約を `固定` にする。S2a の状態は、2 本目の PR まで `未着手` のままにする。
-2. この PR は、複数のスキルにまたがる規則を変えるので、複雑な変更である。新しい規則はまだ効いていないが、Claude は、その内容を先に使い、`/review --deep` と Codex の `full` の受け渡し 1 回を並行して行う。
+2. この PR は、複数のスキルにまたがる規則を変えるので、複雑な変更である。新しい規則はまだ効いていないが、Claude は、その内容を先に使い、`/review --deep` と Codex の `full` の受け渡し 1 回を並行して行う。2026-12-29 に行い、人間が、採用した 15 件の修正と、`/review --deep` を「横断レビュー付きの `/review`」に置き換えることを決めた。上の Task の `/review --deep` は、実行した時点の記録として残す。結果は、test-report.md の[AI のレビュー](test-report.md#ai-reviews)のセクションにある。
 3. Claude は、新しいサブエージェントで epic との照合（epic-slicing の PR モード）を行う。
 4. Claude は、差分の Crit、push のレビュー、push、PR の作成、CI の確認の順に進める。
 5. 人間は、PR をマージし、main のチェックアウトを更新する。
-6. Claude は、マージの直後に、[S1 の計測の手順](../20261223_KAD-302_token-budget-s1-baseline/research-premises.md#baseline)で、2026-12-23 から、UTC でマージの前日までの補助の基準の値を計測し、KAD-298 に書く。マージの日の PR は、日が終わった後に計測し直して加える。
+6. Claude は、マージの直後に、[S1 の計測の手順](../20261223_KAD-302_token-budget-s1-baseline/research-premises.md#baseline)で、補助の基準の値を計測し、KAD-298 に書く。対象は、UTC の 2026-12-23 以降で、1 本目の PR の `mergedAt` より前にマージした dotfiles の PR にする。1 本目の PR と、その後にマージした PR は含めない。計測のスクリプト（`token-usage.py`）は期間を日付で区切るので、Claude は、スクリプトに渡す PR の一覧をこの条件で絞る。epic の D37 で比べる PR との重なりを避けるためである。
 7. Claude は、2 本目の PR の計画を、新しいセッションで書く。
 
 戻し方: 指示の Markdown だけの変更なので、人間が PR を revert し、main のチェックアウトを更新すれば、次のセッションから前の規則に戻る。
