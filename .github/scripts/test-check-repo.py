@@ -63,6 +63,8 @@ MISE_ASK = [f"Edit({p})" for p in MISE_CONFIG] + [f"Edit(//{p})" for p in MISE_C
 MISE_DENY_WRITE = ["~/.config/mise", "~/dotfiles/mise", "~/.local/state/mise"]
 MISE_EDIT_DENY = ["Edit(~/.local/state/mise/**)"]
 MISE_EDIT_ASK = ["Edit(~/dotfiles/mise/**)"]
+CLAUDE_DIR_DENY_WRITE = "~/dotfiles/claude"
+CLAUDE_DIR_EDIT_ASK = "Edit(~/dotfiles/claude/**)"
 NPM_CACHE = "~/.npm"
 NPM_CACHE_EDIT_DENY = "Edit(~/.npm/**)"
 EDIT_ALLOW = ("Edit(app/**)", "Edit(src/**)", "Edit(docs/**)", "Edit(scripts/**)", "Edit(spec/**)", "Edit(test/**)",
@@ -311,7 +313,7 @@ def settings():
             "deny": list(DENY_PUSH) + CRIT_DENY + LIMA_DENY + EDIT_DENY + MISE_EDIT_DENY + PLAYWRIGHT_DENY + OBSIDIAN_DENY
                     + CODEX_DIR_DENY + [CODEX_HANDOFF_EDIT_DENY] + CONNECTOR_DENY + [NPM_CACHE_EDIT_DENY, SUDO_DENY]
                     + list(OP_CLI_DENY) + APP_DATA_DENY,
-            "ask": list(MISE_ASK) + EDIT_ASK + MISE_EDIT_ASK + OBSIDIAN_ASK + CODEX_DIR_ASK,
+            "ask": list(MISE_ASK) + EDIT_ASK + MISE_EDIT_ASK + [CLAUDE_DIR_EDIT_ASK] + OBSIDIAN_ASK + CODEX_DIR_ASK,
             "blockWritesOutsideWorkingDirectories": True,
             "additionalDirectories": ["~/.gstack/projects"],
         },
@@ -325,7 +327,7 @@ def settings():
                 "denyRead": CRIT_DENY_READ + LIMA_DENY_READ + PLAYWRIGHT_DENY_READ + OBSIDIAN_DENY_READ
                             + APP_DATA_DENY_READ,
                 "denyWrite": list(MISE_DENY_WRITE) + PLAYWRIGHT_DENY_WRITE + OBSIDIAN_DENY_WRITE + CODEX_DIR_DENY_WRITE
-                             + [CODEX_HANDOFF_MARKERS] + CRIT_DENY_WRITE + [NPM_CACHE],
+                             + [CODEX_HANDOFF_MARKERS] + CRIT_DENY_WRITE + [NPM_CACHE, CLAUDE_DIR_DENY_WRITE],
             },
             "credentials": {"preset": "standard"},
         },
@@ -1520,6 +1522,33 @@ class CheckRepoTests(unittest.TestCase):
         data["permissions"]["deny"].remove(NPM_CACHE_EDIT_DENY)
         self.write_settings(data)
         self.assert_fails("FAIL edit-permissions", "permissions.deny lacks Edit(~/.npm/**)")
+
+    def test_missing_claude_dir_deny_write_fails(self):
+        data = settings()
+        data["sandbox"]["filesystem"]["denyWrite"].remove(CLAUDE_DIR_DENY_WRITE)
+        self.write_settings(data)
+        self.assert_fails("FAIL edit-permissions", "sandbox.filesystem.denyWrite lacks ~/dotfiles/claude")
+
+    def test_replaced_claude_dir_deny_write_fails(self):
+        for path in ("~/dotfiles/claude/skills", "~/dotfiles", "~/dotfiles/claude/", "dotfiles/claude"):
+            with self.subTest(path=path):
+                data = settings()
+                deny_write = data["sandbox"]["filesystem"]["denyWrite"]
+                deny_write[deny_write.index(CLAUDE_DIR_DENY_WRITE)] = path
+                self.write_settings(data)
+                self.assert_fails("FAIL edit-permissions", "sandbox.filesystem.denyWrite lacks ~/dotfiles/claude")
+
+    def test_missing_claude_dir_edit_ask_fails(self):
+        data = settings()
+        data["permissions"]["ask"].remove(CLAUDE_DIR_EDIT_ASK)
+        self.write_settings(data)
+        self.assert_fails("FAIL edit-permissions", "permissions.ask lacks Edit(~/dotfiles/claude/**)")
+
+    def test_claude_dir_edit_deny_fails(self):
+        data = settings()
+        data["permissions"]["deny"].append(CLAUDE_DIR_EDIT_ASK)
+        self.write_settings(data)
+        self.assert_fails("FAIL edit-permissions", "Edit(~/dotfiles/claude/**) must not be a deny rule")
 
     def test_allow_write_outside_the_list_fails(self):
         # 重なりを文字列で判定すると書き方の揺れで漏れるので、許可した一覧との完全一致で照らす。
