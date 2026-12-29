@@ -17,7 +17,7 @@ usage: ~/.claude/projects の記録を読む。dotfiles とプロダクトの PR
 rework: 今のリポジトリの <ref>（既定は origin/main）の履歴で、変えた行の半分以上が直前 14 日以内の行である fix の PR を数える。
   文書だけの変更は除く。履歴にない PR があれば、割合を出さない（先に <ref> を更新する）。
 product-rework: 渡したすべてのプロダクトの origin/HEAD の履歴で、rework と同じ条件の fix の PR を数える。
-  先に <checkout> の origin を fetch する。prs_not_in_history が 0 でなければ、履歴が足りず、割合を出さない。
+  先に <checkout> の origin を fetch する。履歴が浅い <checkout> は受け付けない。prs_not_in_history が 0 でなければ、履歴が足りず、割合を出さない。
   single_parent_prs が 0 でなければ、マージの方法を確認する。squash と rebase は区別できず、rebase の PR では最後のコミットの行だけを数える。
 
 会話の中身・ブランチ名・リポジトリ名は出さない。スキルとツールの名前は出るので、業務のリポジトリのものは公開しない。金額は、公開のリポジトリに書かない（KAD-298 の D15）。
@@ -370,9 +370,12 @@ def product_rework_report(since, until, products):
     # 相対パスで渡せるように、ディレクトリを移動する前にすべて読む。
     loaded = [(os.path.realpath(root), merged_prs(path, since, until)) for root, path in products]
     total = collections.Counter()
-    for root, prs in loaded:
+    for i, (root, prs) in enumerate(loaded, 1):
         os.chdir(root)
         os.chdir(git("rev-parse", "--show-toplevel").rstrip("\n"))
+        # 浅い履歴では、境界より前の行がすべて境界のコミットの日付になり、手戻りを誤って数える。
+        if git("rev-parse", "--is-shallow-repository").strip() == "true":
+            sys.exit(f"{i} 番目の <checkout> の履歴が浅いので、手戻りを数えられません。git fetch --unshallow で履歴をすべて取得してください")
         history = {}
         for line in git("log", "--first-parent", "--format=%H %ct %P", "origin/HEAD", "--").splitlines():
             sha, committed, *parents = line.split()
@@ -403,11 +406,11 @@ def main(argv):
     pairs = {"usage": argv[4:], "product-rework": argv[3:]}.get(command, [])
     products = list(zip(pairs[::2], pairs[1::2]))
     if (not size or not all(DATE.fullmatch(a) for a in argv[1:3]) or argv[1] >= argv[2]
-            or not all(os.path.isdir(root) for root, _ in products)):
+            or not all(os.path.isdir(root) and os.path.isfile(path) for root, path in products)):
         print("使い方: token-usage.py usage <since> <until> <prs.json> [<checkout> <product-prs.json>]...\n"
               "        token-usage.py rework <since> <until> <prs.json> [<ref>]\n"
               "        token-usage.py product-rework <since> <until> <checkout> <product-prs.json> [<checkout> <product-prs.json>]...\n"
-              "（日付は UTC の YYYY-MM-DD、until は含まない。<checkout> は、存在するディレクトリ）", file=sys.stderr)
+              "（日付は UTC の YYYY-MM-DD、until は含まない。<checkout> は存在するディレクトリ、<product-prs.json> は存在するファイル）", file=sys.stderr)
         return 2
     if command == "usage":
         report = usage_report(*argv[1:4], products)

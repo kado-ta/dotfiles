@@ -289,6 +289,12 @@ class TokenUsageTest(unittest.TestCase):
             r = self.run_script(*args)
             self.assertEqual((r.returncode, r.stdout), (2, ""), args)
 
+    def test_missing_product_list_is_refused_without_its_name(self):
+        app, period = self.checkout("app"), ("2026-12-01", "2026-12-10")
+        for args in (("usage", *period, str(self.prs)), ("product-rework", *period)):
+            r = self.run_script(*args, str(app), str(self.home / "secret-name.json"))
+            self.assertEqual((r.returncode, r.stdout, "secret-name" in r.stderr), (2, "", False), args)
+
     def git(self, repo, *args, day=1):
         date = f"2026-12-{day:02d}T00:00:00Z"
         env = {"PATH": os.environ["PATH"], "HOME": str(self.home), "GIT_CONFIG_SYSTEM": os.devnull, "GIT_AUTHOR_DATE": date,
@@ -349,6 +355,18 @@ class TokenUsageTest(unittest.TestCase):
         self.git(app, "update-ref", "refs/remotes/origin/HEAD", "HEAD")
         d = self.product_rework(*self.product("app", self.merged_pr(1, "fix: a", "0" * 40), self.merged_pr(2, "fix: b", None)))
         self.assertEqual((d["prs_not_in_history"], d["rework_share"]), (2, None))
+
+    def test_product_rework_refuses_a_shallow_checkout(self):
+        app = self.checkout("app")
+        self.git(app, "init", "-b", "main")
+        self.commit(app, 10, a_sh="new\n")
+        a = self.merge(app, 20, a_sh="fixed\n")
+        self.git(self.home, "clone", "--depth", "1", f"file://{app}", "shallow")
+        listing = self.product("app", self.merged_pr(1, "fix: a", a))[1]
+        r = self.run_script("product-rework", "2026-12-20", "2026-12-21", str(self.home / "shallow"), listing)
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+        self.assertIn("1 番目の <checkout> の履歴が浅い", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
 
     def test_rework_counts_fixes_of_recent_lines(self):
         repo = self.home / "repo"
