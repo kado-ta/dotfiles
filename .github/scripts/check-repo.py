@@ -526,8 +526,10 @@ OP_CLI_DENY = ("Bash(op *)",)
 # 各項目の「（根拠:」より後ろだけを見る。そこにある数字で始まるコードスパンを作業ディレクトリの名前とみなし、形と、
 # docs/work の名前との一致（大小を区別する。APFS でも CI と揃える）を確かめる。集計の根拠も数に入れる。
 SECURITY_PLAN_PITFALLS = "claude/skills/security-plan/PITFALLS.md"
-SECURITY_PLAN_PITFALL_LIMIT = 50
+SECURITY_PLAN_PITFALL_LIMIT = 70
 SECURITY_PLAN_EVIDENCE_LIMIT = 3
+# 1 項目が読めない長さに戻らないように、上限を置く（KAD-319）。長さは根拠を含む行の全体で数え、ちょうどの値は通す。
+SECURITY_PLAN_ITEM_LENGTH_LIMIT = 1500
 SECURITY_PLAN_EVIDENCE_MARK = "（根拠:"
 SECURITY_PLAN_AGGREGATED = "ほかのリポジトリ（集計"
 SECURITY_PLAN_EVIDENCE_TOKEN = re.compile(r"`(\d[^`]*)`")
@@ -1699,13 +1701,24 @@ def check_security_plan(root):
     existing = {p.name for p in work.iterdir() if p.is_dir()} if work.is_dir() else set()
     errors, names = [], set()
     items = 0
+    in_list = False
     for lineno, line in enumerate(text.splitlines(), 1):
         if SECURITY_PLAN_OTHER_BULLET.match(line):
             errors.append(f"{SECURITY_PLAN_PITFALLS}:{lineno}: use '- ' for items (other markers are not counted)")
             continue
         if not line.startswith("- "):
+            # 項目の続きの行は、長さの上限と根拠の数え方から漏れるので、見出しとアンカーで区切るまで認めない。
+            if line.startswith(("#", "<a name=")):
+                in_list = False
+            elif in_list and line.strip():
+                errors.append(f"{SECURITY_PLAN_PITFALLS}:{lineno}: write each item on one line "
+                              "(continuation lines are not counted)")
             continue
+        in_list = True
         items += 1
+        if len(line) > SECURITY_PLAN_ITEM_LENGTH_LIMIT:
+            errors.append(f"{SECURITY_PLAN_PITFALLS}:{lineno}: item is {len(line)} characters "
+                          f"(the limit is {SECURITY_PLAN_ITEM_LENGTH_LIMIT}); split the item")
         start = line.find(SECURITY_PLAN_EVIDENCE_MARK)
         evidence = line[start:] if start >= 0 else ""
         tokens = SECURITY_PLAN_EVIDENCE_TOKEN.findall(evidence)
