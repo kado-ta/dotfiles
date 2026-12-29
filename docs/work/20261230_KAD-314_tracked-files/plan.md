@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-30
 ---
 
@@ -298,7 +298,7 @@ KAD-316 で手順 6 に追加した項目は、規則と自作のスキルが使
   - 規模とリスクの区分は「通常」の見込みである。変えるファイルが、テスト・生成物・作業文書を除いて 4 つあり、高リスクにもセキュリティの境界にも該当しないためである。
   - 割り当ては、Codex によるレビュー 1 回である。Claude が `/codex-handoff review` でコマンドを用意し、人間が通常のターミナルで実行する。
 - [x] **Step 3: Claude が、指摘の採否を決め、採用した指摘を直し、Step 1 をもう一度行ってからコミットする。** `TRACKED_FILES`・ハッシュの作り方・`tracked_files` の形のどれかを変えた場合は、先に Task 3 の Step 2 と Step 3 をやり直す
-- [ ] **Step 4: Claude が、push のレビューを Crit で開く。人間が承認した後、Claude が push し、PR を作成し、CI の結果を確認する。** PR のタイトルは `feat(skills-check): report changes in tracked plugin files (KAD-314)` とする
+- [x] **Step 4: Claude が、push のレビューを Crit で開く。人間が承認した後、Claude が push し、PR を作成し、CI の結果を確認する。** PR のタイトルは `feat(skills-check): report changes in tracked plugin files (KAD-314)` とする
 
 <a name="impact"></a>
 
