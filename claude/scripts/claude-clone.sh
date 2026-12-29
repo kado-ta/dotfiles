@@ -92,7 +92,9 @@ on_exit() {
 trap on_exit EXIT
 trap 'exit 1' INT TERM HUP
 
-script_dir=$(cd "$(dirname "$0")" && pwd -P)
+# パスはディスク上の表記で記録し、表示する。組み込みの pwd -P は指定した大文字・小文字を残すので、
+# /bin/pwd -P を使う（cc-safe-push は、許可の一覧のパスを文字列で照合する）。
+script_dir=$(cd "$(dirname "$0")" && /bin/pwd -P)
 
 argument=$1
 case "$argument" in
@@ -100,17 +102,20 @@ case "$argument" in
   /*) ;;
   *) argument="./$argument" ;;
 esac
-human=$(cd -- "$argument" 2>/dev/null && pwd -P) || die "cannot open the checkout: $1"
+human=$(cd -- "$argument" 2>/dev/null && /bin/pwd -P) || die "cannot open the checkout: $1"
 case "${HOME:-}" in
   /*) ;;
   *) die "HOME is not an absolute path" ;;
 esac
-claudework="$(cd -- "$HOME" && pwd -P)/ClaudeWork"
+claudework="$(cd -- "$HOME" && /bin/pwd -P)/ClaudeWork"
 # 以後の git が、sandbox から書けるディレクトリの設定を、カレントディレクトリから読まないようにする。
 cd /
 
 if [ -L "$claudework" ] || { [ -e "$claudework" ] && [ ! -d "$claudework" ]; }; then
   die "$claudework: ClaudeWork must be a directory, not a link or a file"
+fi
+if [ -d "$claudework" ]; then
+  claudework=$(cd -- "$claudework" && /bin/pwd -P)
 fi
 { [ -d "$human/.git" ] && [ ! -L "$human/.git" ]; } ||
   die "$human: .git is not a directory; pass the main checkout, not a subdirectory or a worktree"
@@ -144,6 +149,8 @@ if [ -e "$clone" ] || [ -L "$clone" ]; then
   { [ -d "$clone" ] && [ ! -L "$clone" ] && [ -d "$clone/.git" ] && [ ! -L "$clone/.git" ] &&
     [ -f "$clone/.git/config" ] && [ ! -L "$clone/.git/config" ]; } ||
     die "$clone: already exists and is not a dedicated clone; move it away or pass a different name"
+  # 大文字・小文字だけが違う名前でも、ディスク上の表記で表示する。git は動かさない。
+  clone=$(cd -- "$clone" && /bin/pwd -P)
   # 専用クローンの値は sandbox から書けるので、ターミナルに出さない。
   read_config "$clone/.git/config" remote.origin.url 2>/dev/null ||
     die "$clone: cannot read remote.origin.url from .git/config"

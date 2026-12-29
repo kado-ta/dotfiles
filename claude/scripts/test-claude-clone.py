@@ -565,6 +565,45 @@ class CloneTest(unittest.TestCase):
                 # 次の場合が安全網を追加することを確認できるように戻す。
                 self.settings(human).unlink()
 
+    def test_wrong_case_paths(self):
+        """大文字と小文字を区別しないボリュームで、表記の違う指定をしても、実際の表記を記録する。"""
+        parent = self.root / "Case Dir"
+        human = parent / "Checkout"
+        self.git(self.root, "clone", "-q", "git@github.com:o/r.git", human)
+        if not (self.root / "case dir").exists():
+            self.skipTest("the volume distinguishes case")
+        # (場合, 引数のチェックアウト, 引数の名前, 実際の名前, HOME)
+        cases = [
+            ("checkout", parent / "checkout", "a", "a", self.home),
+            ("intermediate directory", self.root / "case dir" / "Checkout", "b", "b", self.home),
+            ("home", human, "c", "c", self.root / "HOME"),
+            # 直前の場合が作った専用クローンを、違う表記で指定する。
+            ("existing clone", human, "C", "c", self.home),
+        ]
+        for case, argument, name, real_name, home in cases:
+            with self.subTest(case=case):
+                self.settings(human).unlink(missing_ok=True)
+                self.assert_recorded(human, self.work / real_name, argument, name, env={"HOME": str(home)})
+                self.assert_recorded(human, self.work / real_name, human, real_name)
+
+    def test_wrong_case_claudework(self):
+        work = self.home / "claudework"
+        work.mkdir()
+        if not self.work.exists():
+            self.skipTest("the volume distinguishes case")
+        self.assert_recorded(self.human, work / "r", self.human)
+        self.assert_recorded(self.human, work / "r", self.human, "R")
+
+    def assert_recorded(self, human, clone, *args, **options):
+        """実行が成功し、記録と表示が、ディスク上の表記の human と clone になることを確認する。"""
+        output = self.assert_clones(*args, **options).stdout
+        self.assertEqual(self.config(clone, "--get", "claude.checkout"), str(human))
+        self.assertEqual(self.deny_write(human), [f"{human}/.git"])
+        self.assertIn(f"Dedicated clone: {clone}\n", output)
+        added = json.dumps({"gitCommonDir": f"{clone}/.git", "github": "o/r"})
+        self.assertIn(f"Add this entry: {added}\n", output)
+        self.assertIn(f'Remove the entry whose gitCommonDir is "{human}/.git"', output)
+
     def test_prints_remaining_steps(self):
         output = self.assert_clones(self.human).stdout
         clone = self.work / "r"
