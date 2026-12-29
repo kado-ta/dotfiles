@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-23
 ---
 
@@ -349,13 +349,13 @@ git commit -m "docs: describe the automatic runner retry"
 - 受け取るもの（Consumes）: main にマージされた再実行ワークフロー。
 - 渡すもの（Produces）: U1 の結果。
 
-- [ ] **Step 1: 再実行ワークフローが有効になったことを確認する**
+- [x] **Step 1: 再実行ワークフローが有効になったことを確認する**
 
 実行（Run）: `gh workflow list -R kado-ta/dotfiles`
 
 期待する結果（Expected）: `Retry unacquired runners` が `active` である。
 
-- [ ] **Step 2: 最初の取得失敗で、自動の再実行と U1 を確認する**
+- [x] **Step 2: 最初の取得失敗で、自動の再実行と U1 を確認する**
 
 Claude は、導入の後に作る PR の CI の結果を確認するたびに、取得失敗の有無を見る。取得失敗が起きたら、その run の試行の一覧と、再実行ワークフローの run の一覧を読む。
 
