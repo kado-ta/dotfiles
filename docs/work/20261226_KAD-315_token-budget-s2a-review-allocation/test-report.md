@@ -246,6 +246,51 @@ plan の 14 の例に、採用した指摘に対応する 10 の例を加えた�
 
 main の変更とこの差分に、矛盾する記述はなかった。`git merge-tree` でも衝突はなかった。epic の後のスライスに効くものは 3 件あり、D45 と Q8 に書いた。
 
+<a name="second-pr"></a>
+
+## 2 本目の PR
+
+2 本目の PR は、`claude/scripts/token-usage.py` を、プロダクトの PR の計測に対応させる変更である。計画は [plan-measurement.md](plan-measurement.md) にある。
+
+<a name="second-classification"></a>
+
+### 2 本目の PR の区分
+
+- 区分: 通常。サブコマンドを 1 つ追加し、集計の関数を組み直すので、局所的な変更とはみなさない。高リスクの変更ではなく、セキュリティの境界にも触れない。
+- 該当したパス: なし。テストと作業文書を除くと、変えたのは `token-usage.py` の 1 ファイルである。
+- 使う AI のレビュー: Codex の `review` の受け渡しを 1 回。
+
+<a name="second-checks"></a>
+
+### 前後の比較と動作の確認
+
+2026-12-30 に、Claude が、plan-measurement.md の Task 4 を行った。期間は、UTC の 2026-12-10 以上 2026-12-29 未満である。
+
+| 確認 | 結果 |
+| --- | --- |
+| 変える前と後の `usage` | `dotfiles` の `by_size` を除いて一致した |
+| 変える前と後の `rework` | すべて一致した |
+| `workbook-intake` を指定した `usage` と `product-rework` | どちらも終了コード 0。`products` の `prs`・`prs_without_records`・`docs_only_prs` の合計は、`gh` の一覧の PR の数と一致した |
+| `workbook-intake` を指定した出力 | ブランチ名とリポジトリ名はない |
+| `workbook-intake` を指定した `usage` の `dotfiles` | 指定しないときと一致した |
+
+この期間の `workbook-intake` の PR は、すべて文書だけの PR だった。そのため、Claude は、始まりを 2026-11-01 に広げて、`usage` と `product-rework` をもう一度実行した。文書だけではない PR と修正の PR も数えられ、PR の数の合計は一致した。
+
+限界: プロダクトのリポジトリはまだないので、プロダクトの PR では確認していない。`files` が途中で切れた PR と、squash でマージした PR は、実際のリポジトリの例がなく、テストだけで確認した。
+
+<a name="second-commands"></a>
+
+### 2 本目の PR の検査の結果
+
+テストは、全件を組に分けて並行に実行した。
+
+| コマンド | 結果 |
+| --- | --- |
+| `/usr/bin/python3 -B claude/scripts/test-token-usage.py` | 33 件が成功。終了コード 0 |
+| `python3 -B .github/scripts/check-repo.py` | 終了コード 0 |
+| `python3 -B .github/scripts/test-check-repo.py` | 462 件が成功。終了コード 0 |
+| `/usr/bin/python3 -I -B textlint/check-docs.py`（この作業ディレクトリと epic の `.md`） | `error` は 0 件。終了コード 0 |
+
 <a name="wording-candidates"></a>
 
 ## 対例の候補

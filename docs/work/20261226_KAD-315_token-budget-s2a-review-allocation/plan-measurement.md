@@ -212,19 +212,19 @@ design.md は、この計画の前に、対象のリポジトリの PR のタイ
 
 - 変える（Modify）: `docs/work/20261226_KAD-315_token-budget-s2a-review-allocation/test-report.md`
 
-- [ ] **Step 1: 変える前と後の値を比べる**
+- [x] **Step 1: 変える前と後の値を比べる**
 
   `git show origin/main:claude/scripts/token-usage.py` の出力を、scratchpad のファイルに保存する。同じ `prs.json` と、UTC の 2026-12-10 以上 2026-12-29 未満の期間で、変える前と後の `usage` と `rework` を実行する。`usage` は CPU の半分を使うので、1 つずつ実行する。
 
   期待する結果（Expected）: `usage` は、`dotfiles` の `by_size` を除いて一致する。`rework` は、すべて一致する。
 
-- [ ] **Step 2: 実際のリポジトリで動かす**
+- [x] **Step 2: 実際のリポジトリで動かす**
 
   プロダクトのリポジトリの代わりに、この Mac にチェックアウトのある `workbook-intake` で、Step 1 と同じ期間の `usage` と `product-rework` を実行する。`workbook-intake` は、人間の個人の公開リポジトリである。
 
   期待する結果（Expected）: どちらも終了コード 0 で、出力にブランチ名とリポジトリ名がない。`products` の `prs`・`prs_without_records`・`docs_only_prs` の合計が、`gh` の一覧のうち期間の中でマージした PR の数と一致する。`test-report.md` には、一致したかだけを書く。
 
-- [ ] **Step 3: 検査する**
+- [x] **Step 3: 検査する**
 
   次は互いに依存しないので、並行に実行する。期待する結果（Expected）は、どれも終了コード 0 である。
 
@@ -235,7 +235,7 @@ design.md は、この計画の前に、対象のリポジトリの PR のタイ
   /usr/bin/python3 -I -B textlint/check-docs.py docs/work/20261226_KAD-315_token-budget-s2a-review-allocation/*.md docs/work/20261223_KAD-298_token-budget/epic.md
   ```
 
-- [ ] **Step 4: 記録してコミットする**
+- [x] **Step 4: 記録してコミットする**
 
   Step 1〜3 の結果を、`test-report.md` に書く。メッセージの題: `docs(KAD-315): record the checks of the product measurement`
 
