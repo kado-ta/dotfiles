@@ -105,7 +105,7 @@ created: 2026-12-23
 | ID | スライス | 依存 | 触るファイル | 高リスクの見込み | 状態 | ブランチ |
 | --- | --- | --- | --- | --- | --- | --- |
 | S1 | 前提の確認と計測 | — | `docs/work/`、`claude/scripts/`、`CLAUDE.md`、`.github/workflows/` | なし | `完了` | `feat/KAD-302-token-baseline` |
-| S2a | AI のレビューの割り当て | S1 | `claude/rules/SKILL_ROUTING.md`、`claude/CLAUDE.md`、`claude/SKILL_CHEATSHEET.md`、`claude/SKILL_INVENTORY.md`、`claude/skills/codex-handoff/SKILL.md`、`claude/skills/commit-staged-pr/SKILL.md`、`claude/scripts/` | なし | `未着手` | |
+| S2a | AI のレビューの割り当て | S1 | `claude/rules/SKILL_ROUTING.md`、`claude/CLAUDE.md`、`claude/SKILL_CHEATSHEET.md`、`claude/SKILL_INVENTORY.md`、`claude/skills/codex-handoff/SKILL.md`、`claude/skills/commit-staged-pr/SKILL.md`、`claude/scripts/` | なし | `完了` | `feat/KAD-315-product-measurement` |
 | S7 | グローバルの指示の整理と `PITFALLS.md` の読み方と縮小 | S1 | `claude/CLAUDE.md`、`claude/rules/`、`claude/skills/` | なし | `未着手` | |
 | S2b | Codex の上限時の切り替えと残量の判定 | S2a | `claude/skills/codex-handoff/`、`claude/hooks/tests/`、`claude/rules/SKILL_ROUTING.md`、`claude/CLAUDE.md` | なし。sandbox の外に貼るコマンドを作るスクリプトを変えるので、始めるときに判定し直す | `未着手` | |
 | S4 | 作業の段階ごとの effort とモデル | S1 | `claude/skills/*/SKILL.md`、`claude/agents/`、`claude/rules/SKILL_ROUTING.md` | なし | `未着手` | |
@@ -360,6 +360,7 @@ created: 2026-12-23
 | --- | --- | --- | --- | --- |
 | S1 | なし / なし | なし / なし | S10 で計測する | 実装の Plan はチャットで示した。前提の確認で、スライスの一覧にない大きな原因が見つかった |
 | S2a（1 本目の PR） | 2 / 3 | 195 / 306 | S10 で計測する | design と plan は、epic.md の改訂と一緒に開いた。行数は実装を始めた時点の値で、epic.md を含まない。計画と実装を別のセッションに分けた。AI のレビューの前に gstack が更新され、割り当てに使った `--deep` が廃止されていた。外部のスキルの引数を規則に書くと、更新で効かなくなる。PR モードの指摘は、4 項目の NG が 3 件、決定ログにない決定が 8 件だった。main の変更との照合も加え、3 件が見つかった |
+| S2a（2 本目の PR） | なし / 2 | なし / 260 | S10 で計測する | design は 1 本目の PR と共通である。plan は、epic.md の D46 と一緒に開いた。行数は epic.md を含まない。計画と実装を別のセッションに分けた。プロダクトのリポジトリがまだないので、別のリポジトリで動作を確認した |
 
 <a name="related"></a>
 
