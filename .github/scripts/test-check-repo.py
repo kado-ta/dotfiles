@@ -4529,6 +4529,19 @@ class CheckRepoTests(unittest.TestCase):
         self.write(SECURITY_PLAN_PITFALLS, "# x\n\n" + "".join(f"- 項目 {i}\n" for i in range(71)))
         self.assert_fails("FAIL security-plan", "71 items")
 
+    def test_security_plan_pitfalls_continuation_line_fails(self):
+        item = "- 確かめること（根拠: ほかのリポジトリ（集計 2026-12-01））\n"
+        for rest in ("続き\n", "  続き\n", "\n  続きの段落\n", "\n続きの段落\n"):
+            with self.subTest(rest=rest):
+                self.write(SECURITY_PLAN_PITFALLS, "# x\n\n" + item + rest)
+                self.assert_fails("FAIL security-plan", "write each item on one line")
+
+    def test_security_plan_pitfalls_lines_outside_items_pass(self):
+        item = "- 確かめること（根拠: ほかのリポジトリ（集計 2026-12-01））\n"
+        self.write(SECURITY_PLAN_PITFALLS, "# x\n\n前書き\n\n" + item + "\n" + item
+                   + '\n<a name="next"></a>\n\n## 次\n\n説明\n\n' + item)
+        self.assert_passes()
+
     def test_security_plan_pitfalls_item_length_limit(self):
         head, tail = "- ", "（根拠: dotfiles の ADR 0001）"
         fill = 1500 - len(head) - len(tail)

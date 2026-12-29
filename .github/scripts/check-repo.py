@@ -1701,12 +1701,20 @@ def check_security_plan(root):
     existing = {p.name for p in work.iterdir() if p.is_dir()} if work.is_dir() else set()
     errors, names = [], set()
     items = 0
+    in_list = False
     for lineno, line in enumerate(text.splitlines(), 1):
         if SECURITY_PLAN_OTHER_BULLET.match(line):
             errors.append(f"{SECURITY_PLAN_PITFALLS}:{lineno}: use '- ' for items (other markers are not counted)")
             continue
         if not line.startswith("- "):
+            # 項目の続きの行は、長さの上限と根拠の数え方から漏れるので、見出しとアンカーで区切るまで認めない。
+            if line.startswith(("#", "<a name=")):
+                in_list = False
+            elif in_list and line.strip():
+                errors.append(f"{SECURITY_PLAN_PITFALLS}:{lineno}: write each item on one line "
+                              "(continuation lines are not counted)")
             continue
+        in_list = True
         items += 1
         if len(line) > SECURITY_PLAN_ITEM_LENGTH_LIMIT:
             errors.append(f"{SECURITY_PLAN_PITFALLS}:{lineno}: item is {len(line)} characters "
