@@ -1,7 +1,8 @@
 """専用クローンのスクリプトのテスト。
 
 FilesTest は claude-clone-files.py（.claude/settings.local.json を読み書きする補助プログラム）を、
-一時ディレクトリと偽の HOME に対してサブプロセスとして実行する。
+一時ディレクトリと偽の HOME に対してサブプロセスとして実行する。CloneTest は claude-clone.sh を実行する。
+名前の変更に renamex_np を使うので、macOS で実行する。
 
 実行: /usr/bin/python3 -B claude/scripts/test-claude-clone.py
 """
@@ -13,15 +14,18 @@ import json
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
 FILES_SCRIPT = Path(__file__).resolve().parent / "claude-clone-files.py"
+CLONE_SCRIPT = FILES_SCRIPT.parent / "claude-clone.sh"
 
 # (入力, エラーの文に含まれる理由)
 UNREADABLE = [
@@ -355,6 +359,446 @@ class FilesTest(unittest.TestCase):
         for args in ((), ("unknown", self.human), ("check",), ("copy", self.current)):
             with self.subTest(args=args):
                 self.assert_fails("usage:", *args)
+
+    def test_place_renames(self):
+        temporary = self.root / ".tmp-r.abc"
+        temporary.mkdir()
+        (temporary / "file").write_text("x", encoding="utf-8")
+        self.assert_ok("place", temporary, self.root / "r")
+        self.assertFalse(temporary.exists())
+        self.assertEqual((self.root / "r" / "file").read_text(encoding="utf-8"), "x")
+
+    def test_place_refuses_existing_destination(self):
+        temporary = self.root / ".tmp-r.abc"
+        temporary.mkdir()
+        destination = self.root / "r"
+        # rename(2) は空のディレクトリを置き換えるので、空のディレクトリも確認する。
+        destination.mkdir()
+        self.assert_fails("File exists", "place", temporary, destination)
+        destination.rmdir()
+        destination.write_text("", encoding="utf-8")
+        self.assert_fails("File exists", "place", temporary, destination)
+        destination.unlink()
+        os.symlink(self.root / "missing", destination)
+        self.assert_fails("File exists", "place", temporary, destination)
+
+
+class CloneTest(unittest.TestCase):
+    """claude-clone.sh を、偽の HOME と、ローカルの bare のリポジトリに対して実行する。
+
+    git@github.com: は insteadOf で remote/ に向けるので、GitHub には接続しない。
+    """
+
+    IGNORE = "**/.claude/settings.local.json\n"
+
+    def setUp(self):
+        self.root = Path(os.path.realpath(tempfile.mkdtemp()))
+        self.addCleanup(shutil.rmtree, self.root)
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.work = self.home / "ClaudeWork"
+        self.remote = self.root / "remote" / "o" / "r.git"
+        self.excludes = self.root / "ignore"
+        self.excludes.write_text(self.IGNORE, encoding="utf-8")
+        config = self.root / "gitconfig"
+        config.write_text(
+            f'[url "file://{self.root}/remote/"]\n\tinsteadOf = git@github.com:\n'
+            f"[core]\n\texcludesFile = {self.excludes}\n"
+            "[user]\n\tname = t\n\temail = t@example.com\n"
+            "[init]\n\tdefaultBranch = main\n",
+            encoding="utf-8",
+        )
+        self.env = {
+            key: value for key, value in os.environ.items()
+            if key != "CLAUDECODE" and not key.startswith("GIT_")
+        }
+        self.env.update(HOME=str(self.home), GIT_CONFIG_GLOBAL=str(config), GIT_CONFIG_SYSTEM="/dev/null")
+        seed = self.make_repo(self.root / "seed")
+        self.git(self.root, "clone", "-q", "--bare", seed, self.remote)
+        self.human = self.root / "checkout"
+        self.git(self.root, "clone", "-q", "git@github.com:o/r.git", self.human)
+
+    def git(self, cwd, *args):
+        result = subprocess.run(
+            ["git", *map(str, args)], cwd=cwd, env=self.env, capture_output=True, text=True, encoding="utf-8",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def make_repo(self, path, files=()):
+        path.mkdir(parents=True)
+        self.git(path, "init", "-q")
+        for name in ("README", *files):
+            (path / name).write_text("x\n", encoding="utf-8")
+            self.git(path, "add", name)
+        self.git(path, "commit", "-q", "-m", "init")
+        return path
+
+    def config(self, repo, *args):
+        return self.git(self.root, "config", "--file", repo / ".git" / "config", *args).rstrip("\n")
+
+    def settings(self, repo):
+        return repo / ".claude" / "settings.local.json"
+
+    def deny_write(self, repo):
+        data = json.loads(self.settings(repo).read_text(encoding="utf-8"))
+        return data["sandbox"]["filesystem"]["denyWrite"]
+
+    def write_script(self, path, content):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o755), "w") as file:
+            file.write(content)
+
+    def hook_env(self, body):
+        """clone の最後（post-checkout）に body を動かす環境変数を返す。"""
+        template = self.root / "template"
+        self.write_script(template / "hooks" / "post-checkout", "#!/bin/sh\n" + body)
+        return {"GIT_TEMPLATE_DIR": str(template)}
+
+    def run_clone(self, *args, cwd=None, env=None):
+        return subprocess.run(
+            ["/bin/bash", "-p", str(CLONE_SCRIPT), *map(str, args)],
+            cwd=cwd or self.root, env=dict(self.env, **(env or {})),
+            capture_output=True, text=True, encoding="utf-8", timeout=60,
+        )
+
+    def assert_clones(self, *args, **options):
+        result = self.run_clone(*args, **options)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result
+
+    def assert_refuses(self, reason, *args, **options):
+        """中断し、何も作らず、何も変えないことを確認する。"""
+        before = snapshot(self.root)
+        result = self.run_clone(*args, **options)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(reason, result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(snapshot(self.root), before)
+        return result
+
+    def temporaries(self):
+        return sorted(self.work.glob(".tmp-*"))
+
+    def assert_left_temporary(self, result):
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertFalse((self.work / "r").exists())
+        left = self.temporaries()
+        self.assertEqual(len(left), 1, result.stderr)
+        self.assertIn(str(left[0]), result.stderr)
+
+    def test_creates_clone(self):
+        self.assert_clones(self.human)
+        clone = self.work / "r"
+        self.assertEqual(self.config(clone, "--get", "url.https://github.com/.insteadOf"), "git@github.com:")
+        self.assertEqual(self.config(clone, "--get", "branch.autoSetupMerge"), "false")
+        self.assertEqual(self.config(clone, "--get", "claude.checkout"), str(self.human))
+        self.assertEqual(self.config(clone, "--get", "remote.origin.url"), "git@github.com:o/r.git")
+        keys = self.config(clone, "--list", "--name-only").splitlines()
+        self.assertEqual([key for key in keys if key.startswith("credential.")], [])
+        self.assertEqual((clone / "README").read_text(encoding="utf-8"), "x\n")
+        self.assertEqual(self.temporaries(), [])
+
+    def test_clone_does_not_copy_local_state(self):
+        self.git(self.human, "branch", "local-only")
+        (self.human / "untracked").write_text("x", encoding="utf-8")
+        self.write_script(self.human / ".git" / "hooks" / "pre-commit", "#!/bin/sh\n")
+        self.assert_clones(self.human)
+        clone = self.work / "r"
+        self.assertNotIn("local-only", self.git(clone, "branch", "--all"))
+        self.assertFalse((clone / "untracked").exists())
+        self.assertFalse((clone / ".git" / "hooks" / "pre-commit").exists())
+
+    def test_adds_safety_net_only_to_checkout(self):
+        self.assert_clones(self.human)
+        self.assertIn(f"{self.human}/.git", self.deny_write(self.human))
+        clone = self.work / "r"
+        if self.settings(clone).exists():
+            self.assertNotIn(f"{clone}/.git", self.deny_write(clone))
+        self.assert_clones(self.human, "r-2")
+        second = self.work / "r-2"
+        self.assertEqual(self.deny_write(second), [f"{self.human}/.git"])
+
+    def test_second_name(self):
+        self.assert_clones(self.human)
+        before = snapshot(self.work / "r")
+        self.assert_clones(self.human, "r-2")
+        self.assertTrue((self.work / "r-2" / ".git").is_dir())
+        self.assertEqual(snapshot(self.work / "r"), before)
+
+    def test_existing_clone_is_untouched(self):
+        self.assert_clones(self.human)
+        clone = self.work / "r"
+        (clone / "README").write_text("changed\n", encoding="utf-8")
+        # 専用クローンは sandbox から書けるので、その設定のコマンドが sandbox の外で動かないことを確認する。
+        marker = self.root / "marker"
+        self.write_script(self.root / "evil", f'#!/bin/sh\ntouch "{marker}"\n')
+        for key in ("core.fsmonitor", "core.pager", "pager.config"):
+            self.config(clone, key, str(self.root / "evil"))
+        head = self.git(self.root, "--git-dir", clone / ".git", "rev-parse", "HEAD")
+        before = snapshot(clone)
+        for cwd in (self.root, clone):
+            result = self.assert_clones(self.human, cwd=cwd)
+            self.assertIn("allowlist", result.stdout)
+        self.assertEqual(snapshot(clone), before)
+        self.assertEqual(self.git(self.root, "--git-dir", clone / ".git", "rev-parse", "HEAD"), head)
+        self.assertFalse(marker.exists())
+        self.assertEqual(self.deny_write(self.human), [f"{self.human}/.git"])
+        self.assertEqual(self.temporaries(), [])
+
+    def test_paths_with_spaces_and_links(self):
+        human = self.root / "作業 場所" / "my checkout"
+        self.git(self.root, "clone", "-q", "git@github.com:o/r.git", human)
+        link = self.root / "a link"
+        os.symlink(human.parent, link)
+        cases = [
+            ("plain", human, self.root),
+            ("slash", f"{human}/", self.root),
+            ("link", link / "my checkout", self.root),
+            ("relative", "my checkout", human.parent),
+        ]
+        for name, argument, cwd in cases:
+            with self.subTest(case=name):
+                self.assert_clones(argument, name, cwd=cwd)
+                self.assertEqual(self.config(self.work / name, "--get", "claude.checkout"), str(human))
+                self.assertEqual(self.deny_write(human), [f"{human}/.git"])
+                # 次の場合が安全網を追加することを確認できるように戻す。
+                self.settings(human).unlink()
+
+    def test_prints_remaining_steps(self):
+        output = self.assert_clones(self.human).stdout
+        clone = self.work / "r"
+        added = json.dumps({"gitCommonDir": f"{clone}/.git", "github": "o/r"})
+        self.assertIn(f"Add this entry: {added}", output)
+        self.assertIn(f'Remove the entry whose gitCommonDir is "{self.human}/.git"', output)
+        self.assertIn("/usr/local/etc/claude-push/allowlist.jsonc", output)
+        self.assertIn("trust", output)
+        readme = FILES_SCRIPT.parent.parent / "README.md"
+        self.assertIn(f'"専用クローン" section of {readme}', output)
+        self.assertNotIn("mise trust", output)
+
+        with_mise = self.make_repo(self.root / "seed-mise", files=("mise.toml",))
+        shutil.rmtree(self.remote)
+        self.git(self.root, "clone", "-q", "--bare", with_mise, self.remote)
+        output = self.assert_clones(self.human, "r-2").stdout
+        self.assertIn(f"mise trust {self.work}/r-2/mise.toml", output)
+
+    def test_refuses_in_session(self):
+        self.assert_refuses("Claude Code", self.human, env={"CLAUDECODE": "1"})
+
+    def test_refuses_usage(self):
+        for args in ((), (self.human, "r", "extra")):
+            with self.subTest(args=args):
+                self.assert_refuses("usage:", *args)
+
+    def test_refuses_origin_forms(self):
+        cases = [
+            ["https://github.com/o/r.git"],
+            ["git@example.com:o/r.git"],
+            ["git@github.com:o/r"],
+            ["git@github.com:o/r.git/x"],
+            ["git@github.com:o/r.git\n"],
+            ["git@github.com:o/r.git", "git@github.com:o/r.git"],
+            [],
+        ]
+        for urls in cases:
+            with self.subTest(urls=urls):
+                subprocess.run(
+                    ["git", "config", "--file", str(self.human / ".git" / "config"),
+                     "--unset-all", "remote.origin.url"], env=self.env,
+                )
+                for url in urls:
+                    self.config(self.human, "--add", "remote.origin.url", url)
+                self.assert_refuses("origin", self.human)
+
+    def test_refuses_checkout_forms(self):
+        plain = self.root / "plain"
+        plain.mkdir()
+        sub = self.human / "sub"
+        sub.mkdir()
+        worktree = self.root / "worktree"
+        self.git(self.human, "worktree", "add", "-q", worktree)
+        linked = self.root / "linked"
+        linked.mkdir()
+        os.symlink(self.human / ".git", linked / ".git")
+        inside = self.work / "inside"
+        self.git(self.root, "clone", "-q", "git@github.com:o/r.git", inside)
+        cases = [
+            (self.root / "missing", "cannot open"),
+            ("", "cannot open"),
+            (plain, ".git"),
+            (sub, ".git"),
+            (worktree, ".git"),
+            (linked, ".git"),
+            (inside, "ClaudeWork"),
+        ]
+        for checkout, reason in cases:
+            with self.subTest(checkout=checkout):
+                self.assert_refuses(reason, checkout)
+
+    def test_refuses_names(self):
+        for name in ("../x", ".x", "-x", "a/b", "", "a" * 65, "a\nb", "é"):
+            with self.subTest(name=name):
+                self.assert_refuses("name", self.human, name)
+        self.assert_clones(self.human, "a" * 64)
+        self.assertTrue((self.work / ("a" * 64) / ".git").is_dir())
+
+    def test_refuses_unignored_settings(self):
+        reason = "not ignored by git or is tracked"
+        with self.subTest(case="not ignored"):
+            self.excludes.write_text("", encoding="utf-8")
+            self.assert_refuses(reason, self.human)
+        with self.subTest(case="tracked"):
+            self.excludes.write_text(self.IGNORE, encoding="utf-8")
+            self.settings(self.human).parent.mkdir()
+            self.settings(self.human).write_text("{}", encoding="utf-8")
+            self.git(self.human, "add", "-f", ".claude/settings.local.json")
+            self.assert_refuses(reason, self.human)
+
+    def test_refuses_bad_settings(self):
+        self.settings(self.human).parent.mkdir()
+        for content, reason in UNREADABLE:
+            with self.subTest(content=content):
+                self.settings(self.human).write_text(content, encoding="utf-8")
+                result = self.assert_refuses(reason, self.human)
+                self.assertNotIn("secret-value", result.stderr)
+
+    def test_refuses_other_owner(self):
+        self.assert_clones(self.human)
+        self.config(self.work / "r", "remote.origin.url", "git@github.com:other/r.git")
+        result = self.assert_refuses("origin", self.human)
+        # 専用クローンの値は sandbox から書けるので、ターミナルに出さない。
+        self.assertNotIn("other/r", result.stderr)
+
+    def test_refuses_other_checkout(self):
+        self.assert_clones(self.human)
+        self.config(self.work / "r", "claude.checkout", str(self.root / "elsewhere"))
+        result = self.assert_refuses("claude.checkout", self.human)
+        self.assertNotIn("elsewhere", result.stderr)
+
+    def test_refuses_occupied_name(self):
+        self.assert_clones(self.human, "good")
+        target = self.work / "r"
+
+        def make_clone():
+            shutil.copytree(self.work / "good", target, symlinks=True)
+
+        def config_link():
+            make_clone()
+            (target / ".git" / "config").unlink()
+            os.symlink(self.work / "good" / ".git" / "config", target / ".git" / "config")
+
+        def git_link():
+            target.mkdir()
+            os.symlink(self.work / "good" / ".git", target / ".git")
+
+        def bad_config():
+            make_clone()
+            (target / ".git" / "config").write_text("[broken\n", encoding="utf-8")
+
+        cases = [
+            ("file", lambda: target.write_text("x", encoding="utf-8")),
+            ("symlink", lambda: os.symlink(self.work / "good", target)),
+            ("dangling symlink", lambda: os.symlink(self.root / "missing", target)),
+            ("empty directory", target.mkdir),
+            ("not git", lambda: (target / "sub").mkdir(parents=True)),
+            (".git symlink", git_link),
+            ("config symlink", config_link),
+            ("unreadable config", bad_config),
+        ]
+        for case, make in cases:
+            with self.subTest(case=case):
+                make()
+                self.assert_refuses(str(target), self.human)
+                if target.is_symlink() or target.is_file():
+                    target.unlink()
+                else:
+                    shutil.rmtree(target)
+
+    def test_origin_pattern_matches_wrapper(self):
+        wrapper = (FILES_SCRIPT.parent.parent / "bin" / "cc-safe-push").read_text(encoding="utf-8")
+        remote = re.search(r'^REMOTE = re\.compile\(r"(.*)\\Z"\)$', wrapper, re.M).group(1)
+        script = CLONE_SCRIPT.read_text(encoding="utf-8")
+        pattern = re.search(r"^ORIGIN_PATTERN='\^(.*)\$'$", script, re.M).group(1)
+        self.assertEqual(pattern, remote)
+
+    def test_refuses_linked_claudework(self):
+        (self.root / "elsewhere").mkdir()
+        os.symlink(self.root / "elsewhere", self.work)
+        self.assert_refuses("ClaudeWork", self.human)
+
+    def test_clone_failure_leaves_no_clone(self):
+        shutil.rmtree(self.remote)
+        self.assert_left_temporary(self.run_clone(self.human))
+        self.assertFalse(self.settings(self.human).exists())
+
+    def test_clone_side_settings_not_ignored(self):
+        self.excludes.write_text("", encoding="utf-8")
+        (self.human / ".git" / "info").mkdir(exist_ok=True)
+        (self.human / ".git" / "info" / "exclude").write_text(self.IGNORE, encoding="utf-8")
+        result = self.run_clone(self.human)
+        self.assert_left_temporary(result)
+        self.assertIn("not ignored by git or is tracked", result.stderr)
+        self.assertFalse(self.settings(self.human).exists())
+
+    def test_safety_net_failure_is_reported(self):
+        self.settings(self.human).parent.mkdir()
+        self.settings(self.human).write_text("{}", encoding="utf-8")
+        # 最初の確認の後に、人間の設定を「コピーはできるが、書き直せない」中身にする。
+        broken = '{"env": {"A": "\\ud800"}}'
+        env = self.hook_env(f"printf '%s' '{broken}' > \"{self.settings(self.human)}\"\n")
+        result = self.run_clone(self.human, env=env)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("safety net is NOT in place", result.stderr.splitlines()[-1])
+        self.assertEqual(result.stdout, "")
+        clone = self.work / "r"
+        self.assertTrue((clone / ".git").is_dir())
+        self.assertEqual(self.temporaries(), [])
+
+        self.settings(self.human).write_text("{}", encoding="utf-8")
+        before = snapshot(clone)
+        self.assert_clones(self.human)
+        self.assertEqual(self.deny_write(self.human), [f"{self.human}/.git"])
+        self.assertEqual(snapshot(clone), before)
+
+    def test_interrupt_then_rerun(self):
+        marker = self.root / "cloning"
+        env = dict(self.env, **self.hook_env(f'touch "{marker}"\nexec sleep 30\n'))
+        process = subprocess.Popen(
+            ["/bin/bash", "-p", str(CLONE_SCRIPT), str(self.human)],
+            env=env, cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, encoding="utf-8", start_new_session=True,
+            # テストがバックグラウンドで動くと SIGINT が無視されたまま引き継がれる。
+            preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
+        )
+        try:
+            deadline = time.monotonic() + 30
+            while not marker.exists():
+                self.assertIsNone(process.poll())
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.02)
+            os.killpg(process.pid, signal.SIGINT)
+            stdout, stderr = process.communicate(timeout=20)
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.communicate()
+        self.assert_left_temporary(subprocess.CompletedProcess([], process.returncode, stdout, stderr))
+        self.assertFalse(self.settings(self.human).exists())
+
+        self.assert_clones(self.human)
+        self.assertTrue((self.work / "r" / ".git").is_dir())
+
+    def test_rerun_after_place(self):
+        self.assert_clones(self.human)
+        # 名前を変えた後、安全網を追加する前に中断した状態。
+        self.settings(self.human).unlink()
+        clone = self.work / "r"
+        before = snapshot(clone)
+        output = self.assert_clones(self.human).stdout
+        self.assertEqual(self.deny_write(self.human), [f"{self.human}/.git"])
+        self.assertIn("allowlist", output)
+        self.assertEqual(snapshot(clone), before)
 
 
 if __name__ == "__main__":

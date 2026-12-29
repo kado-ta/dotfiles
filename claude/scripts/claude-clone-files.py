@@ -9,7 +9,9 @@
   /usr/bin/python3 -I -B claude-clone-files.py write-clone <人間のチェックアウト> <clone したディレクトリ>
   /usr/bin/python3 -I -B claude-clone-files.py copy <今の専用クローン> <clone したディレクトリ>
   /usr/bin/python3 -I -B claude-clone-files.py add-safety-net <人間のチェックアウト>
+  /usr/bin/python3 -I -B claude-clone-files.py place <一時的なディレクトリ> <専用クローン>
 """
+import ctypes
 import json
 import math
 import os
@@ -17,6 +19,10 @@ import re
 import stat
 import sys
 import tempfile
+
+# macOS の <sys/stdio.h> の renamex_np のフラグ。
+RENAME_SWAP = 0x2
+RENAME_EXCL = 0x4
 
 
 class FilesError(Exception):
@@ -193,8 +199,21 @@ def add_safety_net(human):
     write_file(path, serialize(data, path), mode)
 
 
+def rename_with_flag(source, destination, flag):
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.renamex_np.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+    if libc.renamex_np(os.fsencode(source), os.fsencode(destination), flag) != 0:
+        raise FilesError(f"{destination}: {os.strerror(ctypes.get_errno())}")
+
+
+def place(temporary, clone):
+    # rename(2) は移動先の空のディレクトリを置き換えるので、RENAME_EXCL で失敗させる。
+    rename_with_flag(temporary, clone, RENAME_EXCL)
+
+
 # サブコマンド名: (関数, 引数の数)
 COMMANDS = {
+    "place": (place, 2),
     "check": (check, 1),
     "write-clone": (write_clone, 2),
     "copy": (copy, 2),
