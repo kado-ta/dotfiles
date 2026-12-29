@@ -62,7 +62,7 @@ created: 2026-12-26
 
 - 渡すもの（Produces）: `## AI review` という見出しのセクション。Task 2〜4 は、「SKILL_ROUTING の AI review のセクション」と書いて参照する。
 
-- [ ] **Step 1: 原則を追加する**
+- [x] **Step 1: 原則を追加する**
 
   Principles のセクションの最後に、次の 1 行を追加する。
 
@@ -70,7 +70,7 @@ created: 2026-12-26
   - 工程と完了条件は自分の規約（グローバルの CLAUDE.md・rules・自作のスキルと、リポジトリの規則）が持ち、プラグインのスキルは部品とする。プラグインのスキルが別の工程か完了条件を求めるときは、自分の規約に従う。
   ```
 
-- [ ] **Step 2: AI review のセクションを追加する**
+- [x] **Step 2: AI review のセクションを追加する**
 
   Size and risk と Overlapping skills のあいだに `## AI review` を置き、次の内容を、この順に書く。
 
@@ -81,7 +81,7 @@ created: 2026-12-26
   5. 指摘を直した結果、割り当ての表で今より上の行に該当するようになったときに追加するレビュー: design.md の同じ場所の項目のとおり。前に行った Codex の実行も、最大 5 回に数える。
   6. 最後のレビュー: design.md の「最後のレビュー」の 3 項目。
 
-- [ ] **Step 3: 食い違う行を直す**
+- [x] **Step 3: 食い違う行を直す**
 
   | 今の場所 | 直した後 |
   | --- | --- |
@@ -90,7 +90,7 @@ created: 2026-12-26
   | Overlapping skills の「今のブランチの差分のレビューは `/review` だけ」 | 「今のブランチの差分のレビューは、AI review のセクションのとおり」にする。`/code-review` と `requesting-code-review` を重ねない規則は残す |
   | Exit criteria の「別のレビューを重ねるのは」 | 「割り当ての表にあるとき」を追加する |
 
-- [ ] **Step 4: 行数と検査を確認する**
+- [x] **Step 4: 行数と検査を確認する**
 
   実行（Run）: `git diff --numstat claude/rules/SKILL_ROUTING.md`
 
@@ -100,7 +100,7 @@ created: 2026-12-26
 
   期待する結果（Expected）: 終了コード 0。
 
-- [ ] **Step 5: コミットする**
+- [x] **Step 5: コミットする**
 
   メッセージの題: `docs(claude): allocate AI reviews by size and risk`
 
@@ -114,7 +114,7 @@ created: 2026-12-26
 
 - 受け取るもの（Consumes）: Task 1 の AI review のセクション
 
-- [ ] **Step 1: Codex を使う条件と時期を書き直す**
+- [x] **Step 1: Codex を使う条件と時期を書き直す**
 
   Cross-model review (Codex) の 1 つ目の項目を、次の内容にする。
 
@@ -122,7 +122,7 @@ created: 2026-12-26
   - 時期は、実装の作業を完了と報告する前とする。ブランチの差分を `/crit-review` で開くときは、その前とする。
   - `/review` も使う変更では、今と同じく、`/review` を始める前に `/codex-handoff` でコマンドを作って示し、並行して動かす。
 
-- [ ] **Step 2: 回数を書き直す**
+- [x] **Step 2: 回数を書き直す**
 
   3 つ目の項目を、次の文にする。
 
@@ -132,11 +132,11 @@ created: 2026-12-26
     - 複雑な変更と通常の変更: 受け渡しは 1 回。直した部分は、Claude が差分を読み、テストか確認コマンドを実行して確認する。実装の前の challenge と、結果を得られずに失敗した受け渡しは、この 1 回に数えない。
   ```
 
-- [ ] **Step 3: Tools の行を直す**
+- [x] **Step 3: Tools の行を直す**
 
   「今のブランチの差分のレビューには gstack の `/review` を使う。」で始まる項目を、「今のブランチの差分のレビューは、SKILL_ROUTING の AI review のセクションのとおりに、gstack の `/review` と Codex を使い分ける。」にする。
 
-- [ ] **Step 4: 検査してコミットする**
+- [x] **Step 4: 検査してコミットする**
 
   実行（Run）: `python3 -B .github/scripts/check-repo.py`
 
@@ -154,7 +154,7 @@ created: 2026-12-26
 
 - 受け取るもの（Consumes）: Task 1 の AI review のセクション、Task 2 の回数の規則
 
-- [ ] **Step 1: `codex-handoff` のパターンの選び方を直す**
+- [x] **Step 1: `codex-handoff` のパターンの選び方を直す**
 
   「1. パターンを決める」で、引数がないときの選び方を次のとおりにする。
 
@@ -165,22 +165,22 @@ created: 2026-12-26
   | 高リスクの変更と、セキュリティの境界に触れる変更 | 今の規則のまま。セキュリティの境界か設計判断を含むなら `full`、それ以外は `review`。`review` の指摘だけを直した後も同じ |
   | 高リスクの変更か、セキュリティの境界に触れる変更で、challenge の指摘を直した後 | `challenge`。プロンプトに、変更の全体を読むよう書く |
 
-- [ ] **Step 2: `codex-handoff` の見送りと再提案を直す**
+- [x] **Step 2: `codex-handoff` の見送りと再提案を直す**
 
   - 見送られたときの項目（1 と、`/review` と並行するとき）に、AI review のセクションの代わりのレビューを行うことを追加する。`/review` を既に行っているか、行うと決まっていれば、追加で行わない。
   - 直した後にもう一度 Codex に見せるかを提案する項目を、高リスクの変更と、セキュリティの境界に触れる変更だけに適用する。どの変更でも、直した結果、割り当ての表で今より上の行に該当するようになったときは、AI review のセクションに従う。
   - 3 の「グローバルの規則の上限は 1 タスク（PR）あたり 5 回」の段落に、複雑な変更と通常の変更は受け渡し 1 回であることを追加する。スクリプトの上限は 5 回のままなので、この 1 回は Claude が守る。
 
-- [ ] **Step 3: `commit-staged-pr` の条件・パターン・再提案を直す**
+- [x] **Step 3: `commit-staged-pr` の条件・パターン・再提案を直す**
 
   - 条件とパターンを、AI review のセクションと、`codex-handoff` の「1. パターンを決める」への参照にする。
   - コミットが増えたときにもう一度提案する条件を、`codex-handoff` の再提案の項目への参照にする。
 
-- [ ] **Step 4: `commit-staged-pr` の見送りを直す**
+- [x] **Step 4: `commit-staged-pr` の見送りを直す**
 
   「断られたとき」は「そのまま Crit に進む」としている。これを、AI review のセクションの代わりのレビューを行ってから Crit に進む文にする。Codex を使えないときも同じにする。代わりのレビューを既に行っていれば、もう一度は行わない。代わりのレビューが直した変更のステージは、確認スキルの指摘を直すときと同じく、人間に任せる。
 
-- [ ] **Step 5: 検査してコミットする**
+- [x] **Step 5: 検査してコミットする**
 
   実行（Run）: `python3 -B .github/scripts/check-repo.py`
 
@@ -198,7 +198,7 @@ created: 2026-12-26
 
 - 変える（Modify）: `claude/SKILL_CHEATSHEET.md`
 
-- [ ] **Step 1: 表の行を直す**
+- [x] **Step 1: 表の行を直す**
 
   | 行 | 直した後 |
   | --- | --- |
@@ -213,7 +213,7 @@ created: 2026-12-26
   | 例「ユーザー一覧 API にページネーションを追加して」 | 高リスク（OpenAPI の定義を変えるため）: spec を更新 → `test-driven-development` → `/review --deep`（Codex 並行） |
   | 例「この PR をレビューして」 | AI review のセクションの割り当てのとおり |
 
-- [ ] **Step 2: 検査してコミットする**
+- [x] **Step 2: 検査してコミットする**
 
   実行（Run）: `python3 -B .github/scripts/check-repo.py`
 
@@ -227,7 +227,7 @@ created: 2026-12-26
 
 - 変える（Modify）: `docs/work/20261226_KAD-315_token-budget-s2a-review-allocation/test-report.md`
 
-- [ ] **Step 1: 例に答えさせる**
+- [x] **Step 1: 例に答えさせる**
 
   新しいサブエージェントに、`claude/rules/SKILL_ROUTING.md`・`claude/CLAUDE.md`・`claude/skills/codex-handoff/SKILL.md`・`claude/skills/commit-staged-pr/SKILL.md` の worktree の絶対パスと、下の表の「例」の列だけを渡す。渡した 4 つのファイルの規則だけを使い、例ごとに、割り当ての表で該当する行と、使う AI のレビューを答えるよう頼む。「期待する答え」の列は渡さない。
 
@@ -252,19 +252,19 @@ created: 2026-12-26
 
   期待する結果（Expected）: 14 の例のすべてで、該当する行と、使う AI のレビューの種類と、Codex のパターンが一致する。説明の言い回しの違いは問わない。一致しなければ、Task 1〜3 の規則を直し、別の新しいサブエージェントで 14 の例をやり直す。直した規則は、新しいコミットにする。
 
-- [ ] **Step 2: 減らしていないことを照合する**
+- [x] **Step 2: 減らしていないことを照合する**
 
   `git show main:claude/rules/SKILL_ROUTING.md` と `git show main:claude/CLAUDE.md` の規則と、変えた後の規則を比べる。高リスクで境界に触れる変更・高リスクで境界に触れない変更・高リスクではなく境界に触れる変更の 3 つについて、規模が軽微・通常・複雑のときの AI のレビューの種類を表にする。
 
   期待する結果（Expected）: どの欄でも、変える前の種類を、変えた後もすべて含む。Codex の上限は、どの欄でも 5 回のままである。
 
-- [ ] **Step 3: 古い規則が残っていないことを確認する**
+- [x] **Step 3: 古い規則が残っていないことを確認する**
 
   実行（Run）: `grep -rnE "PR の前に .?/review|最大 5 回|設計判断かセキュリティの境界" claude --include=*.md`
 
   期待する結果（Expected）: Claude が、出た行を 1 つずつ Task 1 と Task 2 の規則と比べ、食い違う行がない。高リスクの変更と、セキュリティの境界に触れる変更の「最大 5 回」は残ってよい。
 
-- [ ] **Step 4: 検査して記録する**
+- [x] **Step 4: 検査して記録する**
 
   Step 1〜3 の結果と、サブエージェントが今の規則も読み込む可能性があるという限界を、`test-report.md` に書く。
 
@@ -279,7 +279,7 @@ created: 2026-12-26
 
   期待する結果（Expected）: どれも終了コード 0。
 
-- [ ] **Step 5: コミットする**
+- [x] **Step 5: コミットする**
 
   メッセージの題: `docs(KAD-315): record the checks of the review allocation`
 
