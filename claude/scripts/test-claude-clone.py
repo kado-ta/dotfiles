@@ -868,6 +868,9 @@ class CloneTest(unittest.TestCase):
         self.assertEqual(snapshot(self.human), human_before)
 
         self.assertIn("Close the Claude Code and Codex sessions", output.splitlines()[0])
+        # 専用クローンの値が書き換えられていたら人間が気付けるように、clone するリポジトリを表示する。
+        self.assertIn(f"Recreating {clone} from the GitHub repository o/r\n", output)
+        self.assertIn("\nRepository: o/r\n", output)
         self.assertIn(f"Recreated: {clone}\n", output)
         self.assertIn(f"The old clone is at: {old[0]}\n", output)
         self.assertIn("Uncommitted and unpushed work is in the old clone", output)

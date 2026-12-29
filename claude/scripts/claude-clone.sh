@@ -79,6 +79,13 @@ files() {
   /usr/bin/python3 -I -B "$script_dir/claude-clone-files.py" "$@"
 }
 
+# ORIGIN_PATTERN にマッチした URL $1 を origin に、その OWNER/REPO を slug に入れる。
+set_origin() {
+  origin=$1
+  slug=${origin#git@github.com:}
+  slug=${slug%.git}
+}
+
 # 一時的なディレクトリ（temporary）に $origin を clone し、$1 を claude.checkout として設定する。
 # 残りの引数は git clone に渡す。
 new_clone() {
@@ -219,7 +226,7 @@ recreate_clone() {
     die "$clone: claude.checkout has no .git directory"
   { read_config "$checkout/.git/config" remote.origin.url 2>/dev/null && matches "$value" "$ORIGIN_PATTERN"; } ||
     die "$clone: the origin of claude.checkout must be a single URL of the form git@github.com:OWNER/REPO.git"
-  origin=$value
+  set_origin "$value"
   read_config "$clone/.git/config" remote.origin.url 2>/dev/null ||
     die "$clone: cannot read remote.origin.url from .git/config"
   [ "$value" = "$origin" ] || die "$clone: its origin differs from the origin of claude.checkout"
@@ -233,6 +240,9 @@ recreate_clone() {
   fi
 
   echo "Close the Claude Code and Codex sessions of $clone first. Continuing without checking."
+  # claude.checkout と origin はどちらも専用クローンの値なので、照合では書き換えを検出できない。
+  # 人間が気付けるように、clone するリポジトリを表示する。
+  echo "Recreating $clone from the GitHub repository $slug"
   old_id=$(/usr/bin/stat -f '%d:%i' "$clone")
   if [ $# -eq 2 ]; then
     new_clone "$checkout" --branch "$2"
@@ -247,6 +257,7 @@ recreate_clone() {
   echo "Putting the new clone in place. If this stops halfway, the old clone may be left at $temporary"
   files swap "$temporary" "$clone" "$old_name"
   echo "Recreated: $clone"
+  echo "Repository: $slug"
   echo "The old clone is at: $claudework/$old_name"
   echo "Uncommitted and unpushed work is in the old clone; copy what you need from it."
 }
@@ -264,9 +275,7 @@ human=$directory
 
 { read_config "$human/.git/config" remote.origin.url && matches "$value" "$ORIGIN_PATTERN"; } ||
   die "$human: origin must be a single URL of the form git@github.com:OWNER/REPO.git"
-origin=$value
-slug=${origin#git@github.com:}
-slug=${slug%.git}
+set_origin "$value"
 
 if [ $# -eq 2 ]; then
   name=$2
