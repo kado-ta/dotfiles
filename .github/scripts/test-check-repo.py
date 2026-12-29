@@ -4526,8 +4526,8 @@ class CheckRepoTests(unittest.TestCase):
         self.assert_fails("FAIL security-plan", "20261125_missing")
 
     def test_security_plan_pitfalls_over_item_limit_fails(self):
-        self.write(SECURITY_PLAN_PITFALLS, "# x\n\n" + "".join(f"- 項目 {i}\n" for i in range(51)))
-        self.assert_fails("FAIL security-plan", "51 items")
+        self.write(SECURITY_PLAN_PITFALLS, "# x\n\n" + "".join(f"- 項目 {i}\n" for i in range(71)))
+        self.assert_fails("FAIL security-plan", "71 items")
 
     def test_compaction_policy_matching_hook_passes(self):
         # ほかの節の同じ形の行は見ない。
@@ -4698,7 +4698,7 @@ class CheckRepoTests(unittest.TestCase):
 
     def test_security_plan_pitfalls_at_item_limit_passes(self):
         self.write(SECURITY_PLAN_PITFALLS, "# x\n\n" + "".join(f"- 項目 {i}（根拠: ほかのリポジトリ（集計 2026-12-01））\n"
-                                                              for i in range(50)))
+                                                              for i in range(70)))
         self.assert_passes()
 
     def test_security_plan_pitfalls_case_mismatch_fails(self):

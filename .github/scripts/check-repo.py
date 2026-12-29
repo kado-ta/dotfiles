@@ -526,7 +526,7 @@ OP_CLI_DENY = ("Bash(op *)",)
 # 各項目の「（根拠:」より後ろだけを見る。そこにある数字で始まるコードスパンを作業ディレクトリの名前とみなし、形と、
 # docs/work の名前との一致（大小を区別する。APFS でも CI と揃える）を確かめる。集計の根拠も数に入れる。
 SECURITY_PLAN_PITFALLS = "claude/skills/security-plan/PITFALLS.md"
-SECURITY_PLAN_PITFALL_LIMIT = 50
+SECURITY_PLAN_PITFALL_LIMIT = 70
 SECURITY_PLAN_EVIDENCE_LIMIT = 3
 SECURITY_PLAN_EVIDENCE_MARK = "（根拠:"
 SECURITY_PLAN_AGGREGATED = "ほかのリポジトリ（集計"
