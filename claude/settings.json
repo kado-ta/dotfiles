@@ -376,7 +376,6 @@
     "_gstack-command": "off",
     "plan-eng-review": "off",
     "plan-ceo-review": "off",
-    "qa": "off",
     "office-hours": "user-invocable-only"
   },
   "hooks": {

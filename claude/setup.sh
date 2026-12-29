@@ -123,7 +123,6 @@ fi
 # setup が redact_prepush_hook の確認で止まらないように、setup の前に設定する。
 # - telemetry: 既定も off だが、外部への送信に関わるので明示する。
 # - update_channel: 既定の auto は team_mode でなければ main を追い、main へのマージごとに更新される。
-# - routing_declined: CLAUDE.md にスキルのルーティングを書き足すかの確認を出さない。
 # - redact_prepush_hook: /gstack-ship が各リポジトリに認証情報の pre-push フックを入れることへの同意。/gstack-ship は無効にしている。
 # - codex_reviews: /review・/plan-ceo-review などの外部レビューの段で、リポジトリの内容を Codex に送らない。Codex はユーザーが通常のターミナルで実行する。
 # - plan_tune_hooks: plan-tune のフックを導入しない。--no-plan-tune-hooks は config.yaml に保存されないので、/gstack-upgrade が実行する setup のために設定する。
@@ -131,7 +130,6 @@ fi
 GSTACK_CONFIG="${GSTACK_DIR}/bin/gstack-config"
 "${GSTACK_CONFIG}" set telemetry off
 "${GSTACK_CONFIG}" set update_channel stable
-"${GSTACK_CONFIG}" set routing_declined true
 "${GSTACK_CONFIG}" set redact_prepush_hook true
 "${GSTACK_CONFIG}" set codex_reviews disabled
 "${GSTACK_CONFIG}" set plan_tune_hooks no
