@@ -57,8 +57,23 @@ class TokenUsageTest(unittest.TestCase):
         return subprocess.run([sys.executable, "-I", "-B", str(SCRIPT), *args], env=env, cwd=cwd,
                               capture_output=True, text=True, check=False)
 
-    def usage(self, since="2026-12-01", until="2026-12-10"):
-        r = self.run_script("usage", since, until, str(self.prs))
+    def checkout(self, name):
+        path = self.home / name
+        path.mkdir(exist_ok=True)
+        return str(path.resolve())
+
+    def product_pr(self, number, branch="feat/a", files=("src/a.ts",), **extra):
+        return {"number": number, "title": "feat: x", "headRefName": branch, "mergedAt": "2026-12-06T00:00:00Z", "additions": 300,
+                "deletions": 200, "changedFiles": len(files), "files": [{"path": p} for p in files], **extra}
+
+    def product(self, name, *prs):
+        """プロダクトのチェックアウトと PR の一覧を作り、引数の組を返す。"""
+        listing = self.home / f"{name}.json"
+        listing.write_text(json.dumps(prs))
+        return [self.checkout(name), str(listing)]
+
+    def usage(self, *products, since="2026-12-01", until="2026-12-10"):
+        r = self.run_script("usage", since, until, str(self.prs), *products)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertNotIn(SECRET, r.stdout + r.stderr)
         return json.loads(r.stdout)
@@ -171,6 +186,67 @@ class TokenUsageTest(unittest.TestCase):
         self.assertEqual(json.loads(r.stdout)["other"]["prs"], 1)
         self.assertNotIn("secret-", r.stdout + r.stderr)
 
+    def test_product_prs_are_pooled_across_repositories(self):
+        app = self.product("app", self.product_pr(1))
+        web = self.product("app-web", self.product_pr(1))
+        self.write([self.req("a", out=50000, cwd=app[0]), self.req("b", out=150000, cwd=web[0])])
+        d = self.usage(*app, *web)["products"]
+        self.assertEqual((d["repositories"], d["prs"], d["usd"]), (2, 2, {"mean": 2, "median": 2}))
+        self.assertEqual(d["per_1000_lines"], {"lines": 1000, "usd": 4, "human_calls": 0})
+
+    def test_same_branch_name_in_dotfiles_and_product_is_separate(self):
+        app = self.product("app", self.product_pr(1))
+        self.write([self.req("a", out=50000), self.req("b", out=150000, cwd=app[0])])
+        d = self.usage(*app)
+        self.assertEqual((d["dotfiles"]["usd"]["mean"], d["products"]["usd"]["mean"]), (1, 3))
+
+    def test_worktree_is_counted_but_sibling_prefix_is_not(self):
+        app = self.product("app", self.product_pr(1))
+        self.write([self.req("a", out=50000, cwd=app[0] + "/.claude/worktrees/x"),
+                    self.req("b", out=150000, cwd=self.checkout("app-web"))])
+        self.assertEqual(self.usage(*app)["products"]["usd"]["mean"], 1)
+
+    def test_symlinked_checkout_is_resolved(self):
+        app = self.product("app", self.product_pr(1))
+        (self.home / "link").symlink_to(app[0])
+        self.write([self.req("a", out=50000, cwd=app[0])])
+        self.assertEqual(self.usage(str(self.home / "link"), app[1])["products"]["prs"], 1)
+
+    def test_docs_only_product_prs_are_excluded(self):
+        app = self.product("app", self.product_pr(1, "feat/a", ["README.md", "docs/a.png"]),
+                           self.product_pr(2, "feat/b", ["docs/a.md", "src/a.ts"]), self.product_pr(3, "feat/c", ["app/docs/page.tsx"]))
+        self.write([self.req(b, branch=b, out=50000, cwd=app[0]) for b in ("feat/a", "feat/b", "feat/c")])
+        d = self.usage(*app)["products"]
+        self.assertEqual((d["prs"], d["docs_only_prs"]), (2, 1))
+
+    def test_docs_only_records_do_not_move_to_another_pr(self):
+        app = self.product("app", self.product_pr(1, files=["a.md"], mergedAt="2026-12-04T00:00:00Z"), self.product_pr(2))
+        self.write([self.req("a", out=50000, cwd=app[0], ts="2026-12-03T00:00:00.000Z"), self.req("b", out=150000, cwd=app[0])])
+        self.assertEqual(self.usage(*app)["products"]["usd"]["mean"], 3)
+
+    def test_truncated_file_list_is_not_docs_only(self):
+        app = self.product("app", self.product_pr(1, files=["a.md"], changedFiles=101))
+        self.write([self.req("a", out=50000, cwd=app[0])])
+        d = self.usage(*app)["products"]
+        self.assertEqual((d["prs"], d["docs_only_prs"], d["prs_with_truncated_files"]), (1, 0, 1))
+
+    def test_values_by_size_use_the_five_ranges(self):
+        sizes = (0, 100, 101, 200, 201, 400, 401, 800, 801)
+        prs = [self.product_pr(i, f"feat/{i}", additions=size - size // 3, deletions=size // 3) for i, size in enumerate(sizes)]
+        app = self.product("app", *prs)
+        self.prs.write_text(json.dumps(prs))
+        self.write([self.req(f"{cwd}{i}", branch=f"feat/{i}", out=50000, cwd=cwd) for cwd in ("/x/dotfiles", app[0]) for i in range(9)])
+        d = self.usage(*app)
+        for repo in ("dotfiles", "products"):
+            by_size = d[repo]["by_size"]
+            self.assertEqual({k: v["prs"] for k, v in by_size.items()},
+                             {"1-100": 2, "101-200": 2, "201-400": 2, "401-800": 2, "801-": 1}, repo)
+            self.assertEqual(by_size["801-"]["usd"]["mean"], 1, repo)
+
+    def test_products_key_is_absent_without_products(self):
+        self.write([self.req()])
+        self.assertNotIn("products", self.usage())
+
     def test_session_start_context(self):
         self.write([self.req("a", read=100000, w1=7000), self.req("b", read=300000)])
         self.assertEqual(self.usage()["session_start_tokens"], {"n": 1, "median": 107000})
@@ -204,16 +280,93 @@ class TokenUsageTest(unittest.TestCase):
         self.assertEqual([row[1] for row in rows if row[0] == "request"], ["b"], r.stderr)
 
     def test_bad_arguments(self):
-        for args in ((), ("usage", "2026-12-1", "2026-12-10", "x"), ("usage", "2026-12-10", "2026-12-01", "x"), ("other",)):
+        self.write([self.req()])
+        app, period = self.product("app", self.product_pr(1)), ("2026-12-01", "2026-12-10")
+        for args in ((), ("usage", "2026-12-1", "2026-12-10", "x"), ("usage", "2026-12-10", "2026-12-01", "x"), ("other",),
+                     ("usage", *period, str(self.prs), app[0]), ("usage", *period, str(self.prs), app[0] + "-missing", app[1]),
+                     ("product-rework", *period), ("product-rework", *period, app[0]),
+                     ("product-rework", *period, app[0] + "-missing", app[1])):
             r = self.run_script(*args)
             self.assertEqual((r.returncode, r.stdout), (2, ""), args)
+
+    def test_missing_product_list_is_refused_without_its_name(self):
+        app, period = self.checkout("app"), ("2026-12-01", "2026-12-10")
+        for args in (("usage", *period, str(self.prs)), ("product-rework", *period)):
+            r = self.run_script(*args, str(app), str(self.home / "secret-name.json"))
+            self.assertEqual((r.returncode, r.stdout, "secret-name" in r.stderr), (2, "", False), args)
 
     def git(self, repo, *args, day=1):
         date = f"2026-12-{day:02d}T00:00:00Z"
         env = {"PATH": os.environ["PATH"], "HOME": str(self.home), "GIT_CONFIG_SYSTEM": os.devnull, "GIT_AUTHOR_DATE": date,
                "GIT_COMMITTER_DATE": date}
-        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=repo, env=env, check=True,
-                       capture_output=True)
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=repo, env=env, check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def commit(self, repo, day, **files):
+        """files は、名前の / と . を __ と _ で書いたもの。コミットの ID を返す。"""
+        for name, text in files.items():
+            path = Path(repo) / name.replace("__", "/").replace("_", ".")
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(text)
+        self.git(repo, "add", ".", day=day)
+        self.git(repo, "commit", "-m", "x", day=day)
+        return self.git(repo, "rev-parse", "HEAD")
+
+    def merge(self, repo, day, **files):
+        self.git(repo, "switch", "-c", "work", day=day)
+        self.commit(repo, day, **files)
+        self.git(repo, "switch", "main", day=day)
+        self.git(repo, "merge", "--no-ff", "-m", "merge", "work", day=day)
+        self.git(repo, "branch", "-D", "work", day=day)
+        return self.git(repo, "rev-parse", "HEAD")
+
+    def merged_pr(self, number, title, oid, files=("a.sh",)):
+        return self.product_pr(number, files=files, title=title, mergedAt="2026-12-20T00:00:00Z", mergeCommit=oid and {"oid": oid})
+
+    def product_rework(self, *products):
+        r = self.run_script("product-rework", "2026-12-20", "2026-12-21", *products, cwd=self.home)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def test_product_rework_counts_merge_and_squash(self):
+        app, web = self.checkout("app"), self.checkout("app-web")
+        for repo in (app, web):
+            self.git(repo, "init", "-b", "main")
+        self.commit(app, 1, notes_md="old\n" * 5)
+        self.commit(app, 10, a_sh="new\n", b_sh="new\n")
+        self.commit(web, 10, c_sh="new\n", docs__a_md="new\n")
+        # notes.md の 19 日前の行は、文書なので数えない。数えると、手戻りの行が半分に届かない。
+        a = self.merge(app, 20, a_sh="fixed\n", notes_md="fixed\n" * 5)
+        b = self.commit(app, 20, b_sh="fixed\n")
+        c = self.merge(web, 20, c_sh="more\n")
+        d = self.merge(web, 20, docs__a_md="fixed\n")
+        for repo in (app, web):
+            self.git(repo, "update-ref", "refs/remotes/origin/HEAD", "HEAD")
+        self.product("app", self.merged_pr(1, "fix: a", a), self.merged_pr(2, "Fix(api)!: b", b))
+        self.product("app-web", self.merged_pr(1, "feat: c", c), self.merged_pr(2, "fix: d", d, files=["docs/a.md"]))
+        self.assertEqual(self.product_rework("app", "app.json", "app-web", "app-web.json"),
+                         {"merged_prs": 3, "prs_not_in_history": 0, "fix_prs": 2, "rework_prs": 2, "rework_share": 0.667,
+                          "docs_only_prs": 1, "single_parent_prs": 1})
+
+    def test_product_rework_needs_every_merge_commit(self):
+        app = self.checkout("app")
+        self.git(app, "init", "-b", "main")
+        self.commit(app, 10, a_sh="new\n")
+        self.git(app, "update-ref", "refs/remotes/origin/HEAD", "HEAD")
+        d = self.product_rework(*self.product("app", self.merged_pr(1, "fix: a", "0" * 40), self.merged_pr(2, "fix: b", None)))
+        self.assertEqual((d["prs_not_in_history"], d["rework_share"]), (2, None))
+
+    def test_product_rework_refuses_a_shallow_checkout(self):
+        app = self.checkout("app")
+        self.git(app, "init", "-b", "main")
+        self.commit(app, 10, a_sh="new\n")
+        a = self.merge(app, 20, a_sh="fixed\n")
+        self.git(self.home, "clone", "--depth", "1", f"file://{app}", "shallow")
+        listing = self.product("app", self.merged_pr(1, "fix: a", a))[1]
+        r = self.run_script("product-rework", "2026-12-20", "2026-12-21", str(self.home / "shallow"), listing)
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+        self.assertIn("1 番目の <checkout> の履歴が浅い", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
 
     def test_rework_counts_fixes_of_recent_lines(self):
         repo = self.home / "repo"

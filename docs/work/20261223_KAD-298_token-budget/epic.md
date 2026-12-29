@@ -94,7 +94,7 @@ created: 2026-12-23
 
 | 取り決め | 正の場所 | 状態 | 確定するスライス |
 | --- | --- | --- | --- |
-| 再計測の方法（集計のスクリプトと、数える項目） | `claude/scripts/token-usage.py`。期間と比べる値は [D18〜D21・D23・D29・D32・D37・D41・D42](#decision-log) | `固定` | S1、S2a |
+| 再計測の方法（集計のスクリプトと、数える項目） | `claude/scripts/token-usage.py`。期間と比べる値は [D18〜D21・D23・D29・D32・D37・D41・D42・D46・D47](#decision-log) | `固定` | S1、S2a |
 | 規模とリスクの区分ごとの AI のレビューの割り当て | 区分の決め方と割り当ての表は `claude/rules/SKILL_ROUTING.md` の AI review のセクション。Codex のレビューの時期と回数は `claude/CLAUDE.md` の Cross-model review (Codex) のセクション | `固定` | S2a |
 | implementer の定義 | `claude/agents/IMPLEMENTER.md`。作るかは S3 で決める（D35） | `案` | S3 |
 
@@ -105,7 +105,7 @@ created: 2026-12-23
 | ID | スライス | 依存 | 触るファイル | 高リスクの見込み | 状態 | ブランチ |
 | --- | --- | --- | --- | --- | --- | --- |
 | S1 | 前提の確認と計測 | — | `docs/work/`、`claude/scripts/`、`CLAUDE.md`、`.github/workflows/` | なし | `完了` | `feat/KAD-302-token-baseline` |
-| S2a | AI のレビューの割り当て | S1 | `claude/rules/SKILL_ROUTING.md`、`claude/CLAUDE.md`、`claude/SKILL_CHEATSHEET.md`、`claude/SKILL_INVENTORY.md`、`claude/skills/codex-handoff/SKILL.md`、`claude/skills/commit-staged-pr/SKILL.md`、`claude/scripts/` | なし | `未着手` | |
+| S2a | AI のレビューの割り当て | S1 | `claude/rules/SKILL_ROUTING.md`、`claude/CLAUDE.md`、`claude/SKILL_CHEATSHEET.md`、`claude/SKILL_INVENTORY.md`、`claude/skills/codex-handoff/SKILL.md`、`claude/skills/commit-staged-pr/SKILL.md`、`claude/scripts/` | なし | `完了` | `feat/KAD-315-product-measurement` |
 | S7 | グローバルの指示の整理と `PITFALLS.md` の読み方と縮小 | S1 | `claude/CLAUDE.md`、`claude/rules/`、`claude/skills/` | なし | `未着手` | |
 | S2b | Codex の上限時の切り替えと残量の判定 | S2a | `claude/skills/codex-handoff/`、`claude/hooks/tests/`、`claude/rules/SKILL_ROUTING.md`、`claude/CLAUDE.md` | なし。sandbox の外に貼るコマンドを作るスクリプトを変えるので、始めるときに判定し直す | `未着手` | |
 | S4 | 作業の段階ごとの effort とモデル | S1 | `claude/skills/*/SKILL.md`、`claude/agents/`、`claude/rules/SKILL_ROUTING.md` | なし | `未着手` | |
@@ -320,6 +320,8 @@ created: 2026-12-23
 | 2026-12-29 | S2a〜S10 | `決定` | D43: 割り当ての規則のうち、後のスライスに効く細部は次のとおりにする。Claude への指示の Markdown は、push・PR の承認・権限・秘密情報の扱いについて Claude がすることを変えるときだけ、高リスクで、セキュリティの境界に触れる変更とする。`docs/work/` の作業文書だけの変更は、AI のレビューの対象にしない。差分が変わるたびに区分を決め直し、足りないレビューを行う。通常の変更が複雑な変更に変わったら、D39 の受け渡し 1 回に数えない `challenge` を追加する。Codex を使えないか、人間が見送ったら、Claude のレビューで代える。この代わりのレビューは、S2b で決める割り当てに置き換えてよい。 | Claude の判断。人間は、AI のレビューの指摘を受けた区分の決め直しなどの修正を承認した。 | SKILL_ROUTING の AI review のセクション | |
 | 2026-12-29 | S2a〜S10 | `決定` | D44: 複数の PR に分けたスライスの状態は、最後の PR まで `未着手` のままにし、最後の PR で `完了` にしてブランチ名を書く。契約は、内容が決まった PR で `固定` にする。途中の PR では、振り返りの行に、何本目の PR かを書く。 | Claude の判断。epic-slicing のチェックリストは、1 つのスライスを 1 つの PR にする前提で書かれている。 | [S2a の plan の実装の後](../20261226_KAD-315_token-budget-s2a-review-allocation/plan.md#after) | |
 | 2026-12-29 | S6、S7 | `決定` | D45: egm は、KAD-175 で決めた試行が終わるまで、S6 で外す候補にしない。試行は、2 件の試行を終えた日か 2027-02-28 の早いほうに終わる。導入するか外すかは、人間が KAD-6 で決める。S7 は、SKILL_ROUTING の egm の 2 行を試行の間は残し、pstack の `architect` に付ける停止の指示も残す。 | 試行の継続と停止の指示の継続は、人間が KAD-175 と KAD-312 で決めた。この epic での扱いは Claude の判断。 | KAD-175、KAD-312 | |
+| 2026-12-29 | S2a、S10 | `改訂` | D46: `token-usage.py` に、プロダクトの PR の計測を追加する。dotfiles の PR の値を計算する規則は変えない。プロダクトの PR の修正の PR は、大文字と小文字を区別せずに、`fix` の直後に `(`・`:`・`!` のどれかが続く形で始まるタイトルで判定する。マージのコミットは、GitHub が出すマージのコミットの ID で決める。手戻りの行を数えるときに除く文書は、D42 の文書だけの PR と同じ範囲にする。プロダクトの PR は、マージコミットでマージし、修正の PR のタイトルは `fix` で始める。 | マージの方法とタイトルの形は、人間が決めた。ほかは Claude の判断。2026-12-29 の時点で、プロダクトのリポジトリはまだない。そのため、D32 の品質の基準の値を計算する履歴もなく、このままなら D37 のとおり、S10 で人間が手戻りの内容を見て判断する。 | [2 本目の PR の plan](../20261226_KAD-315_token-budget-s2a-review-allocation/plan-measurement.md) | |
+| 2026-12-30 | S2a〜S10 | `決定` | D47: D46 の計測の細部は次のとおりにする。記録を PR に対応付ける規則は、プロダクトの PR でも dotfiles の PR と同じにする。そのため、1 つのセッションで別のリポジトリの作業ブランチに移ると、前のリポジトリの `main` などの記録も、移った先の PR に入る。マージの後に同じブランチ名を再利用した作業は、後の PR がマージされるまで、前の PR に入る。この誤差は受容し、片方の PR の規則だけを変えない。平均・中央値・手戻りの割合は、渡したすべてのプロダクトのリポジトリの合計で 1 つだけ出す。基準の値と S10 の値を比べるときは、対象のリポジトリの違いも確認する。プロダクトの記録は、作業ディレクトリが、渡したチェックアウトと同じか、その下にあるものだけにする。人間は、計測の期間を通して同じ場所のチェックアウトを使い、worktree をその中に作る。GitHub が出すファイルの一覧が途中で切れた PR は、文書だけの PR とみなさない。`prs_with_truncated_files` が 0 でなければ、Claude は、その PR が文書だけの PR かを確認する。`product-rework` は、履歴のすべてを取得したチェックアウトで実行する。`prs_not_in_history` が 0 でなければ、人間が fetch する。`single_parent_prs` が 0 でなければ、Claude はマージの方法を確認する。プロダクトの最初の PR をマージした後に、Claude は、そのリポジトリで `usage` と `product-rework` を 1 回実行し、動作を確認する。 | Claude の判断。片方の規則だけを変えると、dotfiles の PR の値と比べられない。 | [2 本目の PR の plan](../20261226_KAD-315_token-budget-s2a-review-allocation/plan-measurement.md)、[Codex のレビュー](../20261226_KAD-315_token-budget-s2a-review-allocation/test-report.md#second-codex) | |
 
 - 種別: `決定` / `改訂`。`改訂` は、目的（成功の判定を含む）・非ゴール・アンチゴール・`固定` の契約・スライスの追加と削除・順序と依存を変える行で、この文書のファイルの Crit で承認を取る。
 
@@ -359,6 +361,7 @@ created: 2026-12-23
 | --- | --- | --- | --- | --- |
 | S1 | なし / なし | なし / なし | S10 で計測する | 実装の Plan はチャットで示した。前提の確認で、スライスの一覧にない大きな原因が見つかった |
 | S2a（1 本目の PR） | 2 / 3 | 195 / 306 | S10 で計測する | design と plan は、epic.md の改訂と一緒に開いた。行数は実装を始めた時点の値で、epic.md を含まない。計画と実装を別のセッションに分けた。AI のレビューの前に gstack が更新され、割り当てに使った `--deep` が廃止されていた。外部のスキルの引数を規則に書くと、更新で効かなくなる。PR モードの指摘は、4 項目の NG が 3 件、決定ログにない決定が 8 件だった。main の変更との照合も加え、3 件が見つかった |
+| S2a（2 本目の PR） | なし / 2 | なし / 260 | S10 で計測する | design は 1 本目の PR と共通である。plan は、epic.md の D46 と一緒に開いた。行数は epic.md を含まない。計画と実装を別のセッションに分けた。プロダクトのリポジトリがまだないので、別のリポジトリで動作を確認した。PR モードの指摘は、4 項目の NG が 0 件、決定ログにない決定が 7 件だった |
 
 <a name="related"></a>
 

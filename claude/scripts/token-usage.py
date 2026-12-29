@@ -2,14 +2,23 @@
 
 使い方（<since> <until> は YYYY-MM-DD。until は含まない）:
   gh pr list --state merged --limit 1000 --json number,title,headRefName,mergedAt,additions,deletions > <prs.json>
-  /usr/bin/python3 -I -B claude/scripts/token-usage.py usage <since> <until> <prs.json>
+  /usr/bin/python3 -I -B claude/scripts/token-usage.py usage <since> <until> <prs.json> [<checkout> <product-prs.json>]...
   /usr/bin/python3 -I -B claude/scripts/token-usage.py rework <since> <until> <prs.json> [<ref>]
+  /usr/bin/python3 -I -B claude/scripts/token-usage.py product-rework <since> <until> <checkout> <product-prs.json> [<checkout> <product-prs.json>]...
 
-usage: ~/.claude/projects の記録を読む。dotfiles の PR は prs.json で、ほかのリポジトリは PR を作ったブランチで数える。
+プロダクトの一覧（<checkout> は、そのリポジトリを clone したディレクトリ）:
+  gh pr list -R <owner/name> --state merged --limit 1000 --json number,title,headRefName,mergedAt,additions,deletions,changedFiles,files,mergeCommit > <product-prs.json>
+
+usage: ~/.claude/projects の記録を読む。dotfiles とプロダクトの PR は一覧で、ほかのリポジトリは PR を作ったブランチで数える。
+  products は、渡したすべてのプロダクトの合計。文書だけの PR は、docs_only_prs のほかでは数えない。
+  by_size は、追加と削除の行数の合計で分けた、PR の大きさ別の値。
   main・worktree-* などの行は、同じセッションで次に使った（なければ最後に使った）作業ブランチの分にする。
   同じブランチ名の PR が複数あれば、記録の時刻の後に最初にマージした PR の分にする。
 rework: 今のリポジトリの <ref>（既定は origin/main）の履歴で、変えた行の半分以上が直前 14 日以内の行である fix の PR を数える。
   文書だけの変更は除く。履歴にない PR があれば、割合を出さない（先に <ref> を更新する）。
+product-rework: 渡したすべてのプロダクトの origin/HEAD の履歴で、rework と同じ条件の fix の PR を数える。
+  先に <checkout> の origin を fetch する。履歴が浅い <checkout> は受け付けない。prs_not_in_history が 0 でなければ、履歴が足りず、割合を出さない。
+  single_parent_prs が 0 でなければ、マージの方法を確認する。squash と rebase は区別できず、rebase の PR では最後のコミットの行だけを数える。
 
 会話の中身・ブランチ名・リポジトリ名は出さない。スキルとツールの名前は出るので、業務のリポジトリのものは公開しない。金額は、公開のリポジトリに書かない（KAD-298 の D15）。
 """
@@ -45,6 +54,10 @@ COMMANDS = (
 CALLS = ("permission", "question", "crit", "codex", "chat")
 WORKERS = min(7, max(1, (os.cpu_count() or 2) // 2))
 DOCS = re.compile(r"(?:^|/)(?:docs/|README\.md$|SKILL_INVENTORY\.md$|skills-snapshot\.json$)")
+PRODUCT_DOCS = re.compile(r"\.md\Z|\Adocs/")
+PRODUCT_FIX = re.compile(r"fix[(:!]", re.I)
+# 追加と削除の行数の合計（KAD-298 の D36）。0 行の PR は、いちばん小さい大きさに入れる。
+SIZES = (("1-100", 0, 100), ("101-200", 101, 200), ("201-400", 201, 400), ("401-800", 401, 800), ("801-", 801, float("inf")))
 REWORK_DAYS = 14
 
 
@@ -56,8 +69,15 @@ def transcripts():
     return sorted(((os.path.getsize(p), p, sub) for p, sub in found if os.path.isfile(p) and not os.path.islink(p)), reverse=True)
 
 
-def scan(path, sub, since, until, emit):
-    """数える項目だけを emit する。項目は [種類, 重複を除くキー, 時刻, セッション, ブランチ, dotfiles か, サブエージェントか, …]。"""
+def repo_of(cwd, roots):
+    """dotfiles は True、プロダクトは roots の番号の文字列、ほかは False。番号を文字列にするのは、1 == True のため。"""
+    if "/dotfiles" in cwd:
+        return True
+    return next((str(i) for i, root in enumerate(roots) if cwd == root or cwd.startswith(root + "/")), False)
+
+
+def scan(path, sub, since, until, roots, emit):
+    """数える項目だけを emit する。項目は [種類, 重複を除くキー, 時刻, セッション, ブランチ, repo_of の値, サブエージェントか, …]。"""
     tools, codex = {}, set()
     first, branch = True, None
     with open(path, encoding="utf-8", errors="replace") as lines:
@@ -74,7 +94,7 @@ def scan(path, sub, since, until, emit):
             ts, message = d.get("timestamp") or "", d["message"]
             blocks = [b for b in message.get("content") or [] if isinstance(b, dict)] if isinstance(message.get("content"), list) else []
             in_period = since <= ts[:10] < until
-            base = [ts, d.get("sessionId"), d.get("gitBranch") or "", "/dotfiles" in (d.get("cwd") or ""), sub]
+            base = [ts, d.get("sessionId"), d.get("gitBranch") or "", repo_of(d.get("cwd") or "", roots), sub]
             # 改名した後のブランチ名が、数えない行にだけ残ることがある。
             if in_period and base[2] != branch:
                 branch = base[2]
@@ -123,22 +143,22 @@ def scan(path, sub, since, until, emit):
                     emit(["chat", d.get("uuid"), *base])
 
 
-def worker(since, until):
+def worker(since, until, *roots):
     for path, sub in json.load(sys.stdin):
         try:
-            scan(path, sub, since, until, lambda row: print(json.dumps(row)))
+            scan(path, sub, since, until, roots, lambda row: print(json.dumps(row)))
         except OSError:
             print(json.dumps(["unreadable"]))
 
 
-def collect(since, until):
+def collect(since, until, roots):
     """子のプロセスに分けて読む。multiprocessing は、sandbox がセマフォを拒否するので使わない。"""
     # 一覧は 1 回だけ作って渡す。子ごとに作ると、計測中に増えた記録で順序が変わり、読み落としと二重の読み取りが起きる。
     files = [(path, sub) for _, path, sub in transcripts()]
     children = []
     for i in range(WORKERS):
         out = tempfile.TemporaryFile("w+", encoding="utf-8")
-        args = [sys.executable, "-I", "-B", os.path.abspath(__file__), "worker", since, until]
+        args = [sys.executable, "-I", "-B", os.path.abspath(__file__), "worker", since, until, *roots]
         with tempfile.TemporaryFile("w+", encoding="utf-8") as assigned:
             json.dump(files[i::WORKERS], assigned)
             assigned.seek(0)
@@ -177,7 +197,7 @@ def price(model, tokens):
 
 
 def assign_units(rows):
-    """行ごとの (dotfiles か, 作業ブランチ) を返す。作業ブランチのないセッションは None。"""
+    """行ごとの (repo_of の値, 作業ブランチ) を返す。作業ブランチのないセッションは None。"""
     def work(row):
         return row[4] not in ("", "main", "master", "staging", "HEAD") and not row[4].startswith("worktree-")
 
@@ -206,17 +226,29 @@ def merged_prs(path, since, until):
         return [p for p in json.load(f) if since <= (p.get("mergedAt") or "")[:10] < until]
 
 
-def usage_report(since, until, prs_path):
-    rows, problems = collect(since, until)
+def files_truncated(pr):
+    return len(pr["files"]) < pr["changedFiles"]
+
+
+def docs_only(pr):
+    """変えたファイルのすべてが文書か。一覧が途中で切れた PR と、変えたファイルがない PR は、文書だけとみなさない。"""
+    return bool(pr["files"]) and not files_truncated(pr) and all(PRODUCT_DOCS.search(f["path"]) for f in pr["files"])
+
+
+def usage_report(since, until, prs_path, products):
+    """products は (チェックアウト, PR の一覧のパス) のリスト。"""
+    rows, problems = collect(since, until, [os.path.realpath(root) for root, _ in products])
     failed = {r[1] for r in rows if r[0] == "codex_failed"}
     prs = collections.defaultdict(list)
-    with open(prs_path, encoding="utf-8") as f:
-        for p in sorted(json.load(f), key=lambda p: p.get("mergedAt") or ""):
-            prs[p["headRefName"]].append(p)
+    listings = [(True, prs_path)] + [(str(i), path) for i, (_, path) in enumerate(products)]
+    for repo, path in listings:
+        with open(path, encoding="utf-8") as f:
+            for p in sorted(json.load(f), key=lambda p: p.get("mergedAt") or ""):
+                prs[(repo, p["headRefName"])].append(p)
     units = assign_units(rows)
     for i, unit in enumerate(units):
-        if unit and unit[0] and unit[1] in prs:
-            same = prs[unit[1]]
+        if unit in prs:
+            same = prs[unit]
             pr = next((p for p in same if p["mergedAt"] >= rows[i][2]), same[-1])
             units[i] = (*unit, pr["number"])
     per_unit = collections.defaultdict(collections.Counter)
@@ -256,20 +288,34 @@ def usage_report(since, until, prs_path):
         calls["total"] = summary([sum(c[k] for k in CALLS) for c in counted])
         return {"prs": len(counted), "usd": summary([c["usd"] for c in counted]), "human_calls": calls}
 
-    merged = {(True, p["headRefName"], p["number"]): p for p in merged_prs(prs_path, since, until)}
-    known = [u for u in merged if u in per_unit]
-    lines = sum(merged[u]["additions"] + merged[u]["deletions"] for u in known)
-    calls = sum(per_unit[u][k] for u in known for k in CALLS)
-    per_1000 = {"lines": lines, "usd": round(sum(per_unit[u]["usd"] for u in known) / lines * 1000, 2) if lines else None,
-                "human_calls": round(calls / lines * 1000, 2) if lines else None}
+    def merged_group(merged):
+        size = {u: p["additions"] + p["deletions"] for u, p in merged.items() if u in per_unit}
+
+        def values(names):
+            lines = sum(size[u] for u in names)
+            calls = sum(per_unit[u][k] for u in names for k in CALLS)
+            per_1000 = {"lines": lines, "usd": round(sum(per_unit[u]["usd"] for u in names) / lines * 1000, 2) if lines else None,
+                        "human_calls": round(calls / lines * 1000, 2) if lines else None}
+            return {**group(names), "per_1000_lines": per_1000}
+
+        by_size = {name: values([u for u, n in size.items() if low <= n <= high]) for name, low, high in SIZES}
+        return {**values(list(size)), "prs_without_records": len(merged) - len(size),
+                "prs_with_unpriced_requests": sum(per_unit[u]["unpriced"] > 0 for u in size), "by_size": by_size}
+
+    in_period = {(repo, p["headRefName"], p["number"]): p for repo, path in listings for p in merged_prs(path, since, until)}
+    dotfiles = {u: p for u, p in in_period.items() if u[0] is True}
+    product = {u: p for u, p in in_period.items() if u[0] is not True}
+    # 文書だけの PR は、記録を PR に対応付けた後に除く。先に除くと、同じブランチ名の別の PR にその記録が入る。
+    counted = {u: p for u, p in product.items() if not docs_only(p)}
     return {
         "period": [since, until], "requests": sum(r[0] == "request" for r in rows), "usd_total": round(total, 2),
         "subagent_share": portion(usd["subagent"]), "over_200k_share": portion(usd["over_200k"]),
         "model_effort_share": {k: portion(v) for k, v in share.most_common()},
         "skill_share": {k: portion(v) for k, v in skills.most_common(20)},
         "session_start_tokens": {"n": len(starts), "median": statistics.median(starts) if starts else None},
-        "dotfiles": {**group(known), "prs_without_records": len(merged) - len(known),
-                     "prs_with_unpriced_requests": sum(per_unit[u]["unpriced"] > 0 for u in known), "per_1000_lines": per_1000},
+        "dotfiles": merged_group(dotfiles),
+        **({"products": {"repositories": len(products), **merged_group(counted), "docs_only_prs": len(product) - len(counted),
+                         "prs_with_truncated_files": sum(map(files_truncated, product.values()))}} if products else {}),
         "other": group([u for u, c in per_unit.items() if u and not u[0] and c["pr_create"]]),
         "permission_reasons": dict(reasons.most_common(10)),
         "unpriced_requests": dict(unpriced), "invalid_lines": problems["invalid"], "unreadable_files": problems["unreadable"],
@@ -280,8 +326,8 @@ def git(*args):
     return subprocess.run(["git", *args], capture_output=True, text=True, errors="replace", check=True).stdout
 
 
-def is_rework(sha, merged_at):
-    """マージコミットが変えた・削除した行のうち、半分以上が REWORK_DAYS 日以内の行か。"""
+def is_rework(sha, merged_at, docs=DOCS):
+    """マージしたコミットが 1 つ目の親から変えた・削除した行のうち、半分以上が REWORK_DAYS 日以内の行か。docs のパスは除く。"""
     changed = recent = 0
     fields = iter(git("diff", "--name-status", "-z", "-M", "--diff-filter=MDR", f"{sha}^1", sha).split("\0"))
     for status in fields:
@@ -289,7 +335,7 @@ def is_rework(sha, merged_at):
             continue
         name = next(fields)
         paths = [name, next(fields)] if status[0] == "R" else [name]
-        if DOCS.search(paths[-1]):
+        if docs.search(paths[-1]):
             continue
         for start, count in re.findall(r"^@@ -(\d+)(?:,(\d+))? ", git("diff", "-U0", "-M", f"{sha}^1", sha, "--", *paths), re.M):
             if count == "0":
@@ -319,16 +365,57 @@ def rework_report(since, until, prs_path, ref):
             "rework_share": round(rework / len(prs), 3) if prs and not missing else None}
 
 
+def product_rework_report(since, until, products):
+    """products は (チェックアウト, PR の一覧のパス) のリスト。"""
+    # 相対パスで渡せるように、ディレクトリを移動する前にすべて読む。
+    loaded = [(os.path.realpath(root), merged_prs(path, since, until)) for root, path in products]
+    total = collections.Counter()
+    for i, (root, prs) in enumerate(loaded, 1):
+        os.chdir(root)
+        os.chdir(git("rev-parse", "--show-toplevel").rstrip("\n"))
+        # 浅い履歴では、境界より前の行がすべて境界のコミットの日付になり、手戻りを誤って数える。
+        if git("rev-parse", "--is-shallow-repository").strip() == "true":
+            sys.exit(f"{i} 番目の <checkout> の履歴が浅いので、手戻りを数えられません。git fetch --unshallow で履歴をすべて取得してください")
+        history = {}
+        for line in git("log", "--first-parent", "--format=%H %ct %P", "origin/HEAD", "--").splitlines():
+            sha, committed, *parents = line.split()
+            history[sha] = (int(committed), len(parents))
+        counted = [p for p in prs if not docs_only(p)]
+        found = [(p["title"], p["mergeCommit"]["oid"]) for p in counted if p["mergeCommit"] and p["mergeCommit"]["oid"] in history]
+        fixes = [sha for title, sha in found if PRODUCT_FIX.match(title)]
+        with ThreadPoolExecutor(WORKERS) as pool:
+            total["rework"] += sum(pool.map(lambda sha: is_rework(sha, history[sha][0], PRODUCT_DOCS), fixes))
+        total["prs"] += len(counted)
+        total["missing"] += len(counted) - len(found)
+        total["fixes"] += sum(bool(PRODUCT_FIX.match(p["title"])) for p in counted)
+        total["docs_only"] += len(prs) - len(counted)
+        total["single_parent"] += sum(history[sha][1] == 1 for _, sha in found)
+    return {"merged_prs": total["prs"], "prs_not_in_history": total["missing"], "fix_prs": total["fixes"],
+            "rework_prs": total["rework"],
+            "rework_share": round(total["rework"] / total["prs"], 3) if total["prs"] and not total["missing"] else None,
+            "docs_only_prs": total["docs_only"], "single_parent_prs": total["single_parent"]}
+
+
 def main(argv):
     if argv[:1] == ["worker"]:
-        worker(*argv[1:3])
+        worker(*argv[1:])
         return 0
-    size = {"usage": (4,), "rework": (4, 5)}.get(argv[0] if argv else "", ())
-    if len(argv) not in size or not all(DATE.fullmatch(a) for a in argv[1:3]) or argv[1] >= argv[2]:
-        print("使い方: token-usage.py usage|rework <since> <until> <prs.json>（UTC の YYYY-MM-DD、until は含まない）", file=sys.stderr)
+    command = argv[0] if argv else ""
+    size = {"usage": len(argv) >= 4 and len(argv) % 2 == 0, "rework": len(argv) in (4, 5),
+            "product-rework": len(argv) >= 5 and len(argv) % 2 == 1}.get(command, False)
+    pairs = {"usage": argv[4:], "product-rework": argv[3:]}.get(command, [])
+    products = list(zip(pairs[::2], pairs[1::2]))
+    if (not size or not all(DATE.fullmatch(a) for a in argv[1:3]) or argv[1] >= argv[2]
+            or not all(os.path.isdir(root) and os.path.isfile(path) for root, path in products)):
+        print("使い方: token-usage.py usage <since> <until> <prs.json> [<checkout> <product-prs.json>]...\n"
+              "        token-usage.py rework <since> <until> <prs.json> [<ref>]\n"
+              "        token-usage.py product-rework <since> <until> <checkout> <product-prs.json> [<checkout> <product-prs.json>]...\n"
+              "（日付は UTC の YYYY-MM-DD、until は含まない。<checkout> は存在するディレクトリ、<product-prs.json> は存在するファイル）", file=sys.stderr)
         return 2
-    if argv[0] == "usage":
-        report = usage_report(*argv[1:4])
+    if command == "usage":
+        report = usage_report(*argv[1:4], products)
+    elif command == "product-rework":
+        report = product_rework_report(*argv[1:3], products)
     else:
         report = rework_report(*argv[1:4], argv[4] if len(argv) == 5 else "origin/main")
     print(json.dumps(report, ensure_ascii=False, indent=2))
