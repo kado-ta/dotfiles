@@ -16,6 +16,10 @@ created: 2026-12-30
 
 **根拠（Spec）:** [design.md](design.md) の[1 本目の PR](design.md#pr-1)。用語も design.md に従う。
 
+> [!IMPORTANT]
+> **実装の途中の変更（2026-12-30）**
+> Task 6 の判定は「採らない」だった。Task 7 の後に、人間は、見出し文を外すと決めた。Claude は、`PITFALLS.md` の見出し文と、Task 3 の検査のうち見出し文の部分と、Task 7 で security-plan の `SKILL.md` と `PITFALLS.md` の 3 行目に加えた見出し文の記述を外した。項目の分割、1,500 文字の上限、70 個の上限は残した。全体の制約とレビューの観点のうち、見出し文についての記述は、最終の状態には当てはまらない。Task 8 で main を取り込むときも、見出し文は付けない。
+
 <a name="constraints"></a>
 
 ## 全体の制約（Global Constraints）

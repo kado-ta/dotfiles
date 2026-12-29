@@ -528,10 +528,7 @@ OP_CLI_DENY = ("Bash(op *)",)
 SECURITY_PLAN_PITFALLS = "claude/skills/security-plan/PITFALLS.md"
 SECURITY_PLAN_PITFALL_LIMIT = 70
 SECURITY_PLAN_EVIDENCE_LIMIT = 3
-# 項目は「- **見出し文** 本文」の 1 行で書く。見出し文だけを読んで、関係する項目の本文を選んで読めるようにする（KAD-319）。
-# 見出し文の長さは ** を除き、項目の長さは根拠を含む行の全体で数える。どちらの上限も、ちょうどの値は通す。
-SECURITY_PLAN_HEADLINE = re.compile(r"- \*\*([^*]+)\*\* \S")
-SECURITY_PLAN_HEADLINE_LIMIT = 100
+# 1 項目が読めない長さに戻らないように、上限を置く（KAD-319）。長さは根拠を含む行の全体で数え、ちょうどの値は通す。
 SECURITY_PLAN_ITEM_LENGTH_LIMIT = 1500
 SECURITY_PLAN_EVIDENCE_MARK = "（根拠:"
 SECURITY_PLAN_AGGREGATED = "ほかのリポジトリ（集計"
@@ -1711,12 +1708,6 @@ def check_security_plan(root):
         if not line.startswith("- "):
             continue
         items += 1
-        headline = SECURITY_PLAN_HEADLINE.match(line)
-        if not headline:
-            errors.append(f"{SECURITY_PLAN_PITFALLS}:{lineno}: no headline (write '- **headline** text')")
-        elif len(headline[1]) > SECURITY_PLAN_HEADLINE_LIMIT:
-            errors.append(f"{SECURITY_PLAN_PITFALLS}:{lineno}: headline is {len(headline[1])} characters "
-                          f"(the limit is {SECURITY_PLAN_HEADLINE_LIMIT}); split the item")
         if len(line) > SECURITY_PLAN_ITEM_LENGTH_LIMIT:
             errors.append(f"{SECURITY_PLAN_PITFALLS}:{lineno}: item is {len(line)} characters "
                           f"(the limit is {SECURITY_PLAN_ITEM_LENGTH_LIMIT}); split the item")
