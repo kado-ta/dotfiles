@@ -106,7 +106,7 @@ created: 2026-12-23
 | --- | --- | --- | --- | --- | --- | --- |
 | S1 | 前提の確認と計測 | — | `docs/work/`、`claude/scripts/`、`CLAUDE.md`、`.github/workflows/` | なし | `完了` | `feat/KAD-302-token-baseline` |
 | S2a | AI のレビューの割り当て | S1 | `claude/rules/SKILL_ROUTING.md`、`claude/CLAUDE.md`、`claude/SKILL_CHEATSHEET.md`、`claude/SKILL_INVENTORY.md`、`claude/skills/codex-handoff/SKILL.md`、`claude/skills/commit-staged-pr/SKILL.md`、`claude/scripts/` | なし | `完了` | `feat/KAD-315-product-measurement` |
-| S7 | グローバルの指示の整理と `PITFALLS.md` の読み方と縮小 | S1 | `claude/CLAUDE.md`、`claude/rules/`、`claude/skills/` | なし | `未着手` | |
+| S7 | グローバルの指示の整理と `PITFALLS.md` の読み方と縮小 | S1 | `claude/CLAUDE.md`、`claude/rules/`、`claude/skills/` | あり。2 本目の PR で、push の承認の手順を変える（D48） | `完了` | `docs/KAD-319-global-instructions` |
 | S2b | Codex の上限時の切り替えと残量の判定 | S2a | `claude/skills/codex-handoff/`、`claude/hooks/tests/`、`claude/rules/SKILL_ROUTING.md`、`claude/CLAUDE.md` | なし。sandbox の外に貼るコマンドを作るスクリプトを変えるので、始めるときに判定し直す | `未着手` | |
 | S4 | 作業の段階ごとの effort とモデル | S1 | `claude/skills/*/SKILL.md`、`claude/agents/`、`claude/rules/SKILL_ROUTING.md` | なし | `未着手` | |
 | S3 | エージェントのモデル | S1 | `claude/agents/`、`claude/rules/SKILL_ROUTING.md`、`.github/scripts/` | なし | `未着手` | |
@@ -327,6 +327,14 @@ created: 2026-12-23
 | 2026-12-30 | S7、S10 | `決定` | D50: `PITFALLS.md` の項目は 70 個までとし、1 項目は、根拠を含む 1 行の全体で 1,500 文字までとする。どちらも、上限の数を含む。項目は続きの行を作らずに 1 行で書く。3 つとも `check-repo.py` の `security-plan` が検査する。1,500 文字を超える項目は、要約せずに分ける。70 個を超えるときは、人間に聞く。1 本目の PR の時点で、項目は 67 個である。 | 個数の上限は、人間が design の Crit で決めた。文字数の上限は Claude の案で、人間が同じ Crit で承認した。1 行で書くことは、続きの行が検査から漏れるという Codex の指摘を受けた Claude の判断。 | [S7 の design](../20261230_KAD-319_token-budget-s7-global-instructions/design.md#pr-1)、[S7 の AI のレビュー](../20261230_KAD-319_token-budget-s7-global-instructions/test-report.md#ai-review) | |
 | 2026-12-30 | S7、S10 | `決定` | D51: 検査で防げることを理由に `PITFALLS.md` の項目を削除するのは、小項目のすべてについて、違反を作って `check-repo.py` が失敗することを確認できた場合だけにする。セクション「どのリポジトリでも」の項目は、この理由では削除しない。Q9 で、使われた回数で項目を減らすと決める場合は、この条件を変えるかも決める。 | `check-repo.py` は dotfiles だけを検査するので、削除すると、ほかのリポジトリの plan で確認されなくなる。Claude の案で、人間が design の Crit で承認した。Q9 との関係は Claude の判断。 | [S7 の design](../20261230_KAD-319_token-budget-s7-global-instructions/design.md#pr-1) | |
 | 2026-12-30 | S7、S2b、S3、S4、S6 | `決定` | D52: S7 の 2 本目の PR は、`claude/rules/` では重複する文の削除だけを行い、`SKILL_ROUTING.md` の Size and risk と AI review のセクションを変えない。グローバルの指示のセクションの名前は変えない。ほかのスライスがセクションの名前を変える場合は、その名前を指すフックとスキルも同じ PR で直す。 | フックとスキルが、名前でセクションを指している。2 本目の範囲は Claude の案で、人間が design の Crit で承認した。ほかのスライスでの扱いは Claude の判断。 | [S7 の design](../20261230_KAD-319_token-budget-s7-global-instructions/design.md#pr-2) | |
+| 2026-12-30 | S7、S2b、S9、S10 | `決定` | D53: `cc-safe-push` が拒否か失敗を返した後の手順は、`crit-review` スキルの「失敗したとき」のセクションにまとめる。グローバルの CLAUDE.md には、そのセクションに従うこと、レビューを開き直す条件、`git push` のコマンドを伝える条件、別の方法で push しないことを残す。Claude は、このセクションが求めるときだけ `git push` のコマンドを人間に伝える。そのため、Claude は、セクションを読めないときには伝えない。保護するブランチの名前を理由とする拒否でも伝えない。再実行も拒否か失敗で終わったときは、再実行で出た理由で手順を選び直す。後のスライスがこの手順を変える場合は、グローバルの CLAUDE.md・`crit-review`・`commit-staged-pr` を同じコミットで直す。 | 移し先と、保護するブランチの扱いは、人間が決めた。セクションを読めないときの扱いは、Codex の指摘を受けた Claude の案で、人間が plan の Crit で承認した。後のスライスでの扱いは Claude の判断。 | [S7 の 2 本目の plan の文案](../20261230_KAD-319_token-budget-s7-global-instructions/plan-instructions.md#wording) | |
+| 2026-12-30 | S7 | `決定` | D54: D52 の例外として、`SKILL_ROUTING.md` の Exit criteria のセクションから、レビューの指摘の記録の置き場所の文を削除する。この文は重複ではなく、security-plan のセクション 6 と食い違っていた。置き場所は、security-plan のセクション 6 だけが決める。 | 人間が、plan の Crit で、例外として認めた。 | [S7 の 2 本目の plan の仕分けの表](../20261230_KAD-319_token-budget-s7-global-instructions/plan-instructions.md#sorting) | |
+| 2026-12-30 | S7、S2b、S4 | `決定` | D55: `cc-safe-push` の失敗の後の手順に残る問題は、この epic の外の KAD-325 で扱う。KAD-325 は、`claude/CLAUDE.md` とスキルを変える見込みである。S2b か S4 を始めるときに、KAD-325 の PR が開いていれば、同じ文を変えないように順序を決める。 | 人間が、2 本目の PR の前から残る問題を KAD-325 に分けると決めた。S2b と S4 での扱いは、PR モードの検査の指摘を受けた Claude の判断。 | [S7 の直した後の Codex のレビュー](../20261230_KAD-319_token-budget-s7-global-instructions/test-report.md#second-challenge) | |
+| 2026-12-30 | S9 | `決定` | D56: ルートの CLAUDE.md の、`SSH authentication failed` のときに 1 回だけ再実行する規則は、`crit-review` が「リポジトリの CLAUDE.md にある手順」として参照し、`close-out` が同じ規則を自分の本文にも書いている。S9 でこの規則を移すか変える場合は、2 つのスキルも同じコミットで直す。 | D53 が一緒に直すと決めたファイルに、ルートの CLAUDE.md と `close-out` が入っていない。PR モードの検査の指摘を受けた Claude の判断。 | [S7 の 2 本目の plan の文案](../20261230_KAD-319_token-budget-s7-global-instructions/plan-instructions.md#wording) | |
+| 2026-12-30 | S7、S2b、S3、S4、S6、S10 | `決定` | D57: S7 の 2 本目の PR で重複を削除した規則は、残した側の文だけが正の場所である。後のスライスは、残した側の文を、重複を理由に削除しない。削除した文と残した文の組は、plan の仕分けの表の X1〜X4・X6〜X8 にある。 | 残した文も削除すると、規則がなくなる。PR モードの検査の指摘を受けた Claude の判断。 | [S7 の 2 本目の plan の仕分けの表](../20261230_KAD-319_token-budget-s7-global-instructions/plan-instructions.md#sorting) | |
+| 2026-12-30 | S7、S6、S10 | `決定` | D58: D54 の削除で、`PITFALLS.md` に戻す指摘の範囲も、security-plan のセクション 6 だけが決めるようになった。Claude は、その PR で直した指摘を、同じ PR で戻す。後続の Issue に回した指摘は、その Issue の PR で戻す。 | 削除した文は、dotfiles の作業で採用した指摘のすべてを対象にしていた。人間が認めた D54 に含まれる変更だが、D54 に書いていなかった。PR モードの検査の指摘を受けた Claude の判断。 | [S7 の直した後の Codex のレビュー](../20261230_KAD-319_token-budget-s7-global-instructions/test-report.md#second-challenge) | |
+| 2026-12-30 | S7、S2b、S3〜S6、S8〜S10 | `決定` | D59: 1 つのスライスに 2 本目の plan を作る場合、名前は `plan-<topic>.md` にする。マージの後の手順は、2 本目の分も `plan.md` に書く。 | `close-out` スキルは、`plan.md` があるときは、そこからだけマージの後の手順を集める。PR モードの検査の指摘を受けた Claude の判断。 | [S7 の 2 本目の plan の Task 5](../20261230_KAD-319_token-budget-s7-global-instructions/plan-instructions.md#task-5) | |
+| 2026-12-30 | S5、S9 | `決定` | D60: 指示の文を移すか、重複を理由に削除するスライスは、高リスクでなくても、変える前に `PITFALLS.md` の「手順書を変えるとき」で始まる項目で確認する。テストケースでの確認を行うかは、各スライスの plan で決める。 | S5 と S9 は高リスクの見込みがないので、security-plan を使わず、この項目を読まないことがある。PR モードの検査の指摘を受けた Claude の判断。 | [`PITFALLS.md`](../../../claude/skills/security-plan/PITFALLS.md) | |
 
 - 種別: `決定` / `改訂`。`改訂` は、目的（成功の判定を含む）・非ゴール・アンチゴール・`固定` の契約・スライスの追加と削除・順序と依存を変える行で、この文書のファイルの Crit で承認を取る。
 
@@ -369,6 +377,7 @@ created: 2026-12-23
 | S2a（1 本目の PR） | 2 / 3 | 195 / 306 | S10 で計測する | design と plan は、epic.md の改訂と一緒に開いた。行数は実装を始めた時点の値で、epic.md を含まない。計画と実装を別のセッションに分けた。AI のレビューの前に gstack が更新され、割り当てに使った `--deep` が廃止されていた。外部のスキルの引数を規則に書くと、更新で効かなくなる。PR モードの指摘は、4 項目の NG が 3 件、決定ログにない決定が 8 件だった。main の変更との照合も加え、3 件が見つかった |
 | S2a（2 本目の PR） | なし / 2 | なし / 260 | S10 で計測する | design は 1 本目の PR と共通である。plan は、epic.md の D46 と一緒に開いた。行数は epic.md を含まない。計画と実装を別のセッションに分けた。プロダクトのリポジトリがまだないので、別のリポジトリで動作を確認した。PR モードの指摘は、4 項目の NG が 0 件、決定ログにない決定が 7 件だった |
 | S7（1 本目の PR） | 3 / 3 | 170 / 242 | S10 で計測する | 計画と実装を別のセッションに分けた。行数は実装を始めた時点の値である。読む量を減らす変更で、読む量は減らなかった。サブエージェントは、見出し文だけでは外せずに、67 項目のうち 40〜60 項目の本文を読んだ。採る基準を先に決めていたので、判定で迷わなかった。採らないときに見出し文を残すと読む量が約 16% 増えることは、design で確認していなかった。判定の後に人間が見出し文を外すと決め、増加は約 3% になった。PR モードの指摘は、4 項目の NG が 2 件、決定ログにない決定が 4 件だった |
+| S7（2 本目の PR） | なし / 2 | なし / 388 | S10 で計測する | design は 1 本目の PR と共通である。行数は実装を始めた時点の値である。計画と実装を別のセッションに分けた。グローバルの指示は、29,285 文字から 28,678 文字に、約 2.1% 減った。スキルは、`crit-review` が 317 文字、`commit-staged-pr` が 253 文字増えた。2 つのスキルを読むセッションでは、正味で 37 文字しか減らない。Codex の challenge の指摘で、移す文と削除する文を減らしたので、減る量は前の案の 814 文字より小さい。指示の変更をテストケースで確認する方法を使った。初めの 17 のテストケースはすべて一致したが、Codex の `full` が、テストケースに含めていない状況の誤りを見つけた。直した後に、20 のテストケースで確認し直し、もう一度の Codex の指摘を受けて 2 つのテストケースを加えた。PR モードの指摘は、4 項目の NG が 0 件、決定ログにない決定が 7 件だった |
 
 <a name="related"></a>
 
@@ -380,6 +389,7 @@ created: 2026-12-23
   - KAD-299: sandbox を守りの境界とみなす前提
   - KAD-300: ほかのリポジトリの `.claude/settings.local.json` の allow ルール
   - KAD-301: CI の macOS のジョブ
+  - KAD-325: `cc-safe-push` の失敗の後の手順（D55）
 - S6 で扱うかを決める Issue: KAD-103（使っていないプラグインを無効にする）
 - epic-slicing: [SKILL.md](../../../claude/skills/epic-slicing/SKILL.md)、作ったときの [design](../20261207_KAD-5_epic-slicing/design.md)
 - 書き戻し: スライスの実装の後、AI のレビューの前に、[EPIC_TEMPLATE.md の書き戻しのチェックリスト](../../../claude/skills/epic-slicing/EPIC_TEMPLATE.md#write-back)のとおりに、この文書を更新する。
