@@ -718,6 +718,45 @@ Claude は、指摘をラッパーのソース・今の指示・スキルと照�
 - 場面 7 で人間に伝える `git push` のコマンドの形。`commit-staged-pr` にだけ書いてある。
 - 場面 10 で、push 済みのコミットを amend した場合の進め方。
 
+<a name="character-count"></a>
+
+## 文字数の計測
+
+2026-12-30 に、Claude は、コミット `5aec713b` と `213d9831` の文字数を `python3` で数えた。文字数は、改行を含む Unicode の文字の数である。
+
+| 対象 | 変える前 | 変えた後 | 差 |
+| --- | --- | --- | --- |
+| `claude/CLAUDE.md` | 11,233 | 10,823 | -410 |
+| `claude/rules/DOCUMENTS.md` | 4,763 | 4,699 | -64 |
+| `claude/rules/SKILL_ROUTING.md` | 10,293 | 10,160 | -133 |
+| `claude/rules/` のほかの 4 ファイル | 2,996 | 2,996 | 0 |
+| グローバルの指示の合計 | 29,285 | 28,678 | -607 |
+| `crit-review` の `SKILL.md` | 12,662 | 12,902 | +240 |
+| `commit-staged-pr` の `SKILL.md` | 10,350 | 10,527 | +177 |
+
+グローバルの指示は約 2.1% 減った。plan の[見込みの効果](plan-instructions.md#effect)と同じ値である。
+
+<a name="second-ai-review"></a>
+
+## 2 本目の PR の AI のレビュー
+
+- 区分: 高リスクで、セキュリティの境界に触れる。`claude/CLAUDE.md` と 2 つのスキルの変更が、push の拒否と失敗のときに Claude がすることを変えるためである（D43・D48）。
+- パスの表: 作業文書を除いて、指示とスキルの Markdown の 5 ファイルを変えたので、下限は通常である。内容で高リスクに重くした。
+- 割り当て: 横断レビュー付きの `/review` と `/security-review`。Codex の `full` を提案する。
+
+<a name="after-merge"></a>
+
+## マージの後の手順
+
+plan の[人間が行うこと](plan-instructions.md#rollout)の 5〜7 である。人間は、マージの前に、1 台の Mac の main のチェックアウトで新しいセッションを始め、最初に `/context` を実行する。人間は、Memory files の合計の値と、Claude Code のバージョンを控えておく。
+
+1. 人間は、PR をマージし、控えた値と一緒に、実装のセッションの Claude に伝える。Claude は、マージのコミット、残りの手順、控えた値を、KAD-319 のコメントに書き、読み直して確認する。Claude がコメントを書けないか読み直せなければ、同じ内容を、新しいセッションに貼る文として人間に示す。
+2. 人間は、Mac ごとに、すべてのセッションを閉じ、通常のターミナルで main を取り込む。次の 3 つを確認してから、セッションを始める。1 つでも違えば、セッションを始めずに、取り込みを直す。
+   - `git -C ~/dotfiles status --short --branch` が、`main` ブランチで、変更がないことを示す。
+   - `git -C ~/dotfiles merge-base --is-ancestor <マージのコミット> HEAD` が、終了コード 0 で終わる。
+   - `mise run local:check` が、`~/.claude/` のリンクの失敗を出さない。
+3. 人間は、値を控えた Mac の同じディレクトリで新しいセッションを始め、最初に `/context` を実行する。その値と「KAD-319 のコメントを読んで続ける」を Claude に伝える。Claude Code のバージョンが控えたものと違えば、それも伝える。Claude は、値を KAD-319 のコメントに書き、`close-out` スキルでの完了の処理を人間に提案する。
+
 <a name="pitfall-candidates"></a>
 
 ## 落とし穴の候補
