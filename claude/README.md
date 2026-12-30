@@ -206,7 +206,7 @@ Claude は、次の表を上の行から順に照合し、最初に該当した�
 /bin/bash ~/dotfiles/claude/scripts/update-skills.sh
 ```
 
-dotfiles の中では、mise のタスクとしても実行できる。
+main のチェックアウト（`~/dotfiles`）では、mise のタスクとしても実行できる。人間は、worktree と専用クローンでは、このタスクを実行しない。タスクが、その場所のスクリプトを動かし、Claude はそこのファイルを書き換えられるためである。
 
 ```sh
 mise run claude:update
@@ -2284,12 +2284,12 @@ dotfiles の worktree では、移行したかによらず、Claude が `claude/
 
 #### 残っている作業を一覧にする
 
-人間は、worktree・人間のチェックアウト・古いチェックアウトを削除するか作り直す前に、そこに残っている作業を、通常のターミナルで一覧にする。専用クローン・古い専用クローン・名前が `.tmp-` で始まるディレクトリでは、人間は git を動かさず、Claude に同じコマンドで確認させる。古い専用クローンと、名前が `.tmp-` で始まるディレクトリは、Claude のセッションの作業ディレクトリの外にあるので、sandbox が `git fetch` の書き込みをブロックする見込みである。Claude は、そこでは 1 と `git fetch` を省き、2 の `git log` に出たコミットが GitHub にあるかを、新しい専用クローンで取り込んだ追跡ブランチと比べて確認する。
+人間は、worktree・人間のチェックアウト・古いチェックアウトを削除するか作り直す前に、そこに残っている作業を、通常のターミナルで一覧にする。専用クローン・古い専用クローン・名前が `.tmp-` で始まるディレクトリでは、人間は git を動かさず、Claude に同じコマンドで確認させる。古い専用クローンと、名前が `.tmp-` で始まるディレクトリは、Claude のセッションの作業ディレクトリの外にあるので、sandbox が `git fetch` の書き込みをブロックする見込みである。Claude は、そこでは 1 と `git fetch` を省き、2 の `git log` の `--remotes=origin` を `origin/<既定のブランチ>` に変える。変えないと、GitHub で削除されたブランチのコミットが、古い追跡ブランチのために一覧に出ない。Claude は、`git log` に出たコミットが GitHub にあるかを、新しい専用クローンで取り込んだ追跡ブランチと比べて確認する。
 
-1. GitHub の今の状態を取り込む前に、取り込むと一覧に出なくなるコミットを確認する。
+1. GitHub の今の状態を取り込む前に、取り込むと一覧に出なくなるコミットを確認する。`&&` は、ディレクトリの移動に失敗したときに、別のリポジトリで git を動かさないために付ける。
 
    ```sh
-   cd "<ディレクトリの絶対パス>"
+   cd "<ディレクトリの絶対パス>" &&
    git fetch --prune --dry-run origin
    ```
 
@@ -2302,19 +2302,19 @@ dotfiles の worktree では、移行したかによらず、Claude が `claude/
 
    既定のブランチの行に `(forced update)` が出たときは、1 つ目のコマンドには何も出ない。人間は、1 つ目のコマンドを省き、2 つ目のコマンドで必ずブランチを作る。前のコミットは、2 の `git log` に出る。
 
-2. GitHub の今の状態を取り込み、残っている作業を一覧にする。
+2. GitHub の今の状態を取り込み、残っている作業を一覧にする。`git fetch` が失敗したら、原因を直し、2 をやり直す。
 
    ```sh
-   git fetch --prune origin
+   git fetch --prune origin &&
    git log --oneline HEAD --branches --tags --not --remotes=origin
    git stash list
-   git status --short --ignored
+   git status --short --ignored --untracked-files=normal
    git ls-files -v | grep -v '^H'
    ```
 
    | コマンド | 出るもの |
    | --- | --- |
-   | `git log` | GitHub のどのブランチにもないコミット。ローカルのタグだけが指すコミットと、ほかのリモートにだけあるコミットも出る |
+   | `git log` | GitHub のどのブランチにもないコミット。ローカルのタグだけが指すコミットと、ほかのリモートにだけあるコミットも出る。ブランチの付け替えなどで、`git reflog` にだけ残るコミットは出ない |
    | `git stash list` | stash |
    | `git status` | 未コミットの変更と、git の管理外のファイル。`??` は追跡していないファイル、`!!` は git が無視しているファイルである |
    | `git ls-files` | `skip-worktree` か `assume-unchanged` の印を付けたファイル。このファイルの変更は、`git status` にも `git diff` にも出ないので、人間が中身を見る |
@@ -2322,7 +2322,7 @@ dotfiles の worktree では、移行したかによらず、Claude が `claude/
 3. `.gitmodules` があれば、サブモジュールの中も一覧にする。親のリポジトリの一覧には、サブモジュールの中のコミット・stash・ファイルの名前が出ない。
 
    ```sh
-   git submodule foreach --recursive 'git log --oneline HEAD --branches --tags --not --remotes=origin; git stash list; git status --short --ignored; git ls-files -v | grep -v "^H" || true'
+   git submodule foreach --recursive 'git log --oneline HEAD --branches --tags --not --remotes=origin; git stash list; git status --short --ignored --untracked-files=normal; git ls-files -v | grep -v "^H" || true'
    ```
 
 <a name="claude-clones-migrate"></a>
@@ -2355,26 +2355,27 @@ dotfiles の worktree では、移行したかによらず、Claude が `claude/
 2. 人間は、人間のチェックアウトを、GitHub から作り直す。どのリポジトリでも省かない。
 
    1. 人間のチェックアウトで、[残っている作業を一覧にする](#claude-clones-remaining)手順を行う。
-   2. 残すコミットを push し、残す変更をパッチにする。main のコミットと、ブランチのないコミットには、`git branch <新しいブランチ> <コミット>` でブランチを作ってから push する。
+   2. 残すコミットを push し、残す変更をパッチにする。main のコミットと、ブランチのないコミットには、`git branch <新しいブランチ> <コミット>` でブランチを作ってから push する。rebase や merge の途中なら、先に終えるか中止する。途中の状態は、パッチに残らない。
 
       ```sh
-      cd "<人間のチェックアウト>"
+      cd "<人間のチェックアウト>" &&
       git push origin <ブランチ>
       ```
 
-      パッチは、日時を含む新しいディレクトリに置く。前の試行のパッチと混ざらないようにするためである。
+      パッチは、日時を含む新しいディレクトリに置く。前の試行のパッチと混ざらないようにするためである。`--binary` より前の 4 つのオプションは、差分の表示を変える git の設定があっても、適用できるパッチを作るために付ける。
 
       ```sh
-      patches="$HOME/<リポジトリ名>-migration-$(date +%Y%m%d-%H%M%S)"
-      mkdir "$patches" && echo "$patches"
-      git diff --cached --binary > "$patches/staged.patch"
-      git diff --binary > "$patches/unstaged.patch"
+      cd "<人間のチェックアウト>" &&
+      patches="$HOME/<リポジトリ名>-migration-$(date +%Y%m%d-%H%M%S)" &&
+      mkdir "$patches" && echo "$patches" &&
+      git diff --no-ext-diff --no-textconv --no-color --default-prefix --binary --cached > "$patches/staged.patch" &&
+      git diff --no-ext-diff --no-textconv --no-color --default-prefix --binary > "$patches/unstaged.patch"
       ```
 
       `staged.patch` はステージした変更、`unstaged.patch` はステージしていない変更である。残す stash があれば、同じターミナルで、1 つずつパッチにする。2 つ目からは、2 か所の `0` を、どちらも stash の番号に変える。
 
       ```sh
-      git stash show -p --binary --include-untracked 'stash@{0}' > "$patches/stash-0.patch"
+      git stash show -p --no-ext-diff --no-textconv --no-color --default-prefix --binary --include-untracked 'stash@{0}' > "$patches/stash-0.patch"
       ```
 
       stash のパッチは、ステージの状態と、stash を作ったときの親のコミットを残さない。人間は、`git stash list` の表示から、stash を作ったブランチを控える。
@@ -2383,7 +2384,7 @@ dotfiles の worktree では、移行したかによらず、Claude が `claude/
       /bin/ls -l "$patches"
       ```
 
-      人間は、3 の前に、必要なパッチがすべてあることを確認する。変更があるのに大きさが 0 のパッチがあるか、コマンドがエラーを出していれば、原因を直し、`patches=` の行からやり直す。ステージした変更がなければ `staged.patch` は空で、ステージしていない変更がなければ `unstaged.patch` は空で正しい。以下では、`echo` が表示したパスを `<パッチのディレクトリ>` と書く。
+      人間は、3 の前に、必要なパッチがすべてあることを確認する。変更があるのに大きさが 0 のパッチがあるか、コマンドがエラーを出していれば、原因を直し、パッチのディレクトリを作るところからやり直す。ステージした変更がなければ `staged.patch` は空で、ステージしていない変更がなければ `unstaged.patch` は空で正しい。以下では、`echo` が表示したパスを `<パッチのディレクトリ>` と書く。
 
       `git status` の `??` と `!!` のファイルと、`git ls-files` の一覧に出たファイルの変更は、パッチに入らない。必要なものは、4 でコピーする。サブモジュールの中の変更も、パッチに入らない。人間は、サブモジュールごとに、同じように push し、別のディレクトリにパッチを作る。
 
@@ -2393,7 +2394,7 @@ dotfiles の worktree では、移行したかによらず、Claude が `claude/
       cd ~
       test ! -e "<人間のチェックアウト>.old" && test ! -L "<人間のチェックアウト>.old" &&
       mv "<人間のチェックアウト>" "<人間のチェックアウト>.old" &&
-      git clone git@github.com:<OWNER>/<REPO>.git "<人間のチェックアウト>"
+      git clone --origin origin git@github.com:<OWNER>/<REPO>.git "<人間のチェックアウト>"
       ```
 
       `test ! -L` は、リンク先のない symlink を見つけるために付ける。何も表示されずに終わり、clone が始まらなければ、`.old` を付けたパスに既に何かがある。中身を確認し、ほかの場所に移してからやり直す。clone が失敗したら、原因を直し、`git clone` の行だけをやり直す。
@@ -2430,7 +2431,9 @@ dotfiles の worktree では、移行したかによらず、Claude が `claude/
       git -C "<人間のチェックアウト>" status --short
       ```
 
-      適用すると、ステージした変更と、ステージしていない変更が、元のとおりに分かれて戻る。人間は、必要なファイルを `add` で追加してコミットする。
+      適用すると、ステージした変更と、ステージしていない変更が、元のとおりに分かれて戻る。エラーが出るか、空でないパッチを適用したのに `status` に変更が出なければ、人間は、コミットに進まず、原因を調べる。`--allow-empty` を付けた `apply` は、パッチとして読めないファイルを渡しても、何も適用せずに成功する。元の変更は、古いチェックアウトに残っている。
+
+      変更が戻ったことを確認したら、人間は、必要なファイルを `add` で追加してコミットする。
 
       ```sh
       git -C "<人間のチェックアウト>" add "<ファイル>"
@@ -2442,6 +2445,12 @@ dotfiles の worktree では、移行したかによらず、Claude が `claude/
       ```sh
       git -C "<人間のチェックアウト>" switch <ブランチ> &&
       git -C "<人間のチェックアウト>" apply "<パッチのディレクトリ>/stash-0.patch"
+      ```
+
+      サブモジュールの中の作業を移すときは、人間は、次のコマンドでサブモジュールを取得してから、サブモジュールごとに、同じようにブランチへ切り替えてパッチを適用し、必要なファイルをコピーする。
+
+      ```sh
+      git -C "<人間のチェックアウト>" submodule update --init --recursive
       ```
 
    5. 古いチェックアウトは、すぐには削除しない。6 で削除する。
@@ -2484,7 +2493,7 @@ dotfiles の worktree では、移行したかによらず、Claude が `claude/
    test ! -e ~/dotfiles.new && test ! -L ~/dotfiles.new &&
    test ! -e ~/dotfiles.old && test ! -L ~/dotfiles.old &&
    test ! -e ~/dotfiles.failed && test ! -L ~/dotfiles.failed &&
-   git clone git@github.com:kado-ta/dotfiles.git ~/dotfiles.new
+   git clone --origin origin git@github.com:kado-ta/dotfiles.git ~/dotfiles.new
    ```
 
    clone が終わったら、人間は、今のチェックアウトの `.git/config` だけにある設定を移す。移すキーの選び方は、[リポジトリを移行する](#claude-clones-migrate-config)の 2 の 3 と同じである。
@@ -2502,15 +2511,20 @@ dotfiles の worktree では、移行したかによらず、Claude が `claude/
    git -C ~/dotfiles.new status --short --ignored
    ```
 
-   パッチの規則は、[リポジトリを移行する](#claude-clones-migrate)の 2 の 4 と同じである。stash のパッチも、同じ規則で適用する。最後に main へ切り替える。6 の確認は、main ブランチでだけ動く。
+   パッチの規則は、[リポジトリを移行する](#claude-clones-migrate)の 2 の 4 と同じである。stash のパッチも、同じ規則で適用する。
 
    ```sh
    git -C ~/dotfiles.new switch <ブランチ> &&
    git -C ~/dotfiles.new apply --allow-empty --index "<パッチのディレクトリ>/staged.patch" &&
    git -C ~/dotfiles.new apply --allow-empty "<パッチのディレクトリ>/unstaged.patch"
    git -C ~/dotfiles.new status --short
+   ```
+
+   変更が戻ったことを確認したら、人間は、コミットし、最後に main へ切り替える。6 の確認は、main ブランチでだけ動く。
+
+   ```sh
    git -C ~/dotfiles.new add "<ファイル>"
-   git -C ~/dotfiles.new commit
+   git -C ~/dotfiles.new commit &&
    git -C ~/dotfiles.new switch main
    ```
 
@@ -2548,6 +2562,7 @@ dotfiles の worktree では、移行したかによらず、Claude が `claude/
 
    ```sh
    cd ~
+   test -e ~/dotfiles.old &&
    test ! -e ~/dotfiles.failed && test ! -L ~/dotfiles.failed &&
    mv ~/dotfiles ~/dotfiles.failed &&
    mv ~/dotfiles.old ~/dotfiles
@@ -2635,7 +2650,7 @@ sandbox は、Claude Code 自身が保護するファイルと、ユーザー設
    /usr/bin/python3 -I -m json.tool "<人間のチェックアウト>/.claude/settings.local.json" > /dev/null && echo OK
    ```
 
-5. 人間は、[リポジトリを移行する](#claude-clones-migrate)の 4 の設定ファイルを元に戻す。push の許可リストでは、人間のチェックアウトの `.git` の項目を追加し、専用クローンの `.git` の項目を削除する。専用クローンの項目に `protectedBranches` があれば、削除する前に、人間のチェックアウトの項目にコピーする。
+5. 人間は、[リポジトリを移行する](#claude-clones-migrate)の 4 の設定ファイルを元に戻す。push の許可リストでは、人間のチェックアウトの `.git` の項目がなければ追加し、専用クローンの `.git` の項目を削除する。専用クローンの項目に `protectedBranches` があれば、削除する前に、人間のチェックアウトの項目にコピーする。
 6. 人間は、そのリポジトリの専用クローンを、[ディレクトリを削除する](#claude-clones-delete)手順で 1 つずつ削除する。`.old`・`.unused`・`.unused-1` などを付けたパス・パッチのディレクトリ・`~/dotfiles.new`・`~/dotfiles.failed` が残っていれば、同じ手順で削除する。
 
 dotfiles の仕組みの全体を戻すときは、人間と Claude は、design の[戻す順序](../docs/work/20261230_KAD-10_claude-clones/design.md#design-rollback)に従う。PR B をマージした後は、ユーザー設定にも `~/dotfiles/.git` の安全網があるので、4 だけでは `~/dotfiles` の安全網はなくならない。
@@ -2646,14 +2661,15 @@ dotfiles の仕組みの全体を戻すときは、人間と Claude は、design
 
 自動で動くファイルは、人間がそのファイルを指定して実行しなくても、sandbox の外のプログラムが読み込んで動作を変えるか、コードを動かすファイルである。人間は、PR をマージする前に、次の順に確認する。
 
-1. PR のリポジトリの人間のチェックアウトで、変わるファイルの一覧を出し、下の表のパターンと照合する。
+1. PR のリポジトリの人間のチェックアウトで、PR の先頭のコミットを控える。続けて、変わるファイルの一覧を出し、下の表のパターンと照合する。
 
    ```sh
+   gh pr view <番号> --json headRefOid
    gh pr diff <番号> --name-only
    ```
 
 2. パターンにマッチするファイルがあれば、GitHub の PR の画面で、そのファイルの差分を読む。ほかのファイルの差分も、省かずに読む。
-3. マージする直前に、PR の先頭のコミットが、差分を読んだときと同じことを確認する。違えば、1 からやり直す。
+3. マージする直前に、PR の先頭のコミットが、1 で控えたものと同じことを確認する。違えば、1 からやり直す。
 
    ```sh
    gh pr view <番号> --json headRefOid
@@ -2668,7 +2684,7 @@ dotfiles の仕組みの全体を戻すときは、人間と Claude は、design
 | `~` からリンクされるか、`~` の設定が直接読む dotfiles のファイル | シェル、エディタ、各ツール | — | `bin/`、`zsh/`、`config/`、`mise/`、`claude/`、`codex/`、`vscode/`、`ghostty/`、`biome/`、`obsidian/`、`aws/` |
 | IDE の設定 | VS Code、JetBrains の IDE | `**/.vscode/`、`**/*.code-workspace`、`**/.devcontainer/`、`**/.devcontainer.json`、`**/.idea/`、`**/.run/`、`**/*.iml`、`**/.editorconfig` | `vscode/` |
 | Lint・Format・言語サーバーの設定とプラグイン | IDE、各ツール | `**/.eslintrc*`、`**/eslint.config.*`、`**/.prettierrc*`、`**/prettier.config.*`、`**/biome.json*`、`**/.stylelintrc*`、`**/stylelint.config.*`、`**/.textlintrc*`、`**/.rubocop*`、`**/.tflint.hcl`、`**/ruff.toml`、`**/.ruff.toml`、`**/pyproject.toml`、`**/tsconfig*.json`、`**/jsconfig*.json` | `.textlintrc.json`、`biome/` |
-| git の hooks を管理するツールの設定 | git | `**/.husky/`、`**/lefthook*`、`**/.lefthook*`、`**/.pre-commit-config.yaml`、`**/.overcommit.yml`、`**/.lintstagedrc*`、`**/lint-staged.config.*`、`**/package.json` | — |
+| git の属性と hooks、hooks を管理するツールの設定 | git | `**/.gitattributes`、`**/.githooks/`、`**/.husky/`、`**/lefthook*`、`**/.lefthook*`、`**/.pre-commit-config.yaml`、`**/.overcommit.yml`、`**/.lintstagedrc*`、`**/lint-staged.config.*`、`**/package.json` | — |
 | 依存の定義と lock ファイル | パッケージマネージャー | `**/package.json`、`**/package-lock.json`、`**/npm-shrinkwrap.json`、`**/pnpm-lock.yaml`、`**/pnpm-workspace.yaml`、`**/.pnpmfile.*`、`**/yarn.lock`、`**/.yarnrc*`、`**/.yarn/`、`**/.npmrc`、`**/Gemfile*`、`**/*.gemspec`、`**/.bundle/`、`**/pyproject.toml`、`**/uv.lock`、`**/requirements*.txt`、`**/Brewfile*`、`**/.Brewfile` | `bin/.Brewfile`、`textlint/package.json`、`textlint/package-lock.json` |
 
 この一覧は、見落としを減らすためのもので、自動で動くファイルのすべてではない。リポジトリが別のツールを使っていれば、人間は、そのツールの設定ファイルも確認する。
