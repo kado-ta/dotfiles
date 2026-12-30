@@ -620,6 +620,8 @@ class CloneTest(unittest.TestCase):
     """
 
     IGNORE = "**/.claude/settings.local.json\n"
+    # 同じ gitCommonDir の項目が重複すると、cc-safe-push が許可リスト全体を拒否する。
+    ADD_ENTRY = "Add this entry, unless the list already has an entry with the same gitCommonDir: "
 
     def setUp(self):
         self.root = Path(os.path.realpath(tempfile.mkdtemp()))
@@ -831,14 +833,14 @@ class CloneTest(unittest.TestCase):
         self.assertEqual(self.deny_write(human), [f"{human}/.git"])
         self.assertIn(f"Dedicated clone: {clone}\n", output)
         added = json.dumps({"gitCommonDir": f"{clone}/.git", "github": "o/r"})
-        self.assertIn(f"Add this entry: {added}\n", output)
+        self.assertIn(self.ADD_ENTRY + added + "\n", output)
         self.assertIn(f'Remove the entry whose gitCommonDir is "{human}/.git"', output)
 
     def test_prints_remaining_steps(self):
         output = self.assert_clones(self.human).stdout
         clone = self.work / "r"
         added = json.dumps({"gitCommonDir": f"{clone}/.git", "github": "o/r"})
-        self.assertIn(f"Add this entry: {added}", output)
+        self.assertIn(self.ADD_ENTRY + added + "\n", output)
         self.assertIn(f'Remove the entry whose gitCommonDir is "{self.human}/.git"', output)
         self.assertIn("/usr/local/etc/claude-push/allowlist.jsonc", output)
         self.assertIn("trust", output)
@@ -874,6 +876,92 @@ class CloneTest(unittest.TestCase):
             config.write("[clone]\n\tdefaultRemoteName = upstream\n")
         self.assert_clones(self.human)
         self.assertEqual(self.git(self.work / "r", "remote"), "origin\n")
+
+    def use_home_gitconfig(self, identity=None, user="[user]\n\tname = t\n\temail = t@example.com\n"):
+        """偽の HOME の .gitconfig を使う。identity は、人間のチェックアウトでだけ includeIf で有効になる値。"""
+        config = Path(self.env.pop("GIT_CONFIG_GLOBAL"))
+        self.env.pop("XDG_CONFIG_HOME", None)
+        content = config.read_text(encoding="utf-8")
+        default = "[user]\n\tname = t\n\temail = t@example.com\n"
+        self.assertIn(default, content)
+        content = content.replace(default, user)
+        if identity:
+            included = self.home / ".gitconfig_other"
+            for key, value in identity.items():
+                self.git(self.root, "config", "--file", included, key, value)
+            content += f'[includeIf "gitdir:{self.human}/"]\n\tpath = {included}\n'
+        (self.home / ".gitconfig").write_text(content, encoding="utf-8")
+
+    def written_identity(self, clone):
+        """専用クローンの .git/config に書かれた user.* のキーと値を返す。"""
+        lines = self.config(clone, "--list").splitlines()
+        return dict(line.split("=", 1) for line in lines if line.startswith("user."))
+
+    def assert_identity(self, expected, shown=()):
+        """作成と作り直しの両方で、専用クローンに書いた値と、表示した行を確認する。"""
+        clone = self.work / "r"
+        for args in ((self.human,), ("--recreate", clone)):
+            with self.subTest(args=args):
+                output = self.assert_clones(*args).stdout
+                self.assertEqual(self.written_identity(clone), expected)
+                prefix = "Copied from the human checkout to the new clone: "
+                self.assertEqual(
+                    [line[len(prefix):] for line in output.splitlines() if line.startswith(prefix)], list(shown)
+                )
+                self.assertEqual(output.count("user."), len(shown))
+
+    def test_identity_from_include_if(self):
+        name = """A  "B" C'D"""
+        self.use_home_gitconfig({"user.name": name, "user.email": "work@example.com", "core.sshCommand": "x"})
+        self.assert_identity(
+            {"user.name": name, "user.email": "work@example.com"},
+            ["user.name = A\\ \\ \\\"B\\\"\\ C\\'D", "user.email = work@example.com"],
+        )
+        clone = self.work / "r"
+        self.assertNotIn("core.sshcommand", self.config(clone, "--list", "--name-only").splitlines())
+        self.git(clone, "commit", "-q", "--allow-empty", "-m", "x")
+        self.assertEqual(self.git(clone, "log", "-1", "--format=%an <%ae>"), f"{name} <work@example.com>\n")
+
+    def test_identity_shows_escaped_value(self):
+        self.use_home_gitconfig({"user.name": "日本\033[31m"})
+        self.assert_identity(
+            {"user.name": "日本\033[31m"}, ["user.name = $'\\346\\227\\245\\346\\234\\254\\E[31m'"]
+        )
+
+    def test_identity_writes_only_different_key(self):
+        self.use_home_gitconfig({"user.name": "t", "user.email": "work@example.com"})
+        self.assert_identity({"user.email": "work@example.com"}, ["user.email = work@example.com"])
+
+    def test_identity_same_is_not_written(self):
+        self.use_home_gitconfig({"user.name": "t", "user.email": "t@example.com"})
+        self.assert_identity({})
+
+    def test_identity_only_in_checkout_config(self):
+        self.use_home_gitconfig(user="")
+        self.config(self.human, "user.email", "local@example.com")
+        self.assert_identity({"user.email": "local@example.com"}, ["user.email = local@example.com"])
+
+    def test_identity_missing_in_checkout(self):
+        self.use_home_gitconfig(user="")
+        self.assert_identity({})
+
+    def test_identity_read_failure_stops_before_place(self):
+        broken = self.root / "broken"
+        broken.write_text("[broken\n", encoding="utf-8")
+        include = f'git config --file "{self.human}/.git/config" include.path "{broken}"\n'
+        reason = f"{self.human}: cannot read user.name with git config"
+        with self.subTest(case="create"):
+            # 最初の確認の後に、チェックアウトの設定を読めなくする。
+            result = self.run_clone(self.human, env=self.hook_env(include))
+            self.assert_left_temporary(result)
+            self.assertIn(reason, result.stderr)
+            self.assertFalse(self.settings(self.human).exists())
+            shutil.rmtree(self.temporaries()[0])
+        with self.subTest(case="recreate"):
+            self.config(self.human, "--unset", "include.path")
+            clone = self.make_clone()
+            self.config(self.human, "include.path", str(broken))
+            self.assertIn(reason, self.assert_keeps_clone(clone).stderr)
 
     def make_clone(self):
         self.assert_clones(self.human)
@@ -1235,6 +1323,24 @@ class CloneTest(unittest.TestCase):
             with self.subTest(checkout=checkout):
                 self.assert_refuses(reason, checkout)
 
+    def test_refuses_checkout_containing_claudework(self):
+        reason = "the human checkout must not contain ClaudeWork"
+        parent = self.root / "parent"
+        self.git(self.root, "clone", "-q", "git@github.com:o/r.git", parent)
+        home = parent / "home"
+        home.mkdir()
+        self.git(self.root, "clone", "-q", "git@github.com:o/r.git", self.root / "home-checkout")
+        cases = [
+            ("home", self.root / "home-checkout", self.root / "home-checkout"),
+            ("parent of home", parent, home),
+        ]
+        for case, checkout, home in cases:
+            for exists in (False, True):
+                with self.subTest(case=case, exists=exists):
+                    if exists:
+                        (home / "ClaudeWork").mkdir()
+                    self.assert_refuses(reason, checkout, env={"HOME": str(home)})
+
     def test_refuses_names(self):
         for name in ("../x", ".x", "-x", "a/b", "", "a" * 65, "a\nb", "é"):
             with self.subTest(name=name):
@@ -1358,7 +1464,11 @@ class CloneTest(unittest.TestCase):
         env = self.hook_env(f"printf '%s' '{broken}' > \"{self.settings(self.human)}\"\n")
         result = self.run_clone(self.human, env=env)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("safety net is NOT in place", result.stderr.splitlines()[-1])
+        self.assertEqual(
+            result.stderr.splitlines()[-1],
+            f"claude-clone: could not confirm that the safety net is in {self.settings(self.human)}; "
+            "fix the cause and run this command again",
+        )
         self.assertEqual(result.stdout, "")
         clone = self.work / "r"
         self.assertTrue((clone / ".git").is_dir())

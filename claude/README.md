@@ -2219,9 +2219,10 @@ Claude のセッションを、人間のチェックアウトとは別のクロ�
 
 3. 作成スクリプトは、次を行い、最後に `Remaining steps:` で始まる残りの手順を表示する。成功すると、終了コードは 0 になる。
 
-   - GitHub から SSH で clone する。人間のチェックアウトの `.git` と作業ツリーのファイルは、専用クローンにコピーしない。例外は、次の項目の設定ファイルだけである。
+   - GitHub から SSH で clone する。人間のチェックアウトの `.git` と作業ツリーのファイルは、専用クローンにコピーしない。例外は、下の項目の `.claude/settings.local.json` と、`user.name`・`user.email` の値だけである。
    - 人間のチェックアウトに `.claude/settings.local.json` があれば、専用クローンにコピーする。続けて、専用クローンの設定に `autoMemoryDirectory` を追加する。追加するのは、人間のチェックアウトのメモリのディレクトリが `~/.claude/projects/` の下にあり、このキーがまだない場合だけである。
-   - 専用クローンの `.git/config` に、[3 つのキー](../docs/work/20261230_KAD-10_claude-clones/design.md#design-script)を書く。
+   - 専用クローンの `.git/config` に、[決まったキー](../docs/work/20261230_KAD-10_claude-clones/design.md#design-script)を書く。
+   - 人間のチェックアウトと専用クローンで、有効な `user.name` か `user.email` が違えば、コミットの作者が変わらないように、人間のチェックアウトの値を専用クローンの `.git/config` に書く。書いたキーと値を、`Copied from the human checkout to the new clone:` で始まる行に、シェルの引用の形で表示する。
    - 人間のチェックアウトの `.claude/settings.local.json` に、安全網を追加する。ほかのキーは変えない。
 
 4. 人間は、専用クローンごとに、表示された残りの手順を行う。
@@ -2230,7 +2231,7 @@ Claude のセッションを、人間のチェックアウトとは別のクロ�
    | --- | --- |
    | `Start claude once in …` | `(cd ~/ClaudeWork/<名前> && claude)` で Claude Code を起動し、フォルダーの信頼の確認に答える |
    | `Read … then run: mise trust …` | 専用クローンの `mise.toml` と、それが読み込む env ファイルの全体を読んでから、表示された `mise trust` のコマンドを実行する。専用クローンのルートに `mise.toml` がなければ、作成スクリプトはこの行を表示しない |
-   | `Edit the push allowlist: …` | `sudo vi /usr/local/etc/claude-push/allowlist.jsonc` で、[許可リスト](#cc-safe-push-allowlist)の `allowList` に、`Add this entry:` の後の項目を追加する。`Remove the entry …` が指す人間のチェックアウトの項目に `protectedBranches` があれば、新しい項目にコピーしてから、人間のチェックアウトの項目を削除する。複数の専用クローンの項目は、1 回の編集でまとめて追加してよい |
+   | `Edit the push allowlist: …` | `sudo vi /usr/local/etc/claude-push/allowlist.jsonc` で、[許可リスト](#cc-safe-push-allowlist)の `allowList` に、`Add this entry, …` の行の `{` で始まる項目を追加する。同じ `gitCommonDir` の項目が既にあれば、追加しない。同じ `gitCommonDir` の項目が 2 つあると、`cc-safe-push` は許可リスト全体を拒否する。`Remove the entry …` が指す人間のチェックアウトの項目に `protectedBranches` があれば、新しい項目にコピーしてから、人間のチェックアウトの項目を削除する。複数の専用クローンの項目は、1 回の編集でまとめて追加してよい |
    | `Set up the remaining files …` | [リポジトリを移行する](#claude-clones-migrate)の 4 と 5 を行う |
 
 人間は、同じコマンドをもう一度実行してよい。同じ名前の専用クローンが既にあれば、作成スクリプトは専用クローンを変えず、安全網の追加と残りの手順の表示だけを行う。残りの手順をもう一度見るときにも使う。
@@ -2247,7 +2248,8 @@ Claude のセッションを、人間のチェックアウトとは別のクロ�
 | `already exists and is not a dedicated clone` | 表示されたパスにあるものを確認し、ほかの場所に移すか、別の名前を指定する |
 | `its origin is not …`、`its claude.checkout is not …` | 同じ名前の専用クローンが、別のリポジトリか別のチェックアウトのものである。別の名前を指定する |
 | `the clone was not created; the temporary directory was left: <パス>` | 専用クローンはできておらず、安全網も追加されていない。その前に出たエラーの原因を直し、同じコマンドを実行し直す。残った一時的なディレクトリは、作成スクリプトもほかのプログラムも使わない。人間が、[ディレクトリを削除する](#claude-clones-delete)手順で削除する |
-| `the safety net is NOT in place` | 専用クローンはあるが、安全網がない。原因を直し、同じコマンドを実行し直す。安全網が追加されるまで、Claude Code のセッションを始めない |
+| `could not confirm that the safety net is in …` | 専用クローンはあるが、作成スクリプトが、安全網があることを確認できていない。原因を直し、同じコマンドを実行し直す。コマンドが成功するまで、Claude Code のセッションを始めない |
+| `the human checkout must not contain ClaudeWork` | 指定したチェックアウトの中に `~/ClaudeWork` がある。別のチェックアウトを指定する。このリポジトリは、移行の対象にしない |
 
 作成スクリプトは、`path has non-ASCII characters; autoMemoryDirectory was not added` の警告を出しても、処理を続ける。この警告が出たら、人間は、`~/.claude/projects/` の下に、人間のチェックアウトのメモリのディレクトリがあるかを確認する。あれば、専用クローンの `.claude/settings.local.json` の `autoMemoryDirectory` に、その絶対パスを書く。
 
@@ -2367,7 +2369,7 @@ Claude のセッションを、人間のチェックアウトとは別のクロ�
    5. 古いチェックアウトは、すぐには削除しない。6 で削除する。
 
 3. 人間は、[専用クローンを作る](#claude-clones-create)手順を行う。
-4. 人間は、パスで照合する設定ファイルに、専用クローンを反映する。該当する項目がないファイルは、変えない。
+4. 人間は、パスで照合する設定ファイルと、ディレクトリごとに切り替える git の設定に、専用クローンを反映する。該当する項目がないファイルは、変えない。
 
    | 設定ファイル | 変えること |
    | --- | --- |
@@ -2375,6 +2377,7 @@ Claude のセッションを、人間のチェックアウトとは別のクロ�
    | `/usr/local/etc/claude-crit/deny-read-dirs`（[別のリポジトリを読ませない](#cc-crit-deny-read-dirs)） | 人間のチェックアウトを読ませない行があれば、専用クローンのパスの行も追加する |
    | ほかのプロジェクトの `sandbox.filesystem.denyRead` と、`permissions.deny` の `Read(…)` | 人間のチェックアウトを読ませない項目があれば、専用クローンのパスの項目も追加する |
    | `/usr/local/etc/claude-tf/config`（[許可の設定ファイル](#cc-tf-check-config)） | 移行するリポジトリが対象なら、`git_common_dir` を専用クローンの `.git` にする。`git_common_dir` は 1 つしか書けないので、専用クローンが複数あれば、Terraform の検査に使う 1 つを選ぶ |
+   | `~/.gitconfig` の `includeIf` で切り替える設定と、人間のチェックアウトの `.git/config` だけにある設定 | 作成スクリプトは、`user.name` と `user.email` だけを引き継ぐ。人間は、`core.sshCommand` や署名の設定などのほかの設定を確認し、要るものを、専用クローンごとに、`~` で `git config --file ~/ClaudeWork/<名前>/.git/config <キー> <値>` を実行して設定する。`--recreate` で作り直した後は、もう一度設定する |
 
 5. local スコープのプラグインを使うリポジトリでは、人間は、専用クローンのセッションで、プラグインを使えることを確認する。
 6. 人間は、必要なものが古いチェックアウトに残っていないことを確認してから、古いチェックアウトと `~/<リポジトリ名>-migration` を、[ディレクトリを削除する](#claude-clones-delete)手順で削除する。
