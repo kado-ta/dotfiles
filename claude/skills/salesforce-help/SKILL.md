@@ -56,7 +56,7 @@ Answer the question only from the article body text, quoting exactly the sentenc
 - WebFetch がなく、web-fetch エージェントに頼むとき: エージェントはヘッダと逐語の本文を受け取るが、こちらに届くのはエージェントの報告だけなので、続きもエージェントに読ませる。依頼文には、URL と上の prompt に、次の文を追加する。
 
   ```text
-  Answer from the verbatim part of each WebFetch result only: the text inside <fetched-web-content> before "[The verbatim page text stops here", not the model-extracted summary after it. Copy the first line of each result (it starts with "Fetched") exactly. If TOC_ONLY is "yes" and that line says "truncated to the first X" (or "truncated to the first X from character Y"), call WebFetch again with the same url and offset X (or Y + X), and repeat until the line no longer says "truncated". Give one set of labels covering all the parts you read.
+  Answer from the verbatim part of each WebFetch result only: the text inside <fetched-web-content> before "[The verbatim page text stops here", not the model-extracted summary after it. Start your report with the first line of every WebFetch result, each copied exactly and in full, even if the fetch failed (on success it starts with "Fetched"). If TOC_ONLY is "yes" and that line says "truncated to the first X" (or "truncated to the first X from character Y"), call WebFetch again with the same url and offset X (or Y + X), and repeat until the line no longer says "truncated". Give one set of labels covering all the parts you read.
   ```
 
 <a name="judge-result"></a>
