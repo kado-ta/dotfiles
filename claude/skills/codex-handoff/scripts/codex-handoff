@@ -693,9 +693,11 @@ def usage_windows(limits):
                 or isinstance(reset, bool) or not isinstance(reset, int)):
             continue
         try:
-            windows[name] = (percent, datetime.fromtimestamp(reset, timezone.utc))
+            at = datetime.fromtimestamp(reset, timezone.utc)
+            at.astimezone()  # usage_line が Mac の時刻帯で書けない時刻（9999 年の末など）も、ここで除く
         except (OverflowError, ValueError, OSError):
             continue
+        windows[name] = (percent, at)
     return windows
 
 
@@ -757,8 +759,9 @@ def usage_line(judged):
 
 
 def usage_limit(home, now, since=None):
-    """Codex が利用制限の上限なら usage limit: の行を、使えるなら None を返す。since があれば、使用率が 100% 以上の枠を持つ
-    残量の値か枯渇の値が since 以降に 1 つもないときも None（前から残る値のために、別の原因の失敗を上限のせいにしない）。"""
+    """now の時点で Codex が利用制限の上限なら usage limit: の行を、使えるなら None を返す。since があれば、使用率が 100% 以上の
+    枠を持つ残量の値か枯渇の値が since から now までに 1 つもないときも None（前から残る値のために、別の原因の失敗を上限のせいに
+    しない）。result は、受け渡しの期間の始まりと終わりを since と now に渡す。"""
     values = usage_values(home, now, auth_time(home))
     if since is not None and not any(
             at >= since and (windows is None or any(percent >= 100 for percent, _ in windows.values()))
@@ -1423,8 +1426,9 @@ def cmd_result(ctx):
     except Refused as e:
         state_warning = f"warning: {e}; showing every run on this branch"
         state = None
-    since = None
+    since = period = None
     if valid_state(state, ctx):
+        period = handoff_period(ctx["marker_root"] / state["nonce"], state["markers"], now)
         judged = {id(run) for run in show_handoff(ctx, state, runs, now)}
         # ほかの回は、prepare より後の回だけを出す（回数は全回を数える）。時刻が読めない回は、prepare より後の回とみなさない。
         since = parse_time(state.get("created"))
@@ -1446,7 +1450,8 @@ def cmd_result(ctx):
     if not shown:
         print(NO_OTHERS)
     print(f"codex runs on this branch: {len(runs)} of {LIMIT}")
-    limited = usage_limit(codex_home(), now, since)
+    # 終わった後に別のセッションが達した上限も、読む前のリセットも、今回の失敗の原因を変えないので、終わった時点で判定する。
+    limited = usage_limit(codex_home(), period[1], period[0]) if period else None
     if limited:
         print(limited)
     # どちらのセクションにも出さなかった、時刻の読めない回の数（since がなければ、すべての回を出すので 0）。

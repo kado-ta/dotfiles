@@ -4225,6 +4225,11 @@ class UsageLimitTest(Base):
         self.assertFalse((self.state_dir / "state.json").exists())
         self.assertNotIn("ls-remote", log.read_text(encoding="utf-8"))
         self.assertNotIn(SECRET, out.stdout + out.stderr)
+        # 前の受け渡しの state も変えない。
+        self.write_state("2026-11-28T09:00:00.000Z")
+        before = (self.state_dir / "state.json").read_bytes()
+        self.assertEqual(self.run_script("prepare", "review").returncode, 4)
+        self.assertEqual((self.state_dir / "state.json").read_bytes(), before)
 
     def test_prepare_ignore_usage_limit(self):
         # --ignore-usage-limit は残量の判定だけを、--over-limit は実行回数の判定だけを省く。
@@ -4248,36 +4253,76 @@ class UsageLimitTest(Base):
         out = self.run_script("prepare", "review")
         self.assertEqual(out.returncode, 0, out.stderr)
 
-    def result_lines(self, *offsets, handoff=True):
-        """state の created（今の 30 分前）から offsets だけずれた時刻の値を記録に入れ、result の標準出力の行を返す。
-        offsets の要素は (ずれ, 週次の枠の使用率。None なら枯渇の値)。リセットの時刻は、今より後にする。"""
+    def test_prepare_skips_a_reset_that_local_time_cannot_show(self):
+        # UTC では 9999 年の末で、日本の時刻では 10000 年になる値。その枠だけを飛ばす。
+        self.env["TZ"] = "Asia/Tokyo"
         now = datetime.now(timezone.utc)
-        created = now - self.H / 2
-        if handoff:
-            self.write_state(iso(created))
-        self.write_limits(*(limits_event(created + offset, percent and (percent, now + 50 * self.H))
-                            for offset, percent in offsets))
+        weekly = {"used_percent": 100, "window_minutes": 10080, "resets_at": 253402300799}
+        self.write_limits(limits_event(now - self.H, five=(100, now + self.H), secondary=weekly))
+        out = self.run_script("prepare", "review")
+        self.assertEqual(out.returncode, 4, out.stderr)
+        self.assertRegex(out.stdout, r"\Ausage limit: 5h; ")
+
+    def result_limits(self, *events, state=True, pasted=True, finished=True):
+        """30 分前に貼り、10 分前に失敗した受け渡しを作り、result の usage limit: の行を返す。events の要素は (貼ってからの分,
+        週次の枠の使用率。None なら枯渇の値, 今からリセットまでの分)。state は 40 分前に prepare した値にする。"""
+        now = datetime.now(timezone.utc)
+        start = now - timedelta(minutes=30)
+        if state:
+            self.write_state(iso(now - timedelta(minutes=40)))
+        if pasted:
+            marker_dir = self.marker_root / NONCE
+            marker_dir.mkdir(parents=True)
+            if finished:
+                self.finish_handoff("review", marker="exit=1", mtime=now - timedelta(minutes=10))
+            # 更新時刻を作成時刻より前にすると、作成時刻も同じ時刻になる。
+            os.utime(marker_dir, (start.timestamp(), start.timestamp()))
+            self.assertAlmostEqual(os.lstat(marker_dir).st_birthtime, start.timestamp(), delta=1)
+        self.write_limits(*(limits_event(start + timedelta(minutes=at),
+                                         percent and (percent, now + timedelta(minutes=reset)))
+                            for at, percent, reset in events))
         out = self.run_script("result")
         self.assertEqual(out.returncode, 0, out.stderr)
-        return out.stdout.splitlines()
+        lines = out.stdout.splitlines()
+        found = [line for line in lines if line.startswith("usage limit:")]
+        self.assertEqual(lines[len(lines) - len(found) - 1:], ["codex runs on this branch: 0 of 5", *found])
+        return found
 
-    def test_result_reports_a_new_limit(self):
-        lines = self.result_lines((timedelta(minutes=1), 100))
-        self.assertRegex(lines[-1], r"\Ausage limit: weekly; until \S+; recorded at \S+\Z")
-        self.assertEqual(lines[-2], "codex runs on this branch: 0 of 5")
+    def test_result_reports_a_limit_reached_during_the_handoff(self):
+        cases = {
+            "during": [(5, 100, 3000)],
+            # 失敗の後に、枠がリセットされたか、別のセッションが低い使用率を書いた。
+            "reset before the read": [(5, 100, -5)],
+            "newer value after the end": [(5, 100, 3000), (25, 6, 3000)],
+            "old limit with a new depletion": [(-5, 100, 3000), (5, None, 0)],
+        }
+        for name, events in cases.items():
+            with self.subTest(name=name):
+                shutil.rmtree(self.marker_root, ignore_errors=True)
+                self.clear_records()
+                found = self.result_limits(*events)
+                self.assertEqual(len(found), 1)
+                self.assertRegex(found[0], r"\Ausage limit: weekly; until \S+; recorded at \S+\Z")
 
-    def test_result_ignores_an_old_limit(self):
-        # 前の受け渡しの上限の値が残ったまま、別の原因で Codex が失敗した。
-        lines = self.result_lines((-timedelta(minutes=1), 100))
-        self.assertEqual(lines[-1], "codex runs on this branch: 0 of 5")
+    def test_result_ignores_limits_outside_the_handoff(self):
+        # 受け渡しの前から残る値と、終わった後に別のセッションが達した上限。どちらも、今回の失敗の原因ではない。
+        for name, at in (("before prepare", -15), ("before the paste", -5), ("after the end", 25)):
+            with self.subTest(name=name):
+                shutil.rmtree(self.marker_root, ignore_errors=True)
+                self.clear_records()
+                self.assertEqual(self.result_limits((at, 100, 3000)), [])
 
-    def test_result_reports_an_old_limit_with_a_new_depletion(self):
-        lines = self.result_lines((-timedelta(minutes=1), 100), (timedelta(minutes=1), None))
-        self.assertRegex(lines[-1], r"\Ausage limit: weekly; ")
+    def test_result_reports_a_limit_while_the_handoff_is_open(self):
+        # タブを閉じたなどで目印がそろわない受け渡しは、今までを期間とする。
+        self.assertEqual(len(self.result_limits((25, 100, 3000), finished=False)), 1)
 
-    def test_result_without_a_handoff_reports_any_limit(self):
-        lines = self.result_lines((-timedelta(minutes=1), 100), handoff=False)
-        self.assertRegex(lines[-1], r"\Ausage limit: weekly; ")
+    def test_result_without_a_started_handoff_reports_no_limit(self):
+        for name, options in (("no state", {"state": False}), ("not pasted", {"pasted": False})):
+            with self.subTest(name=name):
+                shutil.rmtree(self.marker_root, ignore_errors=True)
+                shutil.rmtree(self.state_dir, ignore_errors=True)
+                self.clear_records()
+                self.assertEqual(self.result_limits((5, 100, 3000), **options), [])
 
 
 if __name__ == "__main__":
