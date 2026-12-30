@@ -78,7 +78,7 @@ created: 2026-12-30
 
 2026-12-30 に、Claude は、AI のレビューを始める前に、変更の全体の区分を決め直した。
 
-- 下限: 通常。テストと `docs/work/` の作業文書を除いて、6 ファイルを変えた。`claude/hooks/tests/test-codex-handoff.py` は、フックではなく `codex-handoff` のスクリプトのテストなので、「Claude Code の設定・フック」の行に該当しないとみなした。
+- 下限: 通常。テストと `docs/work/` の作業文書を除いて、6 ファイルを変えた。`claude/hooks/tests/test-codex-handoff.py` は、フックではなく、`codex-handoff` のスクリプトのテストである。そのため、「Claude Code の設定・フック」の行に該当しないとみなした。
 - 内容: 規模は複雑。スクリプト・規則・計測の複数のモジュールにまたがる。高リスクの変更ではない。権限・フック・sandbox の設定を変えず、秘密情報の中身も読まないので、セキュリティの境界にも触れない。
 - 使う AI のレビュー: 横断レビュー付きの `/review` と、Codex の `full` の受け渡し 1 回。
 
