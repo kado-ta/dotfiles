@@ -215,7 +215,8 @@ jobs:
     # name で照合される。わざと変えるときは、その定数も変える。
     if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.hook_tests == 'false') }}
     runs-on: macos-latest
-    timeout-minutes: 10
+    # 2026-12-30 の run は 9 分 54 秒だった。所要時間はランナーによって大きく変わるので、余裕を持たせる。
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
