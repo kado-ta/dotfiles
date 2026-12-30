@@ -2233,7 +2233,7 @@ dotfiles の worktree では、移行したかによらず、Claude が `claude/
    | --- | --- |
    | `Start claude once in …` | `(cd ~/ClaudeWork/<名前> && claude)` で Claude Code を起動し、フォルダーの信頼の確認に答える |
    | `Read … then run: mise trust …` | 専用クローンの `mise.toml` と、それが読み込む env ファイルの全体を読んでから、表示された `mise trust` のコマンドを実行する。専用クローンのルートに `mise.toml` がなければ、作成スクリプトはこの行を表示しない |
-   | `Edit the push allowlist: …` | `sudo vi /usr/local/etc/claude-push/allowlist.jsonc` で、[許可リスト](#cc-safe-push-allowlist)の `allowList` に、`Add this entry, …` の行の `{` で始まる項目を追加する。同じ `gitCommonDir` の項目が既にあれば、追加しない。同じ `gitCommonDir` の項目が 2 つあると、`cc-safe-push` は許可リスト全体を拒否する。`Remove the entry …` が指す人間のチェックアウトの項目に `protectedBranches` があれば、新しい項目にコピーしてから、人間のチェックアウトの項目を削除する。複数の専用クローンの項目は、1 回の編集でまとめて追加してよい |
+   | `Edit the push allowlist: …` | `sudo vi /usr/local/etc/claude-push/allowlist.jsonc` で、[許可リスト](#cc-safe-push-allowlist)の `allowList` に、`Add this entry, …` の行の `{` で始まる項目を追加する。同じ `gitCommonDir` の項目が既にあれば、追加しない。同じ `gitCommonDir` の項目が 2 つあると、`cc-safe-push` は許可リスト全体を拒否する。`Remove the entry …` が指す人間のチェックアウトの項目に `protectedBranches` があれば、新しい項目にコピーしてから、人間のチェックアウトの項目を削除する。専用クローンを後から増やすときは、同じリポジトリのほかの専用クローンの項目からコピーする。複数の専用クローンの項目は、1 回の編集でまとめて追加してよい |
    | `Set up the remaining files …` | [リポジトリを移行する](#claude-clones-migrate)の 4 と 5 を行う |
 
 人間は、同じコマンドをもう一度実行してよい。同じ名前の専用クローンが既にあれば、作成スクリプトは専用クローンを変えず、安全網の追加と残りの手順の表示だけを行う。残りの手順をもう一度見るときにも使う。
@@ -2271,7 +2271,7 @@ dotfiles の worktree では、移行したかによらず、Claude が `claude/
    ```
 
 2. 次の 2 つを確認する。確認できなければ、削除しない。
-   - [残っている作業の一覧](#claude-clones-remaining)に、必要なものが残っていない。
+   - [残っている作業の一覧](#claude-clones-remaining)に、必要なものが残っていない。パッチのディレクトリでは、代わりに、必要なパッチをすべて適用してコミットしたことを確認する。
    - そのディレクトリを使っているセッション・IDE・ターミナルがない。
 
 3. 確認した絶対パスを、もう一度そのまま書いて削除する。変数と `*` は使わない。
@@ -2284,7 +2284,7 @@ dotfiles の worktree では、移行したかによらず、Claude が `claude/
 
 #### 残っている作業を一覧にする
 
-人間は、worktree・人間のチェックアウト・古いチェックアウトを削除するか作り直す前に、そこに残っている作業を、通常のターミナルで一覧にする。専用クローン・古い専用クローン・名前が `.tmp-` で始まるディレクトリでは、人間は git を動かさず、Claude に同じコマンドで確認させる。
+人間は、worktree・人間のチェックアウト・古いチェックアウトを削除するか作り直す前に、そこに残っている作業を、通常のターミナルで一覧にする。専用クローン・古い専用クローン・名前が `.tmp-` で始まるディレクトリでは、人間は git を動かさず、Claude に同じコマンドで確認させる。古い専用クローンと、名前が `.tmp-` で始まるディレクトリは、Claude のセッションの作業ディレクトリの外にあるので、sandbox が `git fetch` の書き込みをブロックする見込みである。Claude は、そこでは 1 と `git fetch` を省き、2 の `git log` に出たコミットが GitHub にあるかを、新しい専用クローンで取り込んだ追跡ブランチと比べて確認する。
 
 1. GitHub の今の状態を取り込む前に、取り込むと一覧に出なくなるコミットを確認する。
 
@@ -2299,6 +2299,8 @@ dotfiles の worktree では、移行したかによらず、Claude が `claude/
    git log --oneline origin/<ブランチ> --not origin/<既定のブランチ>
    git branch <新しいブランチ> origin/<ブランチ>
    ```
+
+   既定のブランチの行に `(forced update)` が出たときは、1 つ目のコマンドには何も出ない。人間は、1 つ目のコマンドを省き、2 つ目のコマンドで必ずブランチを作る。前のコミットは、2 の `git log` に出る。
 
 2. GitHub の今の状態を取り込み、残っている作業を一覧にする。
 
@@ -2396,6 +2398,17 @@ dotfiles の worktree では、移行したかによらず、Claude が `claude/
 
       `test ! -L` は、リンク先のない symlink を見つけるために付ける。何も表示されずに終わり、clone が始まらなければ、`.old` を付けたパスに既に何かがある。中身を確認し、ほかの場所に移してからやり直す。clone が失敗したら、原因を直し、`git clone` の行だけをやり直す。
 
+      <a name="claude-clones-migrate-config"></a>
+
+      clone が終わったら、人間は、古いチェックアウトの `.git/config` だけにある設定を、新しいチェックアウトに移す。移さないと、新しいチェックアウトと専用クローンのコミットの作者が、`~/.gitconfig` のものに変わることがある。作成スクリプトは、新しいチェックアウトの値だけを見るので、この違いを知らせない。
+
+      ```sh
+      git config --file "<人間のチェックアウト>.old/.git/config" --list
+      git -C "<人間のチェックアウト>" config <キー> "<値>"
+      ```
+
+      1 つ目のコマンドは、古い設定の一覧を表示する。人間は、`user.name`・`user.email` と、自分で設定したと分かるほかのキー（`core.sshCommand`、署名、追加のリモートなど）だけを、2 つ目のコマンドで 1 つずつ設定する。設定した覚えのないキーは移さない。git の設定には、git が実行するコマンドを書くキーがあるためである。ファイルごとコピーしない。
+
    4. 1 の一覧から、必要なファイルだけをコピーし、パッチを適用する。`.git` の中のファイルは、コピーしない。[自動で動くファイル](#auto-run-files)は、パッチの中のものも、中身を読んでからコピーするか適用する。
 
       ```sh
@@ -2472,6 +2485,13 @@ dotfiles の worktree では、移行したかによらず、Claude が `claude/
    test ! -e ~/dotfiles.old && test ! -L ~/dotfiles.old &&
    test ! -e ~/dotfiles.failed && test ! -L ~/dotfiles.failed &&
    git clone git@github.com:kado-ta/dotfiles.git ~/dotfiles.new
+   ```
+
+   clone が終わったら、人間は、今のチェックアウトの `.git/config` だけにある設定を移す。移すキーの選び方は、[リポジトリを移行する](#claude-clones-migrate-config)の 2 の 3 と同じである。
+
+   ```sh
+   git config --file ~/dotfiles/.git/config --list
+   git -C ~/dotfiles.new config <キー> "<値>"
    ```
 
 4. 人間は、移すものの一覧から、必要なファイルだけを `~/dotfiles.new` にコピーする。`.git` の中のファイルは、コピーしない。[自動で動くファイル](#auto-run-files)は、パッチの中のものも、中身を読んでからコピーするか適用する。`aws/config` と `aws/credentials` は git の管理外で、`~/.aws/` のリンクの先なので、必ずコピーする。`.claude/settings.local.json` があれば、中身を読んでからコピーする。
