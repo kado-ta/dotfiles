@@ -34,6 +34,44 @@ created: 2026-12-30
 | 2026-12-23 20:36 | `weekly` | 2026-12-27 12:41 | 2026-12-23 20:35 |
 | 2026-12-30 16:44 | 使える | なし | なし |
 
+<a name="replay"></a>
+
+## 実際の記録での再現
+
+2026-12-30 に、Claude は、スクリプトに実装した判定の関数を、この Mac の記録で動かした。`auth.json` の更新時刻には「ない」ことを渡した。スクリプトの出力は、試作の判定と一致した。
+
+| 今とみなした時刻 | スクリプトの出力 |
+| --- | --- |
+| 2026-12-22 12:22 | `usage limit: 5h; until 2026-12-22T12:35+09:00; recorded at 2026-12-22T12:21+09:00` |
+| 2026-12-23 20:36 | `usage limit: weekly; until 2026-12-27T12:41+09:00; recorded at 2026-12-23T20:35+09:00` |
+
+実際の今の時刻と `auth.json` の更新時刻を渡すと、判定は「使える」だった。sandbox の中で、`auth.json` の更新時刻を読めた。
+
+<a name="rule-check"></a>
+
+## 規則の確認
+
+2026-12-30 に、Claude は、新しいサブエージェント 1 つに、plan の [Task 6](plan.md) の 13 の例を渡した。サブエージェントは、この worktree の `SKILL_ROUTING.md` と `codex-handoff` の SKILL.md を読んで答えた。Claude は、期待する答えを渡さなかった。13 の例のすべてで、サブエージェントの答えは、期待する答えと一致した。
+
+- 限界: サブエージェントのコンテキストには、main のチェックアウトの、変更前の規則も読み込まれている可能性がある。Claude は、食い違うときは worktree の 2 つのファイルに従うよう頼んだ。
+- サブエージェントは、迷った箇所を 2 つ挙げた。どちらも、答えは変わらなかったので、規則を直していない。
+  - 例 11: Codex が 1 回目に、上限のほかの原因で失敗したとき、渡し直してよいかが SKILL.md に書かれていない。この記述の不足は、この変更の前からある。
+  - 例 12: 「やり直す」が、リセットの後にやり直すことか、`--ignore-usage-limit` を付けてすぐにやり直すことかが、「上限のとき」のセクションに書かれていない。
+
+<a name="full-check"></a>
+
+## 全体の検査
+
+2026-12-30 に、Claude は、sandbox の中で次を実行した。どれも終了コード 0 だった。
+
+| コマンド | 結果 |
+| --- | --- |
+| `/usr/bin/python3 -B claude/hooks/tests/test-codex-handoff.py` | 320 件が成功した。Claude は、テストを 8 つに分けて並行に動かした |
+| `python3 -B claude/scripts/test-token-usage.py` | 35 件が成功した |
+| `python3 -B .github/scripts/check-repo.py` | 失敗した検査はない |
+| `python3 -B .github/scripts/test-check-repo.py` | 469 件が成功した |
+| `/usr/bin/python3 -I -B textlint/check-docs.py` に、この作業の 3 つの文書を渡したもの | `error` はない |
+
 <a name="counterexamples"></a>
 
 ## 対例の候補
