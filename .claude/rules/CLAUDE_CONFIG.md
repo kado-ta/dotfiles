@@ -325,7 +325,7 @@ Codex は sandbox の外でユーザーの権限で動き、trusted なリポジ
 - `CODEX_HOME` を変えるなら、`.codex` という名前の場所にする（ほかの名前だと、この拒否が効かない）。
 - dotfiles に `.codex` という名前のファイルやディレクトリを置かない。`check-repo.py` の `secret-content` は、追跡しているファイルと、無視していない未追跡のファイルを一時の場所にコピーするので、sandbox の中で失敗する。
 - 効き始めるのは、main を更新した後の新しいセッションから（`~/.claude/settings.json` は main のチェックアウトを指す）。Mac ごとに、リンク先を確認してから pull し、新しいセッションで、Edit・Write ツールが `.codex` の下で拒否され、`.codex` でない場所では通ることを確認する。
-- この設定より前のブランチの `test-codex-handoff.py`・`test-check-local.py` は、偽の HOME に `.codex` を作るので sandbox の中で失敗する。main を取り込むか、通常のターミナルで動かす。
+- この設定より前のブランチの `test-codex-handoff.py`・`test-check-local.py` は、偽の HOME に `.codex` を作るので sandbox の中で失敗する。main を取り込んでから動かす。作業ツリーのテストを sandbox の外で動かさない。
 
 sandbox の中で作ったコミットに含めた `.codex/` を、人間が sandbox の外の git の操作で出力する経路は、Linear の KAD-10 で扱う。この設定でブロックされない経路は、Linear の KAD-42 に記録している。経緯は [docs/work/20261207_KAD-42_codex-sandbox-reads/design.md](../../docs/work/20261207_KAD-42_codex-sandbox-reads/design.md) を参照する。
 
