@@ -10,7 +10,8 @@
   codex-handoff wait-start
                           渡したコマンドが貼られて動き始める（目印のディレクトリができる）まで待つ（Bash のバックグラウンドで
                           実行する）
-  codex-handoff result    このブランチの Codex の結果と実行回数を出す
+  codex-handoff result    このブランチの Codex の結果と実行回数を出す。今回の受け渡しの後に Codex の利用制限の上限に
+                          達していれば、usage limit: の行も出す
 
 sandbox の中で動き、Codex は実行しない。渡すコマンドは sandbox の外で動くので、sandbox から書ける場所を
 そのコマンドに読み書きさせない。review で比べる base は、手元の refs（sandbox から書ける）ではなく、GitHub に問い合わせた
@@ -1445,6 +1446,9 @@ def cmd_result(ctx):
     if not shown:
         print(NO_OTHERS)
     print(f"codex runs on this branch: {len(runs)} of {LIMIT}")
+    limited = usage_limit(codex_home(), now, since)
+    if limited:
+        print(limited)
     # どちらのセクションにも出さなかった、時刻の読めない回の数（since がなければ、すべての回を出すので 0）。
     listed = judged | {id(run) for run in shown}
     hidden = sum(1 for run in runs if id(run) not in listed and parse_time(run["timestamp"]) is None)

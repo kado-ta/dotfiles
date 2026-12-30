@@ -221,7 +221,7 @@ created: 2026-12-30
 - 受け取るもの（Consumes）: Task 1 の `usage_limit(home, now, since=None) -> str | None`
 - 渡すもの（Produces）: `result` の標準出力の、`codex runs on this branch:` の行の次の `usage limit:` の行
 
-- [ ] **Step 1: 失敗するテストを書く**
+- [x] **Step 1: 失敗するテストを書く**
 
   state の `created` を `T` とする。値のリセットの時刻は、どれも今より後にする。終了コードは、どれも 0 である。
 
@@ -232,17 +232,17 @@ created: 2026-12-30
   | `test_result_reports_an_old_limit_with_a_new_depletion` | `T` の前に weekly 100、`T` の後に枯渇の値 | `usage limit: weekly; …` |
   | `test_result_without_a_handoff_reports_any_limit` | state なし。weekly 100 | `usage limit: weekly; …` |
 
-- [ ] **Step 2: 失敗を確認する**
+- [x] **Step 2: 失敗を確認する**
 
   実行（Run）: `/usr/bin/python3 -B claude/hooks/tests/test-codex-handoff.py UsageLimitTest`
 
   期待する結果（Expected）: `test_result_ignores_an_old_limit` のほかの 3 つが失敗する。
 
-- [ ] **Step 3: 実装する**
+- [x] **Step 3: 実装する**
 
   `cmd_result` で、回数の行の直後に `usage_limit(codex_home(), now, since)` の行を出す。`since` は、既にある変数（state の作成時刻。受け渡しがなければ None）を使う。
 
-- [ ] **Step 4: 成功を確認してコミットする**
+- [x] **Step 4: 成功を確認してコミットする**
 
   実行（Run）: `/usr/bin/python3 -B claude/hooks/tests/test-codex-handoff.py`
 

@@ -4248,6 +4248,37 @@ class UsageLimitTest(Base):
         out = self.run_script("prepare", "review")
         self.assertEqual(out.returncode, 0, out.stderr)
 
+    def result_lines(self, *offsets, handoff=True):
+        """state の created（今の 30 分前）から offsets だけずれた時刻の値を記録に入れ、result の標準出力の行を返す。
+        offsets の要素は (ずれ, 週次の枠の使用率。None なら枯渇の値)。リセットの時刻は、今より後にする。"""
+        now = datetime.now(timezone.utc)
+        created = now - self.H / 2
+        if handoff:
+            self.write_state(iso(created))
+        self.write_limits(*(limits_event(created + offset, percent and (percent, now + 50 * self.H))
+                            for offset, percent in offsets))
+        out = self.run_script("result")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return out.stdout.splitlines()
+
+    def test_result_reports_a_new_limit(self):
+        lines = self.result_lines((timedelta(minutes=1), 100))
+        self.assertRegex(lines[-1], r"\Ausage limit: weekly; until \S+; recorded at \S+\Z")
+        self.assertEqual(lines[-2], "codex runs on this branch: 0 of 5")
+
+    def test_result_ignores_an_old_limit(self):
+        # 前の受け渡しの上限の値が残ったまま、別の原因で Codex が失敗した。
+        lines = self.result_lines((-timedelta(minutes=1), 100))
+        self.assertEqual(lines[-1], "codex runs on this branch: 0 of 5")
+
+    def test_result_reports_an_old_limit_with_a_new_depletion(self):
+        lines = self.result_lines((-timedelta(minutes=1), 100), (timedelta(minutes=1), None))
+        self.assertRegex(lines[-1], r"\Ausage limit: weekly; ")
+
+    def test_result_without_a_handoff_reports_any_limit(self):
+        lines = self.result_lines((-timedelta(minutes=1), 100), handoff=False)
+        self.assertRegex(lines[-1], r"\Ausage limit: weekly; ")
+
 
 if __name__ == "__main__":
     unittest.main()
