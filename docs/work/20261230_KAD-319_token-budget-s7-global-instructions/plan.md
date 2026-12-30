@@ -228,6 +228,21 @@ def test_security_plan_pitfalls_item_length_limit(self):
 
 問題があれば、この PR を revert すると、前の読み方と検査に戻る。
 
+<a name="after-merge"></a>
+
+## マージの後
+
+2 本目の PR のマージの後に行うことである。`close-out` スキルは、マージの後の手順を、この文書からだけ集める。そのため、2 本目の PR の分もここに書く。
+
+人間が行う手順は次のとおりである。確認の条件は、テスト記録の[マージの後の手順](test-report.md#after-merge)にある。
+
+1. マージの前と後に、同じ Mac の main のチェックアウトで始めた新しいセッションで `/context` を実行し、Memory files の合計の値と Claude Code のバージョンを Claude に伝える。
+2. Mac ごとに、すべてのセッションを閉じて main を取り込み、ブランチと変更の有無、マージのコミット、`~/.claude/` のリンクを確認する。
+
+Claude がクローズアウトの PR で行う変更は、次の 1 つである。
+
+- [epic.md](../20261223_KAD-298_token-budget/epic.md#s7) の振り返りの「S7（2 本目の PR）」の行に、手順 1 のマージの前と後の値とバージョンを書く。値は、KAD-319 のコメントにある。
+
 <a name="risks"></a>
 
 ## 残るリスク

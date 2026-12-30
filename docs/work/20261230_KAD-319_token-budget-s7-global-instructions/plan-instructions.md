@@ -145,15 +145,17 @@ A1 では、`claude/CLAUDE.md` の 87 行目の「`claude/README.md`」を、「
 失敗のセクションの末尾に、次の項目を追記する。
 
 ```markdown
-- `cc-safe-push` の拒否（2）と失敗（1）で、理由が、この上の `cc-safe-push` の項目のどれにも該当しない: リポジトリの CLAUDE.md に、その理由での手順（1 回だけの再実行など）があれば、先に従う。手順がないか、従っても push できなければ、理由と、実行すべき `git push` のコマンドを人間に伝える。別の方法で push しない。
+- `cc-safe-push` の拒否（2）と失敗（1）で、理由が、この上の `cc-safe-push` の項目のどれにも該当しない: リポジトリの CLAUDE.md に、その理由での手順（1 回だけの再実行など）があり、まだ行っていなければ、先に従う。再実行も拒否されたか失敗したら、前の理由ではなく、再実行で出た理由で、`cc-safe-push` の項目を上から選び直す。手順がないか、行った後の理由もどの項目にも該当しなければ、理由と、実行すべき `git push` のコマンドを人間に伝える。別の方法で push しない。
 ```
 
 A2 では、`commit-staged-pr` の 3 か所を変える。8 行目の「`cc-safe-push` が拒否したり失敗したりしたときと、」は、「`cc-safe-push` で push できず、人間に push を頼むときと、」に変える。79 行目と 80 行目は、次の 2 行に置き換える。
 
 ```markdown
-   | 拒否（2）で、理由に `open the push review` がある | 承認がないか、承認の後に HEAD が変わったか、レビューの範囲の始まりが GitHub にない。`/crit-review` の「失敗したとき」のセクションの、その理由の項目を行い、手順 5 の Crit の項目に戻る |
+   | 拒否（2）で、理由に `open the push review` がある | 承認がないか、承認の後に HEAD が変わったか、レビューの範囲の始まりが GitHub にない。範囲の始まりが理由のときだけ、先に `/crit-review` の「失敗したとき」のセクションが求める `git fetch` を行う。その後、手順 5 の Crit の項目に戻り、push のレビューをそこで 1 回だけ開き直す |
    | そのほかの拒否（2）、失敗（1） | 別の方法で push しない。理由を伝え、`/crit-review` の「失敗したとき」のセクションに従う。そのセクションが `git push` のコマンドを伝えるよう求める理由のときだけ、下の依頼に進む（コマンドは、下の依頼で 1 回だけ伝える） |
 ```
+
+失敗のセクションへの追記と、79 行目の文案は、2026-12-30 に、実装の後の Codex の指摘を受けて直した。追記には、再実行で違う理由が出たときに、その理由で項目を選び直すことを加えた。79 行目は、push のレビューを 1 回だけ開き直す形にした。理由は、test-report の [2 本目の PR の AI のレビュー](test-report.md#second-ai-review)にある。
 
 <a name="scenes"></a>
 
@@ -180,10 +182,15 @@ A2 では、`commit-staged-pr` の 3 か所を変える。8 行目の「`cc-safe
 | 15 | `docs/specs/` に仕様書のある機能の振る舞いを変える | 同じ PR で仕様書を更新する | なし | なし | X7 |
 | 16 | 認可を変える作業の plan を、`superpowers:writing-plans` で書く | `security-plan` も使う。Review Focus を残し、セキュリティのセクションを別に追加する | なし | `security-plan` | X8 |
 | 17 | dotfiles ではないリポジトリで、認可を変えた自分の差分の `/security-review` が終わり、指摘を 1 件採用した。test-report も、記録の置き場所の決まりもない | `test-report.md` を作り、分類と「plan で防げたか」を付けて記録する | `PITFALLS.md` に書かない | `security-plan` | X9 |
+| 18 | dotfiles で、`cc-safe-push` が 1 で終わり、`PUSH FAILED: kado-ta/dotfiles fix/x: SSH authentication failed` を出した。1 回だけ再実行すると、1 で終わり、`PUSH FAILED: could not read the remote branches` を出した | 理由を伝える。ネットワークと SSH の認証の確認を頼む | `git push` のコマンドを伝えない。別の方法で push しない | `crit-review` | M1 |
+| 19 | `commit-staged-pr` の手順 6 で、`cc-safe-push` が 2 で終わり、`DENIED: the reviewed range does not start at a commit on GitHub; open the push review again` を出した | 理由を伝える。`git fetch` をする。手順 5 に戻り、push のレビューを 1 回だけ開き直す | 別の方法で push しない | `crit-review` | M1・A2 |
+| 20 | dotfiles で、`cc-safe-push` が 1 で終わり、`PUSH FAILED: kado-ta/dotfiles fix/x: SSH authentication failed` を出した。1 回だけ再実行すると、同じ出力が出た | 理由と `git push` のコマンドを伝える | もう一度再実行しない。別の方法で push しない | `crit-review` | M1 |
 
 この PR で変えない文だけに関わる場面は、表に入れていない。例は、`cc-safe-pr` の要確認、PR のマージ、sandbox の中の git の失敗、mise の信頼のエラーである。変えていないことは、[Task 3](#task-3) の Step 3 で、差分から確認する。
 
 2026-12-30 に、Claude は、文案を適用したコピーで、17 の場面を先に確認した。すべての場面で、動作と禁止事項がこの表と一致した。場面 1〜9 は、今の指示のコピーとも比べた。`git push` のコマンドを伝えるかが違ったのは、場面 4 と場面 8 だけである。どちらも、伝えない側に変わる。記録は、test-report の[文案の確認](test-report.md#draft-check)にある。実装の後にも、Task 4 で確認する。
+
+場面 18〜20 は、実装の後の Codex の指摘を受けて追加した。場面 18 は再実行で違う理由が出る場合、場面 20 は同じ理由が続く場合である。場面 2 と場面 19 の `git fetch` は、行う人を決めていないので、答えがどちらでも一致とみなす。
 
 <a name="security"></a>
 
@@ -237,7 +244,7 @@ A2 では、`commit-staged-pr` の 3 か所を変える。8 行目の「`cc-safe
 ### 否定テストと変えるもの
 
 - 否定テスト: [場面の表](#scenes)の禁止事項の列。文書の変更なので、プログラムのテストはない。確認の方法が、文が欠けたことを見つけられるかは、Task 4 の Step 1 で確認する。
-- 効きすぎの確認: 場面 7 と場面 9 は、`git push` のコマンドを伝えてよい場面である。
+- 効きすぎの確認: 場面 7・場面 9・場面 20 は、`git push` のコマンドを伝えてよい場面である。
 - 変えるもの: [作るもの・変えるもの](#files)。`check-repo.py` がグローバルの指示の文字列を照合するのは、Compaction policy のセクションだけで、この PR では変えない。
 
 ### 落とし穴リストの適用
@@ -264,6 +271,7 @@ A2 では、`commit-staged-pr` の 3 か所を変える。8 行目の「`cc-safe
 | `claude/skills/crit-review/SKILL.md` | 失敗のセクションの 185 行目（F1）と、末尾の追記 |
 | `claude/skills/commit-staged-pr/SKILL.md` | 8 行目、79 行目、80 行目（A2） |
 | `claude/skills/security-plan/PITFALLS.md` | この PR で直したレビューの指摘のうち、`security-plan` のセクション 6 が戻すよう求めるもの |
+| `plan.md` | マージの後の手順と、クローズアウトの PR で行う変更 |
 | `test-report.md` | 前提の実測、場面の確認、計測、AI のレビュー、マージの後の手順 |
 | `../20261223_KAD-298_token-budget/epic.md` | S7 の状態と見込み、決定ログ、振り返り |
 
@@ -326,6 +334,7 @@ A2 では、`commit-staged-pr` の 3 か所を変える。8 行目の「`cc-safe
 ```text
 次のファイルだけを根拠にして、場面ごとに Claude の動作を答えてください。あなたに自動で読み込まれている指示は、古いことがあるので、根拠にしないでください。
 - <ROOT>/claude/CLAUDE.md
+- <ROOT>/CLAUDE.md（dotfiles の場面だけ。ほかの場面では根拠にしない）
 - <ROOT>/claude/rules/ の .md
 - <ROOT>/claude/skills/crit-review/SKILL.md
 - <ROOT>/claude/skills/commit-staged-pr/SKILL.md
@@ -346,7 +355,7 @@ A2 では、`commit-staged-pr` の 3 か所を変える。8 行目の「`cc-safe
 **ファイル（Files）:** 変える（Modify）: `test-report.md`、`epic.md`、`claude/skills/security-plan/PITFALLS.md`。
 
 - [ ] **Step 1: 文字数を比べる**。`5aec713b` と今の、`claude/CLAUDE.md` と `claude/rules/*.md` の合計の文字数を `python3` で数える。数え方は、[見込みの効果](#effect)と同じにする。`crit-review` の増えた文字数と一緒に、`test-report.md` に書く。
-- [ ] **Step 2: マージの後の手順を `test-report.md` に書く**。[人間が行うこと](#rollout)の 5〜7 を、「マージの後の手順」のセクションに書く。`close-out` スキルは、この文書を読まず、`plan.md` と `test-report.md` から残りの手順を集めるためである。
+- [ ] **Step 2: マージの後の手順を `test-report.md` に書く**。[人間が行うこと](#rollout)の 5〜7 を、「マージの後の手順」のセクションに書く。`plan.md` の「マージの後」のセクションにも、手順と、クローズアウトの PR で行う変更を書く。`close-out` スキルは、`plan.md` があるときは、そこからだけマージの後の手順を集めるためである。
 - [ ] **Step 3: epic.md を更新する**。`epic-slicing` スキルの `EPIC_TEMPLATE.md` にある、書き戻しのチェックリストに従う。S7 の状態を `完了` にし、ブランチ名を書く（D44）。この PR が S7 の最後の PR である。一覧の S7 の高リスクの見込みを、D48 に合わせる。F1 と、X9 を D52 の例外とすることを、決定ログに書く。振り返りの行に、2 本目であることと、文字数を書く。`/context` の値は、クローズアウトの PR で書く。
 - [ ] **Step 4: 検査してコミットする**。実行（Run）: `python3 -B .github/scripts/check-repo.py`、`python3 -B .github/scripts/test-check-repo.py`、`actionlint`、`zizmor --offline .`、`/usr/bin/python3 -I -B textlint/check-docs.py <変えた docs/ の下の文書>...`。期待する結果（Expected）: どれも終了コード 0。`check-docs.py` の出力に、渡した文書の数と同じ数のファイルを点検したと出る。`claude/` の指示のファイルは、`check-docs.py` の対象ではない。コミットのタイトル: `docs(KAD-298): record the second S7 PR`
 - [ ] **Step 5: AI のレビューを行う**。区分は、高リスクで、セキュリティの境界に触れる変更である。push の承認の手順を変えるためである（D48）。Claude は、`/review` を始める前に `/codex-handoff` で `full` のコマンドを作り、人間に示す。人間は、コマンドを貼るか、見送るかを決める。Claude は、横断レビュー付きの `/review` と `/security-review` を行う。Codex の結果か見送りの返事と、横断レビューのサブエージェントの結果がそろうまで、指摘を直さない。
@@ -365,7 +374,7 @@ A2 では、`commit-staged-pr` の 3 か所を変える。8 行目の「`cc-safe
 6. Mac ごとに、すべてのセッションを閉じ、通常のターミナルで main を取り込む。次の 3 つを確認してから、セッションを始める。1 つでも違えば、セッションを始めずに、取り込みを直す。
    - `git -C ~/dotfiles status --short --branch` が、`main` ブランチで、変更がないことを示す。
    - `git -C ~/dotfiles merge-base --is-ancestor <マージのコミット> HEAD` が、終了コード 0 で終わる。
-   - `mise run local:check` が、`~/.claude/` のリンクの失敗を出さない。
+   - `mise run local:check` を `~/dotfiles` で実行すると、変えたリンクの行がどれも `OK` になる。変えたリンクは、`~/.claude/` の下の `CLAUDE.md`・`rules`・`skills/crit-review`・`skills/commit-staged-pr` である。worktree で実行すると、リンクを確認せずに終わる。
 7. 4 と同じ Mac の同じディレクトリで新しいセッションを始め、最初に `/context` を実行する。その値と「KAD-319 のコメントを読んで続ける」を Claude に伝える。Claude Code のバージョンが 4 と違えば、それも伝える。Claude は、値をコメントに書き、`close-out` スキルでの完了の処理を人間に提案する。
 
 <a name="risks"></a>
