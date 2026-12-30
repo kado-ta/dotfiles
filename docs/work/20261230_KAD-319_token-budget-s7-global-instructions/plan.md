@@ -239,7 +239,7 @@ def test_security_plan_pitfalls_item_length_limit(self):
 1. マージの前に、1 台の Mac の main のチェックアウトで新しいセッションを始め、`/context` を実行する。Memory files の合計の値と、Claude Code のバージョンを控える。
 2. PR をマージし、控えた値を実装のセッションの Claude に伝える。Claude は、マージのコミットと値を KAD-319 のコメントに書く。コメントに書けなければ、新しいセッションに貼る文として人間に示す。
 3. Mac ごとに、すべてのセッションを閉じて main を取り込み、ブランチと変更の有無、マージのコミット、`~/.claude/` のリンクを確認する。
-4. 手順 1 と同じ Mac の main のチェックアウトで新しいセッションを始め、`/context` を実行する。Memory files の合計の値と、Claude Code のバージョンを Claude に伝える。
+4. 手順 1 と同じ Mac の main のチェックアウトで新しいセッションを始め、`/context` を実行する。次に、同じセッションで、テスト記録の[実際の失敗での確認](test-report.md#real-failure)を行う。その後、Memory files の合計の値、Claude Code のバージョン、確認の結果を Claude に伝える。
 
 Claude がクローズアウトの PR で行う変更は、次の 1 つである。
 
