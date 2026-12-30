@@ -193,6 +193,7 @@ Claude は、次のどれかのときに、下の表のとおりにレビュー�
 
 - `claude/skills/codex-handoff/scripts/codex-handoff`: 残量の判定、出力、引数。
 - `claude/hooks/tests/test-codex-handoff.py`: 上の変更のテスト。
+- `claude/scripts/token-usage.py`: Codex の受け渡しを数える条件に、`--ignore-usage-limit` を追加する。追加しないと、この引数を付けた受け渡しが、S10 の計測から漏れる。テストは `claude/scripts/test-token-usage.py` に書く（Claude の判断）
 - `claude/skills/codex-handoff/SKILL.md`: 終了コード 4、`usage limit:` の行、[Claude の手順](#flow)、サブエージェントの challenge。
 - `claude/rules/SKILL_ROUTING.md`: AI review のセクションの、Codex を使えないときの項目。
 - `claude/SKILL_CHEATSHEET.md`: 上の規則に合わせる。
