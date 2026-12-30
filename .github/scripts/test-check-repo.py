@@ -4285,6 +4285,47 @@ class CheckRepoTests(unittest.TestCase):
                     self.write_project_settings(data)
                     self.assert_fails("FAIL project-permissions", f"denyWrite must not list {path}\n")
 
+    def test_project_deny_write_other_relative_forms_fail(self):
+        cases = [
+            # 同じ場所の別の書き方。
+            "claude", "claude/", "././claude", "./claude/**", "claude/**/", "./claude//**/**", "./a/../claude",
+            ".//claude", "./CLAUDE", "claude.md", "./.Claude/Rules", "MISE.toml",
+            # 下と上。
+            "./claude/skills", "claude/hooks/**", ".claude/rules/X.md", ".claude", "./.claude/**", ".", "./", "./**", "",
+            "./a/..",
+            # チェックアウトの外に出るパスは、名前によっては専用クローン自身を指す。
+            "..", "../dotfiles/claude", "../**",
+            # glob は解釈しない。
+            "**", "*", "./cl*", "./c?aude", "./[c]laude", "**/claude", "./docs/*/x", "./docs/*",
+        ]
+        for path in cases:
+            with self.subTest(path=path):
+                data = project_settings()
+                data["sandbox"]["filesystem"]["denyWrite"].append(path)
+                self.write_project_settings(data)
+                self.assert_fails("FAIL project-permissions", f"denyWrite must not list {path}\n")
+
+    def test_project_deny_write_unrelated_entries_pass(self):
+        data = project_settings()
+        data["sandbox"]["filesystem"]["denyWrite"] += [
+            "./.claude/worktrees/**", "./docs", "docs/**", "./claude-x", "./binary", "./mise.toml.bak", "./docs/claude",
+            "~/x/*/y", "/**/.x",
+        ]
+        self.write_project_settings(data)
+        self.assert_passes()
+
+    def test_project_duplicate_key_fails(self):
+        # 後の値だけを照合すると、前の値が見えないまま通る。
+        text = json.dumps(project_settings())
+        for old, new, key in (
+            ('"permissions"', '"permissions": {"allow": ["Bash"]}, "permissions"', "permissions"),
+            ('"denyWrite"', '"denyWrite": ["./claude"], "denyWrite"', "denyWrite"),
+        ):
+            with self.subTest(key=key):
+                self.assertEqual(text.count(old), 1)
+                self.write(".claude/settings.json", text.replace(old, new))
+                self.assert_fails("FAIL project-permissions", f".claude/settings.json: duplicate key '{key}'")
+
     def test_project_deny_write_wrong_types_fail(self):
         # 失敗の行は公開の CI のログに出るので、値を出さない。
         name = "sandbox.filesystem.denyWrite"

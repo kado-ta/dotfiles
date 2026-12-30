@@ -625,7 +625,8 @@ PROJECT_ASK = (
 )
 PROJECT_DENY_WRITE = ("./.claude/worktrees",)
 # 専用クローンで sandbox の中の git が途中で失敗するので、置かせない。~/dotfiles の同じ場所は、ユーザー設定が守る。
-PROJECT_FORBIDDEN_DENY_WRITE = tuple("./" + path.removeprefix("~/dotfiles/") for path in DOTFILES_DENY_WRITE)
+PROJECT_FORBIDDEN_DENY_WRITE = tuple(
+    tuple(path.removeprefix("~/dotfiles/").casefold().split("/")) for path in DOTFILES_DENY_WRITE)
 # ~/dotfiles で起動したセッションから worktree の下に書かせない。worktree のセッションでは、
 # 規則の起点がその worktree なので、その中の .claude/worktrees にだけ当たる。
 PROJECT_DENY = ("Edit(/.claude/worktrees/**)",)
@@ -1873,8 +1874,28 @@ def key_paths(value, prefix=""):
         yield prefix
 
 
+def project_deny_write_forbidden(path):
+    """プロジェクト設定の denyWrite の項目が、PROJECT_FORBIDDEN_DENY_WRITE の場所か、その下か上を指しうるか。"""
+    if path.startswith(("/", "~")):
+        return False
+    parts = posixpath.normpath(path).split("/")
+    while parts and parts[-1] == "**":
+        parts.pop()
+    # 大文字と小文字を区別しないボリュームでは、表記が違っても同じファイルを指す。
+    parts = tuple(part.casefold() for part in parts if part != ".")
+    # glob は解釈しない。チェックアウトの外に出るパスは、名前によっては専用クローン自身を指すので認めない。
+    if parts[:1] == ("..",) or any(char in part for part in parts for char in "*?["):
+        return True
+    return any(parts[:len(other)] == other[:len(parts)] for other in PROJECT_FORBIDDEN_DENY_WRITE)
+
+
 def check_project_permissions(root):
-    settings = json.loads((root / PROJECT_SETTINGS).read_text(encoding="utf-8"))
+    # 重複したキーは、後の値だけを照合すると、前の値が見えないまま通る。
+    try:
+        settings = json.loads((root / PROJECT_SETTINGS).read_text(encoding="utf-8"),
+                              object_pairs_hook=reject_duplicate_keys)
+    except ValueError as error:
+        return [f"{PROJECT_SETTINGS}: {error}"]
     errors = [
         f"{PROJECT_SETTINGS}: {path} is not allowed (only settings that add restrictions belong here)"
         for path in key_paths(settings)
@@ -1896,7 +1917,7 @@ def check_project_permissions(root):
         f"{PROJECT_SETTINGS}: sandbox.filesystem.denyWrite lacks {path}" for path in PROJECT_DENY_WRITE if path not in deny_write
     ]
     errors += [f"{PROJECT_SETTINGS}: sandbox.filesystem.denyWrite must not list {path}"
-               for path in deny_write if path.rstrip("/") in PROJECT_FORBIDDEN_DENY_WRITE]
+               for path in deny_write if project_deny_write_forbidden(path)]
     return errors
 
 
