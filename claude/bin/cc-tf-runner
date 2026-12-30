@@ -636,15 +636,19 @@ def unlock_tree(top: str) -> None:
 
 
 def remove_run(run: Path) -> None:
+    """実行ディレクトリを削除する。削除できなければ、REMOVE_FAILED の行を出す。
+
+    rmtree は再帰で動く。入れ子が深いと、OSError ではなく RecursionError になることがある。
+    """
     try:
         shutil.rmtree(run)
         return
-    except OSError:
+    except (OSError, RecursionError):
         pass
     unlock_tree(str(run))
     try:
         shutil.rmtree(run)
-    except OSError:
+    except (OSError, RecursionError):
         say(REMOVE_FAILED)
 
 
