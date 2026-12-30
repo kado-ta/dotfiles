@@ -48,6 +48,7 @@ EXTERNAL = "192.0.2.1"
 
 # 探査のプログラム。失敗は perror で標準エラーに出し、0 以外で終わる。引数がなければ何もせずに 0 で終わる。
 #   read <path>（読むだけで、中身は出さない）/ list <dir> / write <path>（作るだけ）/ tcp <IPv4> <port>（2 秒で時間切れ）
+#   link <from> <to>（ハードリンクを作る）/ rename <from> <to>
 #   tcp6 <IPv6> <port> / udp <IPv4> <port>（1 バイトを送る）
 #   unix-listen <path>（1 回受けて、読んだものを標準出力に出す）/ unix-send <path> <text> / exec <path> [args...]
 PROBE_C = r"""
@@ -99,6 +100,8 @@ int main(int argc, char **argv) {
         close(fd);
         return 0;
     }
+    if (!strcmp(cmd, "link") && argc == 4) return link(argv[2], argv[3]) < 0 ? fail("link") : 0;
+    if (!strcmp(cmd, "rename") && argc == 4) return rename(argv[2], argv[3]) < 0 ? fail("rename") : 0;
     if (!strcmp(cmd, "tcp") && argc == 4) {
         struct sockaddr_in sa;
         struct timeval tv = {2, 0};
@@ -176,7 +179,7 @@ int main(int argc, char **argv) {
         perror(argv[2]);
         return 126;
     }
-    fputs("usage: probe read|list|write|tcp|tcp6|udp|unix-listen|unix-send|exec ...\n", stderr);
+    fputs("usage: probe read|list|write|link|rename|tcp|tcp6|udp|unix-listen|unix-send|exec ...\n", stderr);
     return 2;
 }
 """
@@ -225,19 +228,52 @@ def usr_local_file():
     return None
 
 
+def assert_moved(case, op, inode, source, target):
+    """link か rename が成功した後の、2 つの名前の状態を確認する。inode は、操作の前の source のもの。"""
+    case.assertEqual(os.lstat(target).st_ino, inode)
+    if op == "link":
+        case.assertEqual(os.lstat(source).st_ino, inode)
+    else:
+        case.assertFalse(os.path.lexists(source))
+
+
 class ProbeTests(unittest.TestCase):
     """探査のプログラムだけを、profile の外で試す。Claude Code の sandbox の中でも動く。"""
 
-    def test_read_writes_nothing(self):
-        # 読んだ中身を出すと、実行ファイルを読んだときに、テストの文字列への変換が失敗する（KAD-233 の F2）。
+    def build_probe(self, build):
         if not os.path.exists(CC):
             skip_or_fail(f"{CC} is not installed (install the Command Line Tools)")
+        source = Path(build) / "probe.c"
+        probe = str(Path(build) / "probe")
+        source.write_text(PROBE_C)
+        cp = subprocess.run([CC, "-O1", "-o", probe, str(source)], capture_output=True, text=True, timeout=120)
+        self.assertEqual(cp.returncode, 0, cp.stderr)
+        return probe
+
+    def test_link_and_rename(self):
         with tempfile.TemporaryDirectory() as build:
-            source = Path(build) / "probe.c"
-            probe = str(Path(build) / "probe")
-            source.write_text(PROBE_C)
-            cp = subprocess.run([CC, "-O1", "-o", probe, str(source)], capture_output=True, text=True, timeout=120)
-            self.assertEqual(cp.returncode, 0, cp.stderr)
+            probe = self.build_probe(build)
+            for op in ("link", "rename"):
+                with self.subTest(op):
+                    source, target = Path(build) / f"{op}-from", Path(build) / f"{op}-to"
+                    if op == "link":
+                        source.write_bytes(b"x")
+                    else:
+                        source.mkdir()
+                    inode = os.lstat(source).st_ino
+                    cp = subprocess.run([probe, op, str(source), str(target)], stdin=subprocess.DEVNULL,
+                                        capture_output=True, text=True, timeout=30)
+                    self.assertEqual(cp.returncode, 0, cp.stderr)
+                    assert_moved(self, op, inode, source, target)
+                    cp = subprocess.run([probe, op, str(Path(build) / "missing"), str(target) + "2"],
+                                        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+                    self.assertEqual(cp.returncode, 1, cp.stderr)
+                    self.assertIn("No such file or directory", cp.stderr)
+
+    def test_read_writes_nothing(self):
+        # 読んだ中身を出すと、実行ファイルを読んだときに、テストの文字列への変換が失敗する（KAD-233 の F2）。
+        with tempfile.TemporaryDirectory() as build:
+            probe = self.build_probe(build)
             cp = subprocess.run([probe, "read", "/bin/ls"], stdin=subprocess.DEVNULL, capture_output=True,
                                 text=True, timeout=30)
             self.assertEqual((cp.returncode, cp.stdout), (0, ""), cp.stderr)
@@ -502,6 +538,74 @@ class ProfileTests(unittest.TestCase):
             self.assertSucceeded(self.outside([self.probe, "write", str(sibling / "x")]))
         finally:
             shutil.rmtree(sibling, ignore_errors=True)
+
+    # --- 境界をまたぐ名前の変更とハードリンク ---
+    # ランナーの unlock_tree() は、実行ディレクトリの中の項目が、外の項目と入れ替わらないことを前提とする。
+
+    def crossing_paths(self, kind, outward):
+        """元の名前と先の名前を返す。outward なら実行ディレクトリの tmp/ から外へ、そうでなければ外から tmp/ へ。"""
+        inside, outside = self.run_dir / "tmp" / f"cross-{uuid.uuid4().hex}", Path(self.unique())
+        source, target = (inside, outside) if outward else (outside, inside)
+        for path in (source, target):
+            self.addCleanup(self.remove, path)
+        if kind == "directory":
+            source.mkdir()
+        else:
+            source.write_bytes(b"x")
+        return source, target
+
+    @staticmethod
+    def remove(path):
+        if path.is_dir():
+            path.rmdir()
+        elif os.path.lexists(path):
+            path.unlink()
+
+    def assertCrossingDenied(self, op, kind, outward):
+        source, target = self.crossing_paths(kind, outward)
+        inode = os.lstat(source).st_ino
+        argv = [self.probe, op, str(source), str(target)]
+        cp = self.inside(argv)
+        # 探査のプログラム自身が、この操作の失敗を出したことを確認する。sandbox-exec の起動の失敗と区別するため。
+        self.assertEqual((cp.returncode, cp.stderr), (1, f"{op}: {DENIED}\n"))
+        self.assertEqual(os.lstat(source).st_ino, inode)
+        self.assertFalse(os.path.lexists(target))
+        self.assertSucceeded(self.outside(argv))
+        assert_moved(self, op, inode, source, target)
+
+    def test_link_from_outside_denied(self):
+        self.assertCrossingDenied("link", "file", outward=False)
+
+    def test_link_to_outside_denied(self):
+        self.assertCrossingDenied("link", "file", outward=True)
+
+    def test_rename_from_outside_denied(self):
+        self.assertCrossingDenied("rename", "directory", outward=False)
+
+    def test_rename_to_outside_denied(self):
+        self.assertCrossingDenied("rename", "directory", outward=True)
+
+    def test_rename_file_from_outside_denied(self):
+        self.assertCrossingDenied("rename", "file", outward=False)
+
+    def test_rename_file_to_outside_denied(self):
+        self.assertCrossingDenied("rename", "file", outward=True)
+
+    def test_link_and_rename_inside_run_allowed(self):
+        # 対照: 実行ディレクトリの中なら成功するので、上の拒否は、境界をまたぐことによる。
+        for op, kind in (("link", "file"), ("rename", "directory"), ("rename", "file")):
+            with self.subTest(op=op, kind=kind):
+                name = f"move-{uuid.uuid4().hex}"
+                source, target = self.run_dir / "tmp" / name, self.run_dir / "home" / name
+                for path in (source, target):
+                    self.addCleanup(self.remove, path)
+                if kind == "directory":
+                    source.mkdir()
+                else:
+                    source.write_bytes(b"x")
+                inode = os.lstat(source).st_ino
+                self.assertSucceeded(self.inside([self.probe, op, str(source), str(target)]))
+                assert_moved(self, op, inode, source, target)
 
     # --- 実行 ---
 
