@@ -2330,18 +2330,21 @@ class PrepareTest(Base):
             self.assertRegex(file, r"\A[A-Za-z0-9.]+\Z")
 
     def test_prepare_rejects_other_forms(self):
-        # 受け付けるのは prepare {review|full|challenge} [--over-limit]・wait・wait-start・result だけ。有効な state と目印を
-        # 置き、使い方の行も照合する（state がないと、誤って受け付けても 2 で終わり、区別できない）。
+        # 受け付けるのは prepare {review|full|challenge} [--over-limit] [--ignore-usage-limit]・wait・wait-start・result だけ。
+        # 有効な state と目印を置き、使い方の行も照合する（state がないと、誤って受け付けても 2 で終わり、区別できない）。
         self.write_state("2026-12-23T09:00:00.000Z")
         self.write_marker("review", "exit=0\n")
         for args in (["prepare"], ["prepare", "x"], ["prepare", "review", "extra"], ["prepare", "--over-limit"],
-                     ["prepare", "review", "--over-limit", "x"], ["wait", "now"], ["wait", "start"],
+                     ["prepare", "review", "--over-limit", "x"], ["prepare", "--ignore-usage-limit"],
+                     ["prepare", "review", "--over-limit", "--over-limit"],
+                     ["prepare", "review", "--ignore-usage-limit", "--ignore-usage-limit"],
+                     ["wait", "now"], ["wait", "start"],
                      ["wait-start", "now"], ["result", "x"], ["status"], []):
             with self.subTest(args=args):
                 out = self.run_script(*args)
                 self.assertEqual(out.returncode, 2)
-                self.assertIn("usage: codex-handoff prepare {review|full|challenge} [--over-limit] | wait | wait-start | result",
-                              out.stderr)
+                self.assertIn("usage: codex-handoff prepare {review|full|challenge} [--over-limit] [--ignore-usage-limit] "
+                              "| wait | wait-start | result", out.stderr)
 
     def test_prepare_requires_env(self):
         no_sid = {k: v for k, v in self.env.items() if k != "CLAUDE_CODE_SESSION_ID"}
@@ -4196,6 +4199,54 @@ class UsageLimitTest(Base):
         path.write_text(SECRET, encoding="utf-8")
         os.utime(path, (self.NOW.timestamp(), self.NOW.timestamp()))
         self.assertEqual(module.auth_time(self.codex_home), self.NOW)
+
+    def write_weekly_limit(self):
+        """実際の今の 1 時間前に書かれた、週次の枠の上限の値を記録に入れ、(リセットの時刻, 書かれた時刻) を返す。"""
+        at = datetime.now(timezone.utc) - self.H
+        reset = at + 50 * self.H
+        self.write_limits(limits_event(at, (100, reset)))
+        return reset, at
+
+    def write_runs(self, count):
+        for i in range(count):
+            self.write_session(f"2026-11-28T0{i}:00:00.000Z", f"RUN-{i}")
+
+    def test_prepare_stops_at_the_usage_limit(self):
+        # 実行回数の超過と重なっても、終了コード 4 だけを返し、limit: の行を出さない。
+        self.github_origin()
+        log = self.tmp / "git.log"
+        self.env.update(PATH=self.logging_git(log), TZ="Asia/Tokyo")
+        self.write_runs(5)
+        until, recorded = (value.astimezone(timezone(9 * self.H)).strftime("%Y-%m-%dT%H:%M+09:00")
+                           for value in self.write_weekly_limit())
+        out = self.run_script("prepare", "review")
+        self.assertEqual(out.returncode, 4, out.stderr)
+        self.assertEqual(out.stdout, f"usage limit: weekly; until {until}; recorded at {recorded}\n")
+        self.assertFalse((self.state_dir / "state.json").exists())
+        self.assertNotIn("ls-remote", log.read_text(encoding="utf-8"))
+        self.assertNotIn(SECRET, out.stdout + out.stderr)
+
+    def test_prepare_ignore_usage_limit(self):
+        # --ignore-usage-limit は残量の判定だけを、--over-limit は実行回数の判定だけを省く。
+        self.write_weekly_limit()
+        self.assertEqual(self.run_script("prepare", "review", "--ignore-usage-limit").returncode, 0)
+        self.write_runs(5)
+        out = self.run_script("prepare", "review", "--ignore-usage-limit")
+        self.assertEqual(out.returncode, 3, out.stderr)
+        self.assertIn("limit: codex runs on this branch: 5", out.stdout)
+        for args, code in ((["--ignore-usage-limit", "--over-limit"], 0), (["--over-limit", "--ignore-usage-limit"], 0),
+                           (["--over-limit"], 4)):
+            with self.subTest(args=args):
+                out = self.run_script("prepare", "review", *args)
+                self.assertEqual(out.returncode, code, out.stderr)
+
+    def test_prepare_after_an_auth_change(self):
+        _, at = self.write_weekly_limit()
+        path = self.codex_home / "auth.json"
+        path.write_text(SECRET, encoding="utf-8")
+        os.utime(path, (at.timestamp() + 60, at.timestamp() + 60))
+        out = self.run_script("prepare", "review")
+        self.assertEqual(out.returncode, 0, out.stderr)
 
 
 if __name__ == "__main__":

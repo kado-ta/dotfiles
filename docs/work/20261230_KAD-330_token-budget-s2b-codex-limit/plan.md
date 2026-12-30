@@ -173,7 +173,7 @@ created: 2026-12-30
 - 受け取るもの（Consumes）: Task 1 の `usage_limit(home, now, since=None) -> str | None`
 - 渡すもの（Produces）: `cmd_prepare(ctx, mode, over_limit, ignore_usage)`。上限なら、標準出力に `usage limit:` の 1 行だけを出し、4 を返す。使い方の行は `prepare {review|full|challenge} [--over-limit] [--ignore-usage-limit] | wait | wait-start | result`
 
-- [ ] **Step 1: 失敗するテストを書く**
+- [x] **Step 1: 失敗するテストを書く**
 
   時刻は、実際の今（`datetime.now(timezone.utc)`）を基準にする。
 
@@ -189,23 +189,23 @@ created: 2026-12-30
   - `test_prepare_rejects_other_forms`（既存）: 使い方の行を新しい文に変え、`["prepare", "--ignore-usage-limit"]` と、同じ引数を 2 回付けた形を追加する。どれも 2 で終わる。
   - `test-token-usage.py` の `--over-limit` を数えるテスト（既存）に、`--ignore-usage-limit` だけの形と、2 つを両方の順で付けた形を追加し、どれも 1 回と数えることを確認する。
 
-- [ ] **Step 2: 失敗を確認する**
+- [x] **Step 2: 失敗を確認する**
 
   実行（Run）: `/usr/bin/python3 -B claude/hooks/tests/test-codex-handoff.py UsageLimitTest PrepareTest` と `python3 -B claude/scripts/test-token-usage.py`
 
   期待する結果（Expected）: 新しいテストと、変えた既存のテストが失敗する。`test_prepare_after_an_auth_change` だけは、判定がなくても 0 で終わるので成功する。
 
-- [ ] **Step 3: 実装する**
+- [x] **Step 3: 実装する**
 
   判定は、プロンプトを読んだ後、`load_runs` の前に行う。プロンプトの不備は、上限のときも今と同じく 2 で終わる。終了コード 4 で終わった `prepare` は、`token-usage.py` が今も失敗した呼び出しを数えないので、回数に入らない。`token-usage.py` の条件は `(?: --(?:over-limit|ignore-usage-limit))*` にする。スクリプトの先頭の説明の、使い方・終了コード・記録から出すものの記述も合わせる。
 
-- [ ] **Step 4: 成功を確認する**
+- [x] **Step 4: 成功を確認する**
 
   実行（Run）: `/usr/bin/python3 -B claude/hooks/tests/test-codex-handoff.py` と `python3 -B claude/scripts/test-token-usage.py`
 
   期待する結果（Expected）: どちらも `OK`
 
-- [ ] **Step 5: コミットする**
+- [x] **Step 5: コミットする**
 
   メッセージの題: `feat(codex-handoff): stop prepare at the Codex usage limit`
 

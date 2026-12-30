@@ -2,8 +2,9 @@
 """ユーザーが通常のターミナルで実行する Codex のレビューと challenge を、Claude が待って読むためのスクリプト。
 
 使い方（Claude Code の Bash ツールから、ほかのコマンドと連結せずに実行する）:
-  codex-handoff prepare {review|full|challenge} [--over-limit]
-                          ユーザーに渡すコマンドを出す。コマンドは終わると完了の目印に終了コードを書く
+  codex-handoff prepare {review|full|challenge} [--over-limit] [--ignore-usage-limit]
+                          ユーザーに渡すコマンドを出す。コマンドは終わると完了の目印に終了コードを書く。--over-limit は
+                          実行回数の判定を、--ignore-usage-limit は Codex の利用制限の判定を省く
   codex-handoff wait      目印がそろうまで待ち、終了コードを出す（Bash のバックグラウンドで実行する）。そろう前に、目印の
                           状態が起きている時間で 20 分変わらなければ、目印の状態を出して 3 で終わる
   codex-handoff wait-start
@@ -21,10 +22,12 @@ $TMPDIR/codex-handoff/<セッション>/state.json に置く。challenge のプ�
 challenge.txt に書き、result は、その名前の目印が exit=0 のときだけ、その中身を今回の結果として出す。Codex の記録からは、
 session_meta の時刻とコミット、task_complete の last_agent_message、review の依頼文の merge-base の SHA だけを出し、
 最後のエージェントのメッセージ（AgentMessage）は、結果のファイルと比べるためだけに読む（Codex は sandbox の外で動くので、
-結果のファイルと記録には denyRead のファイルの中身も入りうる）。
+結果のファイルと記録には denyRead のファイルの中身も入りうる）。利用制限は、すべてのリポジトリの未圧縮の記録の rate_limits と、
+auth.json の更新時刻（中身は読まない）で判定し、判定の名前と時刻だけを usage limit: の行に出す。
 終了コード: 0 成功、1 待った実行に失敗がある、2 拒否（引数・環境・前提が足りない）、
 3 要確認（prepare: 実行回数が上限を超える、またはどの回の記録かが分からない記録の組があって回数が確かでない。
-wait: 目印の状態が起きている時間で 20 分変わらず、途中終了した）。
+wait: 目印の状態が起きている時間で 20 分変わらず、途中終了した）、
+4 上限（prepare: Codex が利用制限の上限に達している。usage limit: の行だけを出し、state を書かない）。
 """
 import concurrent.futures
 import json
@@ -83,7 +86,8 @@ NO_RESULT = ("(no final message: the handed command has not finished with exit=0
 NOT_RUN = "(no marker directory: the handed command has not run yet)"
 NO_HANDOFF = "no current handoff: no prepared Codex run in this session for this repository and branch"
 NO_OTHERS = "(no other runs)"
-USAGE = "usage: codex-handoff prepare {review|full|challenge} [--over-limit] | wait | wait-start | result"
+USAGE = ("usage: codex-handoff prepare {review|full|challenge} [--over-limit] [--ignore-usage-limit] "
+         "| wait | wait-start | result")
 # Codex がリポジトリの直下で開く名前（先に読む順）。
 AGENTS_NAMES = ("AGENTS.override.md", "AGENTS.md")
 # pathspec の解釈を変える環境変数。照会の pathspec の magic を外したり、照会を失敗させたりする。
@@ -1120,7 +1124,7 @@ def review_command(top):
     return review
 
 
-def cmd_prepare(ctx, mode, over_limit):
+def cmd_prepare(ctx, mode, over_limit, ignore_usage):
     markers = expected_markers(mode)
     top = ctx["top"]
     if git("rev-parse", "--verify", "--quiet", "HEAD") is None:
@@ -1130,6 +1134,11 @@ def cmd_prepare(ctx, mode, over_limit):
         raise Refused("the repository path, branch name or home directory contains a control character")
     prompt = Path(top) / PROMPT
     text = read_prompt(prompt) if "challenge" in markers else None
+    # 上限なら Codex は結果を出さずに終わるので、回数の判定と GitHub への問い合わせより前に終わる。
+    limited = None if ignore_usage else usage_limit(codex_home(), datetime.now(timezone.utc))
+    if limited:
+        print(limited)
+        return 4
     runs, notes = load_runs(codex_home(), top, ctx["branch"])
     count, adds, unknown, no_zstd = len(runs), len(markers), notes["unknown_groups"], notes["no_zstd"]
     if not over_limit and (count + adds > LIMIT or unknown or no_zstd):
@@ -1450,9 +1459,11 @@ def cmd_result(ctx):
 
 def parse(argv):
     if argv in (["wait"], ["wait-start"], ["result"]):
-        return argv[0], None, False
-    if argv[:1] == ["prepare"] and len(argv) in (2, 3) and argv[1] in MODES and argv[2:] in ([], ["--over-limit"]):
-        return "prepare", argv[1], len(argv) == 3
+        return argv[0], None, False, False
+    options = argv[2:]
+    if (argv[:1] == ["prepare"] and len(argv) >= 2 and argv[1] in MODES
+            and len(set(options)) == len(options) and set(options) <= {"--over-limit", "--ignore-usage-limit"}):
+        return "prepare", argv[1], "--over-limit" in options, "--ignore-usage-limit" in options
     raise Refused(USAGE)
 
 
@@ -1461,10 +1472,10 @@ def main(argv):
     sys.stdout.reconfigure(errors="backslashreplace")
     sys.stderr.reconfigure(errors="backslashreplace")
     try:
-        command, mode, over_limit = parse(argv)
+        command, mode, over_limit, ignore_usage = parse(argv)
         ctx = context()
         if command == "prepare":
-            return cmd_prepare(ctx, mode, over_limit)
+            return cmd_prepare(ctx, mode, over_limit, ignore_usage)
         if command == "wait":
             return cmd_wait(ctx)
         if command == "wait-start":

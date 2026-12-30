@@ -144,6 +144,10 @@ class TokenUsageTest(unittest.TestCase):
         self.write([self.bash("a", prepare), result("a", True), self.bash("b", prepare), result("b", False),
                     self.bash("c", prepare + " --over-limit"), result("c", False)])
         self.assertEqual(self.usage()["dotfiles"]["human_calls"]["codex"]["mean"], 2)
+        for args in (" --ignore-usage-limit", " --over-limit --ignore-usage-limit", " --ignore-usage-limit --over-limit"):
+            with self.subTest(args=args):
+                self.write([self.bash("a", prepare + args), result("a", False)])
+                self.assertEqual(self.usage()["dotfiles"]["human_calls"]["codex"]["mean"], 1)
         self.write([self.bash("a", prepare), result("a", True)])
         self.assertEqual(self.usage()["dotfiles"]["human_calls"]["codex"]["mean"], 0)
 
