@@ -5,7 +5,7 @@
 #   mise run claude:clone --recreate <専用クローン> [<ブランチ>]
 # 名前の既定は、origin のリポジトリ名。同じ名前の専用クローンがあれば、安全網の追加と、残りの手順の
 # 表示だけを行う。--recreate は、同じパスに専用クローンを作り直し、古いものを日時を付けた名前で残す。
-# 既にある専用クローンは sandbox の中のプロセスが書き換えられるので、このスクリプトは .git/config を
+# 既にある専用クローンは Claude の作業場所なので、中の値を信頼しない。このスクリプトは .git/config を
 # git config --file で読み、.claude/settings.local.json を補助プログラムでコピーするだけにし、
 # その中で git を動かさない。macOS の /bin/bash 3.2 で動かす。
 if [ -z "${BASH_SOURCE[0]:-}" ] || [ "${BASH_SOURCE[0]}" != "$0" ] || [ "${0%.sh}" = "$0" ] || [ ! -f "$0" ] || (return 0 2>/dev/null); then
@@ -210,7 +210,7 @@ recreate_clone() {
   require_name "$name"
   is_clone_layout "$clone" || die "$clone: is not a dedicated clone"
 
-  # 専用クローンの値は sandbox から書けるので、ターミナルに出さない。
+  # 専用クローンの中の値は信頼しないので、ターミナルに出さない。
   read_config "$clone/.git/config" claude.checkout 2>/dev/null ||
     die "$clone: cannot read claude.checkout from .git/config"
   case "$value" in
@@ -240,8 +240,8 @@ recreate_clone() {
   fi
 
   echo "Close the Claude Code and Codex sessions of $clone first. Continuing without checking."
-  # claude.checkout と origin はどちらも専用クローンの値なので、照合では書き換えを検出できない。
-  # 人間が気付けるように、clone するリポジトリを表示する。
+  # リポジトリの名前は、信頼しない専用クローンの中の値から決まる。人間が確認できるように、
+  # clone するリポジトリを表示する。
   echo "Recreating $clone from the GitHub repository $slug"
   old_id=$(/usr/bin/stat -f '%d:%i' "$clone")
   if [ $# -eq 2 ]; then
@@ -293,7 +293,7 @@ if [ -e "$clone" ] || [ -L "$clone" ]; then
     die "$clone: already exists and is not a dedicated clone; move it away or pass a different name"
   # 大文字・小文字だけが違う名前でも、ディスク上の表記で表示する。git は動かさない。
   clone=$(cd -- "$clone" && /bin/pwd -P)
-  # 専用クローンの値は sandbox から書けるので、ターミナルに出さない。
+  # 専用クローンの中の値は信頼しないので、ターミナルに出さない。
   read_config "$clone/.git/config" remote.origin.url 2>/dev/null ||
     die "$clone: cannot read remote.origin.url from .git/config"
   [ "$value" = "$origin" ] || die "$clone: its origin is not $origin; pass a different name"

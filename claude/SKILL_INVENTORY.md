@@ -226,7 +226,7 @@ Google の elephant-goldfish-model。2026-12-07 から試行中で、使うの�
 | `/simplify` | 変更したコードの重複・簡素化を直す | 自動 | 有効 |
 | `/security-review` | ブランチの未マージの変更のセキュリティレビュー | 自動 | 有効。セキュリティの境界に触れる変更で使う |
 | `/init` | CLAUDE.md を作る | 自動 | 有効 |
-| `/update-config` | settings.json を編集する | 自動 | 有効。dotfiles の `claude/settings.json` は Edit ツールで直す（Bash からは書けない） |
+| `/update-config` | settings.json を編集する | 自動 | 有効。dotfiles の `claude/settings.json` は Edit ツールで直す（`~/dotfiles` のものは、Bash からは書けない） |
 | `/fewer-permission-prompts` | よく使うコマンドを project の allow に追加する | 自動 | 有効。dotfiles では `.claude/settings.json` に allow を追加すると `check-repo.py` が失敗する |
 | `/loop`・`/schedule` | 繰り返し実行・クラウドのルーティン | 自動 | 有効。クラウドのルーティンはローカルのファイルを読めない |
 | `/run` | アプリを起動して動作を確認する | 自動 | 有効。サーバーは localhost で待ち受けられない |
@@ -346,7 +346,7 @@ Google の elephant-goldfish-model。2026-12-07 から試行中で、使うの�
      - インストールされているスキルとエージェントが、すべてこの文書に記載されているか
      - 「提供元」の表のバージョン
      - gstack の状態ごとのセクション
-2. 終了コードが 0 なら終わり。1 なら、Claude に `/sync-skill-docs` を頼む（「gstack を更新した」と伝えるだけでもよい）。スキルが元のファイルを読んで文書を直し、差分を `/crit-review` で開く。スナップショットの再生成（通常のターミナルで、作業しているツリー（worktree ならそのディレクトリ）に移って `mise run claude:skills-snapshot` か `/usr/bin/python3 -B claude/scripts/skills-check.py snapshot`）は、ユーザーが行う。sandbox の中の Bash は `claude/` に書けず、Claude Code のプロンプトの `!` もセッションによっては sandbox の中で動くため。2 は照合できない状態（ファイルが読めない、この文書のアンカーがない）。
+2. 終了コードが 0 なら終わり。1 なら、Claude に `/sync-skill-docs` を頼む（「gstack を更新した」と伝えるだけでもよい）。スキルが元のファイルを読んで文書を直し、差分を `/crit-review` で開く。スナップショットの再生成（通常のターミナルで、作業しているツリー（worktree ならそのディレクトリ）に移って `mise run claude:skills-snapshot` か `/usr/bin/python3 -B claude/scripts/skills-check.py snapshot`）は、どのツリーでもユーザーが行う。sandbox の中の Bash は `~/dotfiles` の `claude/` に書けず、Claude Code のプロンプトの `!` もセッションによっては sandbox の中で動くため。2 は照合できない状態（ファイルが読めない、この文書のアンカーがない）。
 3. `claude/settings.json` が書き換わっていないかを見る。CLI はキーの並びを変えることがあるので、`jq -S` で比べる。
 
 <a name="upgrade-source"></a>

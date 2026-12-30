@@ -2253,6 +2253,9 @@ Claude のセッションを、人間のチェックアウトとは別のクロ�
 
 人間は、一時的なディレクトリ・古い専用クローン・使わなくなった専用クローン・古いチェックアウトを、1 つずつ、通常のターミナルで次のとおり削除する。削除すると元に戻せない。
 
+> [!WARNING]
+> 名前が `.tmp-` で始まるディレクトリは、使われなかったクローンとは限らない。[専用クローンを作り直す](#claude-clones-recreate)手順が途中で失敗すると、push していない作業が残る古い専用クローンが、この名前のままになることがある。
+
 1. 削除するディレクトリの絶対パスと中身を確認する。`<絶対パス>` は、作成スクリプトが表示したパス、`/bin/ls -la ~/ClaudeWork` で確認したパス、移行の手順で `.old` を付けたパスのように、確認したパスに置き換える。
 
    ```sh
@@ -2260,7 +2263,7 @@ Claude のセッションを、人間のチェックアウトとは別のクロ�
    ```
 
 2. 次の 2 つを確認する。確認できなければ、削除しない。
-   - push していないコミット・stash・未コミットの変更・git の管理外のファイルのうち、必要なものが残っていない。専用クローンと古い専用クローンでは、人間は git を動かさず、Claude に確認させる。
+   - push していないコミット・stash・未コミットの変更・git の管理外のファイルのうち、必要なものが残っていない。専用クローン・古い専用クローン・名前が `.tmp-` で始まるディレクトリでは、人間は git を動かさず、Claude に確認させる。
    - そのディレクトリを使っているセッション・IDE・ターミナルがない。
 
 3. 確認した絶対パスを、もう一度そのまま書いて削除する。変数と `*` は使わない。
@@ -2273,13 +2276,19 @@ Claude のセッションを、人間のチェックアウトとは別のクロ�
 
 ### リポジトリを移行する
 
-人間が、リポジトリを 1 つずつ、通常のターミナルで移行する。途中でやめるときは、[元に戻す](#claude-clones-undo)手順を行う。
+人間が、リポジトリを 1 つずつ、通常のターミナルで移行する。途中でやめるときは、[元に戻す](#claude-clones-undo)手順を行う。2026-12-30 の時点では、この手順のコマンドを、最初から最後まで通して実行したことはない。
 
-1. 人間は、そのリポジトリのセッションをすべて閉じる。worktree の作業は、ブランチを push してから worktree を削除する。`git worktree remove` は、未コミットの変更か、git の管理外のファイルがある worktree では失敗する。失敗したら、中身を確認し、必要なものを移してからやり直す。
+1. 人間は、そのリポジトリのセッションをすべて閉じる。worktree の作業は、ブランチを push する。続けて、worktree ごとに、残っているファイルを確認する。
 
    ```sh
    cd <人間のチェックアウト>
    git worktree list
+   git -C <worktree のパス> status --short --ignored
+   ```
+
+   人間は、必要なファイルを worktree の外にコピーしてから、worktree を削除する。`git worktree remove` は、変更したファイルか追跡していないファイルがあれば失敗する。git が無視しているファイルは、エラーを出さずに削除する。`git status` の `!!` の行が、git が無視しているファイルである。
+
+   ```sh
    git worktree remove <worktree のパス>
    ```
 
@@ -2297,14 +2306,18 @@ Claude のセッションを、人間のチェックアウトとは別のクロ�
 
       `git log` は、GitHub にないコミットを出す。`git stash list` は、stash を出す。`git status` は、未コミットの変更と、git の管理外のファイルを出す。`??` は追跡していないファイル、`!!` は git が無視しているファイルである。
 
-   2. 残すブランチを push し、残す変更をパッチにする。stash は、`stash@{0}` の番号を変えて、1 つずつパッチにする。
+   2. 残すブランチを push し、残す変更をパッチにする。stash は、`stash@{0}` と `stash-0.patch` の番号を変えて、1 つずつパッチにする。
 
       ```sh
       git push origin <ブランチ>
       mkdir ~/<リポジトリ名>-migration
+      test ! -e ~/<リポジトリ名>-migration/uncommitted.patch &&
       git diff --binary HEAD > ~/<リポジトリ名>-migration/uncommitted.patch
+      test ! -e ~/<リポジトリ名>-migration/stash-0.patch &&
       git stash show -p --binary --include-untracked 'stash@{0}' > ~/<リポジトリ名>-migration/stash-0.patch
       ```
+
+      `test ! -e` は、作ったパッチを、後の再実行で上書きしないために付ける。`uncommitted.patch` は、`git status` の `??` と `!!` のファイルを含まない。必要なものは、4 でコピーする。
 
    3. 今のチェックアウトの名前を変え、同じパスに GitHub から clone する。そのリポジトリを開いている IDE とターミナルは、先に閉じる。`<OWNER>/<REPO>` は、ブラウザで開いた GitHub のリポジトリのものを書く。dotfiles では、3 と 4 の代わりに、[dotfiles のチェックアウトを作り直す](#claude-clones-migrate-dotfiles)手順を行う。
 
@@ -2317,12 +2330,23 @@ Claude のセッションを、人間のチェックアウトとは別のクロ�
 
       何も表示されずに終わり、clone が始まらなければ、`.old` を付けたパスに既に何かがある。中身を確認し、ほかの場所に移してからやり直す。clone が失敗したら、原因を直し、`git clone` の行だけをやり直す。
 
-   4. 1 の一覧から、必要なファイルだけをコピーし、パッチを適用する。`.git` の中のファイルは、コピーしない。[自動で動くファイル](#auto-run-files)は、パッチの中のものも、中身を読んでからコピーするか適用する。パッチは、1 つずつ、変更したときのブランチに切り替えてから適用する。
+   4. 1 の一覧から、必要なファイルだけをコピーし、パッチを適用する。`.git` の中のファイルは、コピーしない。[自動で動くファイル](#auto-run-files)は、パッチの中のものも、中身を読んでからコピーするか適用する。
 
       ```sh
       /bin/cp -p <人間のチェックアウト>.old/<ファイル> <人間のチェックアウト>/<ファイル>
-      git -C <人間のチェックアウト> apply ~/<リポジトリ名>-migration/uncommitted.patch
       ```
+
+      パッチは、1 つずつ、変更したときのブランチに切り替えて適用し、コミットしてから次のパッチに進む。main で変更したものは、`git switch -c <新しいブランチ>` で作ったブランチに適用する。コミットしないと、変更が次のブランチに混ざるか、切り替えが失敗する。
+
+      ```sh
+      git -C <人間のチェックアウト> switch <ブランチ>
+      git -C <人間のチェックアウト> apply ~/<リポジトリ名>-migration/uncommitted.patch
+      git -C <人間のチェックアウト> status --short
+      git -C <人間のチェックアウト> add <ファイル>
+      git -C <人間のチェックアウト> commit
+      ```
+
+      大きさが 0 のパッチは適用しない。`git apply` は、空のパッチでは `error: No valid patches in input` を出して失敗する。`uncommitted.patch` を適用しても、どの変更をステージしていたかは戻らない。stash のパッチの適用は、まだ試していない。
 
    5. 古いチェックアウトは、すぐには削除しない。6 で削除する。
 
@@ -2353,12 +2377,23 @@ Claude のセッションを、人間のチェックアウトとは別のクロ�
    git clone git@github.com:kado-ta/dotfiles.git ~/dotfiles.new
    ```
 
-3. 人間は、移すものの一覧から、必要なファイルを `~/dotfiles.new` にコピーし、パッチを適用する。`aws/config` と `aws/credentials` は git の管理外で、`~/.aws/` のリンクの先なので、必ずコピーする。`.claude/settings.local.json` があれば、中身を読んでからコピーする。
+3. 人間は、移すものの一覧から、必要なファイルだけを `~/dotfiles.new` にコピーする。`.git` の中のファイルは、コピーしない。[自動で動くファイル](#auto-run-files)は、パッチの中のものも、中身を読んでからコピーするか適用する。`aws/config` と `aws/credentials` は git の管理外で、`~/.aws/` のリンクの先なので、必ずコピーする。`.claude/settings.local.json` があれば、中身を読んでからコピーする。
 
    ```sh
    /bin/cp -p ~/dotfiles/aws/config ~/dotfiles/aws/credentials ~/dotfiles.new/aws/
    /bin/ls -l ~/dotfiles.new/aws
    git -C ~/dotfiles.new status --short --ignored
+   ```
+
+   パッチの規則は、[リポジトリを移行する](#claude-clones-migrate)の 2 の 4 と同じである。1 つずつ、変更したときのブランチに切り替えて適用し、コミットする。main で変更したものは、新しいブランチに適用する。最後に main へ切り替える。5 の確認は、main ブランチでだけ動く。
+
+   ```sh
+   git -C ~/dotfiles.new switch <ブランチ>
+   git -C ~/dotfiles.new apply ~/dotfiles-migration/uncommitted.patch
+   git -C ~/dotfiles.new status --short
+   git -C ~/dotfiles.new add <ファイル>
+   git -C ~/dotfiles.new commit
+   git -C ~/dotfiles.new switch main
    ```
 
 4. 人間は、`~/dotfiles` の中を開いている IDE とターミナルを閉じてから、名前を入れ替える。
@@ -2372,7 +2407,7 @@ Claude のセッションを、人間のチェックアウトとは別のクロ�
 
    何も表示されずに終わり、`~/dotfiles.new` が残っていれば、`~/dotfiles.old` に既に何かがある。中身を確認し、ほかの場所に移してからやり直す。`~/dotfiles` がない状態で失敗したら、`mv ~/dotfiles.old ~/dotfiles` で元に戻し、原因を直してからやり直す。
 
-5. 人間は、新しいターミナルを開き、リンクを確認する。`~/dotfiles` は main ブランチにしておく。`DIFF link` か `UNKNOWN link` で始まる行がなければ、[リポジトリを移行する](#claude-clones-migrate)の 3 に進む。mise が `~/dotfiles/mise.toml` を信頼していないというエラーを出したら、ファイルの全体を読んでから `mise trust ~/dotfiles/mise.toml` を実行する。
+5. 人間は、新しいターミナルを開き、リンクを確認する。`OK link` で始まる行があり、`DIFF link` か `UNKNOWN link` で始まる行がなければ、[リポジトリを移行する](#claude-clones-migrate)の 3 に進む。`UNKNOWN checkout` の行だけが出たら、リンクは確認されていない。`~/dotfiles` を main ブランチに切り替えてやり直す。mise が `~/dotfiles/mise.toml` を信頼していないというエラーを出したら、ファイルの全体を読んでから `mise trust ~/dotfiles/mise.toml` を実行する。
 
    ```sh
    cd ~/dotfiles && mise run local:check
@@ -2386,7 +2421,7 @@ sandbox は、Claude Code 自身が保護するファイルと、ユーザー設
 
 1. Claude は、ブランチを切り替える前に、切り替え先との差分を調べる。差分が上のファイルを含めば、git を実行せずに 3 へ進む。
 2. git が途中で失敗したら、Claude は、続けず、コミットもしない。
-3. Claude は、未コミットの変更と push していないコミットを一覧にして人間に伝え、4 のコマンドを渡す。
+3. Claude は、未コミットの変更・push していないコミット・stash・git の管理外のファイルを一覧にして人間に伝え、4 のコマンドを渡す。git の管理外のファイルには、git が無視しているファイルも含める。
 4. 人間は、専用クローンの Claude Code と Codex のセッションを閉じ、通常のターミナルで次を実行する。作成スクリプトは、セッションが閉じているかを確認しない。
 
    ```sh
@@ -2400,7 +2435,7 @@ sandbox は、Claude Code 自身が保護するファイルと、ユーザー設
    mise run claude:clone --recreate ~/ClaudeWork/<名前> <ブランチ>
    ```
 
-5. 作成スクリプトは、clone の前に `Recreating <専用クローン> from the GitHub repository <OWNER/REPO>` の行を出す。人間は、`<OWNER/REPO>` が意図したリポジトリであることを確認する。違えば、Ctrl-C で中断する。作成スクリプトは、この名前を専用クローンの設定から決める。専用クローンの設定は Claude が書ける場所にあるので、人間がこの表示を確認する。
+5. 作成スクリプトは、clone の前に `Recreating <専用クローン> from the GitHub repository <OWNER/REPO>` の行を出す。人間は、`<OWNER/REPO>` が意図したリポジトリであることを確認する。違えば、Ctrl-C で中断する。作成スクリプトは、この名前を専用クローンの中の設定から決める。専用クローンは Claude の作業場所で、作成スクリプトは中の値を信頼しないので、人間がこの表示を確認する。
 6. 作成スクリプトは、一時的な名前で新しい専用クローンを作り、今の専用クローンの `.claude/settings.local.json` をコピーする。続けて、新しい専用クローンと今の専用クローンを 1 回の操作で入れ替え、古い専用クローンに `<名前>.old-<日付>-<時刻>` の名前を付ける。専用クローンのパスは変わらないので、push の許可リストは変えなくてよい。
 7. 成功すると、作成スクリプトは、`Recreated:`・`Repository:`・`The old clone is at:` で始まる行を出す。人間は、`Repository:` の行の `<OWNER/REPO>` をもう一度確認する。違えば、その専用クローンでセッションを始めず、原因を調べる。
 8. 人間は、専用クローンでセッションを始め、Claude に、3 の一覧の変更を古い専用クローンから読んで適用させる。フォルダーの信頼の確認と `mise trust` は、もう一度求められない見込みだが、確認していない。求められたら、[専用クローンを作る](#claude-clones-create)の 4 と同じようにする。
@@ -2411,11 +2446,11 @@ sandbox は、Claude Code 自身が保護するファイルと、ユーザー設
 | エラーに含まれる文 | 状態 | 人間がすること |
 | --- | --- | --- |
 | `the clone was not recreated; … is unchanged` | 今の専用クローンは、元のパスに、変わらずに残っている。`was left:` の後のパスは、使われなかった新しいクローンである | 原因を直してやり直す。使われなかったクローンは、[ディレクトリを削除する](#claude-clones-delete)手順で削除する |
-| `the OLD clone, with your uncommitted and unpushed work, is still at …` | 新しい専用クローンは、元のパスにある。古い専用クローンは、表示された `.tmp-` で始まる名前のパスにある | 表示されたパスを削除しない。8 に進み、古い専用クローンの場所として、表示されたパスを Claude に伝える |
+| `the OLD clone, with your uncommitted and unpushed work, is still at …` | 新しい専用クローンは、元のパスにある。古い専用クローンは、表示された `.tmp-` で始まる名前のパスにある | 表示されたパスを削除しない。7 の `Repository:` の行は出ないので、5 の行で確認したリポジトリの名前が正しければ、8 に進む。古い専用クローンの場所として、表示されたパスを Claude に伝える |
 | `the clone was recreated, but the command did not finish` | 入れ替えは終わっている。新旧の専用クローンの場所は、表示のとおりである | 7 の `Repository:` の行は出ないので、5 の行で確認したリポジトリの名前が正しければ、8 に進む |
-| `cannot tell where the old clone is` | 作成スクリプトが、古い専用クローンの場所を確認できない | 表示された 3 つのパスを `/bin/ls -la` で調べ、古い専用クローンを見つけるまで、どれも削除しない |
+| `cannot tell where the old clone is` | 作成スクリプトが、古い専用クローンの場所を確認できない | どれも削除しない。`/bin/ls -laTU ~/ClaudeWork` で、表示された 3 つのパスの作成日時を見る。`--recreate` を実行した時刻より前に作られたものが、古い専用クローンの候補である。Claude に候補の中身を 3 の一覧と比べさせ、古い専用クローンと確認できてから 8 に進む。候補がないか、確認できなければ、どれも残す |
 | `must be a directory directly under …, not a link` | 何も変わっていない | `~/ClaudeWork/<名前>` の形で、専用クローンのパスを指定する |
-| `claude.checkout` か `origin` を含むほかの文 | 何も変わっていない。専用クローンの設定が、人間のチェックアウトと合わない | 専用クローンの名前を `mv` で変えてから、[専用クローンを作る](#claude-clones-create)手順で、同じ名前の専用クローンを作る。名前を変えたほうを古い専用クローンとして、8 と 9 を行う |
+| `claude.checkout` か `origin` を含むほかの文 | 何も変わっていない。専用クローンの設定が、人間のチェックアウトと合わない | `test ! -e ~/ClaudeWork/<名前>.broken && mv ~/ClaudeWork/<名前> ~/ClaudeWork/<名前>.broken` で専用クローンの名前を変えてから、[専用クローンを作る](#claude-clones-create)手順で、同じ名前の専用クローンを作る。名前を変えたほうを古い専用クローンとして、8 と 9 を行う |
 | `not a branch on GitHub`、`Remote branch … not found` | 今の専用クローンは変わっていない | GitHub にあるブランチの名前を指定して、やり直す |
 
 <a name="claude-clones-undo"></a>
@@ -2425,10 +2460,18 @@ sandbox は、Claude Code 自身が保護するファイルと、ユーザー設
 人間が、1 つのリポジトリを、移行する前の使い方に戻す手順。移行の途中まで作った状態からも、同じ手順で戻せる。まだ行っていない項目は飛ばす。
 
 1. 人間は、専用クローンごとに、必要な変更を Claude に push させ、push していない作業が残っていないことを確認させる。
-2. 人間は、そのリポジトリの人間のチェックアウトと、すべての専用クローンのセッションを閉じる。
-3. 移行の 2 の途中で、人間のチェックアウトのパスに何もなければ、人間は、古いチェックアウトの名前を元に戻す。作り直しが終わっていれば、戻さなくてよい。
+2. 人間は、そのリポジトリの人間のチェックアウトと、すべての専用クローンのセッションを閉じる。dotfiles では、ほかのリポジトリのセッションもすべて閉じる。
+3. 移行の 2 の途中でやめたときは、人間は、次の表のとおりにする。どの状態でも、必要なファイルと変更がすべて人間のチェックアウトにあることを確認するまで、`.old` を付けたパスと `~/<リポジトリ名>-migration` を残す。
+
+   | 状態 | 人間がすること |
+   | --- | --- |
+   | `.old` を付けたパスがない | 人間のチェックアウトは変わっていない。4 に進む |
+   | `.old` を付けたパスがあり、人間のチェックアウトのパスに何もない | 下の 2 つ目のコマンドで、古いチェックアウトを元のパスに戻す |
+   | clone は終わったが、ファイルのコピーかパッチの適用が終わっていない | 移行の 2 の 4 を終える。終えないなら、下の 2 つのコマンドを順に実行し、古いチェックアウトを元のパスに戻す |
+   | 作り直しが終わっている | 戻さなくてよい |
 
    ```sh
+   test -e <人間のチェックアウト>.old && test ! -e <人間のチェックアウト>.unused && mv <人間のチェックアウト> <人間のチェックアウト>.unused
    test ! -e <人間のチェックアウト> && mv <人間のチェックアウト>.old <人間のチェックアウト>
    ```
 
@@ -2439,7 +2482,7 @@ sandbox は、Claude Code 自身が保護するファイルと、ユーザー設
    ```
 
 5. 人間は、[リポジトリを移行する](#claude-clones-migrate)の 4 の設定ファイルを元に戻す。push の許可リストでは、人間のチェックアウトの `.git` の項目を追加し、専用クローンの `.git` の項目を削除する。
-6. 人間は、そのリポジトリの専用クローンを、[ディレクトリを削除する](#claude-clones-delete)手順で 1 つずつ削除する。
+6. 人間は、そのリポジトリの専用クローンを、[ディレクトリを削除する](#claude-clones-delete)手順で 1 つずつ削除する。`.old` か `.unused` を付けたパス・`~/<リポジトリ名>-migration`・`~/dotfiles.new` が残っていれば、同じ手順で削除する。
 
 dotfiles の仕組みの全体を戻すときは、人間と Claude は、design の[戻す順序](../docs/work/20261230_KAD-10_claude-clones/design.md#design-rollback)に従う。PR B をマージした後は、ユーザー設定にも `~/dotfiles/.git` の安全網があるので、4 だけでは `~/dotfiles` の安全網はなくならない。
 
@@ -2469,7 +2512,7 @@ dotfiles の仕組みの全体を戻すときは、人間と Claude は、design
 | エージェントの指示・設定・フック・MCP の定義 | Claude Code、Codex | `**/.claude/`、`**/.codex/`、`**/.agents/`、`**/.mcp.json`、`**/CLAUDE.md`、`**/CLAUDE.local.md`、`**/AGENTS.md`、`**/AGENTS.override.md` | `claude/`、`codex/` |
 | 環境変数のファイルと mise の設定 | シェル、mise | `**/.env*`、`**/mise.toml`、`**/.mise.toml`、`**/mise.*.toml`、`**/.mise.*.toml`、`**/mise/config.toml`、`**/mise/config.*.toml`、`**/mise/conf.d/`、`**/.mise/`、`**/.config/mise/`、`**/mise.lock`、`**/.tool-versions` | `mise/`、`mise.toml` |
 | `~` からリンクされるか、`~` の設定が直接読む dotfiles のファイル | シェル、エディタ、各ツール | — | `bin/`、`zsh/`、`config/`、`mise/`、`claude/`、`codex/`、`vscode/`、`ghostty/`、`biome/`、`obsidian/`、`aws/` |
-| IDE の設定 | VS Code、JetBrains の IDE | `**/.vscode/`、`**/*.code-workspace`、`**/.devcontainer/`、`**/.idea/`、`**/.run/`、`**/*.iml`、`**/.editorconfig` | `vscode/` |
+| IDE の設定 | VS Code、JetBrains の IDE | `**/.vscode/`、`**/*.code-workspace`、`**/.devcontainer/`、`**/.devcontainer.json`、`**/.idea/`、`**/.run/`、`**/*.iml`、`**/.editorconfig` | `vscode/` |
 | Lint・Format・言語サーバーの設定とプラグイン | IDE、各ツール | `**/.eslintrc*`、`**/eslint.config.*`、`**/.prettierrc*`、`**/prettier.config.*`、`**/biome.json*`、`**/.stylelintrc*`、`**/stylelint.config.*`、`**/.textlintrc*`、`**/.rubocop*`、`**/.tflint.hcl`、`**/ruff.toml`、`**/.ruff.toml`、`**/pyproject.toml`、`**/tsconfig*.json`、`**/jsconfig*.json` | `.textlintrc.json`、`biome/` |
 | git の hooks を管理するツールの設定 | git | `**/.husky/`、`**/lefthook*`、`**/.lefthook*`、`**/.pre-commit-config.yaml`、`**/.overcommit.yml`、`**/.lintstagedrc*`、`**/lint-staged.config.*`、`**/package.json` | — |
 | 依存の定義と lock ファイル | パッケージマネージャー | `**/package.json`、`**/package-lock.json`、`**/npm-shrinkwrap.json`、`**/pnpm-lock.yaml`、`**/pnpm-workspace.yaml`、`**/.pnpmfile.*`、`**/yarn.lock`、`**/.yarnrc*`、`**/.yarn/`、`**/.npmrc`、`**/Gemfile*`、`**/*.gemspec`、`**/.bundle/`、`**/pyproject.toml`、`**/uv.lock`、`**/requirements*.txt`、`**/Brewfile*`、`**/.Brewfile` | `bin/.Brewfile`、`textlint/package.json`、`textlint/package-lock.json` |

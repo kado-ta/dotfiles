@@ -41,7 +41,7 @@ description: Use after adding, removing or updating a Claude Code plugin or skil
    - crit: sandbox の外で `mise run crit:profile-test` を実行してもらう。
    - understand-anything: hooks が変わったら、続けて使うか判断してもらう。
 10. `git diff claude/settings.json` に差分があれば、CLI がキーの並びを変えただけかを `jq -S` で確認する（中身が変わっていたら伝える）。
-11. 文書が合ったら、スナップショットの再生成をユーザーに頼む。通常のターミナルで実行するよう、次のコマンドの `<root>` を、このセッションの作業ツリーのルート（`git rev-parse --show-toplevel`。worktree ならそのパス）の絶対パスに置き換え、そのまま入力できる形で示す。スナップショットは、スクリプトがあるツリーに書かれる。sandbox の中の Bash は `claude/` に書けない（dotfiles の `.claude/settings.json` の `denyWrite`）ので、Claude は実行しない。Claude Code のプロンプトの `!` も、セッションによっては sandbox の中で動き、失敗する。
+11. 文書が合ったら、スナップショットの再生成をユーザーに頼む。通常のターミナルで実行するよう、次のコマンドの `<root>` を、このセッションの作業ツリーのルート（`git rev-parse --show-toplevel`。worktree ならそのパス）の絶対パスに置き換え、そのまま入力できる形で示す。スナップショットは、スクリプトがあるツリーに書かれる。Claude は、どのツリーでも実行しない。`~/dotfiles` の `claude/` には、sandbox の中の Bash から書けない（ユーザー設定の `denyWrite`）。Claude Code のプロンプトの `!` も、セッションによっては sandbox の中で動き、失敗する。
 
     ```
     /usr/bin/python3 -B <root>/claude/scripts/skills-check.py snapshot
@@ -54,6 +54,6 @@ description: Use after adding, removing or updating a Claude Code plugin or skil
 
 ## 注意
 
-- sandbox の中では、`claude/` と `.claude/skills/` に Bash から書けない。文書は Edit と Write のツールで直し、スナップショットはユーザーに通常のターミナルで作ってもらう（手順 11）。
+- sandbox の中では、`~/dotfiles` の `claude/` と、どのツリーの `.claude/skills/` にも、Bash から書けない。文書は、どのツリーでも Edit と Write のツールで直し、スナップショットはユーザーに通常のターミナルで作ってもらう（手順 11）。
 - スナップショット（`claude/skills-snapshot.json`）は、文書を合わせた後にだけ再生成する。先に再生成すると、文書に残った古い記述が次の `check` で見つからなくなる。
 - スナップショットは、スキルの説明文と hooks、エージェントの `tools`・`disallowedTools`・frontmatter 全体、追跡対象のファイルの全体を、ハッシュだけで記録する。追跡対象でないスキルの本文の変化は、報告されない。何が変わったかは、新しいファイルを読んで確認する。

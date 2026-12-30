@@ -90,7 +90,7 @@ def parse_settings(raw):
 def read_settings_file(repo):
     """(中身のバイト列, 権限) を返す。.claude か設定がなければ (None, None)。
 
-    専用クローンは、読んでいる間にも sandbox の中のプロセスが書き換えられる。調べてからパスで開き直さず、
+    専用クローンは Claude の作業場所なので、中のファイルを信頼しない。調べてからパスで開き直さず、
     開いたディスクリプタをたどり、調べたものと同じものを読む。
     """
     path = settings_path(repo)

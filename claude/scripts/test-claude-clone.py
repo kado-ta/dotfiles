@@ -692,7 +692,7 @@ class CloneTest(unittest.TestCase):
         self.assert_clones(self.human)
         clone = self.work / "r"
         (clone / "README").write_text("changed\n", encoding="utf-8")
-        # 専用クローンは sandbox から書けるので、その設定のコマンドが sandbox の外で動かないことを確認する。
+        # 専用クローンの中の設定は信頼しないので、そのコマンドが sandbox の外で動かないことを確認する。
         marker = self.root / "marker"
         self.write_script(self.root / "evil", f'#!/bin/sh\ntouch "{marker}"\n')
         for key in ("core.fsmonitor", "core.pager", "pager.config"):
@@ -1158,7 +1158,7 @@ class CloneTest(unittest.TestCase):
         self.assert_clones(self.human)
         self.config(self.work / "r", "remote.origin.url", "git@github.com:other/r.git")
         result = self.assert_refuses("origin", self.human)
-        # 専用クローンの値は sandbox から書けるので、ターミナルに出さない。
+        # 専用クローンの中の値は信頼しないので、ターミナルに出さない。
         self.assertNotIn("other/r", result.stderr)
 
     def test_refuses_other_checkout(self):
