@@ -65,6 +65,8 @@ READ_CHUNK = 64 * 1024
 MAX_MANIFEST = 4096
 # 段の直接の子が終わった後に、プロセスのグループの外に出た子孫がパイプを持っていても、待つのはここまで。
 DRAIN_SECONDS = 5
+# 後片付けでたどる深さ。階層ごとにファイルディスクリプタを 1 つ開いたままにするので、上限を置く。
+MAX_UNLOCK_DEPTH = 512
 TOP_ORDER = {"manifest": 0, "work": 1, "mirror": 2}
 MANIFEST = re.compile(r"terraform=(?P<version>" + VERSION.pattern + r")\n"
                       r"cc-tf-runner=(?P<runner>[0-9a-f]{64})\n"
@@ -572,26 +574,65 @@ def run_stages(run: Path, expected_version: str, out: BinaryIO, err: BinaryIO) -
 
 
 def unlock_tree(top: str) -> None:
-    """削除できない項目のフラグと権限を戻す。親から先にたどり、symlink の先はたどらない。"""
-    stack = [top]
-    while stack:
-        path = stack.pop()
+    """削除できない項目のフラグと、ディレクトリの権限を戻す。親から先にたどり、symlink の先はたどらない。
+
+    段が残したプロセスは、一覧を取った後にも、途中のディレクトリを別のものに替えられる。パスで操作すると
+    替わった先を変えるので、開いたディレクトリに移り、1 要素の名前だけを操作する。
+    次の 2 つを前提とする。検査の profile の中のプロセスは、実行ディレクトリの境界をまたいで、
+    項目を移せない。境界をまたぐハードリンクも作れない。
+    終わるときのカレントディレクトリは / になる。OSError は、os.close と / への移動の失敗を除いて、外に出さない。
+    """
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    parent, name = os.path.split(top)
+    # 開いているディレクトリと、その中の未処理の名前。先頭は実行ディレクトリの親。
+    stack: list[tuple[int, list[str]]] = []
+    try:
         try:
-            os.chflags(path, 0, follow_symlinks=False)
-            st = os.lstat(path)
+            stack.append((os.open(parent, flags), [name]))
         except OSError:
-            continue
-        if stat.S_ISLNK(st.st_mode):
-            continue
-        try:
-            os.chmod(path, 0o700 if stat.S_ISDIR(st.st_mode) else 0o600, follow_symlinks=False)
-        except OSError:
-            pass
-        if stat.S_ISDIR(st.st_mode):
+            return
+        while stack:
+            fd, names = stack[-1]
+            if not names:
+                stack.pop()
+                os.close(fd)
+                continue
+            name = names.pop()
             try:
-                stack.extend(entry.path for entry in os.scandir(path))
+                os.fchdir(fd)
+            except OSError:
+                # 移れないまま続けると、カレントディレクトリの同じ名前の項目を変える。
+                names.clear()
+                continue
+            try:
+                os.chflags(name, 0, follow_symlinks=False)
+                st = os.lstat(name)
+            except OSError:
+                continue
+            if not stat.S_ISDIR(st.st_mode):
+                continue
+            try:
+                os.chmod(name, 0o700, follow_symlinks=False)
             except OSError:
                 pass
+            # stack には親も入っているので、長さが name の深さ（実行ディレクトリが 1）になる。
+            if len(stack) > MAX_UNLOCK_DEPTH:
+                continue
+            try:
+                child = os.open(name, flags, dir_fd=fd)
+            except OSError:
+                continue
+            # 一覧を取る前に積む。一覧の途中でどの例外が出ても、finally が child を閉じる。
+            children: list[str] = []
+            stack.append((child, children))
+            try:
+                children.extend(os.listdir(child))
+            except OSError:
+                pass
+    finally:
+        for fd, _ in stack:
+            os.close(fd)
+        os.chdir("/")
 
 
 def remove_run(run: Path) -> None:
