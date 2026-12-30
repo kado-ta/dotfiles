@@ -261,14 +261,14 @@ created: 2026-12-30
 - 受け取るもの（Consumes）: Task 2 の終了コード 4 と `--ignore-usage-limit`、Task 3 の `usage limit:` の行
 - 渡すもの（Produces）: `<a name="usage-limit"></a>` と `## 上限のとき` のセクション。Task 5 は、「`codex-handoff` スキルの「上限のとき」のセクション」と書いて参照する。
 
-- [ ] **Step 1: 「上限のとき」のセクションを追加する**
+- [x] **Step 1: 「上限のとき」のセクションを追加する**
 
   「手動で渡すとき」の前に置く。中身は、design.md の [Claude の手順](design.md#flow)の表と項目のすべてと、[代わりのレビュー](design.md#substitute)のうち plan の challenge と文書だけの challenge の項目にする。「（Claude の判断）」「（人間の判断）」の印と、P3 などの番号は書かない。`usage limit:` の行の形と 3 つの判定の意味も書く。次の 2 つも書く。
 
   - SKILL.md のセクション 2 で書いたプロンプトの全文を、サブエージェントの challenge の依頼文にコピーする。
   - プロンプトのファイル（`.gstack/tmp/codex-challenge.md`）が git に無視されていなければ、`/review` を始める前に削除する。
 
-- [ ] **Step 2: ほかのセクションから参照する**
+- [x] **Step 2: ほかのセクションから参照する**
 
   番号は、SKILL.md のセクションの番号である。
 
@@ -278,7 +278,7 @@ created: 2026-12-30
   - 「`/review` と並行するとき」: 終了コード 4 の項目を追加する。どの判定でも、セクション 4・5 は行わない。`weekly` なら、代わりのレビューとして `/review` を始める。`5h` と `unknown` なら、人間の答えが決まるまで `/review` を始めない。Codex が失敗したときの項目は、`/review` の読み手がすべて終わってから `result` を実行し、`usage limit:` の行があれば「上限のとき」に従うように変える。
   - 「失敗したとき」: 先頭に、`usage limit:` の行があれば「上限のとき」に従うと書く。
 
-- [ ] **Step 3: 検査してコミットする**
+- [x] **Step 3: 検査してコミットする**
 
   実行（Run）: `python3 -B .github/scripts/check-repo.py`
 
