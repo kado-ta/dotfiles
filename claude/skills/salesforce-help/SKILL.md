@@ -72,8 +72,8 @@ Answer the question only from the article body text, quoting exactly the text (s
 | `BODY` に本文の段落の引用が 1 つ以上ある | 成功 | [問いに答える](#answer-question)へ。`Loading` / `CSS Error` が併記されていても成功 |
 | `NOT_FOUND` に `We couldn't find the page you're looking for.`、`We looked high and low but couldn't find that page.`、`お探しのページは見つかりませんでした。` のどれかの引用がある | 記事が存在しない | [記事が存在しないとき](#not-found)へ |
 | `SHELL` が `yes` | 本文が JS でしか出ない | 整えた URL で取得していたら、取り直さずに[本文を読めないとき](#no-body)へ。整えずに取得していたら（手順を飛ばした、渡された URL をそのまま読んだなど）、整えて 1 回だけ取り直し、その応答で表の 1 行目から判定し直す |
-| `TOC_ONLY` が `yes` で、最後の応答の末尾に `[WebFetch note: … offset: N.]` がある | 未確定 | 同じ prompt（追加した問いも含める）と `offset` の N で読み進め、読んだ応答をまとめて表の 1 行目から判定し直す（引用はどの回のものも根拠にする）。注記が出なくなるまで繰り返す |
-| `TOC_ONLY` が `yes` で、続きがない（最後の応答に WebFetch の注記がない。web-fetch エージェントでは、最後にコピーした `Fetched` の行に `truncated` がない） | 本文を読めなかった（原因は推測。本文があるなら、HTML の先頭 1,048,576 文字（WebFetch がページの文に変換する範囲）より後ろにあり、`offset` でも届かない。本文の段落がもともとないページとは、ラベルでは区別できない） | [本文を読めないとき](#no-body)へ |
+| `TOC_ONLY` が `yes` で、続きがある（直接の WebFetch では、最後の応答の末尾に `[WebFetch note: … offset: N.]` がある。web-fetch エージェントでは、届いた報告すべての中で最後の `Fetched` の行に `truncated` がある） | 未確定 | 続きを読み、読んだ応答をまとめて表の 1 行目から判定し直す（引用はどの回のものも根拠にする）。続きがなくなるまで繰り返す。直接の WebFetch では、同じ prompt（追加した問いも含める）と `offset` の N で読み進める。web-fetch エージェントでは、同じエージェントに SendMessage で、依頼文のとおりに `truncated` が出なくなるまで読み進め、読んだ範囲の全部で答え直すよう頼む（送れなければ、依頼文の全文で頼み直す）。頼んでも前より後ろの範囲を読まなければ、繰り返さずに[本文を読めないとき](#no-body)へ進み、読めた範囲を回答に書く |
+| `TOC_ONLY` が `yes` で、続きがない（直接の WebFetch では、最後の応答の末尾に `[WebFetch note: … offset: N.]` がない。web-fetch エージェントでは、届いた報告すべての中で最後の `Fetched` の行に `truncated` がない） | 本文を読めなかった（原因は推測。本文があるなら、HTML の先頭 1,048,576 文字（WebFetch がページの文に変換する範囲）より後ろにあり、`offset` でも届かない。本文の段落がもともとないページとは、ラベルでは区別できない） | [本文を読めないとき](#no-body)へ |
 | どれにも該当しない | 本文を読めなかった | [本文を読めないとき](#no-body)へ |
 
 <a name="answer-question"></a>
