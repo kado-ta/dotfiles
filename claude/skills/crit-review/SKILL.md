@@ -182,6 +182,7 @@ push のレビューの範囲の base と HEAD の差分に、GitHub Actions の
   - `adding the listing changes how crit pairs renames`: 一覧のファイルが、範囲で削除したファイルの名前の変更の相手に組まれるなどして、画面のファイルが一覧と合わなくなる。人間がターミナルで push する。
   - `cc-safe-push and cc-safe-pr must be installed`: 2 つのラッパーが `/usr/local/libexec/claude-push/` にインストールされていない。
 - `cc-safe-push`・`cc-safe-pr` の拒否で `open the push review` と出た: 承認がないか、承認の後に HEAD が変わったか、PR の文面が承認と違う。6 を開き直す。`the reviewed range does not start at a commit on GitHub` なら、`since` か origin の ref が GitHub と合っていない。`git fetch` してから開き直す。
-- `cc-safe-push` の拒否で `(the default branch on GitHub)` と出た: 送り先のブランチが GitHub の既定のブランチなので、レビューを開き直しても push できない。理由を伝え、別のブランチで作業し直すかを人間に聞く。`git push` のコマンドは案内しない。別の方法で push しない。
+- `cc-safe-push` の拒否で `protected destination branch` と出た（`(the default branch on GitHub)` が付かないときも）: 送り先が GitHub の既定のブランチか、保護するブランチなので、レビューを開き直しても push できない。理由を伝え、別のブランチで作業し直すかを人間に聞く。`git push` のコマンドは案内しない。別の方法で push しない。
 - `cc-safe-push` の拒否で `cannot determine the default branch on GitHub` と出た: 人間に、GitHub のリポジトリの default branch の設定を確認してもらう。設定が直れば、HEAD が変わらず、その後に同じブランチの push のレビューを開いていなければ、レビューを開き直さずに `cc-safe-push` をもう一度実行できる（push のレビューは、始めるときに前の承認を削除する）。`git push` のコマンドは案内しない。別の方法で push しない。
 - `cc-safe-push` の失敗（1）で `could not read the remote branches` と出た: GitHub から既定のブランチかブランチの一覧を読めなかったので、送り先が既定のブランチでないことを確認できていない。人間に、ネットワークと SSH の認証（鍵のエージェントの承認など）の状態を確認してもらう。直れば、HEAD が変わらず、その後に同じブランチの push のレビューを開いていなければ、レビューを開き直さずに `cc-safe-push` をもう一度実行できる。`git push` のコマンドは案内しない。別の方法で push しない。
+- `cc-safe-push` の拒否（2）と失敗（1）で、理由が、この上の `cc-safe-push` の項目のどれにも該当しない: リポジトリの CLAUDE.md に、その理由での手順（1 回だけの再実行など）があり、まだ行っていなければ、先に従う。再実行も拒否されたか失敗したら、前の理由ではなく、再実行で出た理由で、`cc-safe-push` の項目を上から選び直す。手順がないか、行った後の理由もどの項目にも該当しなければ、理由と、実行すべき `git push` のコマンドを人間に伝える。別の方法で push しない。

@@ -5,7 +5,7 @@ description: Use when the user asks to commit only the currently staged git chan
 
 # Commit Staged Changes and Open a PR
 
-ステージ済みの変更だけをコミットし、`cc-safe-push` で push して PR を作る。push の前に、確認スキルの提案と、割り当てた AI のレビュー（Codex を含む）と、Crit での人間のレビューを行う。`cc-safe-push` が拒否したり失敗したりしたときと、ユーザーが自分で push すると言っているときは、ユーザーの push を待つ。PR はリモートにブランチがないと作れないため、作業は push を挟んだ 2 フェーズになる。
+ステージ済みの変更だけをコミットし、`cc-safe-push` で push して PR を作る。push の前に、確認スキルの提案と、割り当てた AI のレビュー（Codex を含む）と、Crit での人間のレビューを行う。`cc-safe-push` で push できず、人間に push を頼むときと、ユーザーが自分で push すると言っているときは、ユーザーの push を待つ。PR はリモートにブランチがないと作れないため、作業は push を挟んだ 2 フェーズになる。
 
 起動時にステージ済みの変更がなく、現在のブランチが push 済みで open な PR がない場合は、[フェーズ 2](#phase-2) から始める。どちらにも当てはまらない場合は、状況を伝えて中断する。
 
@@ -76,8 +76,8 @@ description: Use when the user asks to commit only the currently staged git chan
    | 結果 | 対応 |
    |---|---|
    | 成功（終了コード 0） | [フェーズ 2](#phase-2) に進む |
-   | 拒否（2）で、理由に `open the push review` がある | 承認がないか、承認の後に HEAD が変わった。手順 5 の Crit の項目に戻る |
-   | そのほかの拒否（2）、失敗（1） | 別の方法で push せず、理由を添えて下の依頼に進む |
+   | 拒否（2）で、理由に `open the push review` がある | 承認がないか、承認の後に HEAD が変わったか、レビューの範囲の始まりが GitHub にない。範囲の始まりが理由のときだけ、先に `/crit-review` の「失敗したとき」のセクションが求める `git fetch` を行う。その後、手順 5 の Crit の項目に戻り、push のレビューをそこで 1 回だけ開き直す |
+   | そのほかの拒否（2）、失敗（1） | 別の方法で push しない。理由を伝え、`/crit-review` の「失敗したとき」のセクションに従う。再実行したら、その結果でこの表を引き直す。そのセクションが `git push` のコマンドを伝えるよう求める理由のときだけ、下の依頼に進む（コマンドは、下の依頼で 1 回だけ伝える） |
 
    push を依頼するときは、次を伝えて中断し、push 完了の連絡を待つ。
    - ブランチ名と push コマンド（`git push -u origin <branch>`）。ブランチを切り替えた場合は、元のブランチ名と切り替えた理由

@@ -28,7 +28,7 @@ docs/
 ```
 
 - ID は、GitHub Issue なら `GH-<番号>` とし、ゼロ埋めしない（例: `GH-12`）。それ以外のトラッカーの ID は、各リポジトリのルールで決める。
-- 先頭の `YYYYMMDD` はディレクトリを作った日（最初の文書の `created` と同じ日）とし、後から変えない。作業が終わるまでは、日をまたいでも同じディレクトリに書く（ID があれば `docs/work/*_<ID>_*` で探す）。ID のない作業は `YYYYMMDD_<slug>` にする。
+- 先頭の `YYYYMMDD` はディレクトリを作った日（最初の文書の `created` と同じ日）とし、後から変えない。作業が終わるまでは、日をまたいでも同じディレクトリに書く（ID があれば `docs/work/*_<ID>_*` で探す）。
 - superpowers の brainstorming の design は `work/YYYYMMDD_<ID>_<slug>/design.md` に、writing-plans の plan は `work/YYYYMMDD_<ID>_<slug>/plan.md` に書く。
 - epic-slicing の epic は `work/YYYYMMDD_<ID>_<slug>/epic.md` に書く。スライスの作業ディレクトリの名前は、epic-slicing の SKILL.md に従う。
 
@@ -82,6 +82,5 @@ brainstorming は設計書の見出しを決めておらず、英語の名前で
 
 - 作業が完了したら `status` を `done` にし、以後は編集しない。後続の作業は新しいディレクトリを作り、前の作業へリンクする。
 - epic.md は、承認してマージする PR で `in-progress` にし、全スライスが終わるまで更新し、最後のスライスの PR か、中止のときに `done` にする。epic-slicing のスライスは別の作業ディレクトリを作り、epic へリンクする。
-- 仕様書は、振る舞いを変える作業の PR で一緒に更新する。
 - 作業文書・仕様書の更新・ADR は、その作業のブランチでコミットする。
 - 生成物（ログ、retrieve の結果など）はコミットせず、Git 管理外の `tmp/` に出し、要点だけを `research-<topic>.md` に書く。`tmp/` が Git の管理外になっていなければ、出力する前に `.gitignore` への追加を提案する。
