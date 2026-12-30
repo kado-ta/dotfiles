@@ -33,7 +33,7 @@ description = "入っているスキルを、スナップショットとスキ�
 run = "/usr/bin/python3 -B claude/scripts/skills-check.py check"
 
 [tasks."claude:skills-snapshot"]
-description = "今のスキルの状態を claude/skills-snapshot.json に書く（文書を合わせた後に、通常のターミナルで実行する。sandbox の中からは claude/ に書けない）"
+description = "今のスキルの状態を claude/skills-snapshot.json に書く（文書を合わせた後に、Claude が worktree か専用クローンの sandbox の中で実行する。人間は通常のターミナルで実行しない）"
 run = "/usr/bin/python3 -B claude/scripts/skills-check.py snapshot"
 
 [tasks."claude:skill-usage"]

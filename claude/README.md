@@ -638,7 +638,11 @@ git diff --no-index -- claude/hooks/vault/check_note.py "$new"
 /bin/mv -f "$new" claude/hooks/vault/check_note.py && chmod 644 claude/hooks/vault/check_note.py
 ```
 
-`tests/test-check-vault-note.sh` の Seatbelt の部分は、Claude Code の sandbox の中では `sandbox-exec` を入れ子にできないのでスキップされる。フックを変えたら、通常のターミナルで `CHECK_VAULT_NOTE_SEATBELT_REQUIRED=1 bash claude/hooks/tests/test-check-vault-note.sh` も実行する（スキップを失敗として扱う。CI も同じ設定で実行する）。
+`tests/test-check-vault-note.sh` の Seatbelt の部分は、Claude Code の sandbox の中では `sandbox-exec` を入れ子にできないのでスキップされる。フックを変えた PR では、CI の macOS のジョブが、スキップを失敗として扱う設定で実行する。人間が自分の Mac でも確認するときは、マージの後に main のチェックアウトで pull し、通常のターミナルで次を実行する。worktree と専用クローンのテストは、sandbox から書けるので、人間は sandbox の外で実行しない。
+
+```shell
+cd ~/dotfiles && CHECK_VAULT_NOTE_SEATBELT_REQUIRED=1 bash claude/hooks/tests/test-check-vault-note.sh
+```
 
 [目次に戻る](#toc)
 
