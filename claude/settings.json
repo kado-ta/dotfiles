@@ -362,7 +362,6 @@
     ]
   },
   "model": "opus[1m]",
-  "tui": "fullscreen",
   "disabledMcpjsonServers": [
     "playwright"
   ],
@@ -701,8 +700,12 @@
   "modelSettings": {
     "claude-opus-5-5": {
       "effortLevel": "xhigh"
+    },
+    "claude-opus-5-6": {
+      "effortLevel": "high"
     }
   },
+  "tui": "fullscreen",
   "theme": "custom:daltonized-soft",
   "inputNeededNotifEnabled": true,
   "agentPushNotifEnabled": true,
