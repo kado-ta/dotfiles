@@ -236,12 +236,14 @@ def test_security_plan_pitfalls_item_length_limit(self):
 
 人間が行う手順は次のとおりである。確認の条件は、テスト記録の[マージの後の手順](test-report.md#after-merge)にある。
 
-1. マージの前と後に、同じ Mac の main のチェックアウトで始めた新しいセッションで `/context` を実行し、Memory files の合計の値と Claude Code のバージョンを Claude に伝える。
-2. Mac ごとに、すべてのセッションを閉じて main を取り込み、ブランチと変更の有無、マージのコミット、`~/.claude/` のリンクを確認する。
+1. マージの前に、1 台の Mac の main のチェックアウトで新しいセッションを始め、`/context` を実行する。Memory files の合計の値と、Claude Code のバージョンを控える。
+2. PR をマージし、控えた値を実装のセッションの Claude に伝える。Claude は、マージのコミットと値を KAD-319 のコメントに書く。コメントに書けなければ、新しいセッションに貼る文として人間に示す。
+3. Mac ごとに、すべてのセッションを閉じて main を取り込み、ブランチと変更の有無、マージのコミット、`~/.claude/` のリンクを確認する。
+4. 手順 1 と同じ Mac の main のチェックアウトで新しいセッションを始め、`/context` を実行する。Memory files の合計の値と、Claude Code のバージョンを Claude に伝える。
 
 Claude がクローズアウトの PR で行う変更は、次の 1 つである。
 
-- [epic.md](../20261223_KAD-298_token-budget/epic.md#s7) の振り返りの「S7（2 本目の PR）」の行に、手順 1 のマージの前と後の値とバージョンを書く。値は、KAD-319 のコメントにある。
+- [epic.md](../20261223_KAD-298_token-budget/epic.md#s7) の振り返りの「S7（2 本目の PR）」の行に、手順 1 と手順 4 の値とバージョンを書く。値は、KAD-319 のコメントか、人間が貼った文にある。2 つのバージョンが違えば、差がこの PR だけの効果ではないことも書く。
 
 <a name="risks"></a>
 
