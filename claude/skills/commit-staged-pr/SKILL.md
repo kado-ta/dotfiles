@@ -76,7 +76,7 @@ description: Use when the user asks to commit only the currently staged git chan
    | 結果 | 対応 |
    |---|---|
    | 成功（終了コード 0） | [フェーズ 2](#phase-2) に進む |
-   | 拒否（2）で、理由に `open the push review` がある | 承認がないか、承認の後に HEAD が変わったか、レビューの範囲の始まりが GitHub にない。`/crit-review` の「失敗したとき」のセクションの、その理由の項目を行い、手順 5 の Crit の項目に戻る |
+   | 拒否（2）で、理由に `open the push review` がある | 承認がないか、承認の後に HEAD が変わったか、レビューの範囲の始まりが GitHub にない。範囲の始まりが理由のときだけ、先に `/crit-review` の「失敗したとき」のセクションが求める `git fetch` を行う。その後、手順 5 の Crit の項目に戻り、push のレビューをそこで 1 回だけ開き直す |
    | そのほかの拒否（2）、失敗（1） | 別の方法で push しない。理由を伝え、`/crit-review` の「失敗したとき」のセクションに従う。そのセクションが `git push` のコマンドを伝えるよう求める理由のときだけ、下の依頼に進む（コマンドは、下の依頼で 1 回だけ伝える） |
 
    push を依頼するときは、次を伝えて中断し、push 完了の連絡を待つ。
