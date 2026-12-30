@@ -172,6 +172,17 @@ def iso(dt):
     return dt.strftime("%Y-%m-%dT%H:%M:%S.") + f"{dt.microsecond // 1000:03d}Z"
 
 
+def limits_event(at, weekly=None, five=None, **over):
+    """残量の値の行。weekly と five は (使用率, リセットの時刻)。どちらもなければ枯渇の値の行。over は rate_limits に上書きする。"""
+    windows = [{"used_percent": w[0], "window_minutes": m, "resets_at": int(w[1].timestamp())}
+               for m, w in ((300, five), (10080, weekly)) if w]
+    limits = {"limit_id": "codex" if windows else "premium", "plan_type": SECRET,
+              "primary": windows[0] if windows else None, "secondary": windows[1] if len(windows) > 1 else None,
+              "rate_limit_reached_type": None if windows else "workspace_owner_credits_depleted", **over}
+    return json.dumps({"timestamp": iso(at), "type": "event_msg",
+                       "payload": {"type": "token_count", "rate_limits": limits}}) + "\n"
+
+
 def other_runs(stdout):
     """result の出力のうち、ほかの回のセクションの見出しの次の行から、回数の行の前までを返す。"""
     body = re.split(r"^other runs(?: since [^\n]*)?:\n", stdout, maxsplit=1, flags=re.M)[1]
@@ -4088,6 +4099,103 @@ class WaitStartTest(Base):
         self.marker_path("review").parent.mkdir(parents=True)
         out = self.run_script("wait-start")
         self.assertEqual((out.returncode, out.stdout), (0, f"nonce: {NONCE} (mode: review)\n{self.STARTED}\n"))
+
+
+class UsageLimitTest(Base):
+    """Codex の記録からの残量の判定（KAD-330 の design の「残量の判定」）。"""
+    NOW = datetime(2026, 12, 22, 12, 0, tzinfo=timezone.utc)
+    H = timedelta(hours=1)
+    MS = timedelta(milliseconds=1)
+
+    def write_limits(self, *events):
+        """残量の値の行を、別のブランチの記録に入れる。"""
+        self.write_session("2026-11-28T10:00:00.000Z", branch="main", extra=events)
+
+    def clear_records(self):
+        for path in self.sessions.iterdir():
+            path.unlink()
+
+    def judged(self, module, auth=None):
+        return module.judge_usage(module.usage_values(self.codex_home, self.NOW, auth), self.NOW)
+
+    def test_judge_usage(self):
+        module, now, h, ms = self.load_module(), self.NOW, self.H, self.MS
+        week = now + 50 * h
+        cases = {
+            "both": ([limits_event(now - h, (100, week), (100, now + 2 * h))], ("weekly", week, now - h)),
+            "five": ([limits_event(now - h, (40, week), (100, now + 2 * h))], ("5h", now + 2 * h, now - h)),
+            "weekly_only": ([limits_event(now - h, (100, week))], ("weekly", week, now - h)),
+            "below": ([limits_event(now - h, (99.9, week), (99.9, now + 2 * h))], None),
+            "reset_now": ([limits_event(now - h, (40, week), (100, now))], None),
+            "newer_wins": ([limits_event(now - 2 * h, (100, week)), limits_event(now - h, (6, now + 160 * h))], None),
+            "future": ([limits_event(now - h, (6, week)), limits_event(now + ms, (100, week))], None),
+            "depleted": ([limits_event(now - 5 * h)], ("unknown", now, now - 5 * h)),
+            "depleted_old": ([limits_event(now - 5 * h - ms)], None),
+            "depleted_after_use": ([limits_event(now - 2 * h, (6, week)), limits_event(now - h)],
+                                   ("unknown", now + 4 * h, now - h)),
+            "depleted_then_used": ([limits_event(now - 2 * h), limits_event(now - h, (6, week))], None),
+            "depleted_after_reset": ([limits_event(now - 4 * h, five=(100, now - 2 * h)), limits_event(now - h)],
+                                     ("unknown", now + 4 * h, now - h)),
+            "depleted_before_reset": ([limits_event(now - 4 * h, five=(100, now - 2 * h)), limits_event(now - 3 * h)],
+                                      None),
+            "auth_newer": ([limits_event(now - h, (100, week))], None, now - h + ms),
+            "auth_same": ([limits_event(now - h, (100, week))], ("weekly", week, now - h), now - h),
+        }
+        for name, (events, expected, *auth) in cases.items():
+            # 記録の中の行の順によらず、書かれた時刻で選ぶ。
+            for order, lines in (("in order", events), ("reversed", events[::-1])):
+                with self.subTest(name=name, order=order):
+                    self.clear_records()
+                    self.write_limits(*lines)
+                    self.assertEqual(self.judged(module, *auth), expected)
+
+    def test_usage_skips_malformed_values(self):
+        module, now, h = self.load_module(), self.NOW, self.H
+        week, later = now + 50 * h, now - h + timedelta(minutes=1)
+
+        def weekly(**window):
+            return limits_event(later, primary={"used_percent": 6, "window_minutes": 10080,
+                                                "resets_at": int(week.timestamp()), **window},
+                                limit_id="codex", rate_limit_reached_type=None)
+
+        no_limits = json.loads(limits_event(later, (6, week)))
+        no_limits["payload"]["rate_limits"] = None
+        bad_time = json.loads(limits_event(later, (6, week)))
+        bad_time["timestamp"] = "x"
+        cases = {
+            "truncated": '{"token_count"\n',
+            "null rate_limits": json.dumps(no_limits) + "\n",
+            "bad timestamp": json.dumps(bad_time) + "\n",
+            "other limit_id": limits_event(later, (6, week), limit_id="other"),
+            "null resets_at": weekly(resets_at=None),
+            "huge resets_at": weekly(resets_at=10**20),
+            "text used_percent": weekly(used_percent="6"),
+            "bool used_percent": weekly(used_percent=True),
+            "list window_minutes": weekly(window_minutes=[10080]),
+            "other reached type": limits_event(later, rate_limit_reached_type="other"),
+        }
+        for name, line in cases.items():
+            with self.subTest(name=name):
+                self.clear_records()
+                self.write_limits(limits_event(now - h, (100, week)), line)
+                self.assertEqual(self.judged(module), ("weekly", week, now - h))
+
+    def test_usage_keeps_the_valid_window(self):
+        now, h = self.NOW, self.H
+        self.write_limits(limits_event(now - h, five=(100, now + 2 * h),
+                                       secondary={"used_percent": 100, "window_minutes": 10080, "resets_at": None}))
+        self.assertEqual(self.judged(self.load_module()), ("5h", now + 2 * h, now - h))
+
+    def test_usage_without_sessions(self):
+        self.assertEqual(self.load_module().usage_values(self.tmp / "none", self.NOW, None), [])
+
+    def test_auth_time(self):
+        module = self.load_module()
+        self.assertIsNone(module.auth_time(self.codex_home))
+        path = self.codex_home / "auth.json"
+        path.write_text(SECRET, encoding="utf-8")
+        os.utime(path, (self.NOW.timestamp(), self.NOW.timestamp()))
+        self.assertEqual(module.auth_time(self.codex_home), self.NOW)
 
 
 if __name__ == "__main__":

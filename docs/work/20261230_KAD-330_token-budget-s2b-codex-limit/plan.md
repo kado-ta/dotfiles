@@ -69,7 +69,7 @@ created: 2026-12-30
   - `usage_line(judged) -> str`: `usage limit:` の行。
   - `usage_limit(home, now, since=None) -> str | None`: 上の 4 つをまとめ、行か None を返す。
 
-- [ ] **Step 1: 失敗するテストを書く**
+- [x] **Step 1: 失敗するテストを書く**
 
   モジュールの関数として、記録の行を作る補助関数を追加する。
 
@@ -123,13 +123,13 @@ created: 2026-12-30
   - `test_usage_without_sessions`: `sessions` のない `home` で、`usage_values` は `[]` を返す。
   - `test_auth_time`: `auth.json` がなければ None、あれば更新時刻を返す。
 
-- [ ] **Step 2: 失敗を確認する**
+- [x] **Step 2: 失敗を確認する**
 
   実行（Run）: `/usr/bin/python3 -B claude/hooks/tests/test-codex-handoff.py UsageLimitTest`
 
   期待する結果（Expected）: 新しいテストが、`usage_values` か `auth_time` がないという `AttributeError` で失敗する。
 
-- [ ] **Step 3: 5 つの関数を書く**
+- [x] **Step 3: 5 つの関数を書く**
 
   - `auth_time`: `stat` で更新時刻だけを読む。`OSError` なら None を返す。
   - `usage_values`: `home.glob("sessions/*/*/*/rollout-*.jsonl")` を読む。JSON として読むのは、`b'"token_count"'` を含む行だけにする。開けない記録は飛ばす。`now` より後の値と、`auth` より前の値を除く。
@@ -138,13 +138,13 @@ created: 2026-12-30
   - `usage_line`: 時刻は `value.astimezone().isoformat(timespec="minutes")` とする。
   - `usage_limit`: `since` があるときは、使用率が 100 以上の枠を持つ残量の値か、枯渇の値が、`since` 以降に 1 つもなければ None を返す。
 
-- [ ] **Step 4: 成功を確認する**
+- [x] **Step 4: 成功を確認する**
 
   実行（Run）: `/usr/bin/python3 -B claude/hooks/tests/test-codex-handoff.py UsageLimitTest`
 
   期待する結果（Expected）: `OK`
 
-- [ ] **Step 5: 実際の記録で再現する**
+- [x] **Step 5: 実際の記録で再現する**
 
   scratchpad に確認用のスクリプトを書いて実行する。確認用のスクリプトは、`codex-handoff` をモジュールとして読み込み、`~/.codex` に対する `usage_line(judge_usage(usage_values(home, now, None), now))` だけを出す。コミットはしない。
 
@@ -157,7 +157,7 @@ created: 2026-12-30
 
   Codex が対象の記録を圧縮していたら、値は見つからない。見つからない時刻だけ再現を省き、試作の結果だけがあることをテスト記録（`test-report.md`）に書く。今の上限の値は 7 日より古くならず、圧縮されていない（design.md の [P7](design.md#premises)）。
 
-- [ ] **Step 6: コミットする**
+- [x] **Step 6: コミットする**
 
   メッセージの題: `feat(codex-handoff): judge the Codex usage limit from records`
 

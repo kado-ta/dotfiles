@@ -90,6 +90,10 @@ AGENTS_NAMES = ("AGENTS.override.md", "AGENTS.md")
 PATHSPEC_ENV = ("GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS")
 EARLIEST = datetime.min.replace(tzinfo=timezone.utc)
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+# Codex の利用制限の枠の名前と長さ（分）。判定で優先する順。
+USAGE_WINDOWS = (("weekly", 10080), ("5h", 300))
+# 枯渇の値だけで上限とみなす長さ（ちょうどを含む）。
+DEPLETED_PERIOD = timedelta(hours=5)
 # GitHub のリポジトリとして受け付ける origin の URL。ほかの形は、問い合わせ先を決められないものとして扱う。
 GITHUB_URL = re.compile(r"(?:git@github\.com:|ssh://git@github\.com/|https://github\.com/)"
                         r"([A-Za-z0-9][A-Za-z0-9_-]{0,38})/([A-Za-z0-9._-]+)")
@@ -661,6 +665,102 @@ def load_runs(home, toplevel, branch, now_ns=None):
     notes["unknown_groups"], notes["unknown_paths"], notes["in_progress"], notes["no_zstd"] = record_groups(
         paths, known, unstarted, home / "sessions", now_ns)
     return runs, notes
+
+
+def auth_time(home):
+    """auth.json の更新時刻（UTC）。中身は読まない。調べられなければ None。"""
+    try:
+        return EPOCH + timedelta(microseconds=(home / "auth.json").stat().st_mtime_ns // 1000)
+    except OSError:
+        return None
+
+
+def usage_windows(limits):
+    """rate_limits のうち、形の正しい枠を {"weekly": (使用率, リセットの時刻), "5h": …} にする。キーの名前（primary・secondary）
+    ではなく、枠の長さで見分ける。"""
+    windows = {}
+    for window in (limits.get("primary"), limits.get("secondary")):
+        if not isinstance(window, dict):
+            continue
+        name = next((name for name, minutes in USAGE_WINDOWS if window.get("window_minutes") == minutes), None)
+        percent, reset = window.get("used_percent"), window.get("resets_at")
+        if (name is None or isinstance(percent, bool) or not isinstance(percent, (int, float))
+                or isinstance(reset, bool) or not isinstance(reset, int)):
+            continue
+        try:
+            windows[name] = (percent, datetime.fromtimestamp(reset, timezone.utc))
+        except (OverflowError, ValueError, OSError):
+            continue
+    return windows
+
+
+def usage_values(home, now, auth):
+    """すべてのリポジトリの未圧縮の記録にある、残量の値と枯渇の値を [(書かれた時刻, 枠)] で返す。枠は、残量の値なら
+    usage_windows の辞書、枯渇の値（クレジットがないことだけを示す値）なら None。now より後の値と、auth（auth.json の更新時刻）
+    より前の値（別のアカウントの値の可能性がある）は除く。読めない行と記録、ほかの形の値は飛ばす。"""
+    values = []
+    for path in home.glob("sessions/*/*/*/rollout-*.jsonl"):
+        try:
+            data = path.read_bytes()
+        except OSError:
+            continue
+        for line in data.split(b"\n"):
+            if b'"token_count"' not in line:
+                continue
+            try:
+                item = json.loads(line.decode("utf-8"))
+            except (ValueError, RecursionError):
+                continue
+            payload = item.get("payload") if isinstance(item, dict) else None
+            if not isinstance(payload, dict) or payload.get("type") != "token_count":
+                continue
+            limits, at = payload.get("rate_limits"), parse_time(item.get("timestamp"))
+            if not isinstance(limits, dict) or at is None or at > now or (auth is not None and at < auth):
+                continue
+            if limits.get("limit_id") == "codex":
+                windows = usage_windows(limits)
+                if windows:
+                    values.append((at, windows))
+            elif (limits.get("limit_id") == "premium" and limits.get("primary") is None
+                  and limits.get("secondary") is None
+                  and limits.get("rate_limit_reached_type") == "workspace_owner_credits_depleted"):
+                values.append((at, None))
+    return values
+
+
+def judge_usage(values, now):
+    """Codex の利用制限の判定。上限なら (判定, until, 判定に使った値が書かれた時刻)、使えるなら None。判定は weekly・5h と、
+    クレジットがないことは分かるが、どちらの枠かが分からない unknown。最も新しい残量の値と枯渇の値だけを使う。"""
+    used, windows = max((value for value in values if value[1] is not None), key=lambda value: value[0],
+                        default=(None, {}))
+    for name, _ in USAGE_WINDOWS:
+        if name in windows and windows[name][0] >= 100 and windows[name][1] > now:
+            return name, windows[name][1], used
+    depleted = max((at for at, found in values if found is None), default=None)
+    # 枯渇の値にはリセットの時刻がないので、5 時間で打ち切る。リセットの前の枯渇の値は、その枠が原因なので使わない。
+    if (depleted is not None and depleted >= now - DEPLETED_PERIOD and (used is None or depleted > used)
+            and all(depleted > reset for percent, reset in windows.values() if percent >= 100)):
+        return "unknown", depleted + DEPLETED_PERIOD, depleted
+    return None
+
+
+def usage_line(judged):
+    """usage limit: の行。時刻は、Mac の時刻帯の分までと時差で書く。"""
+    name, until, recorded = judged
+    until, recorded = (value.astimezone().isoformat(timespec="minutes") for value in (until, recorded))
+    return f"usage limit: {name}; until {until}; recorded at {recorded}"
+
+
+def usage_limit(home, now, since=None):
+    """Codex が利用制限の上限なら usage limit: の行を、使えるなら None を返す。since があれば、使用率が 100% 以上の枠を持つ
+    残量の値か枯渇の値が since 以降に 1 つもないときも None（前から残る値のために、別の原因の失敗を上限のせいにしない）。"""
+    values = usage_values(home, now, auth_time(home))
+    if since is not None and not any(
+            at >= since and (windows is None or any(percent >= 100 for percent, _ in windows.values()))
+            for at, windows in values):
+        return None
+    judged = judge_usage(values, now)
+    return usage_line(judged) if judged else None
 
 
 def load_state(ctx):
