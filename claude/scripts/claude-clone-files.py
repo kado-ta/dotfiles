@@ -174,7 +174,10 @@ def check_new_clone(clone):
 
 
 def check(repo):
-    load_settings(repo)
+    _, data, _ = load_settings(repo)
+    if data is not None:
+        # clone の後の add-safety-net で初めて失敗しないように、書き直せない値もここで見つける。
+        serialize(data, settings_path(repo))
 
 
 def write_clone(human, clone):
@@ -190,10 +193,12 @@ def write_clone(human, clone):
                 file=sys.stderr,
             )
         else:
+            home = os.environ.get("HOME", "")
+            if not os.path.isabs(home):
+                # 空か相対パスだと、カレントディレクトリの下のメモリを探す。
+                raise FilesError("HOME is not an absolute path")
             name = re.sub(r"[^A-Za-z0-9]", "-", real)
-            memory = os.path.abspath(
-                os.path.join(os.environ["HOME"], ".claude", "projects", name, "memory")
-            )
+            memory = os.path.abspath(os.path.join(home, ".claude", "projects", name, "memory"))
             if is_directory(memory):
                 data = dict(data or {}, autoMemoryDirectory=memory)
                 raw = serialize(data, destination)

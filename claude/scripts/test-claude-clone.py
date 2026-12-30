@@ -42,6 +42,9 @@ UNREADABLE = [
     ('{"a": 1e999}', "non-finite number"),
 ]
 
+# 読めるが、対になっていないサロゲートがあるので、UTF-8 で書き直せない設定。
+UNENCODABLE = '{"env": {"A": "secret-value\\ud800"}}'
+
 
 def snapshot(root):
     """root の下のすべての項目の、種類・権限・中身（symlink はリンク先）を返す。"""
@@ -72,7 +75,9 @@ class FilesTest(unittest.TestCase):
             path.mkdir(parents=True)
 
     def run_files(self, *args):
-        env = dict(os.environ, HOME=str(self.home))
+        env = {key: value for key, value in os.environ.items() if key != "HOME"}
+        if self.home is not None:
+            env["HOME"] = str(self.home)
         return subprocess.run(
             [sys.executable, "-I", "-B", str(FILES_SCRIPT), *map(str, args)],
             env=env, capture_output=True, text=True, encoding="utf-8",
@@ -196,8 +201,11 @@ class FilesTest(unittest.TestCase):
 
     def test_rejects_unencodable_string(self):
         # 対になっていないサロゲートは UTF-8 で書き直せない。
-        self.write_settings(self.human, '{"env": {"A": "\\ud800"}}')
-        self.assert_fails("cannot be written as UTF-8", "add-safety-net", self.human)
+        self.write_settings(self.human, UNENCODABLE)
+        # clone の前に中断できるように、書かない check でも失敗させる。
+        for command in ("check", "add-safety-net"):
+            with self.subTest(command=command):
+                self.assert_fails("cannot be written as UTF-8", command, self.human)
         self.assertEqual(os.listdir(self.human / ".claude"), ["settings.local.json"])
 
     def test_write_failure_names_the_file(self):
@@ -207,25 +215,53 @@ class FilesTest(unittest.TestCase):
         self.addCleanup(os.chmod, directory, 0o700)
         self.assert_fails(f"{self.settings(self.human)}: ", "add-safety-net", self.human)
 
+    def test_replace_failure_removes_temporary_file(self):
+        path = self.write_settings(self.human, "{}")
+        module = self.load_module()
+        temporaries = []
+
+        def fail(source, destination):
+            # 一時ファイルができた後の失敗であることを確認するために、その名前を控える。
+            temporaries.extend(name for name in os.listdir(path.parent) if name != path.name)
+            raise OSError(errno.EPERM, os.strerror(errno.EPERM), source, None, destination)
+
+        before = snapshot(self.root)
+        stderr = io.StringIO()
+        with mock.patch.object(module.os, "replace", fail), contextlib.redirect_stderr(stderr):
+            code = module.main(["add-safety-net", str(self.human)])
+        self.assertEqual(
+            (code, stderr.getvalue()), (1, f"claude-clone-files: {path}: {os.strerror(errno.EPERM)}\n")
+        )
+        self.assertEqual(len(temporaries), 1)
+        self.assertEqual(snapshot(self.root), before)
+
     def test_rejects_links(self):
         target = self.root / "target"
         target.mkdir()
         (target / "settings.local.json").write_text("{}", encoding="utf-8")
+
+        def file_symlink(repo):
+            (repo / ".claude").mkdir()
+            os.symlink(target / "settings.local.json", self.settings(repo))
+
+        cases = [
+            ("file symlink", file_symlink, "not a regular file"),
+            ("directory symlink", lambda repo: os.symlink(target, repo / ".claude"), "not a directory"),
+            ("directory", lambda repo: self.settings(repo).mkdir(parents=True), "not a regular file"),
+        ]
         for repo, args in self.each_reader():
-            claude = repo / ".claude"
-            with self.subTest(case="file symlink", command=args[0]):
-                claude.mkdir()
-                os.symlink(target / "settings.local.json", self.settings(repo))
-                self.assert_fails("not a regular file", *args)
-                shutil.rmtree(claude)
-            with self.subTest(case="directory symlink", command=args[0]):
-                os.symlink(target, claude)
-                self.assert_fails("not a directory", *args)
-                claude.unlink()
-            with self.subTest(case="directory", command=args[0]):
-                self.settings(repo).mkdir(parents=True)
-                self.assert_fails("not a regular file", *args)
-                shutil.rmtree(claude)
+            for case, make, reason in cases:
+                with self.subTest(case=case, command=args[0]):
+                    try:
+                        make(repo)
+                        self.assert_fails(reason, *args)
+                    finally:
+                        # 失敗した場合の残りが、次の場合に影響しないようにする。
+                        claude = repo / ".claude"
+                        if claude.is_symlink():
+                            claude.unlink()
+                        else:
+                            shutil.rmtree(claude)
 
     def copy_while_swapping(self, target, swap):
         """copy の実行中の決まった時点で swap() を 1 回だけ呼び、(終了コード, stderr) を返す。
@@ -306,6 +342,19 @@ class FilesTest(unittest.TestCase):
 
         self.assert_not_copied(self.copy_while_swapping(directory, swap), f"{directory}: not a directory")
 
+    def test_copy_reads_from_the_opened_directory(self):
+        # .claude を開いた後の差し替え。中のファイルをパスで開き直す作り方なら、差し替えた先の中身を読む。
+        outside = self.make_outside()
+        content = '{"env": {"A": "own"}}'
+        path = self.write_settings(self.current, content)
+
+        def swap():
+            path.parent.rename(self.root / "moved")
+            os.symlink(outside, path.parent)
+
+        self.assertEqual(self.copy_while_swapping(path, swap), (0, ""))
+        self.assertEqual(self.settings(self.clone).read_text(encoding="utf-8"), content)
+
     def test_copy_refuses_file_swapped_for_a_fifo(self):
         path = self.write_settings(self.current, "{}")
 
@@ -336,6 +385,17 @@ class FilesTest(unittest.TestCase):
                 with mock.patch.object(module.os, "open", fake_open), contextlib.redirect_stderr(stderr):
                     code = module.main(["copy", str(self.current), str(self.clone)])
                 self.assert_not_copied((code, stderr.getvalue()), f"{path}: {reason}")
+
+    def test_read_error_names_the_file(self):
+        # read の OSError にはファイル名がないので、読んでいたファイルを伝えることを確認する。
+        path = self.write_settings(self.current, "{}")
+        module = self.load_module()
+        fake_open = mock.mock_open()
+        fake_open.return_value.read.side_effect = OSError(errno.EIO, os.strerror(errno.EIO))
+        stderr = io.StringIO()
+        with mock.patch.object(module, "open", fake_open, create=True), contextlib.redirect_stderr(stderr):
+            code = module.main(["copy", str(self.current), str(self.clone)])
+        self.assert_not_copied((code, stderr.getvalue()), f"{path}: {os.strerror(errno.EIO)}")
 
     def test_rejects_link_in_clone(self):
         target = self.root / "target"
@@ -385,6 +445,13 @@ class FilesTest(unittest.TestCase):
         self.assertEqual(self.read_settings(self.clone), {"autoMemoryDirectory": str(memory)})
         self.assertEqual(self.mode(self.settings(self.clone)), 0o600)
 
+    def test_write_clone_requires_absolute_home(self):
+        self.write_settings(self.human, "{}")
+        for home in (None, "", "home"):
+            with self.subTest(home=home):
+                self.home = home
+                self.assert_fails("HOME is not an absolute path", "write-clone", self.human, self.clone)
+
     def test_write_clone_skips_memory_for_non_ascii_path(self):
         human = self.root / "設定"
         human.mkdir()
@@ -421,8 +488,9 @@ class FilesTest(unittest.TestCase):
 
     def test_rejects_missing_repository(self):
         missing = self.root / "missing"
-        self.assert_fails("missing", "check", missing)
-        self.assert_fails("missing", "copy", missing, self.clone)
+        reason = f"{missing}: missing or not a directory"
+        self.assert_fails(reason, "check", missing)
+        self.assert_fails(reason, "copy", missing, self.clone)
 
     def load_module(self):
         spec = importlib.util.spec_from_file_location("claude_clone_files", FILES_SCRIPT)
@@ -935,6 +1003,45 @@ class CloneTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assert_refuses(reason, "--recreate", path)
 
+    def test_recreate_relative_paths(self):
+        clone = self.make_clone()
+        inode = clone.stat().st_ino
+        os.symlink("r", self.work / "link")
+        # スクリプトは途中で / に移るので、その後に symlink かを調べると、見つけられない。
+        for path in ("link", "link/", "./link"):
+            with self.subTest(path=path):
+                self.assert_refuses("must be a directory directly under", "--recreate", path, cwd=self.work)
+        output = self.assert_clones("--recreate", "r", cwd=self.work).stdout
+        self.assertIn(f"Recreated: {clone}\n", output)
+        self.assertEqual([old.stat().st_ino for old in self.old_clones()], [inode])
+
+    def mktemp_env(self, body):
+        """mktemp の代わりに body を動かす環境変数を返す。"""
+        self.write_script(self.root / "fake-bin" / "mktemp", "#!/bin/sh\n" + body)
+        return {"PATH": f"{self.root}/fake-bin:{self.env['PATH']}"}
+
+    def assert_stopped_before_clone(self, clone, before, result):
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(
+            result.stderr.splitlines()[-1:], [f"claude-clone: the clone was not recreated; {clone} is unchanged"]
+        )
+        self.assertEqual(snapshot(self.work), before)
+
+    def test_recreate_mktemp_failure_reports_unchanged(self):
+        clone = self.make_clone()
+        before = snapshot(self.work)
+        env = self.mktemp_env("echo 'mktemp: injected failure' >&2\nexit 1\n")
+        result = self.run_clone("--recreate", clone, env=env)
+        self.assertIn("injected failure", result.stderr)
+        self.assert_stopped_before_clone(clone, before, result)
+
+    def test_recreate_interrupt_before_clone_reports_unchanged(self):
+        clone = self.make_clone()
+        before = snapshot(self.work)
+        marker = self.root / "mktemp-started"
+        env = self.mktemp_env(f'touch "{marker}"\nexec sleep 30\n')
+        self.assert_stopped_before_clone(clone, before, self.interrupt(marker, env, "--recreate", clone))
+
     def test_recreate_refuses_bad_checkout_value(self):
         clone = self.make_clone()
         plain = self.root / "plain"
@@ -1114,14 +1221,15 @@ class CloneTest(unittest.TestCase):
         os.symlink(self.human / ".git", linked / ".git")
         inside = self.work / "inside"
         self.git(self.root, "clone", "-q", "git@github.com:o/r.git", inside)
+        not_main = ".git is not a directory; pass the main checkout, not a subdirectory or a worktree"
         cases = [
-            (self.root / "missing", "cannot open"),
-            ("", "cannot open"),
-            (plain, ".git"),
-            (sub, ".git"),
-            (worktree, ".git"),
-            (linked, ".git"),
-            (inside, "ClaudeWork"),
+            (self.root / "missing", "cannot open the checkout"),
+            ("", "cannot open the checkout: the path is empty"),
+            (plain, not_main),
+            (sub, not_main),
+            (worktree, not_main),
+            (linked, not_main),
+            (inside, "the human checkout must not be under ClaudeWork"),
         ]
         for checkout, reason in cases:
             with self.subTest(checkout=checkout):
@@ -1148,7 +1256,7 @@ class CloneTest(unittest.TestCase):
 
     def test_refuses_bad_settings(self):
         self.settings(self.human).parent.mkdir()
-        for content, reason in UNREADABLE:
+        for content, reason in [*UNREADABLE, (UNENCODABLE, "cannot be written as UTF-8")]:
             with self.subTest(content=content):
                 self.settings(self.human).write_text(content, encoding="utf-8")
                 result = self.assert_refuses(reason, self.human)
@@ -1183,7 +1291,7 @@ class CloneTest(unittest.TestCase):
             target.mkdir()
             os.symlink(self.work / "good" / ".git", target / ".git")
 
-        def bad_config():
+        def corrupt_config():
             make_clone()
             (target / ".git" / "config").write_text("[broken\n", encoding="utf-8")
 
@@ -1195,7 +1303,7 @@ class CloneTest(unittest.TestCase):
             ("not git", lambda: (target / "sub").mkdir(parents=True)),
             (".git symlink", git_link),
             ("config symlink", config_link),
-            ("unreadable config", bad_config),
+            ("corrupt config", corrupt_config),
         ]
         for case, make in cases:
             with self.subTest(case=case):
@@ -1228,17 +1336,19 @@ class CloneTest(unittest.TestCase):
 
     def test_clone_failure_leaves_no_clone(self):
         shutil.rmtree(self.remote)
+        before = snapshot(self.human)
         self.assert_left_temporary(self.run_clone(self.human))
-        self.assertFalse(self.settings(self.human).exists())
+        self.assertEqual(snapshot(self.human), before)
 
     def test_clone_side_settings_not_ignored(self):
         self.excludes.write_text("", encoding="utf-8")
         (self.human / ".git" / "info").mkdir(exist_ok=True)
         (self.human / ".git" / "info" / "exclude").write_text(self.IGNORE, encoding="utf-8")
+        before = snapshot(self.human)
         result = self.run_clone(self.human)
         self.assert_left_temporary(result)
         self.assertIn("not ignored by git or is tracked", result.stderr)
-        self.assertFalse(self.settings(self.human).exists())
+        self.assertEqual(snapshot(self.human), before)
 
     def test_safety_net_failure_is_reported(self):
         self.settings(self.human).parent.mkdir()
@@ -1260,12 +1370,11 @@ class CloneTest(unittest.TestCase):
         self.assertEqual(self.deny_write(self.human), [f"{self.human}/.git"])
         self.assertEqual(snapshot(clone), before)
 
-    def test_interrupt_then_rerun(self):
-        marker = self.root / "cloning"
-        env = dict(self.env, **self.hook_env(f'touch "{marker}"\nexec sleep 30\n'))
+    def interrupt(self, marker, env, *args):
+        """作成スクリプトを実行し、marker ができたら SIGINT を送る。"""
         process = subprocess.Popen(
-            ["/bin/bash", "-p", str(CLONE_SCRIPT), str(self.human)],
-            env=env, cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            ["/bin/bash", "-p", str(CLONE_SCRIPT), *map(str, args)],
+            env=dict(self.env, **env), cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, encoding="utf-8", start_new_session=True,
             # テストがバックグラウンドで動くと SIGINT が無視されたまま引き継がれる。
             preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
@@ -1282,8 +1391,14 @@ class CloneTest(unittest.TestCase):
             if process.poll() is None:
                 os.killpg(process.pid, signal.SIGKILL)
                 process.communicate()
-        self.assert_left_temporary(subprocess.CompletedProcess([], process.returncode, stdout, stderr))
-        self.assertFalse(self.settings(self.human).exists())
+        return subprocess.CompletedProcess([], process.returncode, stdout, stderr)
+
+    def test_interrupt_then_rerun(self):
+        marker = self.root / "cloning"
+        before = snapshot(self.human)
+        env = self.hook_env(f'touch "{marker}"\nexec sleep 30\n')
+        self.assert_left_temporary(self.interrupt(marker, env, self.human))
+        self.assertEqual(snapshot(self.human), before)
 
         self.assert_clones(self.human)
         self.assertTrue((self.work / "r" / ".git").is_dir())

@@ -154,6 +154,9 @@ on_exit() {
     else
       echo "claude-clone: cannot tell where the old clone is; check $clone, $temporary and $claudework/${old_name:-$name.old-*} before you delete any of them" >&2
     fi
+  elif [ -n "$old_id" ] && [ "$(directory_id "$clone")" = "$old_id" ]; then
+    # 一時的なディレクトリを作る前の失敗か中断。残ったものがないので、伝えるのは今の専用クローンの状態だけにする。
+    echo "claude-clone: the clone was not recreated; $clone is unchanged" >&2
   elif [ -n "$temporary" ] && [ -d "$temporary" ]; then
     echo "claude-clone: the clone was not created; the temporary directory was left: $temporary" >&2
   elif [ "$safety_net_pending" = 1 ]; then
@@ -239,11 +242,12 @@ recreate_clone() {
     git check-ref-format "refs/heads/$2" || die "invalid branch name"
   fi
 
+  # 最初の表示を見て中断したときも、今の専用クローンの状態を伝えられるように、表示の前に調べる。
+  old_id=$(/usr/bin/stat -f '%d:%i' "$clone")
   echo "Close the Claude Code and Codex sessions of $clone first. Continuing without checking."
   # リポジトリの名前は、信頼しない専用クローンの中の値から決まる。人間が確認できるように、
   # clone するリポジトリを表示する。
   echo "Recreating $clone from the GitHub repository $slug"
-  old_id=$(/usr/bin/stat -f '%d:%i' "$clone")
   if [ $# -eq 2 ]; then
     new_clone "$checkout" --branch "$2"
     # git clone --branch はタグも受け付ける。

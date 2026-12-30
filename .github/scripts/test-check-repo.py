@@ -4285,6 +4285,23 @@ class CheckRepoTests(unittest.TestCase):
                     self.write_project_settings(data)
                     self.assert_fails("FAIL project-permissions", f"denyWrite must not list {path}\n")
 
+    def test_project_deny_write_wrong_types_fail(self):
+        # 失敗の行は公開の CI のログに出るので、値を出さない。
+        name = "sandbox.filesystem.denyWrite"
+        cases = [
+            ("./.claude/worktrees secret-value", f"{name} is not a list\n"),
+            (None, f"{name} is not a list\n"),
+            (["./.claude/worktrees", ["secret-value"]], f"{name}[1] is not a string\n"),
+            ([{"a": "secret-value"}, "./.claude/worktrees"], f"{name}[0] is not a string\n"),
+        ]
+        for value, reason in cases:
+            with self.subTest(value=value):
+                data = project_settings()
+                data["sandbox"]["filesystem"]["denyWrite"] = value
+                self.write_project_settings(data)
+                self.assert_fails("FAIL project-permissions", f".claude/settings.json: {reason}")
+                self.assertNotIn("secret-value", self.check()[1])
+
     def test_project_removed_ask_fails(self):
         data = project_settings()
         data["permissions"]["ask"].remove("Edit(/mise.toml)")
@@ -5270,9 +5287,10 @@ class CloneGuardRuntimeTests(unittest.TestCase):
             (self.home / "link").symlink_to(work / "dotfiles-2")
             self.assert_clone_guard(self.home / "link/bin", refused=True)
         # 大文字と小文字を区別しないボリュームでは、別の表記でも同じディレクトリを指す。
-        if (self.home / "claudework").exists():
-            with self.subTest(case="other letter case"):
-                self.assert_clone_guard(self.home / "claudework/DOTFILES/bin", refused=True)
+        with self.subTest(case="other letter case"):
+            if not (self.home / "claudework").exists():
+                self.skipTest("the volume distinguishes case")
+            self.assert_clone_guard(self.home / "claudework/DOTFILES/bin", refused=True)
         with self.subTest(case="similar name"):
             self.assert_clone_guard(self.home / "ClaudeWork-old/dotfiles/bin", refused=False)
         with self.subTest(case="main checkout with ClaudeWork"):

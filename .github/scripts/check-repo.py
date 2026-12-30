@@ -1885,8 +1885,13 @@ def check_project_permissions(root):
     deny = set(settings.get("permissions", {}).get("deny", []))
     errors += [f"{PROJECT_SETTINGS}: permissions.deny lacks {rule}" for rule in PROJECT_DENY if rule not in deny]
     deny_write = settings.get("sandbox", {}).get("filesystem", {}).get("denyWrite", [])
-    # 配列でない値は、空とみなす（文字列のままだと、下の in が部分一致になる）。
-    deny_write = [path for path in deny_write if isinstance(path, str)] if isinstance(deny_write, list) else []
+    # 配列でない値は照合しない（文字列のままだと、下の in が部分一致になる）。公開の CI のログに値を出さないように、
+    # 文字列でない要素は添字だけを出す。
+    if not isinstance(deny_write, list):
+        return errors + [f"{PROJECT_SETTINGS}: sandbox.filesystem.denyWrite is not a list"]
+    errors += [f"{PROJECT_SETTINGS}: sandbox.filesystem.denyWrite[{i}] is not a string"
+               for i, path in enumerate(deny_write) if not isinstance(path, str)]
+    deny_write = [path for path in deny_write if isinstance(path, str)]
     errors += [
         f"{PROJECT_SETTINGS}: sandbox.filesystem.denyWrite lacks {path}" for path in PROJECT_DENY_WRITE if path not in deny_write
     ]

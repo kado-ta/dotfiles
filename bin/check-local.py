@@ -52,7 +52,8 @@ BRANCH_HEAD = re.compile(r"ref: refs/heads/([\w./-]+)\n?", re.ASCII)
 
 # リンク用のスクリプトは、ユーザー設定の sandbox.filesystem.denyWrite にある ~/dotfiles の直下のディレクトリ
 # （~/dotfiles/claude など）のものだけを読む。sandbox から書けるディレクトリ（docs/、tmp/ など）のスクリプトを読むと、
-# そこに書かれた任意のパスを sandbox の外で調べて出力することになるため。
+# そこに書かれた任意のパスを sandbox の外で調べて出力することになるため。項目の ~/dotfiles は、このスクリプトを
+# 動かすチェックアウト（root）を指すとみなす。
 USER_SETTINGS = "claude/settings.json"
 TOP_DIR_ENTRY = re.compile(r"~/dotfiles/([^/]+)/?")
 

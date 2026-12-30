@@ -1350,6 +1350,12 @@ class CheckLocalTest(unittest.TestCase):
         link.symlink_to(self.root)
         self.assertIn("is a dedicated Claude clone", self.assert_refused_checkout(link))
 
+    def test_main_refuses_a_claude_clone_below_a_symlinked_claudework(self):
+        # 置き場所そのものがリンクなら、root の実体のパスに ClaudeWork の名前は現れない。
+        self.move_root(self.tmp / "elsewhere/dotfiles-2")
+        (self.home / "ClaudeWork").symlink_to(self.tmp / "elsewhere")
+        self.assertIn("is a dedicated Claude clone", self.assert_refused_checkout(self.root))
+
     def test_main_accepts_a_sibling_of_claudework(self):
         # 名前が ClaudeWork で始まるだけのディレクトリは、専用クローンの置き場所ではない。
         (self.home / "ClaudeWork").mkdir()
