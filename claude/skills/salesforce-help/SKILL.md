@@ -45,8 +45,10 @@ Do not summarize or paraphrase quoted text.
 
 ```text
 QUESTION: <the question in English>
-Answer the question only from the article body text, quoting exactly the sentences you rely on, each under 125 characters. If the page text has no article body, answer "none".
+Answer the question only from the article body text, quoting exactly the text (sentences, list items or table rows) you rely on, each under 125 characters. If the page text has no article body, answer "none".
 ```
+
+引用の対象の語（`sentences, list items or table rows`）は変えない。`the sentences` だけにすると、表の値が要約で返る回があった。`table cells` にすると、行の名前のない値だけが引用される回があった（2026-12-30 に直接の WebFetch で確認）。
 
 問いの答えは判定に使わず、判定が成功のときだけ回答に使う。答えは、引用符（`"`）の中を引用、それ以外を答えた側（WebFetch のモデルか web-fetch エージェント）の要約として扱い、回答にもそう書く。
 
