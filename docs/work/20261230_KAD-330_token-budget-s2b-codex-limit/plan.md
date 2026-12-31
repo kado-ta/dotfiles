@@ -376,6 +376,7 @@ created: 2026-12-30
 3. Claude は、新しいサブエージェントで epic との照合を行う。手順は、`epic-slicing` スキルの [PR モード](../../../claude/skills/epic-slicing/DRIFT_CHECK_PROMPT.md#mode-pr)にある。
 4. Claude は、差分の Crit、push のレビュー、push、PR の作成、CI の確認の順に進める。PR 452（KAD-10）が先にマージされていれば、差分の Crit の前に main を取り込む。`claude/` を書き換えるマージは sandbox の中で失敗するので、人間に通常のターミナルでの実行を頼む。
 5. 人間は、PR をマージし、main のチェックアウトを更新する。スキルと規則はリンクなので、次のセッションから効く。インストールし直すものはない。
+6. マージの後に、人間と Claude は、もう 1 台の Mac で、残量の判定がその Mac の Codex の記録を読めるかを確認する。手順と完了の条件は KAD-333 にある。
 
 戻し方: 人間が PR を revert し、main のチェックアウトを更新する。state と目印の形は変えないので、ほかの作業は要らない。
 
