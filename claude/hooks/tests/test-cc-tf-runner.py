@@ -94,6 +94,8 @@ for key, value in cfg.get("values", {}).items():
     setattr(m, key, value)
 if "stages" in cfg:
     m.STAGES = tuple((tuple(a), t) for a, t in cfg["stages"])
+if "recursion_limit" in cfg:
+    sys.setrecursionlimit(cfg["recursion_limit"])
 if cfg.get("slow_remove"):
     real_remove = m.remove_run
     def slow_remove(run):
@@ -877,6 +879,45 @@ class UnlockTreeTests(Base):
                 self.assertEqual(os.getcwd(), "/")
                 self.assertEqual(set(os.listdir("/dev/fd")), before)
 
+    def test_remove_too_deep(self):
+        # 上限を下げて、浅い入れ子で RecursionError を起こす。1,000 階層を超える入れ子では、
+        # ファイルディスクリプタの数の上限が小さい環境で OSError になり、確認にならない。
+        depth, frame = 0, sys._getframe()
+        while frame:
+            depth, frame = depth + 1, frame.f_back
+        real_rmtree, real_unlock = shutil.rmtree, runner.unlock_tree
+        for label, locked, first in (("入れ子だけ", False, RecursionError), ("権限も戻す", True, PermissionError)):
+            with self.subTest(label):
+                run = self.tmp / f"deep-{locked}"
+                run.joinpath(*["d"] * 120).mkdir(parents=True)
+                if locked:
+                    os.chmod(run / "d" / "d", 0)
+                calls = []
+
+                def rmtree(path):
+                    try:
+                        real_rmtree(path)
+                    except Exception as e:
+                        calls.append(type(e))
+                        raise
+
+                def unlock_tree(top):
+                    calls.append("unlock_tree")
+                    real_unlock(top)
+
+                before = set(os.listdir("/dev/fd"))
+                limit = sys.getrecursionlimit()
+                sys.setrecursionlimit(depth + 60)
+                try:
+                    with mock.patch.object(runner.shutil, "rmtree", rmtree), \
+                            mock.patch.object(runner, "unlock_tree", unlock_tree):
+                        self.remove_failed(run)
+                finally:
+                    sys.setrecursionlimit(limit)
+                self.assertEqual(calls, [first, "unlock_tree", RecursionError])
+                self.assertTrue(run.is_dir())
+                self.assertEqual(set(os.listdir("/dev/fd")), before)
+
 
 class StageBase(Base):
     def setUp(self):
@@ -1236,6 +1277,16 @@ class MainTests(StageBase):
         run = self.run_dir()
         self.assertTrue((self.log / "tf.jsonl").exists())
         self.assertFalse(os.path.lexists(run))
+
+    def test_deep_tree_after_pass(self):
+        self.fake_tf(s4="os.makedirs(os.path.join(os.getcwd(), *['d'] * 200))")
+        r = self.start(recursion_limit=150)
+        r.send(self.good_tar())
+        self.assertEqual(r.finish(), 0)
+        self.assertEqual(r.lines(), NINE)
+        self.assertEqual(bytes(r.err).count(runner.REMOVE_FAILED.encode()), 1)
+        self.assertNotIn(b"Traceback", bytes(r.err))
+        self.assertTrue(self.run_dir().is_dir())
 
     def test_run_removed_on_sigterm(self):
         self.fake_tf(s2="time.sleep(60)")
