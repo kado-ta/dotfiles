@@ -172,6 +172,17 @@ def iso(dt):
     return dt.strftime("%Y-%m-%dT%H:%M:%S.") + f"{dt.microsecond // 1000:03d}Z"
 
 
+def limits_event(at, weekly=None, five=None, **over):
+    """残量の値の行。weekly と five は (使用率, リセットの時刻)。どちらもなければ枯渇の値の行。over は rate_limits に上書きする。"""
+    windows = [{"used_percent": w[0], "window_minutes": m, "resets_at": int(w[1].timestamp())}
+               for m, w in ((300, five), (10080, weekly)) if w]
+    limits = {"limit_id": "codex" if windows else "premium", "plan_type": SECRET,
+              "primary": windows[0] if windows else None, "secondary": windows[1] if len(windows) > 1 else None,
+              "rate_limit_reached_type": None if windows else "workspace_owner_credits_depleted", **over}
+    return json.dumps({"timestamp": iso(at), "type": "event_msg",
+                       "payload": {"type": "token_count", "rate_limits": limits}}) + "\n"
+
+
 def other_runs(stdout):
     """result の出力のうち、ほかの回のセクションの見出しの次の行から、回数の行の前までを返す。"""
     body = re.split(r"^other runs(?: since [^\n]*)?:\n", stdout, maxsplit=1, flags=re.M)[1]
@@ -2319,18 +2330,21 @@ class PrepareTest(Base):
             self.assertRegex(file, r"\A[A-Za-z0-9.]+\Z")
 
     def test_prepare_rejects_other_forms(self):
-        # 受け付けるのは prepare {review|full|challenge} [--over-limit]・wait・wait-start・result だけ。有効な state と目印を
-        # 置き、使い方の行も照合する（state がないと、誤って受け付けても 2 で終わり、区別できない）。
+        # 受け付けるのは prepare {review|full|challenge} [--over-limit] [--ignore-usage-limit]・wait・wait-start・result だけ。
+        # 有効な state と目印を置き、使い方の行も照合する（state がないと、誤って受け付けても 2 で終わり、区別できない）。
         self.write_state("2026-12-23T09:00:00.000Z")
         self.write_marker("review", "exit=0\n")
         for args in (["prepare"], ["prepare", "x"], ["prepare", "review", "extra"], ["prepare", "--over-limit"],
-                     ["prepare", "review", "--over-limit", "x"], ["wait", "now"], ["wait", "start"],
+                     ["prepare", "review", "--over-limit", "x"], ["prepare", "--ignore-usage-limit"],
+                     ["prepare", "review", "--over-limit", "--over-limit"],
+                     ["prepare", "review", "--ignore-usage-limit", "--ignore-usage-limit"],
+                     ["wait", "now"], ["wait", "start"],
                      ["wait-start", "now"], ["result", "x"], ["status"], []):
             with self.subTest(args=args):
                 out = self.run_script(*args)
                 self.assertEqual(out.returncode, 2)
-                self.assertIn("usage: codex-handoff prepare {review|full|challenge} [--over-limit] | wait | wait-start | result",
-                              out.stderr)
+                self.assertIn("usage: codex-handoff prepare {review|full|challenge} [--over-limit] [--ignore-usage-limit] "
+                              "| wait | wait-start | result", out.stderr)
 
     def test_prepare_requires_env(self):
         no_sid = {k: v for k, v in self.env.items() if k != "CLAUDE_CODE_SESSION_ID"}
@@ -4088,6 +4102,227 @@ class WaitStartTest(Base):
         self.marker_path("review").parent.mkdir(parents=True)
         out = self.run_script("wait-start")
         self.assertEqual((out.returncode, out.stdout), (0, f"nonce: {NONCE} (mode: review)\n{self.STARTED}\n"))
+
+
+class UsageLimitTest(Base):
+    """Codex の記録からの残量の判定（KAD-330 の design の「残量の判定」）。"""
+    NOW = datetime(2026, 12, 22, 12, 0, tzinfo=timezone.utc)
+    H = timedelta(hours=1)
+    MS = timedelta(milliseconds=1)
+
+    def write_limits(self, *events):
+        """残量の値の行を、別のブランチの記録に入れる。"""
+        self.write_session("2026-11-28T10:00:00.000Z", branch="main", extra=events)
+
+    def clear_records(self):
+        for path in self.sessions.iterdir():
+            path.unlink()
+
+    def judged(self, module, auth=None):
+        return module.judge_usage(module.usage_values(self.codex_home, self.NOW, auth), self.NOW)
+
+    def test_judge_usage(self):
+        module, now, h, ms = self.load_module(), self.NOW, self.H, self.MS
+        week = now + 50 * h
+        cases = {
+            "both": ([limits_event(now - h, (100, week), (100, now + 2 * h))], ("weekly", week, now - h)),
+            "five": ([limits_event(now - h, (40, week), (100, now + 2 * h))], ("5h", now + 2 * h, now - h)),
+            "weekly_only": ([limits_event(now - h, (100, week))], ("weekly", week, now - h)),
+            "below": ([limits_event(now - h, (99.9, week), (99.9, now + 2 * h))], None),
+            "reset_now": ([limits_event(now - h, (40, week), (100, now))], None),
+            "newer_wins": ([limits_event(now - 2 * h, (100, week)), limits_event(now - h, (6, now + 160 * h))], None),
+            "future": ([limits_event(now - h, (6, week)), limits_event(now + ms, (100, week))], None),
+            "depleted": ([limits_event(now - 5 * h)], ("unknown", now, now - 5 * h)),
+            "depleted_old": ([limits_event(now - 5 * h - ms)], None),
+            "depleted_after_use": ([limits_event(now - 2 * h, (6, week)), limits_event(now - h)],
+                                   ("unknown", now + 4 * h, now - h)),
+            "depleted_then_used": ([limits_event(now - 2 * h), limits_event(now - h, (6, week))], None),
+            "depleted_after_reset": ([limits_event(now - 4 * h, five=(100, now - 2 * h)), limits_event(now - h)],
+                                     ("unknown", now + 4 * h, now - h)),
+            "depleted_before_reset": ([limits_event(now - 4 * h, five=(100, now - 2 * h)), limits_event(now - 3 * h)],
+                                      None),
+            "auth_newer": ([limits_event(now - h, (100, week))], None, now - h + ms),
+            "auth_same": ([limits_event(now - h, (100, week))], ("weekly", week, now - h), now - h),
+        }
+        for name, (events, expected, *auth) in cases.items():
+            # 記録の中の行の順によらず、書かれた時刻で選ぶ。
+            for order, lines in (("in order", events), ("reversed", events[::-1])):
+                with self.subTest(name=name, order=order):
+                    self.clear_records()
+                    self.write_limits(*lines)
+                    self.assertEqual(self.judged(module, *auth), expected)
+
+    def test_usage_skips_malformed_values(self):
+        module, now, h = self.load_module(), self.NOW, self.H
+        week, later = now + 50 * h, now - h + timedelta(minutes=1)
+
+        def weekly(**window):
+            return limits_event(later, primary={"used_percent": 6, "window_minutes": 10080,
+                                                "resets_at": int(week.timestamp()), **window},
+                                limit_id="codex", rate_limit_reached_type=None)
+
+        no_limits = json.loads(limits_event(later, (6, week)))
+        no_limits["payload"]["rate_limits"] = None
+        bad_time = json.loads(limits_event(later, (6, week)))
+        bad_time["timestamp"] = "x"
+        cases = {
+            "truncated": '{"token_count"\n',
+            "null rate_limits": json.dumps(no_limits) + "\n",
+            "bad timestamp": json.dumps(bad_time) + "\n",
+            "other limit_id": limits_event(later, (6, week), limit_id="other"),
+            "null resets_at": weekly(resets_at=None),
+            "huge resets_at": weekly(resets_at=10**20),
+            "text used_percent": weekly(used_percent="6"),
+            "bool used_percent": weekly(used_percent=True),
+            "list window_minutes": weekly(window_minutes=[10080]),
+            "other reached type": limits_event(later, rate_limit_reached_type="other"),
+        }
+        for name, line in cases.items():
+            with self.subTest(name=name):
+                self.clear_records()
+                self.write_limits(limits_event(now - h, (100, week)), line)
+                self.assertEqual(self.judged(module), ("weekly", week, now - h))
+
+    def test_usage_keeps_the_valid_window(self):
+        now, h = self.NOW, self.H
+        self.write_limits(limits_event(now - h, five=(100, now + 2 * h),
+                                       secondary={"used_percent": 100, "window_minutes": 10080, "resets_at": None}))
+        self.assertEqual(self.judged(self.load_module()), ("5h", now + 2 * h, now - h))
+
+    def test_usage_without_sessions(self):
+        self.assertEqual(self.load_module().usage_values(self.tmp / "none", self.NOW, None), [])
+
+    def test_auth_time(self):
+        module = self.load_module()
+        self.assertIsNone(module.auth_time(self.codex_home))
+        path = self.codex_home / "auth.json"
+        path.write_text(SECRET, encoding="utf-8")
+        os.utime(path, (self.NOW.timestamp(), self.NOW.timestamp()))
+        self.assertEqual(module.auth_time(self.codex_home), self.NOW)
+
+    def write_weekly_limit(self):
+        """実際の今の 1 時間前に書かれた、週次の枠の上限の値を記録に入れ、(リセットの時刻, 書かれた時刻) を返す。"""
+        at = datetime.now(timezone.utc) - self.H
+        reset = at + 50 * self.H
+        self.write_limits(limits_event(at, (100, reset)))
+        return reset, at
+
+    def write_runs(self, count):
+        for i in range(count):
+            self.write_session(f"2026-11-28T0{i}:00:00.000Z", f"RUN-{i}")
+
+    def test_prepare_stops_at_the_usage_limit(self):
+        # 実行回数の超過と重なっても、終了コード 4 だけを返し、limit: の行を出さない。
+        self.github_origin()
+        log = self.tmp / "git.log"
+        self.env.update(PATH=self.logging_git(log), TZ="Asia/Tokyo")
+        self.write_runs(5)
+        until, recorded = (value.astimezone(timezone(9 * self.H)).strftime("%Y-%m-%dT%H:%M+09:00")
+                           for value in self.write_weekly_limit())
+        out = self.run_script("prepare", "review")
+        self.assertEqual(out.returncode, 4, out.stderr)
+        self.assertEqual(out.stdout, f"usage limit: weekly; until {until}; recorded at {recorded}\n")
+        self.assertFalse((self.state_dir / "state.json").exists())
+        self.assertNotIn("ls-remote", log.read_text(encoding="utf-8"))
+        self.assertNotIn(SECRET, out.stdout + out.stderr)
+        # 前の受け渡しの state も変えない。
+        self.write_state("2026-11-28T09:00:00.000Z")
+        before = (self.state_dir / "state.json").read_bytes()
+        self.assertEqual(self.run_script("prepare", "review").returncode, 4)
+        self.assertEqual((self.state_dir / "state.json").read_bytes(), before)
+
+    def test_prepare_ignore_usage_limit(self):
+        # --ignore-usage-limit は残量の判定だけを、--over-limit は実行回数の判定だけを省く。
+        self.write_weekly_limit()
+        self.assertEqual(self.run_script("prepare", "review", "--ignore-usage-limit").returncode, 0)
+        self.write_runs(5)
+        out = self.run_script("prepare", "review", "--ignore-usage-limit")
+        self.assertEqual(out.returncode, 3, out.stderr)
+        self.assertIn("limit: codex runs on this branch: 5", out.stdout)
+        for args, code in ((["--ignore-usage-limit", "--over-limit"], 0), (["--over-limit", "--ignore-usage-limit"], 0),
+                           (["--over-limit"], 4)):
+            with self.subTest(args=args):
+                out = self.run_script("prepare", "review", *args)
+                self.assertEqual(out.returncode, code, out.stderr)
+
+    def test_prepare_after_an_auth_change(self):
+        _, at = self.write_weekly_limit()
+        path = self.codex_home / "auth.json"
+        path.write_text(SECRET, encoding="utf-8")
+        os.utime(path, (at.timestamp() + 60, at.timestamp() + 60))
+        out = self.run_script("prepare", "review")
+        self.assertEqual(out.returncode, 0, out.stderr)
+
+    def test_prepare_skips_a_reset_that_local_time_cannot_show(self):
+        # UTC では 9999 年の末で、日本の時刻では 10000 年になる値。その枠だけを飛ばす。
+        self.env["TZ"] = "Asia/Tokyo"
+        now = datetime.now(timezone.utc)
+        weekly = {"used_percent": 100, "window_minutes": 10080, "resets_at": 253402300799}
+        self.write_limits(limits_event(now - self.H, five=(100, now + self.H), secondary=weekly))
+        out = self.run_script("prepare", "review")
+        self.assertEqual(out.returncode, 4, out.stderr)
+        self.assertRegex(out.stdout, r"\Ausage limit: 5h; ")
+
+    def result_limits(self, *events, state=True, pasted=True, finished=True):
+        """30 分前に貼り、10 分前に失敗した受け渡しを作り、result の usage limit: の行を返す。events の要素は (貼ってからの分,
+        週次の枠の使用率。None なら枯渇の値, 今からリセットまでの分)。state は 40 分前に prepare した値にする。"""
+        now = datetime.now(timezone.utc)
+        start = now - timedelta(minutes=30)
+        if state:
+            self.write_state(iso(now - timedelta(minutes=40)))
+        if pasted:
+            marker_dir = self.marker_root / NONCE
+            marker_dir.mkdir(parents=True)
+            if finished:
+                self.finish_handoff("review", marker="exit=1", mtime=now - timedelta(minutes=10))
+            # 更新時刻を作成時刻より前にすると、作成時刻も同じ時刻になる。
+            os.utime(marker_dir, (start.timestamp(), start.timestamp()))
+            self.assertAlmostEqual(os.lstat(marker_dir).st_birthtime, start.timestamp(), delta=1)
+        self.write_limits(*(limits_event(start + timedelta(minutes=at),
+                                         percent and (percent, now + timedelta(minutes=reset)))
+                            for at, percent, reset in events))
+        out = self.run_script("result")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        lines = out.stdout.splitlines()
+        found = [line for line in lines if line.startswith("usage limit:")]
+        self.assertEqual(lines[len(lines) - len(found) - 1:], ["codex runs on this branch: 0 of 5", *found])
+        return found
+
+    def test_result_reports_a_limit_reached_during_the_handoff(self):
+        cases = {
+            "during": [(5, 100, 3000)],
+            # 失敗の後に、枠がリセットされたか、別のセッションが低い使用率を書いた。
+            "reset before the read": [(5, 100, -5)],
+            "newer value after the end": [(5, 100, 3000), (25, 6, 3000)],
+            "old limit with a new depletion": [(-5, 100, 3000), (5, None, 0)],
+        }
+        for name, events in cases.items():
+            with self.subTest(name=name):
+                shutil.rmtree(self.marker_root, ignore_errors=True)
+                self.clear_records()
+                found = self.result_limits(*events)
+                self.assertEqual(len(found), 1)
+                self.assertRegex(found[0], r"\Ausage limit: weekly; until \S+; recorded at \S+\Z")
+
+    def test_result_ignores_limits_outside_the_handoff(self):
+        # 受け渡しの前から残る値と、終わった後に別のセッションが達した上限。どちらも、今回の失敗の原因ではない。
+        for name, at in (("before prepare", -15), ("before the paste", -5), ("after the end", 25)):
+            with self.subTest(name=name):
+                shutil.rmtree(self.marker_root, ignore_errors=True)
+                self.clear_records()
+                self.assertEqual(self.result_limits((at, 100, 3000)), [])
+
+    def test_result_reports_a_limit_while_the_handoff_is_open(self):
+        # タブを閉じたなどで目印がそろわない受け渡しは、今までを期間とする。
+        self.assertEqual(len(self.result_limits((25, 100, 3000), finished=False)), 1)
+
+    def test_result_without_a_started_handoff_reports_no_limit(self):
+        for name, options in (("no state", {"state": False}), ("not pasted", {"pasted": False})):
+            with self.subTest(name=name):
+                shutil.rmtree(self.marker_root, ignore_errors=True)
+                shutil.rmtree(self.state_dir, ignore_errors=True)
+                self.clear_records()
+                self.assertEqual(self.result_limits((5, 100, 3000), **options), [])
 
 
 if __name__ == "__main__":

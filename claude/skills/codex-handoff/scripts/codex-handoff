@@ -2,14 +2,16 @@
 """ユーザーが通常のターミナルで実行する Codex のレビューと challenge を、Claude が待って読むためのスクリプト。
 
 使い方（Claude Code の Bash ツールから、ほかのコマンドと連結せずに実行する）:
-  codex-handoff prepare {review|full|challenge} [--over-limit]
-                          ユーザーに渡すコマンドを出す。コマンドは終わると完了の目印に終了コードを書く
+  codex-handoff prepare {review|full|challenge} [--over-limit] [--ignore-usage-limit]
+                          ユーザーに渡すコマンドを出す。コマンドは終わると完了の目印に終了コードを書く。--over-limit は
+                          実行回数の判定を、--ignore-usage-limit は Codex の利用制限の判定を省く
   codex-handoff wait      目印がそろうまで待ち、終了コードを出す（Bash のバックグラウンドで実行する）。そろう前に、目印の
                           状態が起きている時間で 20 分変わらなければ、目印の状態を出して 3 で終わる
   codex-handoff wait-start
                           渡したコマンドが貼られて動き始める（目印のディレクトリができる）まで待つ（Bash のバックグラウンドで
                           実行する）
-  codex-handoff result    このブランチの Codex の結果と実行回数を出す
+  codex-handoff result    このブランチの Codex の結果と実行回数を出す。今回の受け渡しの後に Codex の利用制限の上限に
+                          達していれば、usage limit: の行も出す
 
 sandbox の中で動き、Codex は実行しない。渡すコマンドは sandbox の外で動くので、sandbox から書ける場所を
 そのコマンドに読み書きさせない。review で比べる base は、手元の refs（sandbox から書ける）ではなく、GitHub に問い合わせた
@@ -21,10 +23,12 @@ $TMPDIR/codex-handoff/<セッション>/state.json に置く。challenge のプ�
 challenge.txt に書き、result は、その名前の目印が exit=0 のときだけ、その中身を今回の結果として出す。Codex の記録からは、
 session_meta の時刻とコミット、task_complete の last_agent_message、review の依頼文の merge-base の SHA だけを出し、
 最後のエージェントのメッセージ（AgentMessage）は、結果のファイルと比べるためだけに読む（Codex は sandbox の外で動くので、
-結果のファイルと記録には denyRead のファイルの中身も入りうる）。
+結果のファイルと記録には denyRead のファイルの中身も入りうる）。利用制限は、すべてのリポジトリの未圧縮の記録の rate_limits と、
+auth.json の更新時刻（中身は読まない）で判定し、判定の名前と時刻だけを usage limit: の行に出す。
 終了コード: 0 成功、1 待った実行に失敗がある、2 拒否（引数・環境・前提が足りない）、
 3 要確認（prepare: 実行回数が上限を超える、またはどの回の記録かが分からない記録の組があって回数が確かでない。
-wait: 目印の状態が起きている時間で 20 分変わらず、途中終了した）。
+wait: 目印の状態が起きている時間で 20 分変わらず、途中終了した）、
+4 上限（prepare: Codex が利用制限の上限に達している。usage limit: の行だけを出し、state を書かない）。
 """
 import concurrent.futures
 import json
@@ -83,13 +87,18 @@ NO_RESULT = ("(no final message: the handed command has not finished with exit=0
 NOT_RUN = "(no marker directory: the handed command has not run yet)"
 NO_HANDOFF = "no current handoff: no prepared Codex run in this session for this repository and branch"
 NO_OTHERS = "(no other runs)"
-USAGE = "usage: codex-handoff prepare {review|full|challenge} [--over-limit] | wait | wait-start | result"
+USAGE = ("usage: codex-handoff prepare {review|full|challenge} [--over-limit] [--ignore-usage-limit] "
+         "| wait | wait-start | result")
 # Codex がリポジトリの直下で開く名前（先に読む順）。
 AGENTS_NAMES = ("AGENTS.override.md", "AGENTS.md")
 # pathspec の解釈を変える環境変数。照会の pathspec の magic を外したり、照会を失敗させたりする。
 PATHSPEC_ENV = ("GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS")
 EARLIEST = datetime.min.replace(tzinfo=timezone.utc)
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+# Codex の利用制限の枠の名前と長さ（分）。判定で優先する順。
+USAGE_WINDOWS = (("weekly", 10080), ("5h", 300))
+# 枯渇の値だけで上限とみなす長さ（ちょうどを含む）。
+DEPLETED_PERIOD = timedelta(hours=5)
 # GitHub のリポジトリとして受け付ける origin の URL。ほかの形は、問い合わせ先を決められないものとして扱う。
 GITHUB_URL = re.compile(r"(?:git@github\.com:|ssh://git@github\.com/|https://github\.com/)"
                         r"([A-Za-z0-9][A-Za-z0-9_-]{0,38})/([A-Za-z0-9._-]+)")
@@ -663,6 +672,105 @@ def load_runs(home, toplevel, branch, now_ns=None):
     return runs, notes
 
 
+def auth_time(home):
+    """auth.json の更新時刻（UTC）。中身は読まない。調べられなければ None。"""
+    try:
+        return EPOCH + timedelta(microseconds=(home / "auth.json").stat().st_mtime_ns // 1000)
+    except OSError:
+        return None
+
+
+def usage_windows(limits):
+    """rate_limits のうち、形の正しい枠を {"weekly": (使用率, リセットの時刻), "5h": …} にする。キーの名前（primary・secondary）
+    ではなく、枠の長さで見分ける。"""
+    windows = {}
+    for window in (limits.get("primary"), limits.get("secondary")):
+        if not isinstance(window, dict):
+            continue
+        name = next((name for name, minutes in USAGE_WINDOWS if window.get("window_minutes") == minutes), None)
+        percent, reset = window.get("used_percent"), window.get("resets_at")
+        if (name is None or isinstance(percent, bool) or not isinstance(percent, (int, float))
+                or isinstance(reset, bool) or not isinstance(reset, int)):
+            continue
+        try:
+            at = datetime.fromtimestamp(reset, timezone.utc)
+            at.astimezone()  # usage_line が Mac の時刻帯で書けない時刻（9999 年の末など）も、ここで除く
+        except (OverflowError, ValueError, OSError):
+            continue
+        windows[name] = (percent, at)
+    return windows
+
+
+def usage_values(home, now, auth):
+    """すべてのリポジトリの未圧縮の記録にある、残量の値と枯渇の値を [(書かれた時刻, 枠)] で返す。枠は、残量の値なら
+    usage_windows の辞書、枯渇の値（クレジットがないことだけを示す値）なら None。now より後の値と、auth（auth.json の更新時刻）
+    より前の値（別のアカウントの値の可能性がある）は除く。読めない行と記録、ほかの形の値は飛ばす。"""
+    values = []
+    for path in home.glob("sessions/*/*/*/rollout-*.jsonl"):
+        try:
+            data = path.read_bytes()
+        except OSError:
+            continue
+        for line in data.split(b"\n"):
+            if b'"token_count"' not in line:
+                continue
+            try:
+                item = json.loads(line.decode("utf-8"))
+            except (ValueError, RecursionError):
+                continue
+            payload = item.get("payload") if isinstance(item, dict) else None
+            if not isinstance(payload, dict) or payload.get("type") != "token_count":
+                continue
+            limits, at = payload.get("rate_limits"), parse_time(item.get("timestamp"))
+            if not isinstance(limits, dict) or at is None or at > now or (auth is not None and at < auth):
+                continue
+            if limits.get("limit_id") == "codex":
+                windows = usage_windows(limits)
+                if windows:
+                    values.append((at, windows))
+            elif (limits.get("limit_id") == "premium" and limits.get("primary") is None
+                  and limits.get("secondary") is None
+                  and limits.get("rate_limit_reached_type") == "workspace_owner_credits_depleted"):
+                values.append((at, None))
+    return values
+
+
+def judge_usage(values, now):
+    """Codex の利用制限の判定。上限なら (判定, until, 判定に使った値が書かれた時刻)、使えるなら None。判定は weekly・5h と、
+    クレジットがないことは分かるが、どちらの枠かが分からない unknown。最も新しい残量の値と枯渇の値だけを使う。"""
+    used, windows = max((value for value in values if value[1] is not None), key=lambda value: value[0],
+                        default=(None, {}))
+    for name, _ in USAGE_WINDOWS:
+        if name in windows and windows[name][0] >= 100 and windows[name][1] > now:
+            return name, windows[name][1], used
+    depleted = max((at for at, found in values if found is None), default=None)
+    # 枯渇の値にはリセットの時刻がないので、5 時間で打ち切る。リセットの前の枯渇の値は、その枠が原因なので使わない。
+    if (depleted is not None and depleted >= now - DEPLETED_PERIOD and (used is None or depleted > used)
+            and all(depleted > reset for percent, reset in windows.values() if percent >= 100)):
+        return "unknown", depleted + DEPLETED_PERIOD, depleted
+    return None
+
+
+def usage_line(judged):
+    """usage limit: の行。時刻は、Mac の時刻帯の分までと時差で書く。"""
+    name, until, recorded = judged
+    until, recorded = (value.astimezone().isoformat(timespec="minutes") for value in (until, recorded))
+    return f"usage limit: {name}; until {until}; recorded at {recorded}"
+
+
+def usage_limit(home, now, since=None):
+    """now の時点で Codex が利用制限の上限なら usage limit: の行を、使えるなら None を返す。since があれば、使用率が 100% 以上の
+    枠を持つ残量の値か枯渇の値が since から now までに 1 つもないときも None（前から残る値のために、別の原因の失敗を上限のせいに
+    しない）。result は、受け渡しの期間の始まりと終わりを since と now に渡す。"""
+    values = usage_values(home, now, auth_time(home))
+    if since is not None and not any(
+            at >= since and (windows is None or any(percent >= 100 for percent, _ in windows.values()))
+            for at, windows in values):
+        return None
+    judged = judge_usage(values, now)
+    return usage_line(judged) if judged else None
+
+
 def load_state(ctx):
     """state.json を読む。ないときは None。読めない・壊れている・通常のファイルでないときは止める
     （未作成と取り違えない。FIFO などで止まらないよう O_NONBLOCK で開く）。"""
@@ -1020,7 +1128,7 @@ def review_command(top):
     return review
 
 
-def cmd_prepare(ctx, mode, over_limit):
+def cmd_prepare(ctx, mode, over_limit, ignore_usage):
     markers = expected_markers(mode)
     top = ctx["top"]
     if git("rev-parse", "--verify", "--quiet", "HEAD") is None:
@@ -1030,6 +1138,11 @@ def cmd_prepare(ctx, mode, over_limit):
         raise Refused("the repository path, branch name or home directory contains a control character")
     prompt = Path(top) / PROMPT
     text = read_prompt(prompt) if "challenge" in markers else None
+    # 上限なら Codex は結果を出さずに終わるので、回数の判定と GitHub への問い合わせより前に終わる。
+    limited = None if ignore_usage else usage_limit(codex_home(), datetime.now(timezone.utc))
+    if limited:
+        print(limited)
+        return 4
     runs, notes = load_runs(codex_home(), top, ctx["branch"])
     count, adds, unknown, no_zstd = len(runs), len(markers), notes["unknown_groups"], notes["no_zstd"]
     if not over_limit and (count + adds > LIMIT or unknown or no_zstd):
@@ -1313,8 +1426,9 @@ def cmd_result(ctx):
     except Refused as e:
         state_warning = f"warning: {e}; showing every run on this branch"
         state = None
-    since = None
+    since = period = None
     if valid_state(state, ctx):
+        period = handoff_period(ctx["marker_root"] / state["nonce"], state["markers"], now)
         judged = {id(run) for run in show_handoff(ctx, state, runs, now)}
         # ほかの回は、prepare より後の回だけを出す（回数は全回を数える）。時刻が読めない回は、prepare より後の回とみなさない。
         since = parse_time(state.get("created"))
@@ -1336,6 +1450,10 @@ def cmd_result(ctx):
     if not shown:
         print(NO_OTHERS)
     print(f"codex runs on this branch: {len(runs)} of {LIMIT}")
+    # 終わった後に別のセッションが達した上限も、読む前のリセットも、今回の失敗の原因を変えないので、終わった時点で判定する。
+    limited = usage_limit(codex_home(), period[1], period[0]) if period else None
+    if limited:
+        print(limited)
     # どちらのセクションにも出さなかった、時刻の読めない回の数（since がなければ、すべての回を出すので 0）。
     listed = judged | {id(run) for run in shown}
     hidden = sum(1 for run in runs if id(run) not in listed and parse_time(run["timestamp"]) is None)
@@ -1350,9 +1468,11 @@ def cmd_result(ctx):
 
 def parse(argv):
     if argv in (["wait"], ["wait-start"], ["result"]):
-        return argv[0], None, False
-    if argv[:1] == ["prepare"] and len(argv) in (2, 3) and argv[1] in MODES and argv[2:] in ([], ["--over-limit"]):
-        return "prepare", argv[1], len(argv) == 3
+        return argv[0], None, False, False
+    options = argv[2:]
+    if (argv[:1] == ["prepare"] and len(argv) >= 2 and argv[1] in MODES
+            and len(set(options)) == len(options) and set(options) <= {"--over-limit", "--ignore-usage-limit"}):
+        return "prepare", argv[1], "--over-limit" in options, "--ignore-usage-limit" in options
     raise Refused(USAGE)
 
 
@@ -1361,10 +1481,10 @@ def main(argv):
     sys.stdout.reconfigure(errors="backslashreplace")
     sys.stderr.reconfigure(errors="backslashreplace")
     try:
-        command, mode, over_limit = parse(argv)
+        command, mode, over_limit, ignore_usage = parse(argv)
         ctx = context()
         if command == "prepare":
-            return cmd_prepare(ctx, mode, over_limit)
+            return cmd_prepare(ctx, mode, over_limit, ignore_usage)
         if command == "wait":
             return cmd_wait(ctx)
         if command == "wait-start":
