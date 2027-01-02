@@ -82,7 +82,8 @@ Finder で `init.command` をダブルクリックする（ターミナルから
 14. **Obsidian のプラグイン**: コミュニティプラグインをインストールし、同期・バックアップを設定する（[obsidian/README.md](obsidian/README.md#setup)）。
 15. **Salesforce 拡張用の JDK**: mise でインストールした JDK をリンクし、VSCode を設定する（[mise/JAVA.md](mise/JAVA.md#jvm-symlink)）。
 16. **Salesforce CLI のプラグイン**: `mise run sf:plugins` でインストールする（[config/README.md](config/README.md#sf-plugins)）。
-17. **ローカルの状態の確認**: 最後に、`~/dotfiles` を main ブランチにしたまま `mise run local:check` を実行し、リンクとコピーが main と一致することと、Ghostty と herdr の設定が通ることを確認する。
+17. **Context7 のログイン**: `setup.command` が MCP サーバーの Context7 を登録するが、ログインするまで使えない。社外のサービスへの送信を制限しているプロジェクトの deny ルールを追加してから、`claude mcp login context7` でログインする（[claude/README.md](claude/README.md#context7-mcp)）。
+18. **ローカルの状態の確認**: 最後に、`~/dotfiles` を main ブランチにしたまま `mise run local:check` を実行し、リンクとコピーが main と一致することと、Ghostty と herdr の設定が通ることを確認する。
 
 <a name="directory-structure"></a>
 
