@@ -264,5 +264,20 @@ class PlaywrightDefinitionTest(unittest.TestCase):
         self.assertEqual(set(re.findall(r"\$\{[^}]*\}", text)) - known, set())
 
 
+class Context7DefinitionTest(unittest.TestCase):
+    """claude/mcp/context7.json の判断（docs/work/20270103_context7-mcp/plan.md）を固定する。"""
+
+    def setUp(self):
+        self.data = json.loads((MCP_DIR / "context7.json").read_text(encoding="utf-8"))
+
+    def test_uses_the_oauth_endpoint(self):
+        self.assertEqual(self.data["type"], "http")
+        self.assertEqual(self.data["url"], "https://mcp.context7.com/mcp/oauth")
+
+    def test_has_no_credentials(self):
+        # 公開リポジトリと ~/.claude.json に API キーを置かない。
+        self.assertEqual(set(self.data), {"type", "url"})
+
+
 if __name__ == "__main__":
     unittest.main()

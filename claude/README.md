@@ -22,6 +22,7 @@ Claude Code の設定を管理するディレクトリ。`setup.sh` で `~/.clau
 - [キーバインド](#keybindings)
 - [MCP サーバー](#mcp)
   - [Playwright MCP](#playwright-mcp)
+  - [Context7](#context7-mcp)
   - [コネクタ（Linear・Notion）](#connector-mcp)
 - [workbook-intake](#workbook-intake)
   - [全 Mac に共通の設定](#workbook-intake-settings)
@@ -171,7 +172,7 @@ Claude は、次の表を上の行から順に照合し、最初に該当した�
 - `keybindings.json` を、`~/.claude/keybindings.json` にリンクする。`keybindings.json` の説明は、[キーバインド](#keybindings) にある。
 - `skills/*/` の個人スキルを、`~/.claude/skills/` にリンクする。リンクした個人スキルは、全プロジェクトで使える。
 - 公式のマーケットプレイスのプラグイン `superpowers`・`claude-code-setup`・`ruby-lsp` と、スキル集 [gstack](https://github.com/garrytan/gstack) をインストールする。インストール済みのものは、スキップする。
-- `mcp/*.json` の MCP サーバーを、`scripts/register-mcp.sh` で user スコープに登録する。登録済みのサーバーは、置き換える。ネットワークや npm が使えずに登録が失敗した場合、`setup.sh` は `Warning: MCP servers were not registered.` で始まる警告を出して先に進む。警告が出た場合、人間は、原因を直してから、通常のターミナルで `/bin/bash ~/dotfiles/claude/scripts/register-mcp.sh` を実行し、登録をやり直す。MCP サーバーの説明は、[MCP サーバー](#mcp) にある。
+- `mcp/*.json` の MCP サーバーを、`scripts/register-mcp.sh` で user スコープに登録する。登録済みのサーバーは、置き換える。ネットワークや npm が使えずに登録が失敗した場合、`setup.sh` は `Warning: MCP servers were not registered.` で始まる警告を出して先に進む。警告が出た場合、人間は、原因を直してから、通常のターミナルで `/bin/bash ~/dotfiles/claude/scripts/register-mcp.sh` を実行し、登録をやり直す。`register-mcp.sh` は定義をファイル名の順に 1 つずつ登録し、失敗したところで終了するので、警告が出ても、一部のサーバーは登録し直されていることがある。失敗したサーバーは、前の登録が消えていることもある。`setup.sh` を実行するたびに、人間は Context7 に[ログインし直す](#context7-login)。MCP サーバーの説明は、[MCP サーバー](#mcp) にある。
 - 最後に、`agents/` を `~/.claude/agents` にリンクする。サブエージェントの説明は、[サブエージェント](#agents) にある。
 
 `ruby-lsp` プラグインは、LSP サーバーを含まない。人間は、`ruby-lsp` gem を別途インストールし、PATH に追加する。
@@ -686,6 +687,8 @@ cd ~/dotfiles && CHECK_VAULT_NOTE_SEATBELT_REQUIRED=1 bash claude/hooks/tests/te
 
 定義の `${HOME}`・`${NODE_BIN}`（mise のグローバル設定の Node.js の `bin`）・`${PACKAGE_DIR}`（上のインストールする場所）は、登録するときに実際のパスに置き換える。公開リポジトリにユーザー名を含めないためと、ターミナル以外から起動したときの PATH や、プロジェクトの mise の設定（信頼していないと shim が失敗する）に左右されないようにするため。ほかの `${VAR:-default}` は、Claude Code がサーバーの起動時に展開する。Node.js を更新したら、`register-mcp.sh` を再実行する。
 
+`register-mcp.sh` を実行するたびに、Context7 のログインは消える。人間は、実行した後に Context7 に[ログインし直す](#context7-login)。
+
 `~/.claude.json` と `~/.local/share/claude-mcp` に書くので、sandbox の外で実行する。通常のターミナルで `/bin/bash ~/dotfiles/claude/scripts/register-mcp.sh` を実行する。Claude Code のプロンプトの `!` は、セッションによっては sandbox の中で動き、失敗する（2026-11-19 に観測）。登録したサーバーは、次に始めたセッションから使える。
 
 <a name="playwright-mcp"></a>
@@ -746,6 +749,7 @@ headless のブラウザをブロックするサイトもある（login.salesfor
 3. [README のツールの一覧](https://github.com/microsoft/playwright-mcp#tools)で、既定で有効なツールに、ファイルのパスを受け取る引数（`filename`・`paths` 以外の名前も）、URL を受け取る引数、任意のコードを動かすものが増えていないかを確認する。増えていれば、deny かフックを直す。
 4. Playwright MCP を使っているセッションをすべて閉じる（`register-mcp.sh` はインストールした場所を上書きし、登録を削除してから追加するので、動いているサーバーと、その間に始めたセッションに影響する）。
 5. `mcp/playwright.json` の `npmPackage` のバージョンを書き換え、`register-mcp.sh` を実行する。`"$(cd ~ && mise where node)/bin/node" ~/.local/share/claude-mcp/playwright/node_modules/@playwright/mcp/cli.js --help` で、使っているオプションが残っているかを確認する。
+6. Context7 に[ログインし直す](#context7-login)。
 
 <a name="playwright-mcp-remove"></a>
 
@@ -755,6 +759,48 @@ headless のブラウザをブロックするサイトもある（login.salesfor
 2. `mcp/playwright.json` を削除する（残すと `setup.sh` が登録し直す）。
 3. `settings.json` の deny（`mcp__playwright__*` の 2 つ、`Read(~/.crit/**)`、`Edit(~/.local/share/claude-mcp/**)`、`Edit(~/Library/Caches/playwright-mcp/**)`）、denyRead の `~/.crit`、denyWrite の `~/.local/share/claude-mcp` と `~/Library/Caches/playwright-mcp`、`disabledMcpjsonServers` の `playwright`、フックの登録を削除する。定義がなければ、`check-repo.py` はこれらを求めない。
 4. インストールした `~/.local/share/claude-mcp/playwright` と、出力の `~/Library/Caches/playwright-mcp` を削除する。
+
+<a name="context7-mcp"></a>
+
+### Context7
+
+[Context7](https://context7.com/) は、ライブラリのドキュメントを検索して返す、Upstash 社のリモートの MCP サーバーである。`context7` で登録する。使い分けは [SKILL_ROUTING.md](rules/SKILL_ROUTING.md) の「ドキュメントの調査」にある。経緯と受容したリスクは [plan](../docs/work/20270103_context7-mcp/plan.md) にある。
+
+Claude が Context7 を呼ぶと、検索文（`query` 引数）・ライブラリの名前や ID などのほかの引数・IP アドレス・ログインしたアカウントが Context7 に届く。Context7 は、検索文をベンチマークのために保存する。Claude が引数に書いてよいものは、上の「ドキュメントの調査」の規則が決めている。この規則に強制力はない。組み込みの Explore と Plan のサブエージェントは、Context7 のツールを使えるが、この規則を読み込まない。そのため、親の Claude が、依頼文に Context7 を使わないことを書く。
+
+Context7 のサーバーは、ツールのほかに、サーバーの指示文とスキル（`context7:context7-mcp`）も Claude に渡す。サーバーは、その中身をいつでも変えられる。使い分けは、サーバーの指示文とスキルではなく、「ドキュメントの調査」の規則に従う。
+
+認証には OAuth を使う。定義（`mcp/context7.json`）に API キーを書かない。リポジトリは公開で、登録した定義は `~/.claude.json` にも残るためである。
+
+#### Context7 の導入
+
+人間が、Mac ごとに通常のターミナルで行う。
+
+1. 社外のサービスへの送信を制限しているプロジェクトがあれば、ログインの前に、[deny ルール](#context7-deny)を追加する。
+2. `/bin/bash ~/dotfiles/claude/scripts/register-mcp.sh` を実行する。user スコープに手動で登録した `context7` があれば、スクリプトが定義の内容に置き換える。
+3. `claude mcp get context7` で、Scope が User config で、URL が定義と同じことを確認する。`claude mcp add` の既定は local スコープで、local スコープの登録は user スコープより優先され、スクリプトは置き換えない。`context7` を手動で登録したことのあるプロジェクトでは、そのディレクトリでも確認し、Scope が local なら `claude mcp remove context7 -s local` で削除する。
+4. `claude mcp login context7` を実行し、ブラウザで許可する。
+5. `claude mcp list` で、`context7` が `Connected` と表示されることを確認する。
+
+<a name="context7-login"></a>
+
+`register-mcp.sh` を再実行した後は、4 と 5 をもう一度行う。`setup.sh` も `register-mcp.sh` を呼ぶので、`setup.sh` の後も同じである。登録を削除すると、Claude Code が保存したトークンも消えるためである。2027-01-03 に、`/mcp/oauth` の仮の登録で確認した。ログインしていないあいだ、`claude mcp list` は `Needs authentication` と表示し、Claude はほかの手段で調べる。
+
+<a name="context7-deny"></a>
+
+#### Context7 を使わせないプロジェクト
+
+契約か会社の規定が社外のサービスへの送信を制限しているプロジェクトでは、人間が、`.claude/settings.local.json` の `permissions.deny` に `mcp__context7` を追加する。このファイルは Git で共有しないので、Mac とチェックアウトごとに追加する。公式ドキュメントによると、このルールは、`context7` のツールとスキルをブロックする。サーバーの指示文も消えるかは、公式ドキュメントで確認できなかった。
+
+Context7 を、プラグインや別の名前で追加しない。プラグインのサーバーのツール名は `mcp__plugin_` で始まるので、`mcp__context7` のルールにマッチしないためである。
+
+#### Context7 の削除
+
+1. 各 Mac で `claude mcp logout context7` を実行する。
+2. 各 Mac で `claude mcp remove context7 -s user` を実行する。
+3. `mcp/context7.json` と、`scripts/test-register-mcp.py` の `Context7DefinitionTest` を削除する。定義を残すと、`setup.sh` が登録し直す。
+4. `SKILL_ROUTING.md`・`SKILL_INVENTORY.md`・`SKILL_CHEATSHEET.md`・この README・ルートの [README.md](../README.md#setup-manual) から、Context7 の記述を削除する。
+5. 各プロジェクトの `.claude/settings.local.json` に追加した `mcp__context7` の deny ルールは、残しても影響はない。
 
 <a name="connector-mcp"></a>
 

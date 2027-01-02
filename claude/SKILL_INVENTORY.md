@@ -290,7 +290,7 @@ Google の elephant-goldfish-model。2026-12-07 から試行中で、使うの�
 
 ## MCP・コネクタ
 
-- MCP サーバーは `claude/mcp/*.json` の定義から user スコープに登録する（今は Playwright MCP だけ。[README](README.md#mcp)）。
+- MCP サーバーは `claude/mcp/*.json` の定義から user スコープに登録する（今は Playwright MCP と Context7。[README](README.md#mcp)）。
 - プラグインが持ち込む MCP サーバーに、workbook-intake の xlide がある。別リポジトリの local スコープだけで有効で、このリポジトリでは無効。uvx で固定したバージョンを PyPI から取得し、sandbox の外で動く（[README](README.md#workbook-intake-limits)）。
 - claude.ai のアカウントから、Claude Docs のコネクタが入る。easel（図表）は Claude Code の組み込みのプラグイン。
 
