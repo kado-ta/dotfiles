@@ -60,7 +60,7 @@ KAD-325 の状態は未着手で、ブランチも PR もない。この作業�
 
 ### PR 452
 
-PR 452 は開いていて、main との衝突はない。`git merge-tree` で確認した。
+下の表は、計画を書いた時点の内容である。PR 452 は、Task 2 のコミットの後にマージされた。2027-01-03 に、人間が PR 452 を含む main の `14d8b16e` をこのブランチに取り込み、衝突はなかった。
 
 | ファイル | PR 452 が変える箇所 | この作業が変える箇所 | 結果 |
 | --- | --- | --- | --- |
@@ -68,7 +68,7 @@ PR 452 は開いていて、main との衝突はない。`git merge-tree` で確
 | `claude/skills/security-plan/PITFALLS.md` | 9 か所 | レビューで教訓が出たときだけ、「手順書を変えるとき」の項目 | その項目の隣の行を PR 452 も変えるので、追記すると衝突しうる。衝突したら、後からマージするほうが両方の文を残す |
 | `claude/SKILL_INVENTORY.md`・ルートの `CLAUDE.md` | ある | 変えない | 重ならない |
 
-- マージの順序は決めない。先にマージされたほうに、もう一方が合わせる。Claude は、AI のレビューの前と、push のレビューを開く前に毎回、Task 3 の Step 2 のとおりに調べ直す。
+- PR 452 が先にマージされたので、この作業が合わせる。
 - 内容の食い違いもない。PR 452 の変更は、作業ツリーのスクリプトを誰が実行するかを決める。この作業は、その後のコミットと公開の順序を決める。
 
 <a name="constraints"></a>
@@ -76,7 +76,7 @@ PR 452 は開いていて、main との衝突はない。`git merge-tree` で確
 ## 全体の制約（Global Constraints）
 
 - 変える規則のファイルは、`claude/skills/close-out/SKILL.md` だけにする。レビューで採用した教訓があれば、`claude/skills/security-plan/PITFALLS.md` も変える。
-- `claude/` の下は、Edit ツールで編集する。sandbox が Bash の書き込みをブロックするためである。
+- `claude/` の下は、Edit ツールで編集する。編集のたびに、許可の画面で人間が確認できるようにするためである。
 - `close-out` スキルの `description` と、既存のセクションの名前とアンカーを変えない。
 - この文書・test-report・コミット・PR の本文には、変えた後の動作、件数、指摘の種類を書く。変える前の手順で何が起きうるかは、KAD-338 にだけ書く。
 - 今ある確認を弱めない。文を置き換えるときは、前の文が求めていた確認と動作を残す。
@@ -410,11 +410,11 @@ KAD-340 は、AI のレビューの前の手順書を材料にして、手順の
 
 ### Task 3: 検査と、KAD-340 の材料の記録
 
-- [ ] **Step 1: 検査する**
+- [x] **Step 1: 検査する**
 
   先に、変えた `docs/` の文書を引数にした `textlint/check-docs.py`、`check-repo.py`、shellcheck、actionlint、`zizmor --offline .` を実行する。通ってから `test-check-repo.py` を実行する。コマンドは、ルートの `CLAUDE.md` の規約に従う。期待する結果（Expected）: どれも終了コード 0
 
-- [ ] **Step 2: PR 452 との衝突を調べ直す**
+- [x] **Step 2: PR 452 との衝突を調べ直す**
 
   `gh pr view 452 --json state,headRefOid,mergeCommit` で状態を読む。
 
@@ -422,7 +422,7 @@ KAD-340 は、AI のレビューの前の手順書を材料にして、手順の
   - マージ済み: `origin/main` を fetch する。マージのコミットが HEAD に入っていれば、次に進む。入っていなければ、人間に main の取り込みを頼み、取り込んだ後に Step 1 をやり直す。
   - マージせずに閉じた: 次に進む。
 
-- [ ] **Step 3: 引き継ぎの記録を書く**
+- [x] **Step 3: 引き継ぎの記録を書く**
 
   `claude/rules/SKILL_ROUTING.md` の「Clear before review」のセクションのとおりに、引き継ぎの記録を test-report に書いてコミットする。
 
