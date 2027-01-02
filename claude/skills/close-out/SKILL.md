@@ -28,6 +28,19 @@ description: Use when the user asks, in the dotfiles repository, for the close-o
 - push と PR の作成は、push のレビューの承認の後にだけ、`cc-safe-push` と `cc-safe-pr` で行う。
 - 直す前のセキュリティの穴の詳細を、作業文書・コミット・PR の本文に書かない。
 
+<a name="start"></a>
+
+## 始めるコマンドとモデル
+
+人間に渡す、クローズアウトを始めるコマンドは、次の形にする。`<ID>` は、機能の Issue の ID である。plan が `docs/work/` の外の変更をクローズアウトの PR に割り当てていれば、`--model sonnet` だけを `--model opus` に変える。plan がないか、割り当ての記載がなければ、Sonnet のままにする。
+
+```sh
+claude -w <ID>-close-out --model sonnet --effort medium
+```
+
+- Sonnet で動いていて、`docs/work/` の外のファイルの変更が要ると分かったら、変更の前に、`/model opus` で切り替えるよう人間に頼んで待つ。切り替えないと答えたら、変更せずに、手順 5 の後続のタスクの案として示す。
+- `--model` を付けずに始まっていても、何も頼まずに、今のモデルで続ける。今のモデルが Sonnet なら、Sonnet の規則に従う。
+
 <a name="steps"></a>
 
 ## 手順
@@ -35,7 +48,7 @@ description: Use when the user asks, in the dotfiles repository, for the close-o
 1. 対象を決める。
    - origin の URL が GitHub の `kado-ta/dotfiles` でなければ、終える。
    - Issue の ID を、引数か今のブランチ名から決める。`claude -w KAD-123-close-out` で始めたセッションのブランチは `worktree-KAD-123-close-out` になる。引数とブランチ名の ID が食い違うか、決められなければ、聞いて待つ。
-   - `git rev-parse --show-toplevel` が `~/dotfiles` なら main のチェックアウトなので、`claude -w <ID>-close-out` で始めるよう頼んで終える。
+   - `git rev-parse --show-toplevel` が `~/dotfiles` なら main のチェックアウトなので、[始めるコマンド](#start)で始めるよう頼んで終える。
    - `docs/work/*_<ID>_*` の作業文書のディレクトリを探す。2 個以上あれば、候補を示して聞いて待つ。[終えるときと待つとき](#stops)の表の、ディレクトリ・作業文書・epic.md・`done`・既存のブランチの行に該当すれば、終える。既存のブランチは、`git branch --list docs/<ID>-close-out`、`gh pr list --head docs/<ID>-close-out --state all --json number,state`、`gh api 'repos/{owner}/{repo}/git/ref/heads/docs/<ID>-close-out'` で確認する。マージ済みの PR だけがあり、ブランチがローカルにも GitHub にも残っていなければ、続ける。`origin/main` の作業文書は、4 の fetch の後に確認する。
    - `git status --porcelain` が空でなければ、コミットしていない変更を伝えて終える。
 2. マージを確認する。`gh pr list --state all --limit 1000 --json number,title,headRefName,state` から、head のブランチ名に ID を含む PR（ID の前後が英数字でない）を挙げ、`docs/<ID>-close-out` を除く。plan と test-report がこの Issue の作業の PR として挙げる PR も加え、これを機能の PR とする。前例や関連として挙げたほかの Issue の PR と、テストの例に出る PR は加えない。開いている PR があれば、その PR を伝えて終える。マージせずに閉じた PR があるか、どれが機能の PR かを決められなければ、候補を示して聞いて待つ。
@@ -44,7 +57,7 @@ description: Use when the user asks, in the dotfiles repository, for the close-o
    - plan があるときは、plan の「人間が sandbox の外で行う手順」のセクションのうちマージの後に行う手順と、「マージの後」のセクションやタスクのステップから、マージの後の手順と、plan がクローズアウトの PR に割り当てた変更を抽出する。ほかの作業文書にだけある手順は集めず、人間への報告で伝える。マージの後の手順がなければ、4 に進む。
    - 手順を、この Mac の手順とほかの Mac の手順に分ける。この Mac の手順を、人間が行う手順と Claude が行う手順に分ける。plan が主体を書いていれば従う。書いていなければ、sandbox の中で読むか実行するだけで済む確認を Claude が行い、ほかを人間が行う。pull は人間が行う。
    - 人間が行う手順を番号付きで示し、手順ごとに、済んだかと結果を聞いて待つ。ほかの Mac の手順は、この問いに含めない。
-   - 次のどちらかに該当すれば、残る手順と、済んだら `claude -w <ID>-close-out` で始めた新しいセッションでもう一度頼むことを伝え、何も書かずに終える。済んでいない手順に、すべてのセッションを閉じる手順がある。pull の後に始めたセッションでしか確認できない手順があり、今のセッションが pull の前に始まった。始まった時点が分からなければ、聞いて待つ。
+   - 次のどちらかに該当すれば、残る手順と、済んだら[始めるコマンド](#start)で始めた新しいセッションでもう一度頼むことを伝え、何も書かずに終える。済んでいない手順に、すべてのセッションを閉じる手順がある。pull の後に始めたセッションでしか確認できない手順があり、今のセッションが pull の前に始まった。始まった時点が分からなければ、聞いて待つ。
    - Claude が行う手順を行う。リポジトリのファイルを書き換える手順は、割り当てた変更として 6 で行う。その変更の後でしか確認できない手順も、6 で変更の後に行う。
    - 確認が失敗したか、結果を判定できない手順があれば、手順と出力を示し、次のどれにするかを聞いて待つ。1 は、直してからもう一度クローズアウトする（Claude は終える）。2 は、結果を受容して完了にする。3 は、記録だけ残して開けておく。
    - plan のないディレクトリで、この手順 3 で終えるときは、直した一覧（人間が追加したものと除いたものを含む）も伝え、もう一度頼むときに渡すよう伝える。
@@ -80,7 +93,7 @@ description: Use when the user asks, in the dotfiles repository, for the close-o
 | --- | --- |
 | リポジトリが `kado-ta/dotfiles` でない | dotfiles 専用と伝えて終える |
 | ID が食い違うか、決められない | 聞いて待つ |
-| 作業ツリーが main のチェックアウト | `claude -w <ID>-close-out` で始めるよう頼んで終える。ID がなければ、先に聞いて待つ |
+| 作業ツリーが main のチェックアウト | [始めるコマンド](#start)で始めるよう頼んで終える。ID がなければ、先に聞いて待つ |
 | 作業文書のディレクトリが 2 個以上 | 候補を示して聞いて待つ |
 | 作業文書のディレクトリがないか、作業文書が 1 つもない | そのことを伝えて終える。Linear にも書かない |
 | 作業文書のディレクトリに epic.md がある | `epic-slicing` が扱うと伝えて終える |
@@ -91,12 +104,13 @@ description: Use when the user asks, in the dotfiles repository, for the close-o
 | マージせずに閉じた PR があるか、機能の PR を決められない | 候補を示して聞いて待つ |
 | plan のないディレクトリで、候補の一覧か、見つからなかったことを示した | 追加するものと除くものを聞いて待つ |
 | 人間が行う手順がある | 一覧を示し、手順ごとに聞いて待つ |
-| 手順 3 の、セッションを再作成する 2 つの条件のどちらかに該当する | 残る手順と `claude -w <ID>-close-out` を伝え、何も書かずに終える |
+| 手順 3 の、セッションを再作成する 2 つの条件のどちらかに該当する | 残る手順と[始めるコマンド](#start)を伝え、何も書かずに終える |
 | 確認が失敗したか、判定できない | 手順と出力を示し、3 つの選択肢を聞いて待つ。6 では、「1」の代わりに、人間が直すのを待って確認をやり直す |
 | HEAD が起点の条件に合わないか、`origin/main` に含まれないか、作ったブランチの名前が違う | 状態を伝えて終える |
 | ほかの Mac の手順の扱いを表で決められない | 根拠の箇所を示して聞いて待つ |
 | 後続のタスクの案があるか、同じ内容の Issue がある | 示して了承を待つ |
 | 割り当てた変更が `docs/work/` の外に及ぶ | 伝えて了承を待つ |
+| Sonnet で動いていて、`docs/work/` の外のファイルの変更が要る | 変更の前に、`/model opus` での切り替えを頼んで待つ。切り替えなければ、変更せずに後続のタスクの案にする |
 | `git worktree list --porcelain` の最初の項目が `~/dotfiles` でないか、`~/dotfiles` が main でないか、機能の PR のマージを含まない | 書かずに伝えて待つ |
 | 検査が失敗した | 原因を報告して待ち、直して検査をやり直す |
 | 資料どうしが食い違い、Issue の扱いを決められない | 聞いて待つ |

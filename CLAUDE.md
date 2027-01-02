@@ -108,6 +108,8 @@ Issue は Linear の dotfiles プロジェクト（チーム KAD）で管理す�
 
 標準の流れ: ブランチ → コミット → AI のレビュー（規模とリスクに応じて `/review`・Codex。SKILL_ROUTING の区分）→ Crit での差分のレビュー → Crit の push のレビュー → push（`cc-safe-push`）→ PR（`cc-safe-pr`）→ CI の監視 → Linear の Issue（`KAD-<番号>`）の更新。`cc-safe-push` が `SSH authentication failed`（1Password の承認の時間切れなど）で失敗したら、私に頼む前に 1 回だけ再実行する。
 
+機能の PR を作った後の報告には、クローズアウトを始めるコマンドも書く。人間は、マージの後に実行する。形は `claude -w KAD-<番号>-close-out --model sonnet --effort medium` で、plan が `docs/work/` の外の変更をクローズアウトの PR に割り当てていれば、`--model sonnet` だけを `--model opus` に変える。
+
 <a name="doc-lint"></a>
 
 ## 文書の点検
