@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2027-01-03
 ---
 
