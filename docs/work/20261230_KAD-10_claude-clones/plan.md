@@ -710,7 +710,7 @@ Claude は、候補のファイルを scratchpad に作り、今のファイル�
 
 - [ ] **Step 2: ほかの文書を変える**
 
-- `CLAUDE.md`: worktree で始める段落を、専用クローンで始める手順に変える。「sandbox と権限の動作」のセクションの、Claude Code の worktree のガードを説明する項目は、専用クローンでは当てはまらないので削除する。禁止事項に、`sandbox.filesystem.denyWrite` の `~/dotfiles/.git` を削除しないことを追加する。fetch は、専用クローンでは `git fetch origin` で行うことを書く。
+- `CLAUDE.md`: worktree で始める段落を、専用クローンで始める手順に変える。「sandbox と権限の動作」のセクションの、Claude Code の worktree のガードを説明する項目は、専用クローンでは当てはまらないので削除する。禁止事項に、`sandbox.filesystem.denyWrite` の `~/dotfiles/.git` を削除しないことを追加する。fetch は、専用クローンでは `git fetch origin` で行うことを書く。クローズアウトを始めるコマンドを、専用クローンで始める形に変える。今のコマンドにある `--model` と `--effort` の指定と、`docs/work/` の外の変更を割り当てるときに `--model opus` を使う条件は、そのまま引き継ぐ。Task 11 の `close-out` のコマンドと、同じ PR で同じ形にする。
 - `.claude/rules/CLAUDE_CONFIG.md`: セクション `claude-clones` を追加し、2 か所の安全網の理由、`insteadOf` と `branch.autoSetupMerge` の理由、専用クローンの判定が境界でないことを書く。worktree を前提にした文を直す。
 - `README.md` と `claude/README.md`: 「移行した Mac だけに適用する」という文を削除し、新しい Mac のセットアップに、専用クローンを作る手順を追加する。
 - `docs/specs/glossary.md`: 専用クローン・人間のチェックアウト・安全網の 3 語を追加する。人間が、PR B の Crit で文案を確認する。
@@ -749,7 +749,7 @@ Claude は、候補のファイルを scratchpad に作り、今のファイル�
 
 - [ ] **Step 2: ほかの 3 つのスキルを変える**
 
-- `close-out`: 始め方を、dotfiles の専用クローンに変える。ほかのセッションが動いていない専用クローンを人間が選び、Claude は、未コミットの変更と push していないコミットがないことを確認する。`~/dotfiles` のブランチと HEAD は、`git -C <claude.checkout の値> branch --show-current` と `rev-parse HEAD` で読む。`worktree-` で始まるブランチ名の扱いと、`git worktree list` の手順を削除する。「終えるときと待つとき」と「よくある誤り」の表の、対応する行も変える。
+- `close-out`: 始め方を、dotfiles の専用クローンに変える。「始めるコマンドとモデル」のセクションのコマンドは、`--model` と `--effort` の指定を引き継ぎ、Task 10 で変えるルートの `CLAUDE.md` のコマンドと同じ形にする。ほかのセッションが動いていない専用クローンを人間が選び、Claude は、未コミットの変更と push していないコミットがないことを確認する。`~/dotfiles` のブランチと HEAD は、`git -C <claude.checkout の値> branch --show-current` と `rev-parse HEAD` で読む。`worktree-` で始まるブランチ名の扱いと、`git worktree list` の手順を削除する。「終えるときと待つとき」と「よくある誤り」の表の、対応する行も変える。
 - `security-plan`: 落とし穴リストを直す場所を、専用クローンの作業ブランチに変える。
 - `codex-handoff`: 専用クローンで人間が Codex を動かしてよいのは、スキルが示した Codex のコマンドを貼る場合だけであることを書く。スキルが人間に fetch を頼む箇所では、専用クローンなら Claude が `git fetch origin` を実行し、失敗したら Codex を見送るかを聞く。「別の worktree」を「別の専用クローンか worktree」に変える。
 

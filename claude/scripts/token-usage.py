@@ -48,7 +48,7 @@ HAIKU_LONG = ("claude-haiku-5-5", 100000, 5)  # 入力が 10 万トークンを�
 DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 COMMANDS = (
     ("crit", re.compile(r"(?:^|[\s/])cc-crit review\s*$")),
-    ("codex", re.compile(r"/codex-handoff prepare (?:review|full|challenge)(?: --over-limit)?\s*$")),
+    ("codex", re.compile(r"/codex-handoff prepare (?:review|full|challenge)(?: --(?:over-limit|ignore-usage-limit))*\s*$")),
     ("pr_create", re.compile(r"(?:^|[\s/])(?:cc-safe-pr|gh pr) create\b")),
 )
 CALLS = ("permission", "question", "crit", "codex", "chat")

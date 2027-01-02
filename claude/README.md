@@ -1710,21 +1710,27 @@ sudo install -o root -g wheel -m 0644 "$t" /usr/local/etc/claude-tf/config
 ### 更新するとき
 
 - ラッパー・ランナー・検査の profile のどれかを変えたら、人間は、[インストール](#cc-tf-check-install)の 1・2・5・6 をやり直す。terraform のバージョンを変えるときは、人間は、3〜6 をやり直す。許可の設定ファイルの `terraform_version` と、対象のリポジトリの `mise.toml` のバージョンも変える。
-- 人間は、検査の実行中にはインストールし直さない。`pgrep -u _tfcheck` が何も出さないことを確認してからインストールする。
+- 人間は、検査の実行中にはインストールし直さない。`pgrep -u _tfcheck` が何も出さないことを確認してからインストールする。約 640 秒待っても何かを出すときは、人間は、`sudo pkill -KILL -u _tfcheck` で終わらせ、`pgrep -u _tfcheck` が何も出さないことをもう一度確認する。後片付けの途中のランナーは、SIGTERM では終わらないためである。このコマンドは、待っている間に始まった検査も中止する。`pkill` がエラーを出さず、10 秒以上待っても同じプロセスが出るときは、人間は、Mac を再起動し、`pgrep -u _tfcheck` が何も出さないことを確認する。OS の処理から戻れないプロセスは、SIGKILL でも終わらないためである。
 - macOS を更新したら、人間は `mise run tf:profile-test` をやり直す。検査の profile は、terraform の起動に要る macOS の規則に依存する。macOS の更新でその規則が変わると、ステージが失敗する。
 
-ランナーは、SIGKILL で終了したときに、実行ディレクトリを削除できない。残った実行ディレクトリは、人間が通常のターミナルで削除する。人間は、`pgrep -u _tfcheck` が何も出さないことを確認してから、`find` が出したディレクトリごとに、検査用アカウントとして、フラグと権限を戻してから削除する。`<ディレクトリ>` は、`find` が出したパスに置き換える。
+ランナーは、終わるときに、自分の実行ディレクトリを削除する。次のどちらかのときは、実行ディレクトリが残る。
+
+- ランナーのプロセスが、SIGKILL で強制終了された。人間が `sudo pkill -KILL -u _tfcheck` を実行したときも、これに該当する。
+- ディレクトリの入れ子が深すぎる、後片付けが 30 秒で終わらないなどの理由で、ランナーが削除に失敗した。このとき、ランナーは、標準エラーに `cc-tf-runner: could not remove the run directory` で始まる行を出す。標準エラーに書けないときなどは、この行が出ないこともある。
+
+どちらのときも、人間は、次の手順で、残った実行ディレクトリを通常のターミナルで削除する。`pkill` を実行したときは、その後に行う。人間は、`pgrep -u _tfcheck` が何も出さないことを確認してから、`find` が出したディレクトリごとに、検査用アカウントとして、アクセス制御リスト（ACL）を外し、フラグと権限を戻してから削除する。`<ディレクトリ>` は、`find` が出したパスに置き換える。
 
 ```sh
-cd /
+cd /private/tmp
 pgrep -u _tfcheck
 /usr/bin/find /private/tmp -maxdepth 1 -type d -name 'tfc.*' -user _tfcheck
+sudo -u _tfcheck /usr/bin/find <ディレクトリ> ! -type l -execdir /bin/chmod -N ./{} \;
 sudo -u _tfcheck /usr/bin/chflags -R 0 <ディレクトリ>
 sudo -u _tfcheck /bin/chmod -R u+rwx <ディレクトリ>
 sudo -u _tfcheck /bin/rm -rf <ディレクトリ>
 ```
 
-入れ子のディレクトリのフラグと権限は、1 回では戻しきれないことがある。`chflags` は、権限で読めないディレクトリの中に入れず、`chmod` は、変更できないフラグのあるディレクトリの権限を変えられないためである。人間は、3 つのコマンドのどれかがエラーを出したら、エラーが出なくなるまで、3 つを同じ順に繰り返す。最後に、`find` が何も出さないことを確認する。
+入れ子のディレクトリの ACL・フラグ・権限は、1 回では戻しきれないことがある。どれか 1 つが残っていると、ほかを戻すコマンドが、ディレクトリの中に入れないか、項目を変更できないためである。人間は、ディレクトリごとに、`sudo` で始まる 4 つのコマンドを、途中でエラーが出ても最後まで、この順に実行する。その後、`/private/tmp` の一覧を取る `find` をもう一度実行し、エラーも項目も出なくなるまで、出たディレクトリについて繰り返す。同じディレクトリか、同じエラーが、5 回繰り返しても出るときは、人間は、コマンドの出力をエージェントに渡して原因を調べさせる。最初の `cd /private/tmp` は省かない。ACL を外すコマンドは、`<ディレクトリ>` そのものを、カレントディレクトリからの名前で操作するためである。
 
 ラッパーも、SIGKILL で終了したときは、人間のアカウントの一時のディレクトリ（`getconf DARWIN_USER_TEMP_DIR` が出す場所）に、`cc-tf-check.` で始まるディレクトリを残す。中には、対象のコミットのオブジェクトと構成のファイルがある。人間は、`pgrep -f cc-tf-check` が何も出さないことを確認してから、通常のターミナルで、`find` が出したディレクトリを削除する。
 
@@ -1753,7 +1759,7 @@ pgrep -f cc-tf-check
    sudo /usr/sbin/visudo -c
    ```
 
-2. 人間は、`pgrep -u _tfcheck` で、動いているランナーがあるかを確認する。あれば、終わるのを待つか、`sudo pkill -u _tfcheck` で終わらせる。待つ時間は最大 600 秒である。
+2. 人間は、`pgrep -u _tfcheck` で、動いているランナーがあるかを確認する。あれば、終わるのを待つか、`sudo pkill -KILL -u _tfcheck` で終わらせる。待つ時間は約 640 秒である。その後、`pgrep -u _tfcheck` が何も出さないことを、もう一度確認する。`pkill` がエラーを出さず、10 秒以上待っても同じプロセスが出るときは、Mac を再起動して、もう一度確認する。
 3. Claude は、`claude/settings.json` の `permissions.allow` と `sandbox.excludedCommands` から cc-tf-check の 2 行を削除し、`check-repo.py` の `WRAPPER_COMMANDS` と、`bin/check-local.py` の `COPIES` の cc-tf-check の 3 項目も削除する PR を作る。`WRAPPER_COMMANDS` に残すと `push-permissions` が失敗し、`COPIES` に残すと `mise run local:check` が違いを出す。同じ PR で、Claude は、`test-check-repo.py` の `WRAPPER_COMMANDS` の cc-tf-check の項目と、cc-tf-check の 2 つの否定テスト（`test_push_permissions_without_tf_check_exclusion_fails`・`test_push_permissions_without_tf_check_allow_fails`）も削除する。テストのフィクスチャは `WRAPPER_COMMANDS` のコピーから設定を作るので、残すと `test-check-repo.py` が失敗する。人間は、PR をマージし、main のチェックアウトを更新する。
 4. 人間は、通常のターミナルで、`sudo /bin/rm -r /usr/local/libexec/claude-tf /usr/local/etc/claude-tf` を実行する。残った実行ディレクトリと、ラッパーの一時のディレクトリがあれば、[更新するとき](#cc-tf-check-update)の手順で削除する。
 

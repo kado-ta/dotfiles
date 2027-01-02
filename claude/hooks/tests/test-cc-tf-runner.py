@@ -6,6 +6,8 @@ Claude Code の sandbox の中でも動く。sandbox-exec と terraform は、�
 """
 from __future__ import annotations
 
+import contextlib
+import errno
 import hashlib
 import importlib.machinery
 import importlib.util
@@ -92,12 +94,92 @@ for key, value in cfg.get("values", {}).items():
     setattr(m, key, value)
 if "stages" in cfg:
     m.STAGES = tuple((tuple(a), t) for a, t in cfg["stages"])
+if "recursion_limit" in cfg:
+    sys.setrecursionlimit(cfg["recursion_limit"])
 if cfg.get("slow_remove"):
     real_remove = m.remove_run
     def slow_remove(run):
         time.sleep(cfg["slow_remove"])
         real_remove(run)
     m.remove_run = slow_remove
+# 後片付けを途中で待たせる。待つ直前に、印のファイル（cfg["mark"]）を作る。
+cleanup = cfg.get("cleanup")
+if cleanup:
+    real_open, real_rmtree, real_unlock, real_say = os.open, m.shutil.rmtree, m.unlock_tree, m.say
+    unlocked = []
+
+    def mark():
+        open(cfg["mark"], "w").close()
+
+    def spin(*args):
+        mark()
+        while True:
+            pass
+
+    def hang(path, flags, *args, **kwargs):
+        name = os.path.basename(os.fspath(path))
+        if name == "swap" and not flags & os.O_DIRECTORY and (cleanup == "hang-1" or unlocked):
+            run = m.STATE.run
+            os.rmdir(run / "work" / "swap")
+            os.mkfifo(run / "work" / "swap")
+            mark()
+        return real_open(path, flags, *args, **kwargs)
+
+    def unlock(top):
+        real_unlock(top)
+        unlocked.append(top)
+
+    def late(path):
+        real_rmtree(path)
+        spin()
+
+    def stall(line):
+        if line == m.REMOVE_FAILED:
+            spin()
+        real_say(line)
+
+    def stale(*args):
+        # ハンドラーを替えた後に長く止まり、前のタイマーのシグナルが届いた状態にする。
+        mark()
+        time.sleep(m.CLEANUP_TIME_LIMIT + 0.5)
+        m.signal.raise_signal(m.signal.SIGALRM)
+        return real_setitimer(*args)
+
+    def report(run):
+        mark()
+        m.say(m.REMOVE_FAILED)
+
+    def pending(seconds):
+        # 後片付けが戻ってからタイマーを解除するまでの間に、時間切れにする。
+        if os.path.exists(cfg["mark"]):
+            time.sleep(m.CLEANUP_TIME_LIMIT + 0.5)
+        return real_alarm(seconds)
+
+    def broken(run):
+        mark()
+        raise RuntimeError("broken")
+
+    def slow_hook(*args):
+        time.sleep(m.CLEANUP_TIME_LIMIT + 1)
+        sys.__excepthook__(*args)
+
+    real_setitimer, real_alarm = m.signal.setitimer, m.signal.alarm
+    if cleanup in ("hang-1", "hang-2"):
+        os.open, m.unlock_tree = hang, unlock
+    elif cleanup == "spin-unlock":
+        m.unlock_tree = spin
+    elif cleanup == "stale":
+        m.signal.setitimer = stale
+    elif cleanup == "pending":
+        m.remove_run, m.signal.alarm = report, pending
+    elif cleanup == "broken":
+        m.remove_run, sys.excepthook = broken, slow_hook
+    elif cleanup == "broken-pending":
+        m.remove_run, m.signal.alarm = broken, pending
+    else:
+        m.shutil.rmtree = late if cleanup == "late" else spin
+        if cleanup == "stall":
+            m.say = stall
 if cfg.get("call") == "check_stdio":
     try:
         m.check_stdio()
@@ -579,6 +661,342 @@ class ExtractTests(Base):
         self.assertEqual(self.runs(), [state.run.name])
 
 
+class UnlockTreeTests(Base):
+    """後片付けが、実行ディレクトリの中の項目だけのフラグと権限を変えることを確認する。"""
+
+    def setUp(self):
+        super().setUp()
+        # unlock_tree はカレントディレクトリを変える。ほかのテストに残さない。
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.tmp)
+
+    def state(self, path: Path) -> tuple[int, int]:
+        st = os.lstat(path)
+        return stat.S_IMODE(st.st_mode), st.st_flags
+
+    def swap_dirs(self, name: str) -> tuple[Path, Path]:
+        """run/d と、run の外の outside に、同じ名前の sub/ と f を作る。"""
+        run, outside = self.tmp / name / "run", self.tmp / name / "outside"
+        for base in (run / "d", outside):
+            (base / "sub").mkdir(parents=True)
+            (base / "f").write_bytes(b"x")
+            os.chmod(base / "f", 0o640)
+            os.chmod(base / "sub", 0o750)
+        os.chmod(run / "d", 0o700)
+        os.chmod(outside, 0o750)
+        for path in (run / "d" / "f", outside / "f", outside / "sub", outside):
+            os.chflags(path, stat.UF_NODUMP)
+        return run, outside
+
+    @contextlib.contextmanager
+    def swapped(self, run: Path, outside: Path, hook: str, name: str, after: bool = False):
+        """os.<hook> が <name> を操作する直前か直後に、1 回だけ run/d を outside への symlink に差し替える。"""
+        real = getattr(os, hook)
+        items = (outside, outside / "f", outside / "sub")
+        before = [self.state(p) for p in items]
+        swaps = []
+
+        def swap() -> None:
+            os.rename(run / "d", run / "d.old")
+            os.symlink(outside, run / "d")
+            swaps.append(name)
+
+        def wrapped(path, *args, **kwargs):
+            hit = not swaps and os.path.basename(path) == name
+            if hit and not after:
+                swap()
+            result = real(path, *args, **kwargs)
+            if hit and after:
+                swap()
+            return result
+
+        with mock.patch.object(runner.os, hook, wrapped):
+            yield
+        self.assertEqual(swaps, [name])
+        self.assertEqual([self.state(p) for p in items], before)
+
+    def failing(self, hook: str, matches, error: Exception, calls: list):
+        """os.<hook> を、最初の引数が matches を満たすときだけ失敗させる。"""
+        real = getattr(os, hook)
+
+        def wrapped(path, *args, **kwargs):
+            if matches(path):
+                calls.append(path)
+                raise error
+            return real(path, *args, **kwargs)
+
+        return mock.patch.object(runner.os, hook, wrapped)
+
+    @staticmethod
+    def named(target: Path):
+        """failing の matches。最初の引数が、target の名前か、target を開いたファイルディスクリプタなら真。"""
+        st = os.lstat(target)
+
+        def matches(path) -> bool:
+            if isinstance(path, int):
+                return os.path.samestat(os.fstat(path), st)
+            return os.path.basename(path) == target.name
+
+        return matches
+
+    def processed_in(self, order: tuple[str, ...]):
+        """os.listdir の順を固定する。unlock_tree は一覧の末尾から処理するので、order の順に処理される。"""
+        real = os.listdir
+        return mock.patch.object(runner.os, "listdir", lambda path: sorted(real(path), key=order.index, reverse=True))
+
+    def remove_failed(self, run: Path) -> None:
+        """remove_run が例外を出さず、削除の失敗の行だけを出すことを確認する。"""
+        with mock.patch.object(runner, "say") as say:
+            runner.remove_run(run)
+        self.assertEqual(say.mock_calls, [mock.call(runner.REMOVE_FAILED)])
+
+    def test_unlock_swapped_parent(self):
+        for hook, name in (("chflags", "f"), ("chmod", "sub")):
+            with self.subTest(hook=hook, name=name):
+                run, outside = self.swap_dirs(hook)
+                with self.swapped(run, outside, hook, name):
+                    runner.unlock_tree(str(run))
+                self.assertEqual(self.state(run / "d.old" / "f")[1], 0)
+                self.assertEqual(self.state(run / "d.old" / "sub")[0], 0o700)
+
+    def test_unlock_swapped_directory(self):
+        for after in (False, True):
+            with self.subTest(after=after):
+                run, outside = self.swap_dirs(f"after-{after}")
+                with self.swapped(run, outside, "chmod", "d", after=after):
+                    runner.unlock_tree(str(run))
+
+    def test_unlock_swapped_before_flags(self):
+        run, outside = self.swap_dirs("flags")
+        with self.swapped(run, outside, "chflags", "d"):
+            runner.unlock_tree(str(run))
+
+    def test_unlock_top_symlink(self):
+        run, outside = self.swap_dirs("top")
+        os.rename(run, run.with_name("moved"))
+        run.symlink_to(outside)
+        items = (outside, outside / "f", outside / "sub")
+        before = [self.state(p) for p in items]
+        self.remove_failed(run)
+        self.assertEqual(os.readlink(run), str(outside))
+        self.assertEqual([self.state(p) for p in items], before)
+
+    def test_unlock_same_names(self):
+        run = self.tmp / "run"
+        dirs = [run / p for p in ("a/a", "a/b", "b/a", "b/b", "a", "b")]
+        for path in dirs[:4]:
+            path.mkdir(parents=True)
+        for path in dirs:
+            os.chmod(path, 0o500)
+        runner.unlock_tree(str(run))
+        self.assertEqual([self.state(p)[0] for p in dirs], [0o700] * 6)
+
+    def test_unlock_each_flag(self):
+        kinds = {
+            "file": lambda p: p.write_bytes(b"x"),
+            "directory": lambda p: p.mkdir(),
+            "symlink": lambda p: p.symlink_to("missing"),
+            "fifo": os.mkfifo,
+        }
+        for kind, make in kinds.items():
+            for flag in (stat.UF_IMMUTABLE, stat.UF_APPEND):
+                with self.subTest(kind=kind, flag=flag):
+                    run = self.tmp / f"{kind}-{flag}"
+                    run.mkdir()
+                    make(run / "item")
+                    os.chflags(run / "item", flag, follow_symlinks=False)
+                    with self.assertRaises(OSError):
+                        shutil.rmtree(run)
+                    runner.remove_run(run)
+                    self.assertFalse(os.path.lexists(run))
+
+    def test_unlock_keeps_file_modes(self):
+        run = self.tmp / "run"
+        run.mkdir()
+        (run / "f").write_bytes(b"x")
+        os.mkfifo(run / "fifo")
+        for path in (run / "f", run / "fifo"):
+            os.chmod(path, 0)
+            os.chflags(path, stat.UF_IMMUTABLE)
+        runner.unlock_tree(str(run))
+        self.assertEqual([self.state(run / n) for n in ("f", "fifo")], [(0, 0), (0, 0)])
+
+    def test_unlock_locked_items_removed(self):
+        run, target = self.tmp / "run", self.tmp / "target"
+        target.write_bytes(b"x")
+        os.chmod(target, 0o640)
+        os.chflags(target, stat.UF_NODUMP)
+        before = self.state(target)
+        (run / "d").mkdir(parents=True)
+        for path in (run / "f", run / "d" / "f"):
+            path.write_bytes(b"x")
+        (run / "link").symlink_to(target)
+        os.mkfifo(run / "fifo")
+        for path in (run / "d" / "f", run / "f", run / "d"):
+            os.chmod(path, 0)
+        # run/d の中は、run/d の権限が 0000 なので、ここからは操作できない。
+        for path in (run / "f", run / "link", run / "fifo", run / "d"):
+            os.chflags(path, stat.UF_IMMUTABLE, follow_symlinks=False)
+        os.chmod(run, 0)
+        os.chflags(run, stat.UF_IMMUTABLE)
+        with self.assertRaises(OSError):
+            shutil.rmtree(run)
+        runner.remove_run(run)
+        self.assertFalse(os.path.lexists(run))
+        self.assertEqual(self.state(target), before)
+
+    def test_unlock_depth_limit(self):
+        run = self.tmp / "run"
+        dirs = [run / p for p in ("a/b/c/e", "a/b/c", "a/b", "a", "z/y", "z")] + [run]
+        (run / "a/b/c/e").mkdir(parents=True)
+        (run / "z/y").mkdir(parents=True)
+        for path in dirs:
+            os.chmod(path, 0o500)
+        # 深い枝を先に処理させる。後だと、上限で全体を終える実装でも通る。
+        with mock.patch.object(runner, "MAX_UNLOCK_DEPTH", 3, create=True), self.processed_in(tuple("abcezy")):
+            runner.unlock_tree(str(run))
+        self.assertEqual([self.state(p)[0] for p in dirs], [0o500] + [0o700] * 6)
+
+    def test_unlock_parent_open_failure(self):
+        run = self.tmp / "run"
+        (run / "d").mkdir(parents=True)
+        os.chflags(run / "d", stat.UF_IMMUTABLE)
+        os.chmod(run, 0o750)
+        os.chflags(run, stat.UF_NODUMP)
+        before = [self.state(p) for p in (run, run / "d")]
+        calls = []
+        with self.failing("open", lambda p: p == str(self.tmp), OSError(errno.EMFILE, "test"), calls):
+            self.remove_failed(run)
+        self.assertEqual(calls, [str(self.tmp)])
+        self.assertEqual([self.state(p) for p in (run, run / "d")], before)
+
+    def test_unlock_fchdir_failure(self):
+        run = self.tmp / "run"
+        (run / "d").mkdir(parents=True)
+        os.chflags(run / "d", stat.UF_IMMUTABLE)
+        # カレントディレクトリに、同じ名前の無関係な項目を置く。移れなかったのに続けると、これが変わる。
+        others = [self.tmp / "other" / n for n in ("run", "d")]
+        for path in others:
+            path.mkdir(parents=True)
+            os.chmod(path, 0o500)
+            os.chflags(path, stat.UF_NODUMP)
+        os.chdir(self.tmp / "other")
+        with mock.patch.object(runner.os, "fchdir", side_effect=OSError(errno.EACCES, "test")):
+            self.remove_failed(run)
+        self.assertEqual(self.state(run / "d")[1], stat.UF_IMMUTABLE)
+        self.assertEqual([self.state(p) for p in others], [(0o500, stat.UF_NODUMP)] * 2)
+        self.assertEqual(os.getcwd(), "/")
+
+    def test_unlock_fchdir_failure_on_return(self):
+        # p/a の中を処理した後、p に戻るところだけを失敗させる。
+        run = self.tmp / "run"
+        for path in ("p/a/x", "p/b", "p/c", "q"):
+            (run / path).mkdir(parents=True)
+        returns, calls = [], []
+
+        def second_time(fd) -> bool:
+            if not os.path.samestat(os.fstat(fd), os.lstat(run / "p")):
+                return False
+            returns.append(fd)
+            return len(returns) == 2
+
+        with self.processed_in(("p", "a", "x", "b", "c", "q")), \
+                self.failing("fchdir", second_time, OSError(errno.EACCES, "test"), calls), \
+                mock.patch.object(runner.os, "chflags", wraps=os.chflags) as chflags:
+            runner.unlock_tree(str(run))
+        self.assertEqual(len(calls), 1)
+        # p に残る b と c は操作せず、次の枝の q に進む。
+        self.assertEqual([c.args[0] for c in chflags.mock_calls], ["run", "p", "a", "x", "q"])
+
+    def test_unlock_chmod_failure(self):
+        run, _ = self.swap_dirs("chmod")
+        calls = []
+        with self.failing("chmod", lambda p: os.path.basename(p) == "d", OSError(errno.EPERM, "test"), calls):
+            runner.unlock_tree(str(run))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(self.state(run / "d" / "f")[1], 0)
+
+    def test_unlock_continues_after_failure(self):
+        # 失敗させる a を先に処理させる。後だと、最初の失敗で全体を終える実装でも通る。
+        names = ("a", "b", "c")
+        for hook in ("chflags", "lstat", "open", "listdir"):
+            with self.subTest(hook):
+                run = self.tmp / hook
+                for name in names:
+                    (run / name / "x").mkdir(parents=True)
+                    os.chmod(run / name / "x", 0o500)
+                calls = []
+                with self.processed_in(names + ("x",)), \
+                        self.failing(hook, self.named(run / "a"), OSError(errno.EPERM, "test"), calls):
+                    runner.unlock_tree(str(run))
+                self.assertEqual(len(calls), 1)
+                self.assertEqual([self.state(run / n / "x")[0] for n in names], [0o500, 0o700, 0o700])
+
+    def test_unlock_ends_at_root_without_open_fds(self):
+        run = self.tmp / "run"
+        (run / "x" / "y").mkdir(parents=True)
+        x = self.named(run / "x")
+        cases = (
+            ("失敗なし", "open", lambda p: False, OSError(), 0),
+            ("親を開けない", "open", lambda p: p == str(self.tmp), OSError(errno.EMFILE, "test"), 1),
+            ("中のディレクトリを開けない", "open", x, OSError(errno.EMFILE, "test"), 1),
+            ("一覧を取れない", "listdir", x, OSError(errno.EMFILE, "test"), 1),
+            ("一覧で想定しない例外", "listdir", x, MemoryError(), 1),
+            ("種類の確認で想定しない例外", "lstat", x, RuntimeError("test"), 1),
+        )
+        for label, hook, matches, error, hits in cases:
+            with self.subTest(label):
+                os.chdir(self.tmp)
+                self.assertNotEqual(os.getcwd(), "/")
+                before = set(os.listdir("/dev/fd"))
+                raised = contextlib.nullcontext() if isinstance(error, OSError) else self.assertRaises(type(error))
+                calls = []
+                with self.failing(hook, matches, error, calls), raised:
+                    runner.unlock_tree(str(run))
+                self.assertEqual(len(calls), hits)
+                self.assertEqual(os.getcwd(), "/")
+                self.assertEqual(set(os.listdir("/dev/fd")), before)
+
+    def test_remove_too_deep(self):
+        # 上限を下げて、浅い入れ子で RecursionError を起こす。1,000 階層を超える入れ子では、
+        # ファイルディスクリプタの数の上限が小さい環境で OSError になり、確認にならない。
+        depth, frame = 0, sys._getframe()
+        while frame:
+            depth, frame = depth + 1, frame.f_back
+        real_rmtree, real_unlock = shutil.rmtree, runner.unlock_tree
+        for label, locked, first in (("入れ子だけ", False, RecursionError), ("権限も戻す", True, PermissionError)):
+            with self.subTest(label):
+                run = self.tmp / f"deep-{locked}"
+                run.joinpath(*["d"] * 120).mkdir(parents=True)
+                if locked:
+                    os.chmod(run / "d" / "d", 0)
+                calls = []
+
+                def rmtree(path):
+                    try:
+                        real_rmtree(path)
+                    except Exception as e:
+                        calls.append(type(e))
+                        raise
+
+                def unlock_tree(top):
+                    calls.append("unlock_tree")
+                    real_unlock(top)
+
+                before = set(os.listdir("/dev/fd"))
+                limit = sys.getrecursionlimit()
+                sys.setrecursionlimit(depth + 60)
+                try:
+                    with mock.patch.object(runner.shutil, "rmtree", rmtree), \
+                            mock.patch.object(runner, "unlock_tree", unlock_tree):
+                        self.remove_failed(run)
+                finally:
+                    sys.setrecursionlimit(limit)
+                self.assertEqual(calls, [first, "unlock_tree", RecursionError])
+                self.assertTrue(run.is_dir())
+                self.assertEqual(set(os.listdir("/dev/fd")), before)
+
+
 class StageBase(Base):
     def setUp(self):
         super().setUp()
@@ -938,6 +1356,16 @@ class MainTests(StageBase):
         self.assertTrue((self.log / "tf.jsonl").exists())
         self.assertFalse(os.path.lexists(run))
 
+    def test_deep_tree_after_pass(self):
+        self.fake_tf(s4="os.makedirs(os.path.join(os.getcwd(), *['d'] * 200))")
+        r = self.start(recursion_limit=150)
+        r.send(self.good_tar())
+        self.assertEqual(r.finish(), 0)
+        self.assertEqual(r.lines(), NINE)
+        self.assertEqual(bytes(r.err).count(runner.REMOVE_FAILED.encode()), 1)
+        self.assertNotIn(b"Traceback", bytes(r.err))
+        self.assertTrue(self.run_dir().is_dir())
+
     def test_run_removed_on_sigterm(self):
         self.fake_tf(s2="time.sleep(60)")
         r = self.start()
@@ -967,6 +1395,113 @@ class MainTests(StageBase):
         r.p.send_signal(signal.SIGTERM)
         self.assertEqual(r.finish(), 1)
         self.assertEqual(r.lines(), NINE)
+
+    def start_cleanup(self, cleanup: str, limit: float = 2, mark: str = "mark", **extra) -> Running:
+        self.mark = self.log / mark
+        values = {"CLEANUP_TIME_LIMIT": limit, **extra.pop("values", {})}
+        return self.start(cleanup=cleanup, mark=str(self.mark), values=values, **extra)
+
+    def wait_mark(self, timeout: float = 10) -> None:
+        deadline = time.monotonic() + timeout
+        while not self.mark.exists():
+            if time.monotonic() > deadline:
+                self.fail("the cleanup did not reach the marker")
+            time.sleep(0.02)
+
+    def check_timeout(self, r: Running, code: int, lines: list, failed: int = 1) -> None:
+        self.assertEqual(r.finish(), code)
+        self.assertTrue(self.mark.exists())
+        self.assertEqual(r.lines(), lines)
+        self.assertEqual(bytes(r.err).count(runner.REMOVE_FAILED.encode()), failed)
+        self.assertNotIn(b"Traceback", bytes(r.err))
+
+    def test_cleanup_timeout_in_first_removal(self):
+        self.fake_tf(s4="os.mkdir('swap')")
+        r = self.start_cleanup("hang-1")
+        r.send(self.good_tar())
+        self.check_timeout(r, 0, NINE)
+        self.assertTrue(self.run_dir().is_dir())
+
+    def test_cleanup_timeout_in_second_removal(self):
+        self.fake_tf(s4="os.mkdir('swap')\nos.chflags('swap', stat.UF_IMMUTABLE)")
+        r = self.start_cleanup("hang-2")
+        r.send(self.good_tar())
+        self.check_timeout(r, 0, NINE)
+        self.assertTrue(self.run_dir().is_dir())
+
+    def test_cleanup_timeout_in_unlock(self):
+        self.fake_tf(s4="os.makedirs('swap/x')\nos.chmod('swap', 0o500)")
+        r = self.start_cleanup("spin-unlock")
+        r.send(self.good_tar())
+        self.check_timeout(r, 0, NINE)
+        self.assertTrue(self.run_dir().is_dir())
+
+    def test_cleanup_timeout_after_fail(self):
+        self.fake_tf(s1="sys.exit(1)")
+        r = self.start_cleanup("spin")
+        r.send(self.good_tar())
+        self.check_timeout(r, 1, ["STAGE 1 START", "STAGE 1 FAIL"])
+
+    def test_cleanup_timeout_after_removal(self):
+        r = self.start_cleanup("late")
+        r.send(self.good_tar())
+        self.check_timeout(r, 0, NINE, failed=0)
+        self.assertEqual(self.runs(), [])
+
+    def test_cleanup_timeout_while_reporting(self):
+        r = self.start_cleanup("stall")
+        r.send(self.good_tar())
+        self.check_timeout(r, 0, NINE, failed=0)
+
+    def test_cleanup_timeout_after_signals(self):
+        for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            with self.subTest(signum.name):
+                r = self.start_cleanup("spin", limit=5, mark=f"mark-{signum.name}")
+                r.send(self.good_tar())
+                self.wait_mark()
+                r.p.send_signal(signum)
+                self.check_timeout(r, 1, NINE)
+
+    def test_cleanup_ignores_stale_alarm(self):
+        r = self.start_cleanup("stale")
+        r.send(self.good_tar())
+        self.check_timeout(r, 0, NINE, failed=0)
+        self.assertEqual(self.runs(), [])
+
+    def test_cleanup_timeout_after_failed_removal(self):
+        r = self.start_cleanup("pending")
+        r.send(self.good_tar())
+        self.check_timeout(r, 0, NINE)
+
+    def test_cleanup_exception_keeps_failure(self):
+        for cleanup in ("broken", "broken-pending"):
+            with self.subTest(cleanup):
+                r = self.start_cleanup(cleanup, mark=f"mark-{cleanup}")
+                r.send(self.good_tar())
+                self.assertEqual(r.finish(), 1)
+                self.assertTrue(self.mark.exists())
+                self.assertEqual(r.lines(), NINE)
+                self.assertIn(b"RuntimeError: broken", bytes(r.err))
+
+    def test_cleanup_timeout_after_runner_limit(self):
+        r = self.start_cleanup("spin", values={"RUNNER_TIME_LIMIT": 2})
+        r.send(self.good_tar()[:512], close=False)
+        self.wait_run_created()
+        self.check_timeout(r, 2, [])
+        self.assertEqual(len(self.runs()), 1)
+
+    def test_cleanup_limit_replaces_runner_limit(self):
+        self.assertEqual((runner.CLEANUP_TIME_LIMIT, runner.CLEANUP_RETRY_SECONDS), (30, 1))
+        self.addCleanup(signal.signal, signal.SIGALRM, signal.getsignal(signal.SIGALRM))
+        self.addCleanup(signal.alarm, 0)
+        signal.signal(signal.SIGALRM, runner.on_signal)
+        signal.alarm(600)
+        with mock.patch.object(runner, "STATE", runner.State()):
+            runner.start_cleanup_limit(0)
+            left, interval = signal.getitimer(signal.ITIMER_REAL)
+            self.assertIs(signal.getsignal(signal.SIGALRM), runner.on_cleanup_timeout)
+        self.assertEqual(interval, 1)
+        self.assertTrue(25 < left <= 30, left)
 
     def test_runner_time_limit(self):
         r = self.start(values={"RUNNER_TIME_LIMIT": 2})
