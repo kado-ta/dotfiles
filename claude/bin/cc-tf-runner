@@ -65,6 +65,10 @@ READ_CHUNK = 64 * 1024
 MAX_MANIFEST = 4096
 # 段の直接の子が終わった後に、プロセスのグループの外に出た子孫がパイプを持っていても、待つのはここまで。
 DRAIN_SECONDS = 5
+# 後片付けの全体の時間の上限。過ぎたら、実行ディレクトリを残して終わる。
+CLEANUP_TIME_LIMIT = 30
+# 待ちに入る直前に届いたシグナルは、待ちを中断しない。終わるまで、この間隔で繰り返す。
+CLEANUP_RETRY_SECONDS = 1
 # 後片付けでたどる深さ。階層ごとにファイルディスクリプタを 1 つ開いたままにするので、上限を置く。
 MAX_UNLOCK_DEPTH = 512
 TOP_ORDER = {"manifest": 0, "work": 1, "mirror": 2}
@@ -108,6 +112,9 @@ class State:
         self.stage = 0
         self.running = False
         self.started = False
+        self.code = EXIT_DENIED
+        self.cleanup_deadline = float("inf")
+        self.reported = False
 
 
 STATE = State()
@@ -119,6 +126,41 @@ def on_signal(signum, frame) -> None:
     if STATE.phase == "work":
         STATE.phase = "cleanup"
         raise Interrupted()
+
+
+def exit_code(code: int) -> int:
+    """終了コード。シグナルを受けていたら、合格にしない。"""
+    if STATE.signaled:
+        return EXIT_FAILED if STATE.started else EXIT_DENIED
+    return code
+
+
+def on_cleanup_timeout(signum, frame) -> None:
+    """後片付けの時間切れ。ここでランナーを終わらせる。
+
+    例外で中断すると、次のシグナルが例外の処理の途中に届いたときに、例外が外に出て終了コードが変わる。
+    """
+    # 後片付けを始める前と終えた後のシグナルは、期限が無限大なので、ここで無視する。
+    if time.monotonic() < STATE.cleanup_deadline:
+        return
+    # 行を書く間に待ったままになったら、次のシグナルで、行を待たずに終わる。
+    if not STATE.reported:
+        STATE.reported = True
+        # 削除が終わった直後の時間切れもあるので、残っているかを見る。
+        if os.path.lexists(STATE.run):
+            say(REMOVE_FAILED)
+    os._exit(exit_code(STATE.code))
+
+
+def start_cleanup_limit(code: int) -> None:
+    """後片付けの制限時間を始める。code は、時間切れのときの終了コード。"""
+    STATE.code = code
+    signal.signal(signal.SIGALRM, on_cleanup_timeout)
+    started = time.monotonic()
+    # ランナーの制限時間も同じタイマーを使うので、ここで置き換わる。
+    signal.setitimer(signal.ITIMER_REAL, CLEANUP_TIME_LIMIT, CLEANUP_RETRY_SECONDS)
+    # 前のタイマーのシグナルを時間切れと誤らないように、期限は新しいタイマーの後に入れる。
+    STATE.cleanup_deadline = started + CLEANUP_TIME_LIMIT
 
 
 def unblock_signals() -> None:
@@ -708,11 +750,16 @@ def main() -> int:
     except Interrupted:
         code = interrupted(out)
     if STATE.run is not None:
-        remove_run(STATE.run)
+        start_cleanup_limit(code)
+        try:
+            remove_run(STATE.run)
+        finally:
+            # 後片付けが終わったので、時間切れを無効にする。タイマーを止めるだけでは、止める直前に
+            # 届いたシグナルが残り、後片付けが例外で失敗したのに、終了コードが 0 になることがある。
+            STATE.cleanup_deadline = float("inf")
+            signal.alarm(0)
     signal.alarm(0)
-    if STATE.signaled:
-        code = EXIT_FAILED if STATE.started else EXIT_DENIED
-    return code
+    return exit_code(code)
 
 
 if __name__ == "__main__":
