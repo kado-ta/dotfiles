@@ -60,10 +60,27 @@ MISE_CONFIG = [
     "**/.tool-versions",
 ]
 MISE_ASK = [f"Edit({p})" for p in MISE_CONFIG] + [f"Edit(//{p})" for p in MISE_CONFIG]
-MISE_DENY_WRITE = ["~/.config/mise", "~/dotfiles/mise", "~/.local/state/mise"]
+MISE_DENY_WRITE = ["~/.config/mise", "~/.local/state/mise"]
 MISE_EDIT_DENY = ["Edit(~/.local/state/mise/**)"]
 MISE_EDIT_ASK = ["Edit(~/dotfiles/mise/**)"]
-CLAUDE_DIR_DENY_WRITE = "~/dotfiles/claude"
+DOTFILES_DENY_WRITE = [
+    "~/dotfiles/claude",
+    "~/dotfiles/zsh",
+    "~/dotfiles/config",
+    "~/dotfiles/mise",
+    "~/dotfiles/mise.toml",
+    "~/dotfiles/ghostty",
+    "~/dotfiles/vscode",
+    "~/dotfiles/bin",
+    "~/dotfiles/codex",
+    "~/dotfiles/biome",
+    "~/dotfiles/obsidian",
+    "~/dotfiles/aws",
+    "~/dotfiles/init.command",
+    "~/dotfiles/setup.command",
+    "~/dotfiles/CLAUDE.md",
+    "~/dotfiles/.claude/rules",
+]
 CLAUDE_DIR_EDIT_ASK = "Edit(~/dotfiles/claude/**)"
 NPM_CACHE = "~/.npm"
 NPM_CACHE_EDIT_DENY = "Edit(~/.npm/**)"
@@ -174,7 +191,9 @@ PROJECT_ASK = [
     "Edit(/CLAUDE.md)",
     "Edit(/.claude/rules/**)",
 ]
-PROJECT_DENY_WRITE = [
+PROJECT_DENY_WRITE = ["./.claude/worktrees"]
+# プロジェクト設定に置くと、専用クローンの git が途中で失敗する相対パス。
+PROJECT_FORBIDDEN_DENY_WRITE = [
     "./claude",
     "./zsh",
     "./config",
@@ -191,7 +210,6 @@ PROJECT_DENY_WRITE = [
     "./setup.command",
     "./CLAUDE.md",
     "./.claude/rules",
-    "./.claude/worktrees",
 ]
 PROJECT_DENY = ["Edit(/.claude/worktrees/**)"]
 MWG_SKILL = "claude/skills/modern-web-guidance/SKILL.md"
@@ -256,6 +274,9 @@ SOURCE_GUARD = ('if [ -z "${BASH_SOURCE[0]:-}" ] || [ "${BASH_SOURCE[0]}" != "$0
 SOURCE_GUARD_MESSAGE = "Run this script directly, not by sourcing, evaluating or piping it."
 SCRIPT_DIR_LINE = 'SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)\n'
 GUARD = 'if [ -f "$SCRIPT_DIR/../.git" ]; then\n  echo "$SCRIPT_DIR is in a git worktree." >&2\n  exit 1\nfi\n'
+# 専用クローンの判定。worktree の判定の後に置く。
+CLONE_GUARD = ('if [ "$SCRIPT_DIR/../.." -ef "$HOME/ClaudeWork" ]; then\n'
+               '  echo "$SCRIPT_DIR is in a dedicated Claude clone." >&2\n  exit 1\nfi\n')
 # リンク元は本物の aws/link.sh と同じく変数で渡す（link-sources が LINK_SOURCE_VARIABLES で飛ばす）。aws/config は
 # secret-files で置けないので、"$SCRIPT_DIR/config" と直接書くと link-sources が失敗する。
 LINK_BODY = 'AWS_CONFIG_FILE="$SCRIPT_DIR/config"\nmkdir -p "$HOME/.aws"\nln -snfv "$AWS_CONFIG_FILE" "$HOME/.aws/config"\n'
@@ -326,8 +347,10 @@ def settings():
                 "allowWrite": ["~/.gstack/projects"],
                 "denyRead": CRIT_DENY_READ + LIMA_DENY_READ + PLAYWRIGHT_DENY_READ + OBSIDIAN_DENY_READ
                             + APP_DATA_DENY_READ,
-                "denyWrite": list(MISE_DENY_WRITE) + PLAYWRIGHT_DENY_WRITE + OBSIDIAN_DENY_WRITE + CODEX_DIR_DENY_WRITE
-                             + [CODEX_HANDOFF_MARKERS] + CRIT_DENY_WRITE + [NPM_CACHE, CLAUDE_DIR_DENY_WRITE],
+                # ~/dotfiles/codex は 2 つの一覧にあるので、重複を除く（1 つ削除するテストで、項目が残らないように）。
+                "denyWrite": list(dict.fromkeys(
+                    MISE_DENY_WRITE + PLAYWRIGHT_DENY_WRITE + OBSIDIAN_DENY_WRITE + CODEX_DIR_DENY_WRITE
+                    + [CODEX_HANDOFF_MARKERS] + CRIT_DENY_WRITE + [NPM_CACHE] + DOTFILES_DENY_WRITE)),
             },
             "credentials": {"preset": "standard"},
         },
@@ -432,9 +455,10 @@ def pinned_settings():
     return data
 
 
-def link_script(before="", guard=GUARD, body=LINK_BODY):
-    """before がなければ、body は 15 行目から始まる。"""
-    return "#!/bin/bash -e\n\n" + SOURCE_GUARD + "\n" + before + SCRIPT_DIR_LINE + "\n" + guard + "\n" + body
+def link_script(before="", guard=GUARD, body=LINK_BODY, clone=CLONE_GUARD):
+    """before がなければ、body は 20 行目から始まる。"""
+    return ("#!/bin/bash -e\n\n" + SOURCE_GUARD + "\n" + before + SCRIPT_DIR_LINE + "\n" + guard + "\n" + clone + "\n"
+            + body)
 
 
 def check_section(out, name):
@@ -1523,18 +1547,26 @@ class CheckRepoTests(unittest.TestCase):
         self.write_settings(data)
         self.assert_fails("FAIL edit-permissions", "permissions.deny lacks Edit(~/.npm/**)")
 
-    def test_missing_claude_dir_deny_write_fails(self):
-        data = settings()
-        data["sandbox"]["filesystem"]["denyWrite"].remove(CLAUDE_DIR_DENY_WRITE)
-        self.write_settings(data)
-        self.assert_fails("FAIL edit-permissions", "sandbox.filesystem.denyWrite lacks ~/dotfiles/claude")
+    def test_dotfiles_deny_write_missing_fails(self):
+        for path in DOTFILES_DENY_WRITE:
+            with self.subTest(path=path):
+                data = settings()
+                data["sandbox"]["filesystem"]["denyWrite"].remove(path)
+                self.write_settings(data)
+                code, out = self.check()
+                self.assertEqual(code, 1, out)
+                self.assertIn("FAIL edit-permissions", out)
+                # edit-permissions の失敗の行は 1 つだけ（2 つの定数で同じ項目を確認しない）。
+                section = re.split(r"(?m)^(?=PASS |FAIL )", out.split("FAIL edit-permissions\n", 1)[1])[0]
+                self.assertEqual(section.splitlines(),
+                                 [f"  claude/settings.json: sandbox.filesystem.denyWrite lacks {path}"])
 
     def test_replaced_claude_dir_deny_write_fails(self):
         for path in ("~/dotfiles/claude/skills", "~/dotfiles", "~/dotfiles/claude/", "dotfiles/claude"):
             with self.subTest(path=path):
                 data = settings()
                 deny_write = data["sandbox"]["filesystem"]["denyWrite"]
-                deny_write[deny_write.index(CLAUDE_DIR_DENY_WRITE)] = path
+                deny_write[deny_write.index("~/dotfiles/claude")] = path
                 self.write_settings(data)
                 self.assert_fails("FAIL edit-permissions", "sandbox.filesystem.denyWrite lacks ~/dotfiles/claude")
 
@@ -3511,6 +3543,31 @@ class CheckRepoTests(unittest.TestCase):
                 self.write(MANAGED_SETTINGS, text)
                 self.assert_managed_settings()
 
+    def test_link_guard_without_clone_guard_fails(self):
+        # 専用クローンの .git はディレクトリなので、worktree の判定だけでは、専用クローンの中からリンクを張れる。
+        self.write("aws/link.sh", link_script(clone=""))
+        self.assert_fails("FAIL link-guard", "aws/link.sh: runs ln without the clone guard")
+
+    def test_clone_guard_forms_pass(self):
+        tabs = CLONE_GUARD.replace("$SCRIPT_DIR", "${SCRIPT_DIR}").replace("\n  ", "\n\t")
+        for name, text in (("plain", link_script()), ("tabs and braced", link_script(clone=tabs)),
+                           ("no blank line", link_script(guard=GUARD + CLONE_GUARD, clone="")),
+                           ("comments between", link_script(clone="# 専用クローン\n  # 字下げ\n\n" + CLONE_GUARD))):
+            with self.subTest(case=name):
+                self.write("aws/link.sh", text)
+                self.assert_passes()
+
+    def test_clone_guard_lookalikes_fail(self):
+        for name, clone in (("no exit", CLONE_GUARD.replace("  exit 1\n", "")),
+                            ("exit 0", CLONE_GUARD.replace("exit 1", "exit 0")),
+                            ("string comparison", CLONE_GUARD.replace(" -ef ", " = ")),
+                            ("other directory", CLONE_GUARD.replace('ClaudeWork"', 'ClaudeWork-old"')),
+                            ("pipe on fi", CLONE_GUARD.replace("fi\n", "fi | true\n")),
+                            ("line between", 'mkdir -p "$HOME/x"\n' + CLONE_GUARD)):
+            with self.subTest(case=name):
+                self.write("aws/link.sh", link_script(clone=clone))
+                self.assert_fails("FAIL link-guard", "aws/link.sh: runs ln without the clone guard")
+
     def test_link_guard_forms_pass(self):
         # 今の 10 本の判定は、$SCRIPT_DIR と ${SCRIPT_DIR}、空白とタブのインデントで書き方が分かれている。
         # 判定より前に、set・macOS の確認・CLAUDECODE の確認・コメントを置くものもある。
@@ -3636,7 +3693,8 @@ class CheckRepoTests(unittest.TestCase):
         # echo と fi は、前置きの形として許される。
         message = ("only blank lines, comments, the source guard, set, SCRIPT_DIR=... and if/echo/exit/fi checks "
                    "may come before the worktree guard")
-        moved = ("#!/bin/bash -e\nset -euo pipefail\n" + SOURCE_GUARD + SCRIPT_DIR_LINE + "\n" + GUARD + "\n" + LINK_BODY)
+        moved = ("#!/bin/bash -e\nset -euo pipefail\n" + SOURCE_GUARD + SCRIPT_DIR_LINE + "\n" + GUARD + CLONE_GUARD + "\n"
+                 + LINK_BODY)
         for name, text, numbers in (("return elsewhere", link_script(before="return 1 2>/dev/null || exit 1\n"), [8]),
                                     ("after set", moved, [3, 5])):
             with self.subTest(case=name):
@@ -3895,7 +3953,7 @@ class CheckRepoTests(unittest.TestCase):
     def test_link_source_missing_fails(self):
         # リンク元を消したり名前を変えたりしても、ln -snf は切れたリンクを黙って作る。
         self.write("ghostty/link.sh", link_script(body='ln -snfv "$SCRIPT_DIR/config" "$HOME/.config/ghostty/config"\n'))
-        self.assert_fails("FAIL link-sources", "ghostty/link.sh:15: link source ghostty/config is not in the repository")
+        self.assert_fails("FAIL link-sources", "ghostty/link.sh:20: link source ghostty/config is not in the repository")
         self.write("ghostty/config", "font-size = 12\n")
         self.assert_passes()
 
@@ -3949,7 +4007,7 @@ class CheckRepoTests(unittest.TestCase):
                 ('link () { ln -snfv "$SCRIPT_DIR/link.sh" "$HOME/x"; }\n', "cannot tell the link source")):
             with self.subTest(body=body):
                 self.write("ghostty/link.sh", link_script(body=body))
-                self.assert_fails("FAIL link-sources", "ghostty/link.sh:15:", fragment)
+                self.assert_fails("FAIL link-sources", "ghostty/link.sh:20:", fragment)
 
     def test_link_source_messages_hide_user_paths(self):
         # CI のログは公開されるので、リンク元に書かれたユーザー名を出さない（local-paths と同じ）。
@@ -3967,7 +4025,7 @@ class CheckRepoTests(unittest.TestCase):
         self.write("bin/link.sh", link_script(body=body))
         self.assert_passes()
         self.write("ghostty/link.sh", link_script(body=body))
-        self.assert_fails("FAIL link-sources", "ghostty/link.sh:16:", "cannot tell the link source")
+        self.assert_fails("FAIL link-sources", "ghostty/link.sh:21:", "cannot tell the link source")
 
     def test_ghostty_unbound_arrow_without_zsh_binding_fails(self):
         # unbind にしたキーはシェルに届き、zsh に割り当てがないと列の残り（;11A）が入力行に入る。Ghostty 1.4.0 が受け付ける
@@ -4217,11 +4275,73 @@ class CheckRepoTests(unittest.TestCase):
         self.write_project_settings(data)
         self.assert_fails("FAIL project-permissions", "hooks")
 
-    def test_project_removed_deny_write_fails(self):
+    def test_project_deny_write_relative_fails(self):
+        # 専用クローンの git が途中で失敗するので、相対パスの項目はプロジェクト設定に戻させない。
+        for entry in PROJECT_FORBIDDEN_DENY_WRITE:
+            for path in (entry, entry + "/"):
+                with self.subTest(path=path):
+                    data = project_settings()
+                    data["sandbox"]["filesystem"]["denyWrite"].append(path)
+                    self.write_project_settings(data)
+                    self.assert_fails("FAIL project-permissions", f"denyWrite must not list {path}\n")
+
+    def test_project_deny_write_other_relative_forms_fail(self):
+        cases = [
+            # 同じ場所の別の書き方。
+            "claude", "claude/", "././claude", "./claude/**", "claude/**/", "./claude//**/**", "./a/../claude",
+            ".//claude", "./CLAUDE", "claude.md", "./.Claude/Rules", "MISE.toml",
+            # 下と上。
+            "./claude/skills", "claude/hooks/**", ".claude/rules/X.md", ".claude", "./.claude/**", ".", "./", "./**", "",
+            "./a/..",
+            # チェックアウトの外に出るパスは、名前によっては専用クローン自身を指す。
+            "..", "../dotfiles/claude", "../**",
+            # glob は解釈しない。
+            "**", "*", "./cl*", "./c?aude", "./[c]laude", "**/claude", "./docs/*/x", "./docs/*",
+        ]
+        for path in cases:
+            with self.subTest(path=path):
+                data = project_settings()
+                data["sandbox"]["filesystem"]["denyWrite"].append(path)
+                self.write_project_settings(data)
+                self.assert_fails("FAIL project-permissions", f"denyWrite must not list {path}\n")
+
+    def test_project_deny_write_unrelated_entries_pass(self):
         data = project_settings()
-        data["sandbox"]["filesystem"]["denyWrite"].remove("./claude")
+        data["sandbox"]["filesystem"]["denyWrite"] += [
+            "./.claude/worktrees/**", "./docs", "docs/**", "./claude-x", "./binary", "./mise.toml.bak", "./docs/claude",
+            "~/x/*/y", "/**/.x",
+        ]
         self.write_project_settings(data)
-        self.assert_fails("FAIL project-permissions", "./claude")
+        self.assert_passes()
+
+    def test_project_duplicate_key_fails(self):
+        # 後の値だけを照合すると、前の値が見えないまま通る。
+        text = json.dumps(project_settings())
+        for old, new, key in (
+            ('"permissions"', '"permissions": {"allow": ["Bash"]}, "permissions"', "permissions"),
+            ('"denyWrite"', '"denyWrite": ["./claude"], "denyWrite"', "denyWrite"),
+        ):
+            with self.subTest(key=key):
+                self.assertEqual(text.count(old), 1)
+                self.write(".claude/settings.json", text.replace(old, new))
+                self.assert_fails("FAIL project-permissions", f".claude/settings.json: duplicate key '{key}'")
+
+    def test_project_deny_write_wrong_types_fail(self):
+        # 失敗の行は公開の CI のログに出るので、値を出さない。
+        name = "sandbox.filesystem.denyWrite"
+        cases = [
+            ("./.claude/worktrees secret-value", f"{name} is not a list\n"),
+            (None, f"{name} is not a list\n"),
+            (["./.claude/worktrees", ["secret-value"]], f"{name}[1] is not a string\n"),
+            ([{"a": "secret-value"}, "./.claude/worktrees"], f"{name}[0] is not a string\n"),
+        ]
+        for value, reason in cases:
+            with self.subTest(value=value):
+                data = project_settings()
+                data["sandbox"]["filesystem"]["denyWrite"] = value
+                self.write_project_settings(data)
+                self.assert_fails("FAIL project-permissions", f".claude/settings.json: {reason}")
+                self.assertNotIn("secret-value", self.check()[1])
 
     def test_project_removed_ask_fails(self):
         data = project_settings()
@@ -5177,6 +5297,45 @@ class SourceGuardRuntimeTests(unittest.TestCase):
                         cp = self.run_in_dir(args, text_input=text_input)
                     self.assertEqual((cp.returncode, cp.stdout), (1, ""), cp.stderr)
                     self.assertIn(SOURCE_GUARD_MESSAGE, cp.stderr)
+
+
+class CloneGuardRuntimeTests(unittest.TestCase):
+    """検査が求める専用クローンの判定（CLONE_GUARD）を、実際の bash で動かす。"""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="check-repo-clone-guard-")
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+
+    def assert_clone_guard(self, directory, refused):
+        directory.mkdir(parents=True, exist_ok=True)
+        script = directory / "g.sh"
+        script.write_text("#!/bin/bash\n" + SCRIPT_DIR_LINE + CLONE_GUARD + "echo REACHED\n", encoding="utf-8")
+        env = {k: v for k, v in os.environ.items() if k not in ("BASH_ENV", "ENV")}
+        env["HOME"] = str(self.home)
+        cp = subprocess.run(["/bin/bash", str(script)], env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                            text=True, timeout=10)
+        self.assertEqual((cp.returncode, cp.stdout), (1, "") if refused else (0, "REACHED\n"), cp.stderr)
+
+    def test_clone_guard_behaviour(self):
+        with self.subTest(case="main checkout without ClaudeWork"):
+            self.assert_clone_guard(self.home / "dotfiles/bin", refused=False)
+        work = self.home / "ClaudeWork"
+        with self.subTest(case="clone"):
+            self.assert_clone_guard(work / "dotfiles/bin", refused=True)
+        with self.subTest(case="symlink to clone"):
+            (work / "dotfiles-2/bin").mkdir(parents=True)
+            (self.home / "link").symlink_to(work / "dotfiles-2")
+            self.assert_clone_guard(self.home / "link/bin", refused=True)
+        # 大文字と小文字を区別しないボリュームでは、別の表記でも同じディレクトリを指す。
+        with self.subTest(case="other letter case"):
+            if not (self.home / "claudework").exists():
+                self.skipTest("the volume distinguishes case")
+            self.assert_clone_guard(self.home / "claudework/DOTFILES/bin", refused=True)
+        with self.subTest(case="similar name"):
+            self.assert_clone_guard(self.home / "ClaudeWork-old/dotfiles/bin", refused=False)
+        with self.subTest(case="main checkout with ClaudeWork"):
+            self.assert_clone_guard(self.home / "dotfiles/bin", refused=False)
 
 
 if __name__ == "__main__":

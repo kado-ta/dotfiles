@@ -17,13 +17,13 @@ run = "code --list-extensions > vscode/extensions"
 # profile は crit と git の実行ファイルの場所と、動作に要る権限に依存する。
 # Claude Code の sandbox の中では sandbox-exec を入れ子にできず、スキップされる。
 [tasks."crit:profile-test"]
-description = "cc-crit の profile のテストを実行する（sandbox の外で。crit・git・macOS を更新したら実行する）"
+description = "cc-crit の profile のテストを実行する（main のチェックアウトで、sandbox の外で。crit・git・macOS を更新したら実行する）"
 run = "/usr/bin/python3 -B claude/hooks/tests/test-cc-crit-profile.py"
 
 # インストールした Terraform の検査の profile と terraform を試す。人間のシェルに残った同じ名前の環境変数は上書きする。
 # Claude Code の sandbox の中では sandbox-exec を入れ子にできないが、CC_TF_PROFILE_REQUIRED=1 なのでスキップせずに失敗する。
 [tasks."tf:profile-test"]
-description = "Terraform の検査の profile のテストを実行する。sandbox の外で、3 つのファイル・terraform・macOS を更新した後に実行する"
+description = "Terraform の検査の profile のテストを実行する。main のチェックアウトで、sandbox の外で、3 つのファイル・terraform・macOS を更新した後に実行する"
 run = "/usr/bin/env CC_TF_PROFILE_REQUIRED=1 CC_TF_PROFILE=/usr/local/libexec/claude-tf/cc-tf-check.sb CC_TF_TERRAFORM=/usr/local/libexec/claude-tf/terraform /usr/bin/python3 -I -B claude/hooks/tests/test-cc-tf-profile.py"
 
 # スキル・プラグインを足した・外した・更新したら check を実行し、違いがあれば /sync-skill-docs で文書を直す。
@@ -33,7 +33,7 @@ description = "入っているスキルを、スナップショットとスキ�
 run = "/usr/bin/python3 -B claude/scripts/skills-check.py check"
 
 [tasks."claude:skills-snapshot"]
-description = "今のスキルの状態を claude/skills-snapshot.json に書く（文書を合わせた後に、通常のターミナルで実行する。sandbox の中からは claude/ に書けない）"
+description = "今のスキルの状態を claude/skills-snapshot.json に書く（文書を合わせた後に、Claude が worktree か専用クローンの sandbox の中で実行する。人間は通常のターミナルで実行しない）"
 run = "/usr/bin/python3 -B claude/scripts/skills-check.py snapshot"
 
 [tasks."claude:skill-usage"]
@@ -76,7 +76,7 @@ done
 
 # 手元の状態（Ghostty と herdr の設定の検証、リンク、コピーで入れたファイル）を、main のチェックアウトと比べる。
 # 設定の変更やセットアップの後に、通常のターミナルで実行する。sandbox の中では読めない場所（~/.aws など）が UNKNOWN になる。
-# 違い（1）も確かめられない項目（2）も、mise の失敗として返す。worktree では何も調べずに 2 で終わる。
+# 違い（1）も確かめられない項目（2）も、mise の失敗として返す。worktree と専用クローンでは何も調べずに 2 で終わる。
 [tasks."local:check"]
 description = "手元のリンク・コピーで入れたファイル・Ghostty と herdr の設定を確かめる（終了コード 0: すべて OK、1: 違いあり、2: 確かめられない項目あり。通常のターミナルで実行する）"
 run = "/usr/bin/python3 -I -B bin/check-local.py"
