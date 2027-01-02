@@ -426,7 +426,7 @@ KAD-340 は、AI のレビューの前の手順書を材料にして、手順の
 
   `claude/rules/SKILL_ROUTING.md` の「Clear before review」のセクションのとおりに、引き継ぎの記録を test-report に書いてコミットする。
 
-- [ ] **Step 4: KAD-340 の材料を記録する**
+- [x] **Step 4: KAD-340 の材料を記録する**
 
   Step 3 のコミットの後の HEAD の 40 桁の SHA と、[KAD-340 の材料](#kad-340)の確認を test-report に書き、test-report だけをコミットする。その後に、人間に `/clear` を勧める。
 
