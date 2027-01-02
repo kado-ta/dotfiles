@@ -27,8 +27,9 @@ _spec.loader.exec_module(cl)
 # テストでは偽の一時ディレクトリに差し替えるので、本物は先に控える。
 REAL_PRIVATE_TEMP_DIR = cl.private_temp_dir
 
-# 偽のリポジトリのプロジェクト設定。リンク用のスクリプトは、ここにあるディレクトリのものだけを読む。
-DENY_WRITE = ["./aws", "./bin", "./claude", "./config", "./ghostty", "./mise.toml", "./.claude/rules"]
+# 偽のリポジトリのユーザー設定（claude/settings.json）。リンク用のスクリプトは、ここにあるディレクトリのものだけを読む。
+DENY_WRITE = [f"~/dotfiles/{name}" for name in ("aws", "bin", "claude", "config", "ghostty", "mise.toml",
+                                                ".claude/rules")]
 ESC = chr(0x1b)
 # リンク用のスクリプトのラッパー（aws/link.sh・claude/setup.sh と同じ形。8 行）。
 KNOWN_LINK = ('link() {\n'
@@ -62,7 +63,7 @@ class CheckLocalTest(unittest.TestCase):
         patcher = mock.patch.object(cl, "private_temp_dir", return_value=self.private)
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.write(".claude/settings.json",
+        self.write("claude/settings.json",
                    json.dumps({"sandbox": {"filesystem": {"denyWrite": DENY_WRITE}}}))
         self.write(".git/HEAD", "ref: refs/heads/main\n")
 
@@ -551,13 +552,20 @@ class CheckLocalTest(unittest.TestCase):
         (self.home / "probe").symlink_to(self.root / "zz/a")
         results = cl.check_links(self.root, self.home)
         self.assertEqual([(r.status, r.label) for r in results], [("UNKNOWN", "link scripts in zz/")])
-        self.assertIn("denyWrite", results[0].detail)
+        self.assertIn("claude/settings.json", results[0].detail)
+        # プロジェクト設定の項目と、~/dotfiles の直下でない項目は、読むディレクトリに数えない。
+        self.write(".claude/settings.json", json.dumps({"sandbox": {"filesystem": {"denyWrite": ["./zz"]}}}))
+        self.write("claude/settings.json", json.dumps({"sandbox": {"filesystem": {"denyWrite": DENY_WRITE + [
+            "./zz", "~/dotfiles/zz/x.sh", "~/zz", "~/dotfiles"]}}}))
+        pairs, unknowns = cl.expected_links(self.root, self.home)
+        self.assertEqual(pairs, [])
+        self.assertEqual([(r.status, r.label) for r in unknowns], [("UNKNOWN", "link scripts in zz/")])
 
-    def test_expected_links_without_the_project_settings_are_unknown(self):
+    def test_expected_links_without_the_user_settings_are_unknown(self):
         self.script("ghostty/link.sh", 'ln -snfv "$SCRIPT_DIR/a" "$HOME/a"\n')
         for text in (None, "{", '{"sandbox": {}}'):
             with self.subTest(text=text):
-                settings = self.root / ".claude/settings.json"
+                settings = self.root / "claude/settings.json"
                 if text is None:
                     settings.unlink()
                 else:
@@ -1313,6 +1321,55 @@ class CheckLocalTest(unittest.TestCase):
         self.assertIn("worktree", lines[0])
         self.assertFalse((self.tmp / "ghostty.log.args").exists())
         self.assertFalse((self.tmp / "herdr.log.args").exists())
+
+    def move_root(self, dest):
+        """検査の通る準備をしたリポジトリを dest へ移し、以後の root にする。"""
+        self.write_configs()
+        self.fake_tool("ghostty")
+        self.fake_tool("herdr")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        self.root.rename(dest)
+        self.root = dest
+
+    def assert_refused_checkout(self, root):
+        code, lines = self.run_main(str(root))
+        self.assertEqual(code, 2)
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0].startswith("UNKNOWN checkout:"), lines)
+        self.assertFalse((self.tmp / "ghostty.log.args").exists())
+        self.assertFalse((self.tmp / "herdr.log.args").exists())
+        return lines[0]
+
+    def test_main_refuses_a_claude_clone(self):
+        self.move_root(self.home / "ClaudeWork/dotfiles-2")
+        self.assertIn("is a dedicated Claude clone", self.assert_refused_checkout(self.root))
+
+    def test_main_refuses_a_symlinked_claude_clone(self):
+        self.move_root(self.home / "ClaudeWork/dotfiles-2")
+        link = self.tmp / "link"
+        link.symlink_to(self.root)
+        self.assertIn("is a dedicated Claude clone", self.assert_refused_checkout(link))
+
+    def test_main_refuses_a_claude_clone_below_a_symlinked_claudework(self):
+        # 置き場所そのものがリンクなら、root の実体のパスに ClaudeWork の名前は現れない。
+        self.move_root(self.tmp / "elsewhere/dotfiles-2")
+        (self.home / "ClaudeWork").symlink_to(self.tmp / "elsewhere")
+        self.assertIn("is a dedicated Claude clone", self.assert_refused_checkout(self.root))
+
+    def test_main_accepts_a_sibling_of_claudework(self):
+        # 名前が ClaudeWork で始まるだけのディレクトリは、専用クローンの置き場所ではない。
+        (self.home / "ClaudeWork").mkdir()
+        self.move_root(self.home / "ClaudeWork-old/dotfiles")
+        _, lines = self.run_main(str(self.root))
+        self.assertFalse(any("dedicated Claude clone" in line for line in lines), lines)
+        self.assertTrue((self.tmp / "ghostty.log.args").exists())
+
+    def test_main_reports_unreadable_claude_clone_parent(self):
+        # 確認できないときは、専用クローンでないとみなさない。
+        self.move_root(self.home / "ClaudeWork/dotfiles-2")
+        with mock.patch.object(cl.os.path, "samefile", side_effect=PermissionError):
+            line = self.assert_refused_checkout(self.root)
+        self.assertIn("PermissionError", line)
 
 
 if __name__ == "__main__":

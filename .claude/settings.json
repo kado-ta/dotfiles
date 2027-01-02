@@ -1,7 +1,8 @@
 {
   "claudeMdExcludes": [
     "**/dotfiles/claude/CLAUDE.md",
-    "**/dotfiles/.claude/worktrees/*/claude/CLAUDE.md"
+    "**/dotfiles/.claude/worktrees/*/claude/CLAUDE.md",
+    "**/ClaudeWork/*/claude/CLAUDE.md"
   ],
   "permissions": {
     "ask": [
@@ -29,22 +30,6 @@
   "sandbox": {
     "filesystem": {
       "denyWrite": [
-        "./claude",
-        "./zsh",
-        "./config",
-        "./mise",
-        "./mise.toml",
-        "./ghostty",
-        "./vscode",
-        "./bin",
-        "./codex",
-        "./biome",
-        "./obsidian",
-        "./aws",
-        "./init.command",
-        "./setup.command",
-        "./CLAUDE.md",
-        "./.claude/rules",
         "./.claude/worktrees"
       ]
     }

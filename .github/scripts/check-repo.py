@@ -136,18 +136,38 @@ MISE_CONFIG = (
 )
 MISE_ASK = tuple(f"Edit({p})" for p in MISE_CONFIG) + tuple(f"Edit(//{p})" for p in MISE_CONFIG)
 # paranoid の土台は、どこで起動したセッションでも Bash（sandbox の中）から書かせない。グローバルの設定（paranoid でも
-# パスで信頼される）、その実体、信頼の記録。ほかの mise の設定は paranoid が中身で守るので入れない（入れると、
+# パスで信頼される）と信頼の記録。グローバルの設定の実体（~/dotfiles/mise）は DOTFILES_DENY_WRITE に置く。
+# ほかの mise の設定は paranoid が中身で守るので入れない（入れると、
 # ほかのリポジトリの git の操作が途中で止まる）。sandbox のパスは、接頭辞がないとユーザー設定では ~/.claude が基準になるので、~/ を付ける。
-MISE_DENY_WRITE = ("~/.config/mise", "~/dotfiles/mise", "~/.local/state/mise")
+MISE_DENY_WRITE = ("~/.config/mise", "~/.local/state/mise")
 # 上の denyWrite は Bash しか止めない。Edit・Write ツールは、~ で起動したセッションでは作業ディレクトリの外を止める設定も
 # 効かないので、規則でも止める。信頼の記録は Claude が書く理由がないので deny（sandbox の denyWrite にもなる）、
 # グローバルの設定の実体は ask にする。~/.config/mise は MISE_ASK の **/.config/mise/** が当たる。
 MISE_EDIT_DENY = ("Edit(~/.local/state/mise/**)",)
 MISE_EDIT_ASK = ("Edit(~/dotfiles/mise/**)",)
-# ~/.claude の下のリンクの実体（設定・指示・スキル・スクリプト）は、このディレクトリにある。sandbox は書き込みを実体の
-# パスで判定するので、リンクの側ではなくここを、どこで起動したセッションでも Bash（sandbox の中）から書かせない。
-# denyWrite は Edit・Write ツールをブロックしないので、ask も確認する。deny にすると、承認しても編集できなくなる。
-CLAUDE_DIR_DENY_WRITE = "~/dotfiles/claude"
+# main のチェックアウト（~/dotfiles）のうち、~ にリンクされる実体と、そこで起動したセッションが読む指示は、どこで起動した
+# セッションでも Bash（sandbox の中）から書かせない。sandbox は書き込みを実体のパスで判定するので、リンクの側ではなく
+# ここを置く（claude は ~/.claude の下の設定・指示・スキル・スクリプト、mise はグローバルの設定の実体）。
+# プロジェクト設定の相対パスには置かない（専用クローンでも当たり、sandbox の中の git が途中で失敗する）。
+DOTFILES_DENY_WRITE = (
+    "~/dotfiles/claude",
+    "~/dotfiles/zsh",
+    "~/dotfiles/config",
+    "~/dotfiles/mise",
+    "~/dotfiles/mise.toml",
+    "~/dotfiles/ghostty",
+    "~/dotfiles/vscode",
+    "~/dotfiles/bin",
+    "~/dotfiles/codex",
+    "~/dotfiles/biome",
+    "~/dotfiles/obsidian",
+    "~/dotfiles/aws",
+    "~/dotfiles/init.command",
+    "~/dotfiles/setup.command",
+    "~/dotfiles/CLAUDE.md",
+    "~/dotfiles/.claude/rules",
+)
+# denyWrite は Edit・Write ツールをブロックしないので、claude は ask も確認する。deny にすると、承認しても編集できなくなる。
 CLAUDE_DIR_EDIT_ASK = "Edit(~/dotfiles/claude/**)"
 # npm の共有のキャッシュ。sandbox の外の npm と npx は、_cacache（パッケージの情報と tarball）と _npx（npx が実行する
 # パッケージ）を信用して使う。Claude Code の既定の書き込み範囲は版で変わりうる（2.1.330 では書けた）うえ、~ で起動すると
@@ -198,6 +218,9 @@ SHELL_BLANK_OR_COMMENT = re.compile(r"\s*(?:#.*)?")
 # 実行されないことがあるので数えない。
 LINK_GUARD = re.compile(r'if \[ -f "\$(?:SCRIPT_DIR|\{SCRIPT_DIR\})/\.\./\.git" \]; then\s*')
 LINK_GUARD_SCRIPT_DIR = re.compile(r'\s*SCRIPT_DIR=\$\(cd "\$\(dirname "\$0"\)" && pwd\)\s*')
+# 専用クローン（~/ClaudeWork の直下の clone）は .git がディレクトリなので、worktree の判定では中断しない。
+# worktree の判定の直後（間は空行とコメントだけ）に置く。
+CLONE_GUARD = re.compile(r'if \[ "\$(?:SCRIPT_DIR|\{SCRIPT_DIR\})/\.\./\.\." -ef "\$HOME/ClaudeWork" \]; then\s*')
 # 引用符の中の \" は文字列を閉じない。行末の \" で次の行へ続く文字列（その中の exit 1）を echo として数えない。
 LINK_GUARD_ECHO = re.compile(r'\s*echo "(?:[^"\\]|\\.)*"(?: >&2)?\s*')
 # パイプやリダイレクトの付かない fi（後ろのコメントは可）。
@@ -600,25 +623,10 @@ PROJECT_ASK = (
     "Edit(/CLAUDE.md)",
     "Edit(/.claude/rules/**)",
 )
-PROJECT_DENY_WRITE = (
-    "./claude",
-    "./zsh",
-    "./config",
-    "./mise",
-    "./mise.toml",
-    "./ghostty",
-    "./vscode",
-    "./bin",
-    "./codex",
-    "./biome",
-    "./obsidian",
-    "./aws",
-    "./init.command",
-    "./setup.command",
-    "./CLAUDE.md",
-    "./.claude/rules",
-    "./.claude/worktrees",
-)
+PROJECT_DENY_WRITE = ("./.claude/worktrees",)
+# 専用クローンで sandbox の中の git が途中で失敗するので、置かせない。~/dotfiles の同じ場所は、ユーザー設定が守る。
+PROJECT_FORBIDDEN_DENY_WRITE = tuple(
+    tuple(path.removeprefix("~/dotfiles/").casefold().split("/")) for path in DOTFILES_DENY_WRITE)
 # ~/dotfiles で起動したセッションから worktree の下に書かせない。worktree のセッションでは、
 # 規則の起点がその worktree なので、その中の .claude/worktrees にだけ当たる。
 PROJECT_DENY = ("Edit(/.claude/worktrees/**)",)
@@ -1107,7 +1115,7 @@ def check_edit_permissions(root):
                if path in ADDITIONAL_DIRECTORIES and path not in filesystem.get("allowWrite", [])]
     deny_write = filesystem.get("denyWrite", [])
     errors += [f"{SETTINGS}: sandbox.filesystem.denyWrite lacks {path}"
-               for path in MISE_DENY_WRITE + (NPM_CACHE, CLAUDE_DIR_DENY_WRITE) if path not in deny_write]
+               for path in DOTFILES_DENY_WRITE + MISE_DENY_WRITE + (NPM_CACHE,) if path not in deny_write]
     if NPM_CACHE_EDIT_DENY not in deny:
         errors.append(f"{SETTINGS}: permissions.deny lacks {NPM_CACHE_EDIT_DENY}")
     # allowWrite は許可した一覧との完全一致で照らす。重なりを文字列で判定すると、絶対パス・".."・大文字と小文字・glob で漏れる。
@@ -1866,8 +1874,28 @@ def key_paths(value, prefix=""):
         yield prefix
 
 
+def project_deny_write_forbidden(path):
+    """プロジェクト設定の denyWrite の項目が、PROJECT_FORBIDDEN_DENY_WRITE の場所か、その下か上を指しうるか。"""
+    if path.startswith(("/", "~")):
+        return False
+    parts = posixpath.normpath(path).split("/")
+    while parts and parts[-1] == "**":
+        parts.pop()
+    # 大文字と小文字を区別しないボリュームでは、表記が違っても同じファイルを指す。
+    parts = tuple(part.casefold() for part in parts if part != ".")
+    # glob は解釈しない。チェックアウトの外に出るパスは、名前によっては専用クローン自身を指すので認めない。
+    if parts[:1] == ("..",) or any(char in part for part in parts for char in "*?["):
+        return True
+    return any(parts[:len(other)] == other[:len(parts)] for other in PROJECT_FORBIDDEN_DENY_WRITE)
+
+
 def check_project_permissions(root):
-    settings = json.loads((root / PROJECT_SETTINGS).read_text(encoding="utf-8"))
+    # 重複したキーは、後の値だけを照合すると、前の値が見えないまま通る。
+    try:
+        settings = json.loads((root / PROJECT_SETTINGS).read_text(encoding="utf-8"),
+                              object_pairs_hook=reject_duplicate_keys)
+    except ValueError as error:
+        return [f"{PROJECT_SETTINGS}: {error}"]
     errors = [
         f"{PROJECT_SETTINGS}: {path} is not allowed (only settings that add restrictions belong here)"
         for path in key_paths(settings)
@@ -1877,10 +1905,19 @@ def check_project_permissions(root):
     errors += [f"{PROJECT_SETTINGS}: permissions.ask lacks {rule}" for rule in PROJECT_ASK if rule not in ask]
     deny = set(settings.get("permissions", {}).get("deny", []))
     errors += [f"{PROJECT_SETTINGS}: permissions.deny lacks {rule}" for rule in PROJECT_DENY if rule not in deny]
-    deny_write = set(settings.get("sandbox", {}).get("filesystem", {}).get("denyWrite", []))
+    deny_write = settings.get("sandbox", {}).get("filesystem", {}).get("denyWrite", [])
+    # 配列でない値は照合しない（文字列のままだと、下の in が部分一致になる）。公開の CI のログに値を出さないように、
+    # 文字列でない要素は添字だけを出す。
+    if not isinstance(deny_write, list):
+        return errors + [f"{PROJECT_SETTINGS}: sandbox.filesystem.denyWrite is not a list"]
+    errors += [f"{PROJECT_SETTINGS}: sandbox.filesystem.denyWrite[{i}] is not a string"
+               for i, path in enumerate(deny_write) if not isinstance(path, str)]
+    deny_write = [path for path in deny_write if isinstance(path, str)]
     errors += [
         f"{PROJECT_SETTINGS}: sandbox.filesystem.denyWrite lacks {path}" for path in PROJECT_DENY_WRITE if path not in deny_write
     ]
+    errors += [f"{PROJECT_SETTINGS}: sandbox.filesystem.denyWrite must not list {path}"
+               for path in deny_write if project_deny_write_forbidden(path)]
     return errors
 
 
@@ -2066,6 +2103,12 @@ def check_link_guard(root):
             errors.append(f'{rel}: runs ln without the worktree guard (if [ -f "$SCRIPT_DIR/../.git" ]; then '
                           'followed by only echo "..." lines and exit 1)')
             continue
+        # guard_exits が真なので、worktree の判定の fi は必ずある。その次の、空行とコメントでない行が専用クローンの判定。
+        fi = next(i for i in range(start + 1, len(lines)) if SHELL_FI_LINE.fullmatch(lines[i]))
+        clone = next((i for i in range(fi + 1, len(lines)) if not SHELL_BLANK_OR_COMMENT.fullmatch(lines[i])), None)
+        if clone is None or not CLONE_GUARD.fullmatch(lines[clone]) or not guard_exits(lines[clone + 1:]):
+            errors.append(f'{rel}: runs ln without the clone guard (if [ "$SCRIPT_DIR/../.." -ef "$HOME/ClaudeWork" ]; '
+                          'then followed by only echo "..." lines and exit 1, right after the worktree guard)')
         depth, script_dir = 0, False
         # 先頭の source の判定の 4 行だけを読み飛ばす。前置きに許す行の形は広げない（ほかの場所の return 1 などは拒む）。
         skipped = range(*(source_guard_span(lines) or (0, 0)))
