@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-30
 ---
 
@@ -34,7 +34,7 @@ Codex の challenge の後に、同じ環境で次の 2 つを追加で実測し
 
 - P2 の入力に Unix ソケットは含まない。sandbox の中では、ソケットを作れなかった。
 - KAD-245 が挙げた確認の結果: `os.chmod` は、`dir_fd` と `follow_symlinks=False` を同時に受け取れた。ctypes で呼ぶ `fchflags` は動いた。権限が `0000` のファイルは、開くときに `PermissionError` になった。
-- P4 は未確認である。CI の macOS のジョブで確認する。
+- P4 は未確認である。CI の macOS のジョブで確認する。その後の結果は、[P4 の結果](#p4-results)にある。
 
 <a name="ja-doc-reader"></a>
 
@@ -232,7 +232,30 @@ push のレビューで、人間が、検査用アカウントでの `unlock_tre
 | この PR の実装 | `first=failed left=False cwd=/` |
 | `unlock_tree()` を、何もしない関数に替えた対照 | 削除の失敗の行と、`first=failed left=True` |
 
-検査用アカウントでは、まだ実行していない。
+検査用アカウントでは、まだ実行していない。その後の結果は、[マージの後の手順の結果](#after-merge-results)の 3 にある。
+
+<a name="p4-results"></a>
+
+## P4 の結果（2026-12-30）
+
+P4 は成り立つ。PR 457 の CI の macOS のジョブで確認した。
+
+- 実行したもの: ジョブ 163108150291、macOS 26.7.3、コミット `81a46767`。このコミットは、PR 457 の最後のコミットである。
+- 結果: 実行ディレクトリの境界をまたぐ操作の拒否の 6 件と、実行ディレクトリの中の操作の成功の 1 件が、スキップされずに `ok` だった。
+
+インストールした検査の profile でも、同じ 7 件が `ok` だった。[マージの後の手順の結果](#after-merge-results)の 1 の `mise run tf:profile-test` が、この 7 件を含む。
+
+<a name="after-merge-results"></a>
+
+## マージの後の手順の結果（2027-01-02）
+
+plan の[マージの後](plan.md#after-merge)の手順を、PR 457 と、KAD-326 の PR 464 の両方をマージした後に行った。対象は、検査の 3 つのファイルをインストールしているこの Mac だけである。環境は、macOS 26.7.4 と Claude Code 2.1.358 で、インストールしたときの main のチェックアウトの HEAD は `aafcc707` である。すべての手順が、期待する結果になった。
+
+| 手順 | 実行した者 | 結果 |
+| --- | --- | --- |
+| 1. 再インストール | 人間 | `pgrep -u _tfcheck` は何も出さなかった。GitHub の main の `aafcc707` から 3 つのファイルをインストールし、`cmp` に違いはなかった。`mise run local:check` は、3 つのファイルとも `OK` だった。`mise run tf:profile-test` は 31 件で `OK` で、スキップはなかった |
+| 2. 検査の実行 | 対象のリポジトリのエージェントと人間 | ラッパーは終了コード 0 で、`stages=pass,pass,pass,pass` だった。削除の失敗の行はなかった。ラッパーが出した 3 つのファイルの SHA-256 は、GitHub の main のファイルと一致した。人間が実行した `find` は、残った実行ディレクトリを出さなかった |
+| 3. 検査用アカウントでの後片付け | 人間 | `user=_tfcheck first=failed left=False cwd=/` の 1 行だけが出た |
 
 <a name="pitfall-candidates"></a>
 

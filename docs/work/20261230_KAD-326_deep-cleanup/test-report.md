@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-30
 ---
 
@@ -90,6 +90,22 @@ plan.md: 意味の指摘は 0 件。人間は、2026-12-30 に、2 回目の Cri
 | `actionlint` | 指摘なし |
 | `zizmor --offline .` | 指摘なし |
 | `/usr/bin/python3 -I -B textlint/check-docs.py <この作業で変えた文書>` | `error` は 0 件 |
+
+<a name="ci-results"></a>
+
+## PR の CI の結果（2026-12-30）
+
+PR 464 のコミット `277d248f` で、CI のすべてのジョブが成功した。macOS のジョブは、1〜3 回目の実行では、GitHub の macOS のマシンが割り当てられずに取り消され、4 回目の実行で成功した。
+
+エージェントは、4 回目の macOS のジョブ（163321989400、macOS 26.7.3）のログを読んだ。`test-cc-tf-runner.py` は 69 件で `OK` で、スキップはなかった。この 69 件は、この PR で追加した `test_remove_too_deep` と `test_deep_tree_after_pass` を含む。
+
+<a name="after-merge-results"></a>
+
+## マージの後の手順の結果（2027-01-02）
+
+KAD-245 の修正とまとめて、1 回でインストールした。人間が GitHub の main の `aafcc707` からインストールし、`cmp` に違いはなかった。続けて行った検査の実行と、検査用アカウントでの後片付けも、期待する結果になった。手順ごとの結果は、[KAD-245 のテスト記録](../20261230_KAD-245_unlock-tree-dirfd/test-report.md#after-merge-results)にある。
+
+plan のとおり、深い入れ子を、インストールしたランナーで試すことはしていない。
 
 <a name="pitfall-candidates"></a>
 
