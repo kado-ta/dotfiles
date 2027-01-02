@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2027-01-03
 ---
 
@@ -111,3 +111,23 @@ codex-handoff のスクリプトは変えていないので、`test-codex-handof
 ## マージの後の確認
 
 人間が PR をマージし、main のチェックアウトで pull した後に、Claude が確認する。確認するのは、変えた項目を `~/.claude/skills/codex-handoff/SKILL.md` から読めることである。
+
+<a name="post-merge-result"></a>
+
+## マージの後の確認の結果
+
+2027-01-03 に、Claude Code 2.1.358 で確認した。人間が pull した後の `~/dotfiles` の main は `b3ead97` で、PR 480 のマージコミットである。
+
+| 手順 | 行った主体 | 結果 |
+| --- | --- | --- |
+| main のチェックアウトで pull する | 人間 | 済み。人間の答えは「merged,pulled」 |
+| 変えた項目を `~/.claude/skills/codex-handoff/SKILL.md` から読めることを確認する | Claude | 読めた。`diff` で比べると、PR 480 の手順書と差分がなかった |
+
+この作業には plan がないので、Claude は、この記録からマージの後の手順を拾い、人間に一覧を示した。人間が一覧に追加したものと、一覧から除いたものはない。クローズアウトの PR に割り当てた変更もない。Claude は、次の 4 つを、マージの後の手順ではないと判断して除いた。行番号は、PR 480 のマージの時点のこの記録のものである。
+
+- 47〜75 行: 規則の確認と、直した指摘。
+- 79〜85 行: 直していない指摘。Linear の KAD-345 で扱う。
+- 89〜101 行: リポジトリの検査。
+- 103〜107 行: AI のレビューの区分。
+
+ほかの Mac では、人間が main を pull すると、この変更が効く。
