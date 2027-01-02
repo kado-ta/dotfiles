@@ -102,6 +102,84 @@ if cfg.get("slow_remove"):
         time.sleep(cfg["slow_remove"])
         real_remove(run)
     m.remove_run = slow_remove
+# 後片付けを途中で待たせる。待つ直前に、印のファイル（cfg["mark"]）を作る。
+cleanup = cfg.get("cleanup")
+if cleanup:
+    real_open, real_rmtree, real_unlock, real_say = os.open, m.shutil.rmtree, m.unlock_tree, m.say
+    unlocked = []
+
+    def mark():
+        open(cfg["mark"], "w").close()
+
+    def spin(*args):
+        mark()
+        while True:
+            pass
+
+    def hang(path, flags, *args, **kwargs):
+        name = os.path.basename(os.fspath(path))
+        if name == "swap" and not flags & os.O_DIRECTORY and (cleanup == "hang-1" or unlocked):
+            run = m.STATE.run
+            os.rmdir(run / "work" / "swap")
+            os.mkfifo(run / "work" / "swap")
+            mark()
+        return real_open(path, flags, *args, **kwargs)
+
+    def unlock(top):
+        real_unlock(top)
+        unlocked.append(top)
+
+    def late(path):
+        real_rmtree(path)
+        spin()
+
+    def stall(line):
+        if line == m.REMOVE_FAILED:
+            spin()
+        real_say(line)
+
+    def stale(*args):
+        # ハンドラーを替えた後に長く止まり、前のタイマーのシグナルが届いた状態にする。
+        mark()
+        time.sleep(m.CLEANUP_TIME_LIMIT + 0.5)
+        m.signal.raise_signal(m.signal.SIGALRM)
+        return real_setitimer(*args)
+
+    def report(run):
+        mark()
+        m.say(m.REMOVE_FAILED)
+
+    def pending(seconds):
+        # 後片付けが戻ってからタイマーを解除するまでの間に、時間切れにする。
+        if os.path.exists(cfg["mark"]):
+            time.sleep(m.CLEANUP_TIME_LIMIT + 0.5)
+        return real_alarm(seconds)
+
+    def broken(run):
+        mark()
+        raise RuntimeError("broken")
+
+    def slow_hook(*args):
+        time.sleep(m.CLEANUP_TIME_LIMIT + 1)
+        sys.__excepthook__(*args)
+
+    real_setitimer, real_alarm = m.signal.setitimer, m.signal.alarm
+    if cleanup in ("hang-1", "hang-2"):
+        os.open, m.unlock_tree = hang, unlock
+    elif cleanup == "spin-unlock":
+        m.unlock_tree = spin
+    elif cleanup == "stale":
+        m.signal.setitimer = stale
+    elif cleanup == "pending":
+        m.remove_run, m.signal.alarm = report, pending
+    elif cleanup == "broken":
+        m.remove_run, sys.excepthook = broken, slow_hook
+    elif cleanup == "broken-pending":
+        m.remove_run, m.signal.alarm = broken, pending
+    else:
+        m.shutil.rmtree = late if cleanup == "late" else spin
+        if cleanup == "stall":
+            m.say = stall
 if cfg.get("call") == "check_stdio":
     try:
         m.check_stdio()
@@ -1317,6 +1395,113 @@ class MainTests(StageBase):
         r.p.send_signal(signal.SIGTERM)
         self.assertEqual(r.finish(), 1)
         self.assertEqual(r.lines(), NINE)
+
+    def start_cleanup(self, cleanup: str, limit: float = 2, mark: str = "mark", **extra) -> Running:
+        self.mark = self.log / mark
+        values = {"CLEANUP_TIME_LIMIT": limit, **extra.pop("values", {})}
+        return self.start(cleanup=cleanup, mark=str(self.mark), values=values, **extra)
+
+    def wait_mark(self, timeout: float = 10) -> None:
+        deadline = time.monotonic() + timeout
+        while not self.mark.exists():
+            if time.monotonic() > deadline:
+                self.fail("the cleanup did not reach the marker")
+            time.sleep(0.02)
+
+    def check_timeout(self, r: Running, code: int, lines: list, failed: int = 1) -> None:
+        self.assertEqual(r.finish(), code)
+        self.assertTrue(self.mark.exists())
+        self.assertEqual(r.lines(), lines)
+        self.assertEqual(bytes(r.err).count(runner.REMOVE_FAILED.encode()), failed)
+        self.assertNotIn(b"Traceback", bytes(r.err))
+
+    def test_cleanup_timeout_in_first_removal(self):
+        self.fake_tf(s4="os.mkdir('swap')")
+        r = self.start_cleanup("hang-1")
+        r.send(self.good_tar())
+        self.check_timeout(r, 0, NINE)
+        self.assertTrue(self.run_dir().is_dir())
+
+    def test_cleanup_timeout_in_second_removal(self):
+        self.fake_tf(s4="os.mkdir('swap')\nos.chflags('swap', stat.UF_IMMUTABLE)")
+        r = self.start_cleanup("hang-2")
+        r.send(self.good_tar())
+        self.check_timeout(r, 0, NINE)
+        self.assertTrue(self.run_dir().is_dir())
+
+    def test_cleanup_timeout_in_unlock(self):
+        self.fake_tf(s4="os.makedirs('swap/x')\nos.chmod('swap', 0o500)")
+        r = self.start_cleanup("spin-unlock")
+        r.send(self.good_tar())
+        self.check_timeout(r, 0, NINE)
+        self.assertTrue(self.run_dir().is_dir())
+
+    def test_cleanup_timeout_after_fail(self):
+        self.fake_tf(s1="sys.exit(1)")
+        r = self.start_cleanup("spin")
+        r.send(self.good_tar())
+        self.check_timeout(r, 1, ["STAGE 1 START", "STAGE 1 FAIL"])
+
+    def test_cleanup_timeout_after_removal(self):
+        r = self.start_cleanup("late")
+        r.send(self.good_tar())
+        self.check_timeout(r, 0, NINE, failed=0)
+        self.assertEqual(self.runs(), [])
+
+    def test_cleanup_timeout_while_reporting(self):
+        r = self.start_cleanup("stall")
+        r.send(self.good_tar())
+        self.check_timeout(r, 0, NINE, failed=0)
+
+    def test_cleanup_timeout_after_signals(self):
+        for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            with self.subTest(signum.name):
+                r = self.start_cleanup("spin", limit=5, mark=f"mark-{signum.name}")
+                r.send(self.good_tar())
+                self.wait_mark()
+                r.p.send_signal(signum)
+                self.check_timeout(r, 1, NINE)
+
+    def test_cleanup_ignores_stale_alarm(self):
+        r = self.start_cleanup("stale")
+        r.send(self.good_tar())
+        self.check_timeout(r, 0, NINE, failed=0)
+        self.assertEqual(self.runs(), [])
+
+    def test_cleanup_timeout_after_failed_removal(self):
+        r = self.start_cleanup("pending")
+        r.send(self.good_tar())
+        self.check_timeout(r, 0, NINE)
+
+    def test_cleanup_exception_keeps_failure(self):
+        for cleanup in ("broken", "broken-pending"):
+            with self.subTest(cleanup):
+                r = self.start_cleanup(cleanup, mark=f"mark-{cleanup}")
+                r.send(self.good_tar())
+                self.assertEqual(r.finish(), 1)
+                self.assertTrue(self.mark.exists())
+                self.assertEqual(r.lines(), NINE)
+                self.assertIn(b"RuntimeError: broken", bytes(r.err))
+
+    def test_cleanup_timeout_after_runner_limit(self):
+        r = self.start_cleanup("spin", values={"RUNNER_TIME_LIMIT": 2})
+        r.send(self.good_tar()[:512], close=False)
+        self.wait_run_created()
+        self.check_timeout(r, 2, [])
+        self.assertEqual(len(self.runs()), 1)
+
+    def test_cleanup_limit_replaces_runner_limit(self):
+        self.assertEqual((runner.CLEANUP_TIME_LIMIT, runner.CLEANUP_RETRY_SECONDS), (30, 1))
+        self.addCleanup(signal.signal, signal.SIGALRM, signal.getsignal(signal.SIGALRM))
+        self.addCleanup(signal.alarm, 0)
+        signal.signal(signal.SIGALRM, runner.on_signal)
+        signal.alarm(600)
+        with mock.patch.object(runner, "STATE", runner.State()):
+            runner.start_cleanup_limit(0)
+            left, interval = signal.getitimer(signal.ITIMER_REAL)
+            self.assertIs(signal.getsignal(signal.SIGALRM), runner.on_cleanup_timeout)
+        self.assertEqual(interval, 1)
+        self.assertTrue(25 < left <= 30, left)
 
     def test_runner_time_limit(self):
         r = self.start(values={"RUNNER_TIME_LIMIT": 2})
