@@ -268,9 +268,13 @@ created: 2027-01-02
 
   AI のレビューの後に、Task 1〜3 の文案の一部を変えた。変えたものは、テスト記録の[AI のレビュー](test-report.md#ai-review)にある。今の文は、`SKILL_ROUTING.md` と `close-out` スキルを正とする。区分を、高リスクでセキュリティの境界に触れる変更に上げたので、直した後に `/security-review` を行い、Codex の `full` をもう一度提案する。
 
+  epic.md の D67 と D73 の種別を `改訂` に変えたので、PR モードの検査の前に、`epic.md` のファイルの Crit を開いて承認を得る。結果は、差分の Crit で示す。
+
 <a name="after-merge"></a>
 
 ## マージの後
+
+3 の確認は、`close-out` スキルの手順 3 で行い、手順 6 でテスト記録に書く。4 は手順 8、6 と 7 のコメントは手順 10、5 は最後の報告で行う。4〜7 を手順 3 で先に行わない。
 
 1. 人間: 2 台の Mac で、main を pull する。ほかに必要な操作はない。スキルと規則は、リンクで反映される。
 2. 人間: `claude -w KAD-334-close-out --model sonnet --effort medium` で、S4 のクローズアウトを始める。
