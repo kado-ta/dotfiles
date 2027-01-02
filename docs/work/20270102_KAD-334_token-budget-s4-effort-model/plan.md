@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2027-01-02
 ---
 
@@ -262,7 +262,7 @@ created: 2027-01-02
   4. plan と違う点はどこで、理由は何か。
   5. 人間が受容したリスクと、まだ受容していないリスクはどれか。
 
-- [ ] **Step 4: レビューと PR**
+- [x] **Step 4: レビューと PR**
 
   横断レビュー付きの `/review`、Codex の `full`、`epic-slicing` の PR モードの検査、差分の Crit、push のレビュー、PR の順に進める。`/review` と Codex は並行させ、両方の指摘の採否を決めて直してから、PR モードの検査に進む。
 
