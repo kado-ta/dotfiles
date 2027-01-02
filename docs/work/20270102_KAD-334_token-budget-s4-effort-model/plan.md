@@ -20,7 +20,7 @@ created: 2027-01-02
 
 ## 全体の制約（Global Constraints）
 
-- 変える規則のファイルは、`claude/rules/SKILL_ROUTING.md`・`claude/skills/close-out/SKILL.md`・ルートの `CLAUDE.md` の 3 つだけにする。`claude/settings.json` を変えず、どのスキルとエージェントにも effort を書かない。
+- 変える規則のファイルは、`claude/rules/SKILL_ROUTING.md`・`claude/skills/close-out/SKILL.md`・ルートの `CLAUDE.md` の 3 つと、AI のレビューの後に加えた `claude/SKILL_INVENTORY.md`・`claude/skills/security-plan/PITFALLS.md` だけにする。`claude/settings.json` を変えず、どのスキルとエージェントにも effort を書かない。
 - `claude/` の下と `CLAUDE.md` は、Bash ではなく Edit ツールで編集する。sandbox が Bash の書き込みをブロックするためである。
 - `close-out` スキルの `description` と、既存のセクションの名前を変えない。
 - `SKILL_ROUTING.md` は毎回読み込まれるので、理由と経緯を書かない。
@@ -36,7 +36,7 @@ created: 2027-01-02
    - PR 452 を S4 より先にしない理由: マージの後の移行で、すべてのセッションを閉じ、`~/dotfiles` の worktree を削除する。S4 のブランチも、先に push と片付けが要る。
    - S5 より後にしない理由: S5・S8・S9 は、PR 452 も変える `CLAUDE_CONFIG.md` とルートの `CLAUDE.md` を、分けるか小さくする。
    - S4 は、PR 452 が変える行（`close-out` スキルの手順 6 の 1 つ目の項目）を変えない。
-   - KAD-10 の 2 本目の PR は、クローズアウトの始め方を専用クローンに変える。Claude は、S4 のマージの後に、モデルと effort の指定を新しいコマンドに引き継ぐことを、KAD-10 にコメントする。
+   - KAD-10 の 2 本目の PR は、クローズアウトの始め方を専用クローンに変える。Claude は、モデルと effort の指定を新しいコマンドに引き継ぐことを、KAD-10 にコメントする（[マージの後](#after-merge)の 7）。
    - 始める時点で PR 452 がマージされていれば、作業の場所と始めるコマンドが変わるので、止まって人間に伝える。
 
 <a name="review-focus"></a>
@@ -58,6 +58,8 @@ created: 2027-01-02
 | `claude/rules/SKILL_ROUTING.md` | `/clear` を勧める条件、順序、引き継ぎの記録の項目 |
 | `claude/skills/close-out/SKILL.md` | 始めるコマンド、モデルの切り替え、抜けの確認 |
 | `CLAUDE.md` | 機能の PR を作った後に、始めるコマンドを渡すこと |
+| `claude/SKILL_INVENTORY.md` | `close-out` の行の古いコマンドを直す。AI のレビューの指摘で加えた |
+| `claude/skills/security-plan/PITFALLS.md` | 採用した指摘の教訓を、既存の項目に加える。区分を上げたことで必要になった |
 | `docs/work/20270102_KAD-334_token-budget-s4-effort-model/test-report.md` | テスト記録。既にあるので、結果を追記する |
 | `docs/work/20261223_KAD-298_token-budget/epic.md` | スライスの書き戻し |
 
@@ -264,6 +266,8 @@ created: 2027-01-02
 
   横断レビュー付きの `/review`、Codex の `full`、`epic-slicing` の PR モードの検査、差分の Crit、push のレビュー、PR の順に進める。`/review` と Codex は並行させ、両方の指摘の採否を決めて直してから、PR モードの検査に進む。
 
+  AI のレビューの後に、Task 1〜3 の文案の一部を変えた。変えたものは、テスト記録の[AI のレビュー](test-report.md#ai-review)にある。今の文は、`SKILL_ROUTING.md` と `close-out` スキルを正とする。区分を、高リスクでセキュリティの境界に触れる変更に上げたので、直した後に `/security-review` を行い、Codex の `full` をもう一度提案する。
+
 <a name="after-merge"></a>
 
 ## マージの後
@@ -271,12 +275,13 @@ created: 2027-01-02
 1. 人間: 2 台の Mac で、main を pull する。ほかに必要な操作はない。スキルと規則は、リンクで反映される。
 2. 人間: `claude -w KAD-334-close-out --model sonnet --effort medium` で、S4 のクローズアウトを始める。
 3. Claude: そのセッションの会話の記録で、`message.model` が Sonnet であることを確認し、テスト記録に書く。違えば、人間に伝えて待つ。
-4. Claude: 抜けの確認を行い、結果の 1 行を書く。KAD-336 で集計する 1 件目になる。
+4. Claude: `close-out` スキルの手順 8 で行う抜けの確認の結果を、KAD-336 で集計する 1 件目とする。手順 8 のほかに、抜けの確認を別に行わない。
 5. Claude: クローズアウトの報告に、クローズアウトの PR をマージしたら PR 452 をマージする時期になることを書く。次の 3 つも書く。
    - PR 452 の今の状態と、main との衝突。衝突があれば、先に KAD-10 のセッションで main を取り込んで直し、push のレビューを受ける。
    - マージの後すぐに移行を始めるので、2 台の Mac の移行に使える時間がある日にマージすること。
    - 移行の前に、すべてのセッションを閉じ、ほかの worktree の作業を push するか、やめるかを決めること。その時点で残っている worktree の一覧も示す。
 6. Claude: PR 452・KAD-10 の 2 本目の PR・S5 の順序を、KAD-334 のコメントにも書く。S5 は、KAD-10 の 2 本目の PR がマージされるまで始めない。
+7. Claude: `close-out` スキルの手順 10 で、KAD-10 にもコメントする。KAD-10 の 2 本目の PR で始めるコマンドを変えるときは、モデルと effort の指定を引き継ぎ、ルートの `CLAUDE.md` と `close-out` スキルを一緒に直すことを書く。
 
 S4 のクローズアウトの PR に割り当てる、`docs/work/` の外の変更はない。
 
