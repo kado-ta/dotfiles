@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 created: 2026-12-30
 ---
 
@@ -154,6 +154,19 @@ Claude は、重なる指摘をまとめ、採否の案を示した。人間は�
 - 決定ログにない決定: D64〜D66 として加えた。plan の challenge の「やり直す」の意味は、スキルと design.md だけに書く。
 
 人間は、epic.md を Crit のファイルのレビューで確認し、3 ラウンド目で承認した。D62 と D64 の改訂を認め、D65 は、説明を読んだうえで、文を変えないと決めた。
+
+<a name="after-merge"></a>
+
+## マージの後の確認の結果
+
+2027-01-02 に、人間が PR 466 をマージした。Claude Code は 2.1.358、人間が pull した後の `~/dotfiles` の HEAD は `fb048114` である。手順の番号は、plan の[実装の後](plan.md#after)のものである。
+
+| 手順 | 結果 |
+| --- | --- |
+| 5: main のチェックアウトの更新 | 済んだ。Claude は、`~/.claude` から読まれる `codex-handoff` のスクリプトと `SKILL.md`、`SKILL_ROUTING.md` が、マージした中身と一致することを確認した |
+| 6: もう 1 台の Mac での残量の判定の確認 | まだ行っていない。KAD-333 で行う |
+
+plan の Task に書いた `result` の判定は、AI のレビューの指摘で直す前のものである。今の判定は、design.md の[スクリプトの出力](design.md#output)にある。
 
 <a name="counterexamples"></a>
 
